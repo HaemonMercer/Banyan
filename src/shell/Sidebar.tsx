@@ -5,6 +5,7 @@ import {
   ClockIcon,
   DocIcon,
   DrawIcon,
+  SketchIcon,
   DrawerIcon,
   NoteIcon,
   SheetIcon,
@@ -39,7 +40,7 @@ function targetLabel(t: NavTarget, now: string, docInfo?: DocInfo): { text: stri
 }
 
 function docIcon(kind: string | undefined) {
-  return kind === "sheet" ? <SheetIcon /> : kind === "slides" ? <SlidesIcon /> : kind === "draw" ? <DrawIcon /> : kind === "note" ? <NoteIcon /> : <DocIcon />;
+  return kind === "sheet" ? <SheetIcon /> : kind === "slides" ? <SlidesIcon /> : kind === "draw" ? <DrawIcon /> : kind === "sketch" ? <SketchIcon /> : kind === "note" ? <NoteIcon /> : <DocIcon />;
 }
 
 function TargetRow(props: {

@@ -13,6 +13,7 @@ import {
   DistributeVIcon,
   FrontIcon,
   ImageIcon,
+  PenToolIcon,
   SectionIcon,
   SwapIcon,
 } from "../editor/icons";
@@ -20,6 +21,8 @@ import {
   alignItems,
   ARROWS,
   arrowHead,
+  CAPS,
+  JOINS,
   distribute,
   flipEdges,
   FONTS,
@@ -29,6 +32,9 @@ import {
   MIN_SIZE,
   patchShapes,
   radiusOf,
+  boxOf,
+  rotateItems,
+  setRotation,
   reorder,
   setEdgeStyle,
   setKind,
@@ -39,10 +45,12 @@ import {
   ungroupItems,
   type AlignHow,
   type Arrow,
+  type Cap,
   type Dash,
   type Diagram,
   type Edge,
   type EdgeStyle,
+  type Join,
   type Paint,
   type Route,
   type Shadow,
@@ -51,6 +59,8 @@ import {
   type ShapeStyle,
 } from "./draw";
 import { usePopup } from "./MindMapStyle";
+import { boundsOf } from "./board";
+import { BOOL_LABEL, BOOL_OPS, type BoolOp } from "./boolean";
 
 /**
  * Draw 的樣式列：選取圖形或連線時固定在畫面下方中央，和白板的卡片、心智圖樣式列同一套外觀（`mm-bar`）。
@@ -64,7 +74,7 @@ export const strokeCss = (p: Paint) => (p === "none" ? "none" : p === "default" 
 export const textCss = (p: Paint) => (p === "default" || p === "none" ? "var(--ed-text)" : isHexPaint(p) ? p : `var(--tc-${p})`);
 const paintLabel = (p: Paint) => (p === "none" ? "None" : p === "default" ? "Default" : isHexPaint(p) ? p : COLOR_LABELS[p]);
 
-type Pop = "kind" | "size" | "fill" | "stroke" | "text" | "effects" | "image" | "arrange" | "ecolor" | "estroke" | "start" | "end";
+type Pop = "bool" | "kind" | "size" | "fill" | "stroke" | "text" | "effects" | "image" | "arrange" | "ecolor" | "estroke" | "start" | "end";
 const WEIGHTS = [
   [300, "Light"],
   [400, "Regular"],
@@ -81,6 +91,15 @@ export function DrawStyleBar(props: {
   edges: Edge[];
   onApply: (fn: (d: Diagram) => Diagram) => void;
   onReplaceImage: () => void;
+  /** 節點編輯中 */
+  editingPath?: boolean;
+  /** 進入或結束節點編輯（選了一個向量路徑時） */
+  onEditPath?: () => void;
+  /** 布林運算（選了兩個以上可以運算的圖形時） */
+  onBoolean?: (op: BoolOp) => void;
+  canBoolean?: boolean;
+  /** Sketch 文件（快捷鍵說明不一樣：有畫板與元件，沒有連線） */
+  sketch?: boolean;
 }) {
   const { shapes, edges, onApply } = props;
   const [open, setOpen] = usePopup<Pop>();
@@ -94,7 +113,9 @@ export function DrawStyleBar(props: {
   const edgeStyle = (patch: Partial<EdgeStyle>) => onApply((d) => setEdgeStyle(d, eIds, patch));
   const n = all.length;
   const allFrames = shapes.length > 0 && shapes.every((s) => s.kind === "frame");
-  const textShapes = shapes.filter((s) => s.kind !== "frame" && s.kind !== "image");
+  const textShapes = shapes.filter((s) => s.kind !== "frame" && s.kind !== "image" && s.kind !== "path");
+  const paths = shapes.filter((s) => s.kind === "path");
+  const p0 = paths[0];
   const t0 = textShapes[0];
   const images = shapes.filter((s) => s.kind === "image");
   const setTextStyle = (patch: Partial<ShapeStyle>) => onApply((d) => setShapeStyle(d, textShapes.map((s) => s.id), patch));
@@ -142,6 +163,10 @@ export function DrawStyleBar(props: {
                 </div>
               )}
             </div>
+          ) : shapes.length === 1 && p0 ? (
+            <button className={`mmb-btn wide${props.editingPath ? " on" : ""}`} onClick={props.onEditPath} title={props.editingPath ? "Done editing points (Esc)" : "Edit points (Enter or double-click)"}>
+              <PenToolIcon /> <span className="mmb-text">{props.editingPath ? "Done" : "Edit"}</span>
+            </button>
           ) : (
             t0 && (
               <div className="mmb-group rel">
@@ -178,6 +203,7 @@ export function DrawStyleBar(props: {
             <button className={`mmb-btn mmb-open wide${open === "size" ? " on" : ""}`} onClick={() => toggle("size")} title="Position and size">
               <span className="mmb-text dwb-num">
                 {Math.round(s0.w)} × {Math.round(s0.h)}
+                {s0.rot ? ` · ${s0.rot}°` : ""}
               </span>
               <span className="mmb-caret">▴</span>
             </button>
@@ -190,6 +216,34 @@ export function DrawStyleBar(props: {
                   <NumField label="W" value={s0.w} min={MIN_SIZE} onChange={(v) => geo("w", v)} />
                   <NumField label="H" value={s0.h} min={MIN_SIZE} onChange={(v) => geo("h", v)} />
                 </div>
+                {shapes.every((s) => s.kind !== "frame") && (
+                  <div className="dwb-grid dwb-rot">
+                    <NumField
+                      label={shapes.every((s) => s.kind === "path") ? "Rotate" : "Angle"}
+                      suffix="°"
+                      title={shapes.every((s) => s.kind === "path") ? "Turn the path by this many degrees" : "Rotation in degrees, clockwise"}
+                      value={shapes.every((s) => s.kind === "path") ? 0 : (s0.rot ?? 0)}
+                      min={-360}
+                      max={360}
+                      onChange={(v) => onApply((d) => setRotation(d, shapes.map((s) => s.id), v))}
+                    />
+                    {([-90, 90] as const).map((deg) => (
+                      <button
+                        key={deg}
+                        className="mmb-btn dwb-turn"
+                        title={deg < 0 ? "Rotate 90° left" : "Rotate 90° right"}
+                        onClick={() => {
+                          // 好幾個一起轉：繞它們共同的中心
+                          const b = boundsOf(shapes.map(boxOf));
+                          const pivot = shapes.length > 1 && b ? { x: b.x + b.w / 2, y: b.y + b.h / 2 } : undefined;
+                          onApply((d) => rotateItems(d, shapes.map((s) => s.id), deg, pivot));
+                        }}
+                      >
+                        {deg < 0 ? "↺" : "↻"} 90°
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {shapes.some((s) => ROUNDABLE.has(s.kind)) && (
                   <div className="dwb-grid">
                     <NumField
@@ -228,6 +282,36 @@ export function DrawStyleBar(props: {
                   <NumField label="Width" value={s0.style.width} min={0.5} max={40} step={0.5} onChange={(width) => shapeStyle({ width })} />
                 </div>
                 <DashRow value={s0.style.dash} onPick={(dash) => shapeStyle({ dash })} />
+                {p0 && (
+                  <>
+                    <div className="popover-title">Ends</div>
+                    <div className="dwb-row">
+                      {CAPS.map((c) => (
+                        <button
+                          key={c}
+                          className={`mmb-btn${p0.style.cap === c ? " on" : ""}`}
+                          onClick={() => onApply((d) => setShapeStyle(d, paths.map((s) => s.id), { cap: c }))}
+                          title={CAP_LABEL[c]}
+                        >
+                          <CapThumb cap={c} />
+                        </button>
+                      ))}
+                    </div>
+                    <div className="popover-title">Corners</div>
+                    <div className="dwb-row">
+                      {JOINS.map((j) => (
+                        <button
+                          key={j}
+                          className={`mmb-btn${p0.style.join === j ? " on" : ""}`}
+                          onClick={() => onApply((d) => setShapeStyle(d, paths.map((s) => s.id), { join: j }))}
+                          title={JOIN_LABEL[j]}
+                        >
+                          <JoinThumb join={j} />
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -426,6 +510,38 @@ export function DrawStyleBar(props: {
           </button>
         </>
       )}
+      {props.canBoolean && props.onBoolean && (
+        <>
+          <span className="mmb-sep" />
+          <div className="mmb-group rel">
+            <button className={`mmb-btn mmb-open${open === "bool" ? " on" : ""}`} onClick={() => toggle("bool")} title="Boolean: combine shapes">
+              <BoolIcon op="union" />
+              <span className="mmb-caret">▴</span>
+            </button>
+            {open === "bool" && (
+              <div className="popover mmb-pop dwb-list">
+                <div className="popover-title">Boolean</div>
+                {BOOL_OPS.map((op) => (
+                  <button
+                    key={op}
+                    className="dwb-item"
+                    onClick={() => {
+                      setOpen(null);
+                      props.onBoolean!(op);
+                    }}
+                  >
+                    <span className="dwb-bool">
+                      <BoolIcon op={op} />
+                      {BOOL_LABEL[op]}
+                    </span>
+                    <span className="dwb-hint">{BOOL_KEY[op]}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
+      )}
       <span className="mmb-sep" />
       <div className="mmb-group rel">
         <button className={`mmb-btn mmb-open${open === "arrange" ? " on" : ""}`} onClick={() => toggle("arrange")} title="Arrange">
@@ -500,9 +616,12 @@ export function DrawStyleBar(props: {
       <span
         className="mmb-help"
         title={[
-          "F frame · R rectangle · O ellipse · T text (drag on the canvas)",
-          "Enter / F2 / double-click: edit text",
-          "Drag a blue dot: connect · click it: add a connected copy",
+          `${props.sketch ? "F frame · " : ""}R rectangle · O ellipse · T text (drag on the canvas)`,
+          "Enter / F2 / double-click: edit text (on a vector: edit its points)",
+          "P pen · Shift+P pencil",
+          "Ctrl+Alt+U / S / I / X: union, subtract, intersect, exclude",
+          "Drag the circle above the selection: rotate (Shift: 15° steps)",
+          props.sketch ? "Ctrl+Alt+K: make a component · Ctrl+Alt+B: detach an instance" : "Drag a blue dot: connect · click it: add a connected copy",
           "Shift+drag a corner: keep proportions · Alt+drag: don't snap",
           "Ctrl+G: group · Ctrl+Shift+G: ungroup",
           "Ctrl+Shift+H: hide · Ctrl+Shift+L: lock",
@@ -721,6 +840,44 @@ function RouteThumb({ route }: { route: Route }) {
   return (
     <svg width="24" height="16" viewBox="0 0 24 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
       <path d={d} />
+    </svg>
+  );
+}
+
+export const BOOL_KEY: Record<BoolOp, string> = { union: "Ctrl+Alt+U", subtract: "Ctrl+Alt+S", intersect: "Ctrl+Alt+I", exclude: "Ctrl+Alt+X" };
+
+/** 布林運算的圖示：兩個重疊的方塊，結果填滿 */
+export function BoolIcon({ op }: { op: BoolOp }) {
+  const A = "M2.5 2.5h8v8h-8Z";
+  const B = "M5.5 5.5h8v8h-8Z";
+  const fill =
+    op === "union" ? "M2.5 2.5h8v3h3v8h-8v-3h-3Z" : op === "subtract" ? "M2.5 2.5h8v3h-5v5h-3Z" : op === "intersect" ? "M5.5 5.5h5v5h-5Z" : `${A}${B}`;
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>
+      <path d={fill} fill="currentColor" fillOpacity="0.55" fillRule="evenodd" />
+      <path d={A} fill="none" stroke="currentColor" strokeWidth="1" />
+      <path d={B} fill="none" stroke="currentColor" strokeWidth="1" strokeDasharray={op === "subtract" ? "2 1.5" : undefined} />
+    </svg>
+  );
+}
+
+const CAP_LABEL: Record<Cap, string> = { butt: "Flat ends", round: "Round ends", square: "Square ends" };
+const JOIN_LABEL: Record<Join, string> = { miter: "Sharp corners", round: "Round corners", bevel: "Beveled corners" };
+
+function CapThumb({ cap }: { cap: Cap }) {
+  return (
+    <svg width="24" height="14" viewBox="0 0 24 14" aria-hidden>
+      <path d="M7 7h10" stroke="currentColor" strokeOpacity="0.35" strokeWidth="7" strokeLinecap={cap} />
+      <path d="M7 7h10" stroke="currentColor" strokeWidth="1" />
+    </svg>
+  );
+}
+
+function JoinThumb({ join }: { join: Join }) {
+  return (
+    <svg width="24" height="16" viewBox="0 0 24 16" aria-hidden>
+      <path d="M6 13V5h12" fill="none" stroke="currentColor" strokeOpacity="0.35" strokeWidth="5" strokeLinejoin={join} />
+      <path d="M6 13V5h12" fill="none" stroke="currentColor" strokeWidth="1" />
     </svg>
   );
 }

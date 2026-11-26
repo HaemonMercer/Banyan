@@ -7,6 +7,7 @@ import {
   edgeGeometry,
   radiusOf,
   renderOrder,
+  shapeD,
   shapeMap,
   shapePath,
   textBox,
@@ -28,7 +29,7 @@ import { svgToPng } from "./imageClip";
  * - SVG、PNG（SVG 畫到 canvas）：整張圖，或只匯出一個畫板（`only`）。
  * - HTML（網頁設計）：每個畫板一段 `<section>`，裡面的圖形用絕對定位的 div（矩形、橢圓、文字、圖片），
  *   其他形狀與連線用內嵌 SVG；圖片轉成 data URL 放進檔案裡，一個檔案就能開。
- * - draw.io 檔（.drawio，未壓縮的 mxGraph XML）。
+ * - draw.io 檔（.drawio，未壓縮的 mxGraph XML）；向量路徑在 draw.io 裡是一張 SVG 圖片。
  * 匯出一律用淺色主題的顏色（和畫面上畫板裡一樣）。
  */
 
@@ -145,15 +146,19 @@ function textSvg(
   } fill="${st.color}" text-anchor="${anchor}" dominant-baseline="central">${spans}</text>`;
 }
 
+/** 線的端點與轉角（向量路徑照設定，其他圖形是圓角轉角） */
+const lineAttrs = (s: Shape) =>
+  ` stroke-linejoin="${s.kind === "path" ? s.style.join : "round"}"${s.kind === "path" && s.style.cap !== "butt" ? ` stroke-linecap="${s.style.cap}"` : ""}`;
+
 function shapeSvg(s: Shape, images: Record<string, string>): string {
   const st = s.style;
   const fill = s.kind === "actor" && st.fill === "default" ? "none" : fillOf(st.fill);
   const stroke = strokeOf(st.stroke);
   const dash = dashOf(st.dash, st.width);
   const r = radiusOf(s);
-  const d = shapePath(s.kind, s.w, s.h, s.kind === "rounded" || s.style.radius !== null ? r : undefined);
+  const d = shapeD(s);
   const attrs = `${st.opacity < 1 ? ` opacity="${st.opacity}"` : ""}${st.shadow !== "none" ? ` filter="url(#shadow-${st.shadow})"` : ""}`;
-  let body = `<path d="${d}" fill="${fill}" stroke="${stroke}" stroke-width="${st.width}"${dash ? ` stroke-dasharray="${dash}"` : ""} stroke-linejoin="round"/>`;
+  let body = `<path d="${d}" fill="${fill}" stroke="${stroke}" stroke-width="${st.width}"${dash ? ` stroke-dasharray="${dash}"` : ""}${lineAttrs(s)}/>`;
   if (s.kind === "image") {
     const href = s.src ? images[s.src] : undefined;
     const clip = `clip-${s.id}`;
@@ -164,8 +169,9 @@ function shapeSvg(s: Shape, images: Record<string, string>): string {
         : `<rect width="${s.w}" height="${s.h}" fill="#f1f1ef" clip-path="url(#${clip})"/>`) +
       (stroke !== "none" ? `<path d="${shapePath("rect", s.w, s.h, r)}" fill="none" stroke="${stroke}" stroke-width="${st.width}"/>` : "");
   }
-  const text = s.kind === "frame" || s.kind === "image" ? "" : textSvg(s.text, textBox(s.kind, s.w, s.h), { ...st, color: textOf(st.color) });
-  return `<g transform="translate(${s.x} ${s.y})"${attrs}>${body}${text}</g>`;
+  const text = s.kind === "frame" || s.kind === "image" || s.kind === "path" ? "" : textSvg(s.text, textBox(s.kind, s.w, s.h), { ...st, color: textOf(st.color) });
+  const rot = s.rot ? `rotate(${s.rot} ${s.x + s.w / 2} ${s.y + s.h / 2}) ` : "";
+  return `<g transform="${rot}translate(${s.x} ${s.y})"${attrs}>${body}${text}</g>`;
 }
 
 function edgeSvg(e: Edge, map: ReturnType<typeof shapeMap>): string {
@@ -294,6 +300,7 @@ function elementHtml(s: Shape, f: Rect, images: Record<string, string>): string 
     `height:${px(s.h)}`,
     ...(st.opacity < 1 ? [`opacity:${st.opacity}`] : []),
     ...(st.shadow !== "none" ? [`box-shadow:${SHADOW_CSS[st.shadow]}`] : []),
+    ...(s.rot ? [`transform:rotate(${s.rot}deg)`] : []),
   ];
   const label = s.name ? ` data-name="${esc(s.name)}"` : "";
   const textHtml = esc(s.text).replace(/\n/g, "<br>");
@@ -318,12 +325,14 @@ function elementHtml(s: Shape, f: Rect, images: Record<string, string>): string 
   // 其他形狀：SVG 外框＋文字疊在文字範圍上
   const fill = s.kind === "actor" && st.fill === "default" ? "none" : fillOf(st.fill);
   const dash = dashOf(st.dash, st.width);
-  const svg = `<svg${label} style="${[...base, "overflow:visible"].join(";")}" viewBox="0 0 ${s.w} ${s.h}"><path d="${shapePath(s.kind, s.w, s.h)}" fill="${fill}" stroke="${strokeOf(
+  const svg = `<svg${label} style="${[...base, "overflow:visible"].join(";")}" viewBox="0 0 ${s.w} ${s.h}"><path d="${shapeD(s)}" fill="${fill}" stroke="${strokeOf(
     st.stroke,
-  )}" stroke-width="${st.width}"${dash ? ` stroke-dasharray="${dash}"` : ""} stroke-linejoin="round"/></svg>`;
-  if (!s.text.trim()) return svg;
+  )}" stroke-width="${st.width}"${dash ? ` stroke-dasharray="${dash}"` : ""}${lineAttrs(s)}/></svg>`;
+  if (!s.text.trim() || s.kind === "path") return svg;
   const tb = textBox(s.kind, s.w, s.h);
-  return `${svg}<div class="t" style="${[`left:${px(s.x - f.x + tb.x)}`, `top:${px(s.y - f.y + tb.y)}`, `width:${px(tb.w)}`, `height:${px(tb.h)}`, textCss(s)].join(";")}">${textHtml}</div>`;
+  // 文字繞圖形的中心轉
+  const turn = s.rot ? [`transform:rotate(${s.rot}deg)`, `transform-origin:${px(s.w / 2 - tb.x)} ${px(s.h / 2 - tb.y)}`] : [];
+  return `${svg}<div class="t" style="${[`left:${px(s.x - f.x + tb.x)}`, `top:${px(s.y - f.y + tb.y)}`, `width:${px(tb.w)}`, `height:${px(tb.h)}`, ...turn, textCss(s)].join(";")}">${textHtml}</div>`;
 }
 
 /**
@@ -416,7 +425,19 @@ const DRAWIO_SHAPE: Record<Shape["kind"], string> = {
   text: "text;whiteSpace=wrap;",
   frame: "rounded=0;whiteSpace=wrap;container=1;verticalAlign=top;align=left;",
   image: "shape=image;imageAspect=0;",
+  path: "shape=image;imageAspect=0;",
 };
+
+/** 向量路徑在 draw.io 裡是一張 SVG 圖片（data URL，draw.io 的寫法沒有 ;base64） */
+function pathImage(s: Shape): string {
+  const st = s.style;
+  const pad = st.stroke === "none" ? 0 : st.width / 2;
+  const dash = dashOf(st.dash, st.width);
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${s.w}" height="${s.h}" viewBox="${-pad} ${-pad} ${s.w + pad * 2} ${s.h + pad * 2}" preserveAspectRatio="none">` +
+    `<path d="${shapeD(s)}" fill="${fillOf(st.fill)}" stroke="${strokeOf(st.stroke)}" stroke-width="${st.width}"${dash ? ` stroke-dasharray="${dash}"` : ""}${lineAttrs(s)}/></svg>`;
+  return `image=data:image/svg+xml,${btoa(svg)};`;
+}
 const DRAWIO_ARROW = { none: "none", arrow: "classic", open: "open", diamond: "diamond", circle: "oval" } as const;
 const SIDE_XY: Record<Side, [number, number]> = { top: [0.5, 0], right: [1, 0.5], bottom: [0.5, 1], left: [0, 0.5] };
 
@@ -432,25 +453,29 @@ export function toDrawio(d: Diagram, title: string, images: Record<string, strin
   const id = (x: string) => `b-${x}`;
   for (const s of d.shapes) {
     const st = s.style;
-    const img = s.kind === "image" && s.src && images[s.src] ? `image=${images[s.src].replace(";base64", "")};` : "";
+    const img =
+      s.kind === "image" && s.src && images[s.src] ? `image=${images[s.src].replace(";base64", "")};` : s.kind === "path" ? pathImage(s) : "";
     const style =
       DRAWIO_SHAPE[s.kind] +
       img +
       "html=1;" +
-      `fillColor=${s.kind === "actor" && st.fill === "default" ? "none" : fillOf(st.fill)};` +
-      `strokeColor=${strokeOf(st.stroke)};strokeWidth=${st.width};${dashStyle(st.dash)}` +
+      (s.kind === "path"
+        ? "fillColor=none;strokeColor=none;"
+        : `fillColor=${s.kind === "actor" && st.fill === "default" ? "none" : fillOf(st.fill)};` +
+          `strokeColor=${strokeOf(st.stroke)};strokeWidth=${st.width};${dashStyle(st.dash)}`) +
       `fontColor=${textOf(st.color)};fontSize=${st.size};fontStyle=${(st.weight >= 600 ? 1 : 0) + (st.italic ? 2 : 0)};` +
       (st.font ? `fontFamily=${st.font};` : "") +
       (s.kind === "actor" ? "" : `align=${st.align};verticalAlign=${st.valign};`) +
       (st.opacity < 1 ? `opacity=${Math.round(st.opacity * 100)};` : "") +
       (st.radius !== null && radiusOf(s) && s.kind !== "rounded" ?`rounded=1;absoluteArcSize=1;arcSize=${radiusOf(s) * 2};` : "") +
-      (st.shadow !== "none" ? "shadow=1;" : "");
+      (st.shadow !== "none" ? "shadow=1;" : "") +
+      (s.rot ? `rotation=${s.rot};` : "");
     const parent = s.parent ? id(s.parent) : "1";
     const pf = s.parent ? d.shapes.find((x) => x.id === s.parent) : undefined;
     const x = pf ? s.x - pf.x : s.x;
     const y = pf ? s.y - pf.y : s.y;
     cells.push(
-      `<mxCell id="${id(s.id)}" value="${htmlValue(s.kind === "image" ? "" : s.text)}" style="${style}" vertex="1" parent="${parent}"><mxGeometry x="${x}" y="${y}" width="${s.w}" height="${s.h}" as="geometry"/></mxCell>`,
+      `<mxCell id="${id(s.id)}" value="${htmlValue(s.kind === "image" || s.kind === "path" ? "" : s.text)}" style="${style}" vertex="1" parent="${parent}"><mxGeometry x="${x}" y="${y}" width="${s.w}" height="${s.h}" as="geometry"/></mxCell>`,
     );
   }
   for (const e of d.edges) {

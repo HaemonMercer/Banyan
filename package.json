@@ -23,6 +23,7 @@
     "highlight.js": "^11.11.1",
     "jszip": "^3.10.2",
     "markdown-it": "^15.0.3",
+    "paper": "0.12.18",
     "pptxgenjs": "^4.0.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"

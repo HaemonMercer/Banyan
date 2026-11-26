@@ -21,9 +21,9 @@ export interface DocLink {
   kind: DockKind;
 }
 
-const KINDS: DockKind[] = ["note", "word", "slides", "sheet", "draw"];
+const KINDS: DockKind[] = ["note", "word", "slides", "sheet", "draw", "sketch"];
 
-const LABEL: Record<DockKind, string> = { note: "Note", word: "Word", slides: "Slides", sheet: "Excel", draw: "Draw" };
+const LABEL: Record<DockKind, string> = { note: "Note", word: "Word", slides: "Slides", sheet: "Excel", draw: "Draw", sketch: "Sketch" };
 export const docKindLabel = (k: DockKind) => LABEL[k];
 
 /** 比對用的鍵（和 `pageKey` 一樣：去頭尾空白、連續空白算一個、不分大小寫）。 */

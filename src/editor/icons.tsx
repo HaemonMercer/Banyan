@@ -573,12 +573,42 @@ export const BrushIcon = (p: IconProps) => (
   </svg>
 );
 
+/** 鋼筆工具（向量路徑） */
+export const PenToolIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M8 1.75 12.25 7 9.5 12.25h-3L3.75 7Z" />
+    <path d="M8 1.75v5" />
+    <circle cx="8" cy="7.75" r="1" />
+    <path d="M6 14.25h4" />
+  </svg>
+);
+
 /** Draw（流程圖：方塊、菱形與連線） */
 export const DrawIcon = (p: IconProps) => (
   <svg {...base(p)}>
     <rect x="1.75" y="2" width="5.5" height="4" rx="1" />
     <path d="M11.5 8.75 14.25 11.5 11.5 14.25 8.75 11.5Z" />
     <path d="M4.5 6v5.5h4.25" />
+  </svg>
+);
+
+/** Sketch（介面設計：畫面裡排著模組，右上是元件的菱形） */
+export const SketchIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <rect x="1.75" y="1.75" width="9" height="12.5" rx="1.5" />
+    <path d="M3.75 4.5h5M3.75 7h3" />
+    <rect x="3.75" y="9.5" width="5" height="2.25" rx="0.75" />
+    <path d="m12.5 3.25 2 2-2 2-2-2Z" />
+  </svg>
+);
+
+/** 元件（參考 Figma：四個菱形） */
+export const ComponentIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="m8 1.75 2.25 2.25L8 6.25 5.75 4Z" />
+    <path d="m8 9.75 2.25 2.25L8 14.25 5.75 12Z" />
+    <path d="m4 5.75 2.25 2.25L4 10.25 1.75 8Z" />
+    <path d="m12 5.75 2.25 2.25L12 10.25 9.75 8Z" />
   </svg>
 );
 

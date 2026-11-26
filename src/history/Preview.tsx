@@ -313,7 +313,7 @@ function SheetPreview(props: { doc: DockDoc; before?: string }) {
   );
 }
 
-/** Draw：真正的畫布（唯讀）；新增或改過的圖形加上標記 */
+/** Draw 與 Sketch：真正的畫布（唯讀）；新增或改過的圖形加上標記 */
 function DrawPreview(props: { doc: DockDoc; before?: string }) {
   const camId = `vh-${props.doc.id}`;
   useEffect(() => () => localStorage.removeItem(`banyan.drawCam.${camId}`), [camId]);
@@ -335,7 +335,7 @@ function DrawPreview(props: { doc: DockDoc; before?: string }) {
   return (
     <div className="vh-canvas">
       <div ref={ref} className="vh-live vh-fill" inert>
-        <DrawView docId={camId} title={props.doc.title} value={props.doc.content} onChange={noop} />
+        <DrawView docId={camId} title={props.doc.title} value={props.doc.content} onChange={noop} mode={props.doc.kind === "sketch" ? "sketch" : "draw"} />
       </div>
     </div>
   );
@@ -473,7 +473,7 @@ export function DeskPartPreview(props: { after: string; before?: string; changes
   // 沒有前一個版本就不比較；前一個版本沒有這份文件就是全部新增
   const prev: string | undefined = before ? (old?.content ?? "") : undefined;
   if (d.kind === "sheet") return <SheetPreview doc={d} before={prev} />;
-  if (d.kind === "draw") return <DrawPreview doc={d} before={prev} />;
+  if (d.kind === "draw" || d.kind === "sketch") return <DrawPreview doc={d} before={prev} />;
   if (d.kind === "word") return <WordPreview doc={d} before={prev} changes={props.changes} />;
   if (d.kind === "slides") return <SlidesPreview doc={d} old={before ? (old ?? { ...d, content: "", anim: [] }) : undefined} changes={props.changes} />;
   return <PagePreview after={d.content} before={prev} changes={props.changes} title={d.title} />;

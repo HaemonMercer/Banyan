@@ -9,7 +9,7 @@ import { sheetMarkdown } from "./boardSheet";
 import { mediaCardMarkdown } from "./boardMedia";
 import { codeFence } from "../editor/codeHighlight";
 import { Dock } from "./Dock";
-import { addDoc, appendMarkdown, cardsDiagram, cardsMarkdown, dockOrder, isDataKind, parseFile, updateDoc, type DeskFile } from "./file";
+import { addDoc, appendMarkdown, cardsDiagram, cardsMarkdown, dockOrder, isDataKind, isDiagramKind, parseFile, updateDoc, type DeskFile } from "./file";
 import { appendTaskCards, markdownCard, parseTasks, serializeTasks, starterTasks } from "./tasks";
 import { TasksView } from "./TasksView";
 import { diagramText } from "./draw";
@@ -185,7 +185,7 @@ export function FileView(props: {
         });
         return doc.title;
       }
-      if (doc.kind === "draw") {
+      if (isDiagramKind(doc.kind)) {
         onModify((f) => {
           const d = f.docs.find((x) => x.id === to.doc);
           return d ? updateDoc(f, d.id, { content: cardsDiagram(d.content, cards, source) }) : f;
@@ -202,7 +202,7 @@ export function FileView(props: {
     const add =
       to.kind === "sheet"
         ? serializeWorkbook(cardsIntoWorkbook({ sheets: newWorkbook().sheets.map((s) => ({ ...s, tables: [] })) }, cards, source))
-        : to.kind === "draw"
+        : isDiagramKind(to.kind)
           ? cardsDiagram("", cards, source)
           : cardsMarkdown(cards, source, to.kind);
     const r = addDoc(file, to.kind, undefined, isDataKind(to.kind) ? add : add ? add + "\n" : "");

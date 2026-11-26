@@ -6,6 +6,7 @@ import { fromDatabase, newWorkbook, parseWorkbook, serializeWorkbook } from "../
 import { boardData, emptyBoard, newId, parseBoard, type Board, type Card } from "./board";
 import { appendDiagram, cardsToShapes, diagramData, diagramFrom, parseDiagram, serializeDiagram, starterDiagram } from "./draw";
 import { tasksData, tasksFrom, type TaskBoard } from "./tasks";
+import { starterSketch } from "../sketch/sketch";
 
 /**
  * Desk 的一個檔案（File）＝一個專案，有三個部分：
@@ -14,28 +15,32 @@ import { tasksData, tasksFrom, type TaskBoard } from "./tasks";
  * - **Dock**：整理。把想法整理成可以發表的文件，五種：
  *   一般筆記（`note`）、Word 文件（`word`，A4 分頁預覽、匯出 .docx）、
  *   簡報（`slides`，用單獨一行的 `---` 分張，匯出 .pptx）、試算表（`sheet`，介面叫 Excel，參考 Numbers，匯出 .xlsx）、
- *   圖表（`draw`，參考 draw.io，匯出 .png／.svg／.drawio）。
+ *   圖表（`draw`，參考 draw.io，匯出 .png／.svg／.drawio）、介面設計（`sketch`，參考 Figma，從 Draw 獨立出來，
+ *   資料格式和 Draw 一樣，見 `src/sketch/sketch.ts`；匯出 .html／.png／.svg）。
  *   前三種的內容是 Markdown；試算表與圖表在記憶體裡是 JSON 字串（`src/sheet/model.ts`、`draw.ts`），
  *   存檔時寫成 `sheet`／`draw` 物件（不是跳脫過的字串）。舊的資料庫文件（`database`，已經拿掉）讀進來時轉成試算表。
  *
  * 存成 App 資料夾的 `desk/名稱.json`。這裡都是純函式。
  */
 
-export type DockKind = "note" | "word" | "slides" | "sheet" | "draw";
+export type DockKind = "note" | "word" | "slides" | "sheet" | "draw" | "sketch";
 
 /** 內容是 JSON 的種類（不是 Markdown：不能嵌入、不改寫連結） */
-export const isDataKind = (k: DockKind) => k === "sheet" || k === "draw";
+export const isDataKind = (k: DockKind) => k === "sheet" || k === "draw" || k === "sketch";
+/** 內容是 `Diagram` 的種類（Draw 與 Sketch） */
+export const isDiagramKind = (k: DockKind) => k === "draw" || k === "sketch";
 
 export const DOCK_KINDS: { kind: DockKind; label: string; hint: string }[] = [
   { kind: "word", label: "Word document", hint: "A4 pages · export .docx" },
   { kind: "slides", label: "Slides", hint: "16:9 slides · export .pptx" },
   { kind: "sheet", label: "Excel spreadsheet", hint: "Tables, formulas, charts · export .xlsx" },
   { kind: "draw", label: "Draw", hint: "Flowcharts and diagrams · export .png" },
+  { kind: "sketch", label: "Sketch", hint: "Screens from modules and components · export .html" },
   { kind: "note", label: "Note", hint: "A plain page" },
 ];
 
 export const kindLabel = (k: DockKind) =>
-  k === "word" ? "Word" : k === "slides" ? "Slides" : k === "sheet" ? "Excel" : k === "draw" ? "Draw" : "Note";
+  k === "word" ? "Word" : k === "slides" ? "Slides" : k === "sheet" ? "Excel" : k === "draw" ? "Draw" : k === "sketch" ? "Sketch" : "Note";
 
 export interface DockDoc {
   id: string;
@@ -73,7 +78,7 @@ export interface DeskFile {
 
 export const emptyFile = (): DeskFile => ({ board: emptyBoard(), docs: [] });
 
-const KINDS: DockKind[] = ["note", "word", "slides", "sheet", "draw"];
+const KINDS: DockKind[] = ["note", "word", "slides", "sheet", "draw", "sketch"];
 
 export function parseFile(json: string): DeskFile {
   let raw: Record<string, unknown>;
@@ -97,8 +102,8 @@ export function parseFile(json: string): DeskFile {
       const content =
         kind === "sheet"
           ? serializeWorkbook(parseWorkbook(o.sheet && typeof o.sheet === "object" ? JSON.stringify(o.sheet) : ""))
-          : kind === "draw"
-            ? serializeDiagram(diagramFrom(o.draw))
+          : kind === "draw" || kind === "sketch"
+            ? serializeDiagram(diagramFrom(kind === "draw" ? o.draw : o.sketch))
             : typeof o.content === "string"
             ? o.content
             : "";
@@ -165,6 +170,8 @@ function docData(d: DockDoc) {
             ? { id: d.id, title: d.title, kind: d.kind, sheet: JSON.parse(serializeWorkbook(parseWorkbook(d.content))) }
             : d.kind === "draw"
               ? { id: d.id, title: d.title, kind: d.kind, draw: diagramData(parseDiagram(d.content)) }
+              : d.kind === "sketch"
+                ? { id: d.id, title: d.title, kind: d.kind, sketch: diagramData(parseDiagram(d.content)) }
               : {
                   id: d.id,
                   title: d.title,
@@ -193,10 +200,11 @@ const STARTER: Record<DockKind, (title: string) => string> = {
   slides: (t) => `# ${t}\n`,
   sheet: () => serializeWorkbook(newWorkbook()),
   draw: () => serializeDiagram(starterDiagram()),
+  sketch: () => serializeDiagram(starterSketch()),
 };
 
 export function addDoc(f: DeskFile, kind: DockKind, title?: string, content?: string): { file: DeskFile; id: string } {
-  const t = (title ?? "").trim() || freeTitle(f, kind === "slides" ? "Slides" : kind === "word" ? "Document" : kind === "sheet" ? "Spreadsheet" : kind === "draw" ? "Diagram" : "Note");
+  const t = (title ?? "").trim() || freeTitle(f, kind === "slides" ? "Slides" : kind === "word" ? "Document" : kind === "sheet" ? "Spreadsheet" : kind === "draw" ? "Diagram" : kind === "sketch" ? "Design" : "Note");
   const doc: DockDoc = { id: newId(), title: t, kind, content: content ?? STARTER[kind](t) };
   return { file: { ...f, docs: [...f.docs, doc] }, id: doc.id };
 }

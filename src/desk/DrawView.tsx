@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   BackIcon,
+  ComponentIcon,
   CopyIcon,
   ExportIcon,
   EyeIcon,
@@ -13,9 +14,12 @@ import {
   LockIcon,
   MinusIcon,
   NoteIcon,
+  PencilIcon,
+  PenToolIcon,
   PlusIcon,
   SectionIcon,
   ShapesIcon,
+  SwapIcon,
   TextIcon,
   TrashIcon,
   UnlockIcon,
@@ -30,12 +34,17 @@ import {
   addFrame,
   addShape,
   arrowHead,
+  booleanSources,
+  canBoolean,
+  canConvertToPath,
   cloneTo,
+  convertToPath,
   contentBounds,
   copyItems,
   defaultEdgeStyle,
   edgeGeometry,
   FRAME_PRESETS,
+  frameAt,
   GRID,
   groupItems,
   itemsIn,
@@ -53,14 +62,21 @@ import {
   radiusOf,
   rectOf,
   removeItems,
+  replaceWithPath,
   renderOrder,
   reorder,
   reparent,
-  resizeRect,
+  resizeRotated,
+  boxOf,
+  centerOf,
+  rotateItems,
+  rotatePt,
+  normRot,
   serializeDiagram,
   setRect,
   setShapeStyle,
   SHAPE_INFO,
+  shapeD,
   shapeMap,
   shapePath,
   sidePoint,
@@ -83,23 +99,56 @@ import {
   type ShapeKind,
   type Side,
 } from "./draw";
-import { DrawStyleBar, fillCss, KindThumb, strokeCss, textCss } from "./DrawStyleBar";
+import { BoolIcon, BOOL_KEY, DrawStyleBar, fillCss, KindThumb, strokeCss, textCss } from "./DrawStyleBar";
+import { BOOL_LABEL, BOOL_OPS, booleanPaths, type BoolOp } from "./boolean";
 import { snapMove, snapResizeGrid } from "../align/align";
+import {
+  absD,
+  constrain45,
+  dragHandle,
+  fitStroke,
+  flipPath,
+  fromAbs,
+  insertNode,
+  moveNodes,
+  nearestOnPath,
+  nodeKey,
+  removeNodes,
+  setClosed,
+  toAbs,
+  toggleSmooth,
+  type VNode,
+  type VPath,
+} from "./vector";
 import { AlignMarks } from "../align/AlignMarks";
+import { useMenuPlacement } from "./menuPlacement";
+import { createComponent, detachInstances, findComponent, insertModule, instantiate, mainShapes, renameComponent, resetInstances, syncComponents } from "../sketch/sketch";
+import { ModuleMenu, type InsertItem } from "../sketch/ModuleMenu";
+import { MODULES, moduleSize } from "../sketch/modules";
 import "./draw.css";
 
 /**
- * Draw 文件的編輯器：流程圖（參考 draw.io）與網頁設計（參考 Figma）。介面跟白板一樣：整個畫布、
- * 左上角的工具列（Frame、Shape、Text、Image、Note、Layers，選取時顯示數量、複製、刪除）、
+ * Draw 與 Sketch 文件的編輯器（`mode`）：Draw 是流程圖（參考 draw.io）；Sketch 是介面設計（參考 Figma，
+ * 從 Draw 獨立出來：畫板、內建模組與元件／實例，元件的純函式在 `src/sketch/sketch.ts`，沒有連線的藍色圓點）。
+ * 介面跟白板一樣：整個畫布、
+ * 左上角的工具列（Draw：Shape、Text、Pen、Image、Note、Layers；Sketch：Frame、Insert、Shape、Text、Pen、Image、Layers，
+ * 選取時顯示數量、複製、刪除）、
  * 選取時下方中央的樣式列（`DrawStyleBar.tsx`，精確的屬性都在它往上打開的選單裡）、右鍵選單、右下角縮放。
  *
- * - 工具（參考 Figma）：F 畫板、R 矩形、O 橢圓、T 文字，在畫布上拖出大小（點一下是預設大小）；Esc 或 V 取消。
+ * - Sketch 的 Insert（`ModuleMenu`）：這份文件的元件與內建模組，點一下接在選取的畫板（或畫面中央的畫板）最下面、
+ *   超出就把畫板拉長；也可以拖到畫布上。Ctrl＋Alt＋K 做成元件、Ctrl＋Alt＋B 解除實例的連結；每次改圖表都經過
+ *   `apply` 的 `syncComponents`，本體改了實例就跟著改。
+ * - 工具（參考 Figma）：F 畫板（只有 Sketch）、R 矩形、O 橢圓、T 文字，在畫布上拖出大小（點一下是預設大小）；Esc 或 V 取消。
  * - 畫板：裡面的圖形跟著搬、超出的裁掉；畫板上方的名稱可以拖、連按兩下改名；畫板裡一律是淺色主題的顏色。
  *   在有內容的畫板空白處拖曳是框選（點一下選取畫板）。
  * - 輔助對齊（參考 Figma）：拖曳時對齊其他圖形的邊與中線、等距吸附（和同一列其他圖形的間距一樣，或夾在兩個中間），
  *   顯示和上下左右鄰居（或所在畫板的內側）的距離；改大小時邊吸到其他圖形；選取後按住 Alt 滑過別的圖形量距離。
  *   拖曳時按住 Alt 暫時不吸附。
  * - 圖層（工具列 Layers）：浮動的清單，拖曳排序與放進畫板、隱藏、鎖定、連按兩下改名；Ctrl＋G 群組。
+ * - 向量（工具列 Pen，參考 Figma／Illustrator）：P 鋼筆（點一下是尖角、拖曳拉出曲線的把手，點第一個點封閉，
+ *   Enter 或連按兩下結束）、Shift＋P 鉛筆（手繪，放開時變成平滑曲線）。連按兩下路徑（或 Enter）進入節點編輯：
+ *   拖節點與把手、點外框加節點、連按兩下節點切換尖角／平滑、Delete 刪節點、Esc 結束。資料與幾何在 `vector.ts`。
+ *   選兩個以上的圖形可以做布林運算（樣式列、右鍵、Ctrl＋Alt＋U／S／I／X；`boolean.ts`）。
  *
  * - 畫布：滾輪平移、Ctrl＋滾輪縮放、空白鍵或中鍵拖曳平移；空白處拖曳框選。
  * - 圖形：拖曳搬移（對齊格線與其他圖形的邊，Alt 暫時不對齊）、八個控制點改大小（Shift 維持比例）、
@@ -150,9 +199,12 @@ function saveCam(id: string, c: Camera) {
   }
 }
 type Target = { shape: string; side: Side | null };
+/** 工具：在畫布上拖出這種圖形，或鋼筆、鉛筆 */
+type Tool = ShapeKind | "pen" | "pencil";
 
-export function DrawView(props: { docId: string; title: string; value: string; onChange: (json: string) => void }) {
+export function DrawView(props: { docId: string; title: string; value: string; onChange: (json: string) => void; mode?: "draw" | "sketch" }) {
   const { docId, onChange } = props;
+  const sketch = props.mode === "sketch";
   const rootRef = useRef<HTMLDivElement>(null);
 
   /* ─── 內容與復原 ─── */
@@ -188,6 +240,8 @@ export function DrawView(props: { docId: string; title: string; value: string; o
   /** 改圖表；record=false 是拖曳中途（開始時已經記過復原點）。 */
   const apply = (next: Diagram, record = true) => {
     if (next === dRef.current) return;
+    // Sketch：元件的本體改了，實例跟著改
+    if (sketch) next = syncComponents(dRef.current, next);
     if (record) checkpoint();
     write(next);
   };
@@ -330,7 +384,7 @@ export function DrawView(props: { docId: string; title: string; value: string; o
   const [measures, setMeasures] = useState<Measure[]>([]);
   /** 對齊用的其他圖形：不含自己、跟著搬的畫板內容與藏起來的 */
   const snapTargets = (exclude: Set<string>) =>
-    dRef.current.shapes.filter((s) => !exclude.has(s.id) && !s.hidden && !(s.parent && exclude.has(s.parent))).map(rectOf);
+    dRef.current.shapes.filter((s) => !exclude.has(s.id) && !s.hidden && !(s.parent && exclude.has(s.parent))).map(boxOf);
   const [link, setLink] = useState<{ from: End; to: End } | null>(null);
   const [target, setTarget] = useState<Target | null>(null);
   const [hover, setHover] = useState<string | null>(null);
@@ -342,9 +396,79 @@ export function DrawView(props: { docId: string; title: string; value: string; o
   /** 圖形選單：at 是要放的位置（沒有就是工具列打開的：點了放在畫面中央，也可以拖到畫布上）；edge 是要接上的連線 */
   const [quick, setQuick] = useState<{ x: number; y: number; at?: Pt; edge?: string } | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; at: Pt; item: boolean } | null>(null);
-  /** 目前的工具：在畫布上拖出這種圖形（null 是選取） */
-  const [tool, setTool] = useState<ShapeKind | null>(null);
+  /** 目前的工具：在畫布上拖出這種圖形、鋼筆、鉛筆（null 是選取） */
+  const [tool, setToolState] = useState<Tool | null>(null);
+  const [vecMenu, setVecMenu] = useState<{ x: number; y: number } | null>(null);
+
+  /* ─── 向量：鋼筆畫到一半的路徑、鉛筆的筆跡、節點編輯 ─── */
+
+  /** 鋼筆：已經放下的節點（畫布座標）與游標位置 */
+  const [pen, setPenState] = useState<{ nodes: VNode[]; cursor: Pt | null } | null>(null);
+  const penRef = useRef(pen);
+  const setPen = (p: typeof pen) => {
+    penRef.current = p;
+    setPenState(p);
+  };
+  /** 鉛筆：畫到一半的點 */
+  const [stroke, setStroke] = useState<Pt[] | null>(null);
+  /** 節點編輯中的路徑 */
+  const [vedit, setVeditState] = useState<string | null>(null);
+  const veditRef = useRef(vedit);
+  const [vsel, setVselState] = useState<string[]>([]);
+  const vselRef = useRef(vsel);
+  const setVsel = (k: string[]) => {
+    vselRef.current = k;
+    setVselState(k);
+  };
+  const setVedit = (id: string | null) => {
+    veditRef.current = id;
+    setVeditState(id);
+    setVsel([]);
+  };
+  const enterVedit = (id: string) => {
+    if (penRef.current) finishPen(false);
+    setToolState(null);
+    setSel([id]);
+    setVedit(id);
+    focusRoot();
+  };
+  /** 鋼筆結束：兩個點以上才變成路徑；close 是封閉。 */
+  const finishPen = (close: boolean) => {
+    const p = penRef.current;
+    setPen(null);
+    setToolState(null);
+    if (!p || p.nodes.length < 2) return;
+    const fit = fromAbs([{ nodes: p.nodes, closed: close && p.nodes.length >= 3 }]);
+    const made = addShape(dRef.current, "path", fit.x, fit.y, { w: fit.w, h: fit.h, path: fit.path, text: "" });
+    apply(reparent(made.diagram, [made.id]));
+    setSel([made.id]);
+    focusRoot();
+  };
+  const setTool = (t: Tool | null) => {
+    if (penRef.current && t !== "pen") finishPen(false);
+    if (t && veditRef.current) setVedit(null);
+    setToolState(t);
+  };
+  /** 改節點編輯中的路徑（畫布座標）；刪光了就刪掉整個圖形。 */
+  const writePath = (id: string, abs: VPath | null, record = true) => {
+    const d = dRef.current;
+    if (!abs) {
+      setVedit(null);
+      apply(removeItems(d, [id]), record);
+      return;
+    }
+    const fit = fromAbs(abs);
+    apply(patchShapes(d, [id], (s) => ({ ...s, x: fit.x, y: fit.y, w: fit.w, h: fit.h, path: fit.path })), record);
+  };
+  const absOf = (id: string): VPath | null => {
+    const s = dRef.current.shapes.find((x) => x.id === id);
+    return s?.path ? toAbs(s.path, s) : null;
+  };
   const [frameMenu, setFrameMenu] = useState<{ x: number; y: number } | null>(null);
+  const [insMenu, setInsMenu] = useState<{ x: number; y: number } | null>(null);
+  /** 拖著模組或元件時的外框（畫布上的螢幕座標） */
+  const [insGhost, setInsGhost] = useState<Rect | null>(null);
+  const [renamingComp, setRenamingComp] = useState<string | null>(null);
   const [layers, setLayers] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   useEffect(() => {
@@ -399,18 +523,19 @@ export function DrawView(props: { docId: string; title: string; value: string; o
   };
 
   const startResize = (e: React.PointerEvent, s: Shape, h: Handle) => {
-    const base = rectOf(s);
+    const base = { ...rectOf(s), rot: s.rot };
     const others = snapTargets(new Set([s.id]));
     const p0 = world(e.clientX, e.clientY);
     let started = false;
     track(
       (ev) => {
         const p = world(ev.clientX, ev.clientY);
-        let r = resizeRect(base, h, p.x - p0.x, p.y - p0.y, ev.shiftKey);
+        let r = resizeRotated(base, h, p.x - p0.x, p.y - p0.y, ev.shiftKey);
         const z = camRef.current.zoom;
         let gs: Guide[] = [];
         let ms: Measure[] = [];
-        if (!ev.altKey && !ev.shiftKey) {
+        // 轉過的圖形邊是斜的，不吸附
+        if (!ev.altKey && !ev.shiftKey && !base.rot) {
           const sr = snapResizeGrid(r, base, h, others, 6 / z, dRef.current.grid ? GRID : null, MIN_SIZE);
           r = sr.rect;
           gs = sr.guides;
@@ -433,11 +558,45 @@ export function DrawView(props: { docId: string; title: string; value: string; o
     );
   };
 
+  /** 旋轉的控制點：一個圖形繞自己的中心、一組繞整組的中心；Shift 每 15°，靠近 0／90／180／270° 時吸過去。 */
+  const [turning, setTurning] = useState<{ x: number; y: number; deg: number } | null>(null);
+  const startRotate = (e: React.PointerEvent, ids: string[], pivot: Pt, single: Shape | null) => {
+    const base = dRef.current;
+    const p0 = world(e.clientX, e.clientY);
+    const a0 = Math.atan2(p0.y - pivot.y, p0.x - pivot.x);
+    const rot0 = single?.rot ?? 0;
+    let started = false;
+    track(
+      (ev) => {
+        const p = world(ev.clientX, ev.clientY);
+        const a = Math.atan2(p.y - pivot.y, p.x - pivot.x);
+        let target = rot0 + ((a - a0) * 180) / Math.PI;
+        if (ev.shiftKey) target = Math.round(target / 15) * 15;
+        else {
+          const near = Math.round(target / 90) * 90;
+          if (Math.abs(target - near) < 3) target = near;
+        }
+        if (!started) {
+          checkpoint();
+          started = true;
+          setDragging(true);
+        }
+        apply(rotateItems(base, ids, target - rot0, single ? undefined : pivot), false);
+        const v = viewport();
+        setTurning({ x: ev.clientX - v.left, y: ev.clientY - v.top, deg: normRot(target) });
+      },
+      () => {
+        setDragging(false);
+        setTurning(null);
+      },
+    );
+  };
+
   const startMove = (e: React.PointerEvent, ids: string[], onClick: () => void) => {
     const base = dRef.current;
     const set = new Set(ids);
     const moving = base.shapes.filter((s) => set.has(s.id));
-    const bb = boundsOf(moving.map(rectOf));
+    const bb = boundsOf(moving.map(boxOf));
     const others = snapTargets(new Set(withChildren(ids)));
     const x0 = e.clientX;
     const y0 = e.clientY;
@@ -545,6 +704,188 @@ export function DrawView(props: { docId: string; title: string; value: string; o
     );
   };
 
+  /** 鋼筆：放一個節點；拖曳拉出把手（Alt 只拉出去的那一邊）。點第一個點封閉，點最後一個點（或連按兩下）結束。 */
+  const startPenPoint = (e: React.PointerEvent) => {
+    const z = camRef.current.zoom;
+    const cur = penRef.current ?? { nodes: [], cursor: null };
+    const nodes = cur.nodes;
+    const last = nodes[nodes.length - 1];
+    let p = world(e.clientX, e.clientY);
+    if (nodes.length >= 2 && Math.hypot(p.x - nodes[0].x, p.y - nodes[0].y) <= 8 / z) return finishPen(true);
+    if (nodes.length >= 2 && last && Math.hypot(p.x - last.x, p.y - last.y) <= 4 / z) return finishPen(false);
+    if (e.shiftKey && last) p = constrain45(last, p);
+    const at = { x: p.x, y: p.y };
+    setPen({ nodes: [...nodes, at], cursor: null });
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    let pulled = false;
+    track(
+      (ev) => {
+        if (!pulled && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 3) return;
+        pulled = true;
+        let q = world(ev.clientX, ev.clientY);
+        if (ev.shiftKey) q = constrain45(at, q);
+        const h = { x: q.x - at.x, y: q.y - at.y };
+        const node: VNode = ev.altKey ? { ...at, out: h } : { ...at, in: { x: -h.x, y: -h.y }, out: h, smooth: true };
+        const pp = penRef.current;
+        if (pp) setPen({ nodes: [...pp.nodes.slice(0, -1), node], cursor: null });
+      },
+      () => undefined,
+    );
+  };
+
+  /** 鉛筆：手繪，放開時變成平滑的路徑（終點靠近起點就封閉）；工具不換，可以一直畫。 */
+  const startPencil = (e: React.PointerEvent) => {
+    const pts: Pt[] = [world(e.clientX, e.clientY)];
+    setStroke(pts.slice());
+    track(
+      (ev) => {
+        pts.push(world(ev.clientX, ev.clientY));
+        setStroke(pts.slice());
+      },
+      () => {
+        setStroke(null);
+        const z = camRef.current.zoom;
+        const sp = fitStroke(pts, 1.5 / z, 10 / z);
+        if (!sp) return;
+        const fit = fromAbs([sp]);
+        const made = addShape(dRef.current, "path", fit.x, fit.y, { w: fit.w, h: fit.h, path: fit.path, text: "" });
+        apply(reparent(made.diagram, [made.id]));
+        setSel([made.id]);
+        focusRoot();
+      },
+    );
+  };
+
+  /** 節點編輯：拖曳選取的節點（Shift 只沿水平或垂直）。 */
+  const startNodeDrag = (e: React.PointerEvent, id: string, keys: string[], recorded: boolean, onClick?: () => void) => {
+    const base = absOf(id);
+    if (!base) return;
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    let started = recorded;
+    let moved = false;
+    track(
+      (ev) => {
+        if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 3) return;
+        moved = true;
+        if (!started) {
+          checkpoint();
+          started = true;
+        }
+        setDragging(true);
+        const z = camRef.current.zoom;
+        let dx = (ev.clientX - x0) / z;
+        let dy = (ev.clientY - y0) / z;
+        if (ev.shiftKey) {
+          if (Math.abs(dx) > Math.abs(dy)) dy = 0;
+          else dx = 0;
+        }
+        writePath(id, moveNodes(base, keys, dx, dy), false);
+      },
+      () => {
+        setDragging(false);
+        if (!moved) onClick?.();
+      },
+    );
+  };
+
+  /** 節點編輯：拖曳把手（平滑節點另一邊跟著轉，Alt 變成尖角；Shift 鎖 45°）。 */
+  const startHandleDrag = (id: string, key: string, which: "in" | "out") => {
+    const base = absOf(id);
+    if (!base) return;
+    const [si, ni] = key.split(":").map(Number);
+    const node = base[si]?.nodes[ni];
+    if (!node) return;
+    let started = false;
+    track(
+      (ev) => {
+        if (!started) {
+          checkpoint();
+          started = true;
+          setDragging(true);
+        }
+        let q = world(ev.clientX, ev.clientY);
+        if (ev.shiftKey) q = constrain45(node, q);
+        writePath(id, dragHandle(base, key, which, q, ev.altKey), false);
+      },
+      () => setDragging(false),
+    );
+  };
+
+  /** 節點編輯時在畫布上按下：把手、節點、外框（加一個節點並拖曳）、空白處框選節點；點一下空白處結束編輯。 */
+  const veditPointerDown = (e: React.PointerEvent, id: string) => {
+    const t = e.target as Element;
+    const s = dRef.current.shapes.find((x) => x.id === id);
+    const abs = absOf(id);
+    if (!s || !abs) {
+      setVedit(null);
+      return false;
+    }
+    const hEl = t.closest("[data-vhandle]");
+    if (hEl) {
+      const [a, b, w] = hEl.getAttribute("data-vhandle")!.split(":");
+      startHandleDrag(id, `${a}:${b}`, w as "in" | "out");
+      return true;
+    }
+    const nEl = t.closest("[data-vnode]");
+    if (nEl) {
+      const k = nEl.getAttribute("data-vnode")!;
+      const mod = e.shiftKey || e.ctrlKey || e.metaKey;
+      let cur = vselRef.current;
+      if (mod) {
+        cur = cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k];
+        setVsel(cur);
+        if (!cur.includes(k)) return true;
+      } else if (!cur.includes(k)) {
+        cur = [k];
+        setVsel(cur);
+      }
+      startNodeDrag(e, id, cur, false, () => !mod && setVsel([k]));
+      return true;
+    }
+    const p = world(e.clientX, e.clientY);
+    const z = camRef.current.zoom;
+    const near = nearestOnPath(abs, p);
+    if (near && near.dist <= Math.max(6, s.style.width / 2 + 3) / z) {
+      const r = insertNode(abs, near.sub, near.seg, near.t);
+      if (r.index >= 0) {
+        checkpoint();
+        writePath(id, r.path, false);
+        const k = nodeKey(near.sub, r.index);
+        setVsel([k]);
+        startNodeDrag(e, id, [k], true);
+        return true;
+      }
+    }
+    // 空白處：拖曳框選節點；沒拖就是結束編輯（點在路徑範圍外面時也取消選取）
+    const inside = p.x >= s.x && p.x <= s.x + s.w && p.y >= s.y && p.y <= s.y + s.h;
+    const keep = e.shiftKey ? vselRef.current : [];
+    let moved = false;
+    track(
+      (ev) => {
+        moved = true;
+        const q = world(ev.clientX, ev.clientY);
+        const r = { x: Math.min(p.x, q.x), y: Math.min(p.y, q.y), w: Math.abs(q.x - p.x), h: Math.abs(q.y - p.y) };
+        setBox(r);
+        const found: string[] = [];
+        abs.forEach((sp, si) =>
+          sp.nodes.forEach((n, i) => {
+            if (n.x >= r.x && n.x <= r.x + r.w && n.y >= r.y && n.y <= r.y + r.h) found.push(nodeKey(si, i));
+          }),
+        );
+        setVsel([...new Set([...keep, ...found])]);
+      },
+      () => {
+        setBox(null);
+        if (moved) return;
+        setVedit(null);
+        if (!inside) setSel([]);
+      },
+    );
+    return true;
+  };
+
   /** 用工具在畫布上拖出一個圖形（點一下是預設大小）。 */
   const startCreate = (e: React.PointerEvent, kind: ShapeKind) => {
     const p0 = world(e.clientX, e.clientY);
@@ -602,8 +943,16 @@ export function DrawView(props: { docId: string; title: string; value: string; o
     }
     if (e.button !== 0) return;
     setFrameMenu(null);
+    setVecMenu(null);
+    if (tool === "pen") return startPenPoint(e);
+    if (tool === "pencil") return startPencil(e);
     if (tool) {
       startCreate(e, tool);
+      return;
+    }
+    if (veditRef.current && veditPointerDown(e, veditRef.current)) return;
+    if (t.closest("[data-rotate]") && turnable) {
+      startRotate(e, turnable.ids, turnable.pivot, turnable.single);
       return;
     }
     const hEl = t.closest("[data-handle]");
@@ -673,6 +1022,11 @@ export function DrawView(props: { docId: string; title: string; value: string; o
     if (dragRef.current) return;
     const p = world(e.clientX, e.clientY);
     lastPointer.current = p;
+    const pp = penRef.current;
+    if (pp && tool === "pen") {
+      const last = pp.nodes[pp.nodes.length - 1];
+      setPen({ ...pp, cursor: e.shiftKey && last ? constrain45(last, p) : p });
+    }
     const d = dRef.current;
     const z = camRef.current.zoom;
     const inside = (s: Shape, pad: number) => p.x >= s.x - pad && p.x <= s.x + s.w + pad && p.y >= s.y - pad && p.y <= s.y + s.h + pad;
@@ -697,9 +1051,25 @@ export function DrawView(props: { docId: string; title: string; value: string; o
 
   const onDoubleClick = (e: React.MouseEvent) => {
     const t = e.target as Element;
-    if (t.closest(".board-ui, .dw-edit, .board-menu, [data-conn], [data-handle], [data-endpoint]")) return;
+    const compTitle = t.closest("[data-comp]")?.getAttribute("data-comp");
+    if (compTitle) {
+      setRenamingComp(compTitle);
+      return;
+    }
+    if (t.closest(".board-ui, .dw-edit, .board-menu, [data-conn], [data-handle], [data-rotate], [data-endpoint], [data-vhandle]")) return;
+    if (tool === "pen" || tool === "pencil") return;
+    if (veditRef.current) {
+      const k = t.closest("[data-vnode]")?.getAttribute("data-vnode");
+      const abs = k ? absOf(veditRef.current) : null;
+      if (k && abs) writePath(veditRef.current, toggleSmooth(abs, k));
+      return;
+    }
     const id = t.closest("[data-shape]")?.getAttribute("data-shape") ?? t.closest("[data-edge]")?.getAttribute("data-edge");
     const isFrameBody = id && map.get(id)?.kind === "frame" && !t.closest(".dw-frame-title");
+    if (id && map.get(id)?.kind === "path") {
+      enterVedit(id);
+      return;
+    }
     if (id && !isFrameBody && map.get(id)?.kind !== "image") {
       setSel([id]);
       setEditing({ id });
@@ -862,6 +1232,90 @@ export function DrawView(props: { docId: string; title: string; value: string; o
     );
   };
 
+  /* ─── Sketch：模組與元件 ─── */
+
+  const insertSize = (item: InsertItem) => {
+    if (item.type === "module") {
+      const m = MODULES.find((x) => x.id === item.id);
+      return m ? moduleSize(m) : null;
+    }
+    const b = boundsOf(mainShapes(dRef.current, item.id).map(boxOf));
+    return b ? { w: b.w, h: b.h } : null;
+  };
+  /** 放到畫布上，左上角在 at；extra 是同時要改的（拉長畫板）。 */
+  const insertAt = (item: InsertItem, at: Pt, extra?: (d: Diagram) => Diagram) => {
+    const base = extra ? extra(dRef.current) : dRef.current;
+    const r = item.type === "module" ? insertModule(base, item.id, at) : instantiate(base, item.id, { x: snap(at.x), y: snap(at.y) });
+    if (!r) return;
+    apply(reparent(r.diagram, r.ids));
+    setSel(r.ids);
+    focusRoot();
+  };
+  /** 點一下：接在選取的畫板（或畫面中央的畫板）裡最下面的東西下方，超出就把畫板拉長；不在畫板上就放在畫面中央。 */
+  const insertClick = (item: InsertItem) => {
+    const size = insertSize(item);
+    if (!size) return;
+    const d = dRef.current;
+    const v = viewport();
+    const c = toWorld(camRef.current, v.w / 2, v.h / 2);
+    const picked = d.shapes.filter((s) => selRef.current.includes(s.id));
+    const frame =
+      picked.find((s) => s.kind === "frame") ?? (picked[0]?.parent ? d.shapes.find((s) => s.id === picked[0].parent) : undefined) ?? frameAt(d, c) ?? undefined;
+    if (!frame) return insertAt(item, { x: c.x - size.w / 2, y: c.y - size.h / 2 });
+    const kids = d.shapes.filter((s) => s.parent === frame.id && !s.hidden);
+    const wide = size.w >= frame.w * 0.9;
+    const x = wide ? frame.x : frame.x + (frame.w - size.w >= 40 ? 20 : Math.max(0, (frame.w - size.w) / 2));
+    const y = kids.length ? Math.max(...kids.map((s) => s.y + s.h)) + (wide ? 0 : 16) : frame.y + (wide ? 0 : 20);
+    const need = snap(y) + size.h + (wide ? 0 : 20) - frame.y;
+    insertAt(item, { x, y }, need > frame.h ? (dd) => patchShapes(dd, [frame.id], (f) => ({ ...f, h: need })) : undefined);
+  };
+  const startInsertDrag = (e: React.PointerEvent, item: InsertItem) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const size = insertSize(item);
+    if (!size) return;
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    let moved = false;
+    track(
+      (ev) => {
+        if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 4) return;
+        moved = true;
+        setInsMenu(null);
+        const z = camRef.current.zoom;
+        const v = viewport();
+        setInsGhost({ x: ev.clientX - v.left - (size.w * z) / 2, y: ev.clientY - v.top - (size.h * z) / 2, w: size.w * z, h: size.h * z });
+      },
+      (ev) => {
+        setInsGhost(null);
+        setInsMenu(null);
+        if (!moved) return insertClick(item);
+        const v = viewport();
+        if (ev.clientX < v.left || ev.clientX > v.left + v.w || ev.clientY < v.top || ev.clientY > v.top + v.h) return;
+        const p = world(ev.clientX, ev.clientY);
+        insertAt(item, { x: p.x - size.w / 2, y: p.y - size.h / 2 });
+      },
+    );
+  };
+  const makeComponent = () => {
+    const r = createComponent(dRef.current, selRef.current);
+    if (!r) {
+      setToast(selRef.current.length ? "Frames, components and instances can't become a component" : "Select the shapes to make a component");
+      return;
+    }
+    apply(r.diagram);
+    setSel(mainShapes(r.diagram, r.comp).map((s) => s.id));
+    setToast(`Made the component "${findComponent(r.diagram, r.comp)?.name}" — copies of it stay in sync`);
+  };
+  const goToMain = (comp: string) => {
+    const ms = mainShapes(dRef.current, comp);
+    const b = boundsOf(ms.map(rectOf));
+    if (!b) return;
+    setSel(ms.map((s) => s.id));
+    const v = viewport();
+    setCam(fitCamera({ x: b.x - 40, y: b.y - 60, w: b.w + 80, h: b.h + 100 }, v.w, v.h));
+  };
+
   /* ─── 文字 ─── */
 
   const commitText = (id: string, text: string | null) => {
@@ -891,6 +1345,30 @@ export function DrawView(props: { docId: string; title: string; value: string; o
     if (id && !selRef.current.includes(id)) setSel([id]);
     if (!id) setSel([]);
     setMenu({ x: e.clientX - v.left, y: e.clientY - v.top, at: world(e.clientX, e.clientY), item: !!id });
+  };
+
+  /** 布林運算（參考 Figma）：選取裡的圖形先轉成路徑，結果換掉它們（放在最下面那個的位置）。 */
+  const runBoolean = async (op: BoolOp) => {
+    const base = dRef.current;
+    const src = booleanSources(base, selRef.current);
+    if (!src) {
+      setToast("Select two or more shapes to combine");
+      return;
+    }
+    try {
+      const res = await booleanPaths(src.paths, op);
+      if (dRef.current !== base) return; // 算的時候圖表改了：不套用
+      if (!res) {
+        setToast(op === "intersect" ? "The shapes don't overlap" : "Nothing is left");
+        return;
+      }
+      const r = replaceWithPath(src.diagram, src.ids, res);
+      apply(reparent(r.diagram, [r.id]));
+      setSel([r.id]);
+      focusRoot();
+    } catch (err) {
+      setToast(`Couldn't combine the shapes: ${err instanceof Error ? err.message : String(err)}`);
+    }
   };
 
   /* ─── 鍵盤 ─── */
@@ -923,11 +1401,52 @@ export function DrawView(props: { docId: string; title: string; value: string; o
     const ids = selRef.current;
     const one = ids.length === 1 ? ids[0] : null;
     const plain = !ctrl && !e.altKey && !e.shiftKey && !e.nativeEvent.isComposing;
-    if (e.key === "Delete" || e.key === "Backspace") removeSel();
+    // 鋼筆畫到一半：Enter／Esc 結束，Backspace 拿掉最後一個點
+    const pp = penRef.current;
+    if (pp && tool === "pen" && ["Enter", "Escape", "Backspace", "Delete"].includes(e.key)) {
+      if (e.key === "Enter" || e.key === "Escape") finishPen(false);
+      else setPen(pp.nodes.length > 1 ? { ...pp, nodes: pp.nodes.slice(0, -1) } : null);
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    // 節點編輯
+    const ve = veditRef.current;
+    if (ve) {
+      const keys = vselRef.current;
+      const abs = absOf(ve);
+      if (e.key === "Escape" || e.key === "Enter") setVedit(null);
+      else if ((e.key === "Delete" || e.key === "Backspace") && abs) {
+        if (keys.length) {
+          writePath(ve, removeNodes(abs, keys));
+          setVsel([]);
+        } else {
+          setVedit(null);
+          removeSel();
+        }
+      } else if (e.key.startsWith("Arrow") && abs && keys.length) {
+        const step = e.shiftKey ? GRID : 1;
+        const dx = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0;
+        const dy = e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0;
+        writePath(ve, moveNodes(abs, keys, dx, dy));
+      } else if (ctrl && k === "a" && abs) setVsel(abs.flatMap((sp, si) => sp.nodes.map((_, i) => nodeKey(si, i))));
+      else if (ctrl && !e.altKey && (k === "z" || k === "y")) undo(k === "y" || e.shiftKey);
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    const boolKey = ctrl && e.altKey && !e.shiftKey ? ({ u: "union", s: "subtract", i: "intersect", x: "exclude" } as Record<string, BoolOp>)[k] : undefined;
+    if (boolKey) void runBoolean(boolKey);
+    else if (sketch && ctrl && e.altKey && k === "k") makeComponent();
+    else if (sketch && ctrl && e.altKey && k === "b") apply(detachInstances(dRef.current, ids));
+    else if (e.key === "Delete" || e.key === "Backspace") removeSel();
+    else if (plain && k === "p") setTool("pen");
+    else if (!ctrl && !e.altKey && e.shiftKey && k === "p") setTool("pencil");
     else if (plain && k === "r") setTool("rect");
     else if (plain && k === "o") setTool("ellipse");
     else if (plain && k === "t") setTool("text");
-    else if (plain && k === "f") setTool("frame");
+    else if (sketch && plain && k === "f") setTool("frame");
     else if (plain && k === "v") setTool(null);
     else if (ctrl && e.shiftKey && k === "g") apply(ungroupItems(dRef.current, ids));
     else if (ctrl && k === "g") apply(groupItems(dRef.current, ids).diagram);
@@ -968,17 +1487,25 @@ export function DrawView(props: { docId: string; title: string; value: string; o
       const dx = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0;
       const dy = e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0;
       apply(moveItems(dRef.current, ids, dx, dy));
-    } else if ((e.key === "Enter" || e.key === "F2") && one) setEditing({ id: one });
+    } else if ((e.key === "Enter" || e.key === "F2") && one && map.get(one)?.kind === "path") enterVedit(one);
+    else if ((e.key === "Enter" || e.key === "F2") && one) setEditing({ id: one });
     else if (e.key === "Escape") {
       if (tool) setTool(null);
       else setSel([]);
       setQuick(null);
       setMenu(null);
       setFrameMenu(null);
+      setVecMenu(null);
+      setInsMenu(null);
     } else return;
     e.preventDefault();
     e.stopPropagation();
   };
+
+  useEffect(() => {
+    if (vedit && (map.get(vedit)?.kind !== "path" || !selSet.has(vedit))) setVedit(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vedit, map, selSet]);
 
   /* ─── 畫面 ─── */
 
@@ -987,10 +1514,29 @@ export function DrawView(props: { docId: string; title: string; value: string; o
   const geos = useMemo(() => new Map(diagram.edges.map((e) => [e.id, edgeGeometry(e, map)])), [diagram.edges, map]);
   const single = selShapes.length === 1 && selEdges.length === 0 ? selShapes[0] : null;
   const singleEdge = selEdges.length === 1 && selShapes.length === 0 ? selEdges[0] : null;
-  const busy = dragging || !!editing || spaceDown || !!link || !!tool;
+  const busy = dragging || !!editing || spaceDown || !!link || !!tool || !!vedit;
+  const veditShape = vedit ? map.get(vedit) : undefined;
+  const veditAbs = useMemo(() => (veditShape?.path ? toAbs(veditShape.path, veditShape) : null), [veditShape]);
+  /** 節點編輯時看得到的把手：選取的節點兩邊，加上相鄰節點朝向它的那一邊（參考 Figma） */
+  const visibleHandles = useMemo(() => {
+    const out = new Set<string>();
+    if (!veditAbs) return out;
+    for (const k of vsel) {
+      const [si, ni] = k.split(":").map(Number);
+      const sp = veditAbs[si];
+      if (!sp) continue;
+      const n = sp.nodes.length;
+      out.add(`${si}:${ni}:in`);
+      out.add(`${si}:${ni}:out`);
+      if (ni > 0 || sp.closed) out.add(`${si}:${(ni - 1 + n) % n}:out`);
+      if (ni < n - 1 || sp.closed) out.add(`${si}:${(ni + 1) % n}:in`);
+    }
+    return out;
+  }, [veditAbs, vsel]);
   // 藍色圓點：滑過的圖形，或唯一選取的圖形（畫板沒有）
   const dotCandidate = (hover ? map.get(hover) : undefined) ?? single ?? undefined;
-  const dotShape = busy || dotCandidate?.kind === "frame" || dotCandidate?.locked ? undefined : dotCandidate;
+  // Sketch 沒有連線
+  const dotShape = sketch || busy || dotCandidate?.kind === "frame" || dotCandidate?.locked ? undefined : dotCandidate;
   const linkGeo = useMemo(() => {
     if (!link) return null;
     const e: Edge = { id: "__link", from: link.from, to: link.to, label: "", style: defaultEdgeStyle() };
@@ -1000,6 +1546,27 @@ export function DrawView(props: { docId: string; title: string; value: string; o
   const dotGap = GRID * 2 * z;
   const showGrid = diagram.grid && dotGap >= 6;
   const bar = sel.length > 0 && !editing && !tool;
+  // 旋轉的控制點：一個圖形（畫板除外），或剛好是一整組；拉出一條短線在上方
+  const turnable = useMemo(() => {
+    if (!selShapes.length || selEdges.length || tool || vedit || editing) return null;
+    if (selShapes.some((s) => s.kind === "frame" || s.locked)) return null;
+    const one = selShapes.length === 1 ? selShapes[0] : null;
+    if (!one && !(selShapes[0].group && selShapes.every((s) => s.group === selShapes[0].group))) return null;
+    const off = 24 / z;
+    if (one) {
+      const c = centerOf(one);
+      return {
+        ids: [one.id],
+        single: one,
+        pivot: c,
+        stem: rotatePt({ x: c.x, y: one.y }, c, one.rot ?? 0),
+        knob: rotatePt({ x: c.x, y: one.y - off }, c, one.rot ?? 0),
+      };
+    }
+    const b = boundsOf(selShapes.map(boxOf))!;
+    const c = centerOf(b);
+    return { ids: selShapes.map((s) => s.id), single: null, pivot: c, stem: { x: c.x, y: b.y }, knob: { x: c.x, y: b.y - off } };
+  }, [selShapes, selEdges.length, tool, vedit, editing, z]);
   // 選取後按住 Alt：量到滑過的圖形，沒有就量到所在的畫板
   const altMeasures = useMemo(() => {
     if (!altDown || dragging || !selShapes.length) return [];
@@ -1022,14 +1589,14 @@ export function DrawView(props: { docId: string; title: string; value: string; o
   for (let i = 0; i < order.length; i++) {
     const s = order[i];
     if (s.kind !== "frame") {
-      svgShapes.push(<ShapeG key={s.id} s={s} />);
+      svgShapes.push(<ShapeG key={s.id} s={s} z={z} />);
       continue;
     }
     const kids: Shape[] = [];
     while (order[i + 1]?.parent === s.id) kids.push(order[++i]);
     svgShapes.push(
       <g key={s.id} className="dw-light">
-        <ShapeG s={s} />
+        <ShapeG s={s} z={z} />
         {kids.length > 0 && (
           <>
             <clipPath id={clipId(s.id)}>
@@ -1037,7 +1604,7 @@ export function DrawView(props: { docId: string; title: string; value: string; o
             </clipPath>
             <g clipPath={`url(#${clipId(s.id)})`}>
               {kids.map((k) => (
-                <ShapeG key={k.id} s={k} />
+                <ShapeG key={k.id} s={k} z={z} />
               ))}
             </g>
           </>
@@ -1048,7 +1615,7 @@ export function DrawView(props: { docId: string; title: string; value: string; o
 
   const textOfShape = (s: Shape, ox: number, oy: number) => {
     const isEditing = editing?.id === s.id;
-    if (s.kind === "image" || (!s.text && !isEditing)) return null;
+    if (s.kind === "image" || s.kind === "path" || (!s.text && !isEditing)) return null;
     const tb = textBox(s.kind, s.w, s.h);
     return (
       <div
@@ -1068,6 +1635,8 @@ export function DrawView(props: { docId: string; title: string; value: string; o
           color: textCss(s.style.color),
           textAlign: s.style.align,
           opacity: s.style.opacity < 1 ? s.style.opacity : undefined,
+          transform: s.rot ? `rotate(${s.rot}deg)` : undefined,
+          transformOrigin: s.rot ? `${s.w / 2 - tb.x}px ${s.h / 2 - tb.y}px` : undefined,
         }}
       >
         {isEditing ? <EditBox initial={s.text} seed={editing.typed ? takeTyped : undefined} onDone={(t) => commitText(s.id, t)} /> : <div className="dw-text-in">{s.text}</div>}
@@ -1101,6 +1670,51 @@ export function DrawView(props: { docId: string; title: string; value: string; o
           {kids.map((k) => textOfShape(k, s.x, s.y))}
         </div>,
       );
+  }
+
+  if (sketch) {
+    const inst = new Set(selShapes.filter((s) => s.inst).map((s) => s.group!));
+    const marks: { key: string; comp: string; ids: Shape[]; main: boolean }[] = (diagram.components ?? []).map((c) => ({
+      key: c.id,
+      comp: c.id,
+      ids: mainShapes(diagram, c.id).filter((s) => !s.hidden),
+      main: true,
+    }));
+    for (const g of inst) {
+      const shapes = diagram.shapes.filter((s) => s.group === g && s.inst && !s.hidden);
+      if (shapes.length) marks.push({ key: `i-${g}`, comp: shapes[0].inst!.comp, ids: shapes, main: false });
+    }
+    for (const m of marks) {
+      const b = boundsOf(m.ids.map(boxOf));
+      const c = findComponent(diagram, m.comp);
+      if (!b || !c) continue;
+      const on = m.ids.some((s) => selSet.has(s.id));
+      if (m.main || on)
+        labels.push(<div key={`b-${m.key}`} className={`sk-comp-box${m.main ? "" : " inst"}`} style={{ left: b.x, top: b.y, width: b.w, height: b.h, borderWidth: 1 / z, opacity: on || !m.main ? 1 : 0.45 }} />);
+      labels.push(
+        <div
+          key={`t-${m.key}`}
+          className={`sk-comp-title${m.main ? "" : " inst"}`}
+          data-shape={m.ids[0].id}
+          data-comp={m.main ? c.id : undefined}
+          style={{ left: b.x, top: b.y, fontSize: 11 / z, maxWidth: Math.max(b.w, 80 / z) }}
+          title={m.main ? "Main component · drag to move · double-click to rename" : "Instance — it follows the main component"}
+        >
+          {m.main && renamingComp === c.id ? (
+            <EditBox
+              initial={c.name}
+              onDone={(t) => {
+                setRenamingComp(null);
+                focusRoot();
+                if (t !== null) apply(renameComponent(dRef.current, c.id, t));
+              }}
+            />
+          ) : (
+            `${m.main ? "◆" : "◇"} ${c.name}`
+          )}
+        </div>,
+      );
+    }
   }
 
   return (
@@ -1157,14 +1771,14 @@ export function DrawView(props: { docId: string; title: string; value: string; o
           })}
 
           {/* 選取：和白板卡片一樣的藍框與光暈 */}
-          {selShapes.map((s) => (
-            <g key={s.id} className="dw-sel">
+          {selShapes.filter((s) => s.id !== vedit).map((s) => (
+            <g key={s.id} className="dw-sel" transform={s.rot ? `rotate(${s.rot} ${s.x + s.w / 2} ${s.y + s.h / 2})` : undefined}>
               <rect className="dw-sel-ring" x={s.x - 3 / z} y={s.y - 3 / z} width={s.w + 6 / z} height={s.h + 6 / z} rx={4 / z} />
               <rect className="dw-sel-line" x={s.x} y={s.y} width={s.w} height={s.h} />
             </g>
           ))}
           {single && !busy && !single.locked && (
-            <g>
+            <g transform={single.rot ? `rotate(${single.rot} ${single.x + single.w / 2} ${single.y + single.h / 2})` : undefined}>
               {(["n", "s", "e", "w"] as Handle[]).map((h) => {
                 const t = 8 / z;
                 const r =
@@ -1182,8 +1796,15 @@ export function DrawView(props: { docId: string; title: string; value: string; o
               })}
             </g>
           )}
+          {turnable && !busy && (
+            <g data-rotate="" className="dw-rotate">
+              <line x1={turnable.stem.x} y1={turnable.stem.y} x2={turnable.knob.x} y2={turnable.knob.y} style={{ strokeWidth: 1 / z }} />
+              <circle cx={turnable.knob.x} cy={turnable.knob.y} r={11 / z} className="dw-rotate-hit" />
+              <circle cx={turnable.knob.x} cy={turnable.knob.y} r={5 / z} className="dw-rotate-knob" style={{ strokeWidth: 1.5 / z }} />
+            </g>
+          )}
           {single && !busy && single.kind !== "frame" && (
-            <text className="dw-size" x={single.x + single.w / 2} y={single.y + single.h + 16 / z} fontSize={11 / z}>
+            <text className="dw-size" x={single.x + single.w / 2} y={boxOf(single).y + boxOf(single).h + 16 / z} fontSize={11 / z}>
               {Math.round(single.w)} × {Math.round(single.h)}
             </text>
           )}
@@ -1222,6 +1843,87 @@ export function DrawView(props: { docId: string; title: string; value: string; o
           )}
           {linkGeo && <path className="dw-link" d={linkGeo.hit} />}
 
+          {/* 節點編輯：外框、把手、節點 */}
+          {veditAbs && (
+            <g className="dw-vedit">
+              <path className="dw-vedit-line" d={absD(veditAbs)} />
+              {veditAbs.map((sp, si) =>
+                sp.nodes.map((n, i) =>
+                  (["in", "out"] as const).map((w) => {
+                    const h = n[w];
+                    if (!h || !visibleHandles.has(`${si}:${i}:${w}`)) return null;
+                    return (
+                      <g key={`${si}:${i}:${w}`}>
+                        <line className="dw-vhandle-line" x1={n.x} y1={n.y} x2={n.x + h.x} y2={n.y + h.y} />
+                        <circle className="dw-vhandle" data-vhandle={`${si}:${i}:${w}`} cx={n.x + h.x} cy={n.y + h.y} r={3.5 / z} />
+                      </g>
+                    );
+                  }),
+                ),
+              )}
+              {veditAbs.map((sp, si) =>
+                sp.nodes.map((n, i) => {
+                  const k = nodeKey(si, i);
+                  const r = 4 / z;
+                  return (
+                    <rect
+                      key={k}
+                      className={`dw-vnode${vsel.includes(k) ? " on" : ""}${n.smooth ? " smooth" : ""}`}
+                      data-vnode={k}
+                      x={n.x - r}
+                      y={n.y - r}
+                      width={r * 2}
+                      height={r * 2}
+                      rx={n.in || n.out ? r : 1 / z}
+                    />
+                  );
+                }),
+              )}
+            </g>
+          )}
+
+          {/* 鋼筆畫到一半：已經放下的線、跟著游標的線、節點 */}
+          {pen && (
+            <g className="dw-pen">
+              <path className="dw-pen-line" d={absD([{ nodes: pen.nodes, closed: false }])} />
+              {pen.cursor &&
+                (() => {
+                  const last = pen.nodes[pen.nodes.length - 1];
+                  const c = pen.cursor;
+                  const first = pen.nodes[0];
+                  const closing = pen.nodes.length >= 2 && Math.hypot(c.x - first.x, c.y - first.y) <= 8 / z;
+                  const to = closing ? first : c;
+                  const d = last.out
+                    ? `M${last.x} ${last.y}C${last.x + last.out.x} ${last.y + last.out.y} ${to.x} ${to.y} ${to.x} ${to.y}`
+                    : `M${last.x} ${last.y}L${to.x} ${to.y}`;
+                  return (
+                    <>
+                      <path className="dw-pen-rubber" d={d} />
+                      {closing && <circle className="dw-pen-close" cx={first.x} cy={first.y} r={7 / z} />}
+                    </>
+                  );
+                })()}
+              {(() => {
+                const last = pen.nodes[pen.nodes.length - 1];
+                return (["in", "out"] as const).map((w) => {
+                  const h = last[w];
+                  if (!h) return null;
+                  return (
+                    <g key={w}>
+                      <line className="dw-vhandle-line" x1={last.x} y1={last.y} x2={last.x + h.x} y2={last.y + h.y} />
+                      <circle className="dw-vhandle" cx={last.x + h.x} cy={last.y + h.y} r={3.5 / z} />
+                    </g>
+                  );
+                });
+              })()}
+              {pen.nodes.map((n, i) => {
+                const r = 4 / z;
+                return <rect key={i} className={`dw-vnode${i === pen.nodes.length - 1 ? " on" : ""}`} x={n.x - r} y={n.y - r} width={r * 2} height={r * 2} rx={1 / z} />;
+              })}
+            </g>
+          )}
+          {stroke && stroke.length > 1 && <polyline className="dw-pencil" points={stroke.map((q) => `${q.x},${q.y}`).join(" ")} style={{ strokeWidth: 2 }} />}
+
           <AlignMarks guides={guides} measures={[...measures, ...altMeasures]} zoom={z} />
         </g>
       </svg>
@@ -1249,25 +1951,53 @@ export function DrawView(props: { docId: string; title: string; value: string; o
 
       {!diagram.shapes.length && !diagram.edges.length && !tool && (
         <div className="board-empty">
-          <p className="be-title">Draw a diagram or design a page</p>
-          <p className="be-hint">Add a frame to design a web page, or double-click anywhere for a shape and connect shapes with their blue dots.</p>
-          <button className="be-btn board-ui" onClick={(e) => setFrameMenu(below(e))}>
-            <FrameIcon /> Add a frame
-          </button>
+          {sketch ? (
+            <>
+              <p className="be-title">Design a screen</p>
+              <p className="be-hint">Add a frame, then build it from modules and your own components with Insert.</p>
+              <button className="be-btn board-ui" onClick={(e) => setFrameMenu(below(e))}>
+                <FrameIcon /> Add a frame
+              </button>
+            </>
+          ) : (
+            <>
+              <p className="be-title">Draw a diagram</p>
+              <p className="be-hint">Double-click anywhere for a shape, then connect shapes with their blue dots.</p>
+              <button className="be-btn board-ui" onClick={(e) => setQuick(below(e))}>
+                <ShapesIcon /> Add a shape
+              </button>
+            </>
+          )}
         </div>
       )}
 
       <div className="board-toolbar board-ui">
-        <button
-          className={frameMenu || tool === "frame" ? "on" : ""}
-          onClick={(e) => {
-            setQuick(null);
-            setFrameMenu(frameMenu ? null : below(e));
-          }}
-          title="Add a frame for a web page (F to draw one)"
-        >
-          <FrameIcon /> <span>Frame</span>
-        </button>
+        {sketch && (
+          <button
+            className={frameMenu || tool === "frame" ? "on" : ""}
+            onClick={(e) => {
+              setQuick(null);
+              setInsMenu(null);
+              setFrameMenu(frameMenu ? null : below(e));
+            }}
+            title="Add a frame for a screen or page (F to draw one)"
+          >
+            <FrameIcon /> <span>Frame</span>
+          </button>
+        )}
+        {sketch && (
+          <button
+            className={insMenu ? "on" : ""}
+            onClick={(e) => {
+              setQuick(null);
+              setFrameMenu(null);
+              setInsMenu(insMenu ? null : below(e));
+            }}
+            title="Insert modules and components (click to add to the frame, or drag onto the canvas)"
+          >
+            <ComponentIcon /> <span>Insert</span>
+          </button>
+        )}
         <button
           className={quick && !quick.at ? "on" : ""}
           onClick={(e) => {
@@ -1282,12 +2012,25 @@ export function DrawView(props: { docId: string; title: string; value: string; o
         <button className={tool === "text" ? "on" : ""} onClick={() => setTool(tool === "text" ? null : "text")} title="Text (T): click or drag on the canvas">
           <TextIcon /> <span>Text</span>
         </button>
+        <button
+          className={vecMenu || tool === "pen" || tool === "pencil" ? "on" : ""}
+          onClick={(e) => {
+            setQuick(null);
+            setFrameMenu(null);
+            setVecMenu(vecMenu ? null : below(e));
+          }}
+          title="Vector tools: pen (P) and pencil (Shift+P)"
+        >
+          {tool === "pencil" ? <PencilIcon /> : <PenToolIcon />} <span>{tool === "pencil" ? "Pencil" : "Pen"}</span>
+        </button>
         <button onClick={() => fileRef.current?.click()} title="Add an image (or paste one)">
           <ImageIcon /> <span>Image</span>
         </button>
-        <button onClick={() => addCenter("note")} title="Add a sticky note">
-          <NoteIcon /> <span>Note</span>
-        </button>
+        {!sketch && (
+          <button onClick={() => addCenter("note")} title="Add a sticky note">
+            <NoteIcon /> <span>Note</span>
+          </button>
+        )}
         <span className="bt-sep" />
         <button className={layers ? "on" : ""} onClick={() => setLayers(!layers)} title="Layers">
           <LayersIcon /> <span>Layers</span>
@@ -1355,16 +2098,37 @@ export function DrawView(props: { docId: string; title: string; value: string; o
         </button>
       </div>
 
-      {!bar && (
+      {(tool === "pen" || tool === "pencil" || vedit) && (
+        <div className="dw-mode-tip board-ui" role="status">
+          {tool === "pen"
+            ? "Click for corners · drag for curves (Alt: one handle, Shift: 45°) · click the first point to close · Enter or double-click to finish · Backspace: remove the last point"
+            : tool === "pencil"
+              ? "Draw freehand · end near the start to close the shape · Esc when you're done"
+              : "Drag points and handles · click the outline to add a point · double-click a point: corner / smooth · Alt+drag a handle: break · Delete: remove points · Esc: done"}
+        </div>
+      )}
+      {!bar && !(tool === "pen" || tool === "pencil") && (
         <div className="board-hint">
           {tool
             ? `Drag to draw ${tool === "frame" ? "a frame" : `a ${SHAPE_INFO[tool].label.toLowerCase()}`} (Shift for a square) · click for the default size · Esc to cancel`
-            : "F frame · R rectangle · O ellipse · T text · drag a blue dot to connect · scroll to pan · Ctrl+scroll to zoom"}
+            : sketch
+              ? "F frame · R rectangle · T text · P pen · Ctrl+Alt+K make a component · scroll to pan · Ctrl+scroll to zoom"
+              : "R rectangle · O ellipse · T text · P pen · drag a blue dot to connect · scroll to pan · Ctrl+scroll to zoom"}
         </div>
       )}
 
       {bar && (
-        <DrawStyleBar shapes={selShapes} edges={selEdges} onApply={(fn) => apply(fn(dRef.current))} onReplaceImage={() => replaceRef.current?.click()} />
+        <DrawStyleBar
+          shapes={selShapes}
+          edges={selEdges}
+          onApply={(fn) => apply(fn(dRef.current))}
+          onReplaceImage={() => replaceRef.current?.click()}
+          editingPath={!!vedit}
+          canBoolean={selShapes.filter(canBoolean).length > 1}
+          onBoolean={(op) => void runBoolean(op)}
+          onEditPath={() => (vedit ? setVedit(null) : single?.kind === "path" && enterVedit(single.id))}
+          sketch={sketch}
+        />
       )}
 
       {layers && (
@@ -1402,11 +2166,44 @@ export function DrawView(props: { docId: string; title: string; value: string; o
           }}
         />
       )}
+      {insMenu && (
+        <ModuleMenu
+          x={insMenu.x}
+          y={insMenu.y}
+          components={(diagram.components ?? []).map((c) => ({ id: c.id, name: c.name, shapes: mainShapes(diagram, c.id) }))}
+          onPick={(item) => {
+            setInsMenu(null);
+            insertClick(item);
+          }}
+          onDrag={startInsertDrag}
+          onClose={() => setInsMenu(null)}
+        />
+      )}
+      {turning && (
+        <div className="dw-turning board-ui" style={{ left: turning.x + 14, top: turning.y + 14 }}>
+          {turning.deg}°
+        </div>
+      )}
+      {insGhost && <div className="sk-ghost" style={{ left: insGhost.x, top: insGhost.y, width: insGhost.w, height: insGhost.h }} />}
+      {vecMenu && (
+        <VectorMenu
+          x={vecMenu.x}
+          y={vecMenu.y}
+          tool={tool}
+          onClose={() => setVecMenu(null)}
+          onPick={(t) => {
+            setVecMenu(null);
+            setTool(t);
+            focusRoot();
+          }}
+        />
+      )}
       {quick && (
         <ShapeMenu
           x={quick.x}
           y={quick.y}
           title={quick.edge ? "Connect to" : "Shapes"}
+          kinds={sketch ? SKETCH_KINDS : MENU_KINDS}
           onPick={pickQuick}
           onDrag={quick.at ? undefined : startLibDrag}
           onClose={() => setQuick(null)}
@@ -1418,12 +2215,27 @@ export function DrawView(props: { docId: string; title: string; value: string; o
           y={menu.y}
           item={menu.item}
           count={sel.length}
-          canEdit={!!(single || singleEdge) && single?.kind !== "image"}
+          canEdit={!!(single || singleEdge) && single?.kind !== "image" && single?.kind !== "path"}
+          path={single?.kind === "path" ? (single.path?.every((sp) => sp.closed) ? "closed" : "open") : null}
+          canFlip={selShapes.some((s) => s.kind === "path")}
+          canConvert={selShapes.some((s) => canConvertToPath(s.kind))}
+          canBool={selShapes.filter(canBoolean).length > 1}
           frame={single?.kind === "frame" ? single.id : null}
-          grouped={selShapes.some((s) => s.group)}
-          canGroup={selShapes.filter((s) => s.kind !== "frame").length > 1}
+          grouped={selShapes.some((s) => s.group && !s.master && !s.inst)}
+          canGroup={selShapes.filter((s) => s.kind !== "frame" && !s.master && !s.inst).length > 1}
           canPaste={!!clipboard}
           grid={diagram.grid}
+          sketch={sketch}
+          canComponent={sketch && selShapes.length > 0 && selShapes.every((s) => s.kind !== "frame" && !s.master && !s.inst)}
+          comp={
+            !sketch
+              ? null
+              : selShapes.length && selShapes.every((s) => s.master && s.master === selShapes[0].master)
+                ? { main: true, id: selShapes[0].master! }
+                : selShapes.length && selShapes.every((s) => s.inst && s.group === selShapes[0].group)
+                  ? { main: false, id: selShapes[0].inst!.comp }
+                  : null
+          }
           onClose={() => setMenu(null)}
           act={(a) => {
             const at = menu.at;
@@ -1431,6 +2243,17 @@ export function DrawView(props: { docId: string; title: string; value: string; o
             focusRoot();
             const ids = selRef.current;
             if (a === "edit" && sel.length === 1) setEditing({ id: sel[0] });
+            else if (a === "edit-path" && single) enterVedit(single.id);
+            else if ((a === "close-path" || a === "open-path") && single)
+              apply(patchShapes(dRef.current, [single.id], (x) => (x.path ? { ...x, path: setClosed(x.path, a === "close-path") } : x)));
+            else if (a === "flip-h" || a === "flip-v")
+              apply(patchShapes(dRef.current, ids, (x) => (x.path ? { ...x, path: flipPath(x.path, a === "flip-h" ? "x" : "y") } : x)));
+            else if (a.startsWith("bool-")) void runBoolean(a.slice(5) as BoolOp);
+            else if (a === "to-path") {
+              const r = convertToPath(dRef.current, ids);
+              apply(r.diagram);
+              setSel(withGroups(r.diagram, r.ids));
+            }
             else if (a === "duplicate") duplicate();
             else if (a === "copy") copySel();
             else if (a === "copy-image") copyImage(ids);
@@ -1449,6 +2272,12 @@ export function DrawView(props: { docId: string; title: string; value: string; o
             } else if (a === "export-png" && single) void exportFrame(single.id, "png");
             else if (a === "export-html" && single) void exportFrame(single.id, "html");
             else if (a === "delete") removeSel();
+            else if (a === "component") makeComponent();
+            else if (a === "detach") apply(detachInstances(dRef.current, ids));
+            else if (a === "reset") apply(resetInstances(dRef.current, ids));
+            else if (a === "main" && single?.inst) goToMain(single.inst.comp);
+            else if (a === "main" && selShapes[0]?.inst) goToMain(selShapes[0].inst.comp);
+            else if (a === "rename-comp" && selShapes[0]?.master) setRenamingComp(selShapes[0].master);
             else if (a === "shape") setQuick({ x: menu.x, y: menu.y, at });
             else if (a === "frame") setFrameMenu({ x: menu.x, y: menu.y });
             else if (a === "all") setSel([...dRef.current.shapes.filter((s) => !s.hidden && !s.locked).map((s) => s.id), ...dRef.current.edges.map((x) => x.id)]);
@@ -1481,15 +2310,42 @@ const SHADOW_FILTER = {
 
 /* ─── 一個圖形 ─── */
 
-function ShapeG({ s }: { s: Shape }) {
+function ShapeG({ s, z }: { s: Shape; z: number }) {
   const st = s.style;
+  if (s.kind === "path") {
+    const d = shapeD(s);
+    const filled = st.fill !== "none";
+    return (
+      <g data-shape={s.id} transform={`translate(${s.x} ${s.y})`} className={`dw-shape${s.locked ? " locked" : ""}`} style={{ opacity: st.opacity < 1 ? st.opacity : undefined, filter: SHADOW_FILTER[st.shadow] }}>
+        {/* 點選：線的附近（加粗的透明線），有填色時裡面也算 */}
+        <path className="dw-path-hit" d={d} style={{ fill: filled ? "transparent" : "none", strokeWidth: Math.max(st.width + 6 / z, 10 / z) }} />
+        <path
+          d={d}
+          style={{
+            fill: fillCss(st.fill),
+            stroke: strokeCss(st.stroke),
+            strokeWidth: st.width,
+            strokeDasharray: dashCss(st.dash, st.width),
+            strokeLinecap: st.cap,
+            strokeLinejoin: st.join,
+            pointerEvents: "none",
+          }}
+        />
+      </g>
+    );
+  }
   const fill = s.kind === "actor" && st.fill === "default" ? "none" : fillCss(st.fill);
   const r = radiusOf(s);
   const custom = s.kind === "rounded" || st.radius !== null ? r : undefined;
   const style: React.CSSProperties = { opacity: st.opacity < 1 ? st.opacity : undefined, filter: SHADOW_FILTER[st.shadow] };
   const outline = { stroke: strokeCss(st.stroke), strokeWidth: st.width, strokeDasharray: dashCss(st.dash, st.width) };
   return (
-    <g data-shape={s.id} transform={`translate(${s.x} ${s.y})`} className={`dw-shape${s.locked ? " locked" : ""}`} style={style}>
+    <g
+      data-shape={s.id}
+      transform={`${s.rot ? `rotate(${s.rot} ${s.x + s.w / 2} ${s.y + s.h / 2}) ` : ""}translate(${s.x} ${s.y})`}
+      className={`dw-shape${s.locked ? " locked" : ""}`}
+      style={style}
+    >
       <rect className="dw-shape-hit" width={s.w} height={s.h} />
       {s.kind === "image" ? (
         <>
@@ -1519,30 +2375,26 @@ function ShapeG({ s }: { s: Shape }) {
 
 /* ─── 選單（和白板的右鍵選單同一套外觀） ─── */
 
-function useMenuPlacement(x: number, y: number, onClose: () => void) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState({ left: x, top: y });
-  useLayoutEffect(() => {
-    const el = ref.current;
-    const host = el?.parentElement;
-    if (!el || !host) return;
-    const r = el.getBoundingClientRect();
-    const h = host.getBoundingClientRect();
-    setPos({ left: Math.max(8, Math.min(x, h.width - r.width - 8)), top: Math.max(8, Math.min(y, h.height - r.height - 8)) });
-  }, [x, y]);
-  useEffect(() => {
-    const down = (e: PointerEvent) => {
-      if (!ref.current?.contains(e.target as Node) && !(e.target as Element).closest?.(".board-toolbar")) onClose();
-    };
-    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("pointerdown", down, true);
-    window.addEventListener("keydown", key);
-    return () => {
-      window.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("keydown", key);
-    };
-  });
-  return { ref, pos };
+/** Sketch 的圖形選單（介面設計用得到的） */
+const SKETCH_KINDS: ShapeKind[] = ["rect", "rounded", "ellipse", "triangle", "text"];
+
+/** 工具列 Pen 打開的向量工具選單。 */
+function VectorMenu(props: { x: number; y: number; tool: Tool | null; onPick: (t: Tool) => void; onClose: () => void }) {
+  const { ref, pos } = useMenuPlacement(props.x, props.y, props.onClose);
+  const row = (t: "pen" | "pencil", label: string, desc: string, hint: string, icon: React.ReactNode) => (
+    <button className={props.tool === t ? "on" : ""} onClick={() => props.onPick(t)} title={desc}>
+      <span className="glyph">{icon}</span>
+      <span className="label">{label}</span>
+      <span className="hint">{hint}</span>
+    </button>
+  );
+  return (
+    <div className="popover block-menu board-menu dw-menu" ref={ref} style={pos}>
+      <div className="popover-title">Vector</div>
+      {row("pen", "Pen", "Click for corners, drag for curves", "P", <PenToolIcon />)}
+      {row("pencil", "Pencil", "Draw freehand; it turns into a smooth path", "Shift+P", <PencilIcon />)}
+    </div>
+  );
 }
 
 /** 畫板的尺寸選單（或自己拖出大小）。 */
@@ -1588,6 +2440,7 @@ function ShapeMenu(props: {
   x: number;
   y: number;
   title: string;
+  kinds: ShapeKind[];
   onPick: (k: ShapeKind) => void;
   onDrag?: (e: React.PointerEvent, k: ShapeKind) => void;
   onClose: () => void;
@@ -1597,7 +2450,7 @@ function ShapeMenu(props: {
     <div className="popover block-menu board-menu dw-shape-menu" ref={ref} style={pos}>
       <div className="popover-title">{props.title}</div>
       <div className="dw-shape-grid">
-        {MENU_KINDS.map((k) => (
+        {props.kinds.map((k) => (
           <button
             key={k}
             title={props.onDrag ? `${SHAPE_INFO[k].label} — click to add, or drag onto the canvas` : SHAPE_INFO[k].label}
@@ -1617,6 +2470,13 @@ function ShapeMenu(props: {
 
 type MenuAction =
   | "edit"
+  | "edit-path"
+  | "close-path"
+  | "open-path"
+  | "flip-h"
+  | "flip-v"
+  | "to-path"
+  | `bool-${BoolOp}`
   | "duplicate"
   | "copy"
   | "paste"
@@ -1631,6 +2491,11 @@ type MenuAction =
   | "copy-image"
   | "copy-all-image"
   | "delete"
+  | "component"
+  | "detach"
+  | "reset"
+  | "main"
+  | "rename-comp"
   | "shape"
   | "frame"
   | "all"
@@ -1643,12 +2508,23 @@ function ContextMenu(props: {
   item: boolean;
   count: number;
   canEdit: boolean;
+  /** 選了一個向量路徑：封閉或開放 */
+  path: "open" | "closed" | null;
+  canFlip: boolean;
+  canConvert: boolean;
+  /** 選了兩個以上可以做布林運算的圖形 */
+  canBool: boolean;
   /** 選了一個畫板：可以匯出 */
   frame: string | null;
   grouped: boolean;
   canGroup: boolean;
   canPaste: boolean;
   grid: boolean;
+  /** Sketch：有元件的操作、匯出網頁、在這裡加畫板 */
+  sketch: boolean;
+  canComponent: boolean;
+  /** 選了一個元件的本體或一個實例 */
+  comp: { main: boolean; id: string } | null;
   onClose: () => void;
   act: (a: MenuAction) => void;
 }) {
@@ -1666,11 +2542,34 @@ function ContextMenu(props: {
         <>
           {props.count > 1 && <div className="popover-count">{props.count} items selected</div>}
           {props.canEdit && row("edit", props.frame ? "Rename frame" : "Edit text", <TextIcon />, "Enter")}
+          {props.path && row("edit-path", "Edit path", <PenToolIcon />, "Enter")}
+          {props.path && row(props.path === "open" ? "close-path" : "open-path", props.path === "open" ? "Close path" : "Open path", <PenToolIcon />)}
+          {props.canConvert && row("to-path", "Convert to path", <PenToolIcon />)}
+          {props.canBool && (
+            <>
+              <div className="popover-sep" />
+              {BOOL_OPS.map((op) => (
+                <Fragment key={op}>{row(`bool-${op}`, BOOL_LABEL[op], <BoolIcon op={op} />, BOOL_KEY[op])}</Fragment>
+              ))}
+              <div className="popover-sep" />
+            </>
+          )}
+          {props.canFlip && row("flip-h", "Flip horizontal", <SwapIcon />)}
+          {props.canFlip && row("flip-v", "Flip vertical", <SwapIcon style={{ transform: "rotate(90deg)" }} />)}
           {row("duplicate", "Duplicate", <CopyIcon />, "Ctrl+D")}
           {row("copy", "Copy", <CopyIcon />, "Ctrl+C")}
           {row("copy-image", "Copy as image", <ImageIcon />, "Ctrl+Shift+C")}
           {row("front", "Bring to front", <FrontIcon />, "Ctrl+Shift+F")}
           {row("back", "Send to back", <BackIcon />, "Ctrl+Shift+B")}
+          {props.canComponent && row("component", "Create component", <ComponentIcon />, "Ctrl+Alt+K")}
+          {props.comp?.main && row("rename-comp", "Rename component", <ComponentIcon />)}
+          {props.comp && !props.comp.main && (
+            <>
+              {row("main", "Go to main component", <ComponentIcon />)}
+              {row("reset", "Reset instance", <ComponentIcon />)}
+              {row("detach", "Detach instance", <ComponentIcon />, "Ctrl+Alt+B")}
+            </>
+          )}
           {props.canGroup && row("group", "Group", <SectionIcon />, "Ctrl+G")}
           {props.grouped && row("ungroup", "Ungroup", <SectionIcon />, "Ctrl+Shift+G")}
           {row("hide", "Hide", <EyeOffIcon />, "Ctrl+Shift+H")}
@@ -1678,7 +2577,7 @@ function ContextMenu(props: {
           {props.frame && (
             <>
               <div className="popover-sep" />
-              {row("export-html", "Export frame as web page", <ExportIcon />, ".html")}
+              {props.sketch && row("export-html", "Export frame as web page", <ExportIcon />, ".html")}
               {row("export-png", "Export frame as image", <ExportIcon />, ".png")}
             </>
           )}
@@ -1687,7 +2586,7 @@ function ContextMenu(props: {
         </>
       ) : (
         <>
-          {row("frame", "Add frame here…", <FrameIcon />)}
+          {props.sketch && row("frame", "Add frame here…", <FrameIcon />)}
           {row("shape", "Add shape here…", <ShapesIcon />)}
           {props.canPaste && row("paste", "Paste", <CopyIcon />, "Ctrl+V")}
           {row("all", "Select all", <SelectAllIcon />, "Ctrl+A")}
@@ -1801,7 +2700,9 @@ function LayersPanel(props: {
             onPointerDown={(e) => down(e, s)}
             onDoubleClick={() => setRenaming(s.id)}
           >
-            <span className="dw-layer-icon">{s.kind === "frame" ? <FrameIcon /> : s.kind === "image" ? <ImageIcon /> : s.kind === "text" ? <TextIcon /> : <KindThumb kind={s.kind} />}</span>
+            <span className="dw-layer-icon">
+              {s.kind === "frame" ? <FrameIcon /> : s.kind === "image" ? <ImageIcon /> : s.kind === "text" ? <TextIcon /> : s.kind === "path" ? <PenToolIcon /> : <KindThumb kind={s.kind} />}
+            </span>
             {renaming === s.id ? (
               <input
                 className="dw-layer-input"

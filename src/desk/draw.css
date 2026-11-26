@@ -14,7 +14,8 @@
     }
 }
 
-.kind-draw .dp-body {
+.kind-draw .dp-body,
+.kind-sketch .dp-body {
   display: flex;
   overflow: hidden;
 }
@@ -86,6 +87,31 @@
   stroke: var(--ed-accent);
   stroke-width: 1.5;
   vector-effect: non-scaling-stroke;
+}
+
+/* 旋轉的控制點：選取上方的小圓與短線，拖曳時旁邊顯示角度 */
+.dw-rotate line {
+  stroke: var(--ed-accent);
+}
+.dw-rotate-hit {
+  fill: transparent;
+  cursor: grab;
+}
+.dw-rotate-knob {
+  fill: var(--board-card);
+  stroke: var(--ed-accent);
+  pointer-events: none;
+}
+.dw-turning {
+  position: absolute;
+  z-index: 30;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--ed-text);
+  color: var(--ed-bg);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
 
 /* 藍色圓點（同白板卡片的 .bc-dot） */
@@ -526,6 +552,15 @@
   grid-template-columns: 1fr 1fr;
   gap: 6px;
 }
+/* 角度：數字欄＋左轉、右轉 90° */
+.dwb-grid.dwb-rot {
+  grid-template-columns: 1fr auto auto;
+  align-items: end;
+}
+.dwb-turn {
+  padding: 0 8px;
+  white-space: nowrap;
+}
 .dwb-field {
   display: flex;
   align-items: center;
@@ -612,4 +647,87 @@
   color: var(--ed-muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+
+/* 向量：路徑的點選範圍、節點編輯、鋼筆與鉛筆畫到一半 */
+.dw-path-hit {
+  stroke: transparent;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.dw-vedit-line {
+  fill: none;
+  stroke: var(--ed-accent);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+.dw-vnode {
+  fill: var(--board-card);
+  stroke: var(--ed-accent);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+  cursor: move;
+}
+.dw-vnode.on {
+  fill: var(--ed-accent);
+}
+.dw-vhandle-line {
+  stroke: var(--ed-accent);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+.dw-vhandle {
+  fill: var(--board-card);
+  stroke: var(--ed-accent);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+  cursor: move;
+}
+.dw-pen * {
+  pointer-events: none;
+}
+.dw-pen-line,
+.dw-pencil {
+  fill: none;
+  stroke: var(--draw-line);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.dw-pen-rubber {
+  fill: none;
+  stroke: var(--ed-accent);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+  vector-effect: non-scaling-stroke;
+}
+.dw-pen-close {
+  fill: none;
+  stroke: var(--ed-accent);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.dw-mode-tip {
+  position: absolute;
+  top: 60px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  max-width: calc(100% - 32px);
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: var(--ed-popover);
+  box-shadow: 0 2px 8px rgba(15, 15, 15, 0.12);
+  color: var(--ed-muted);
+  font-size: 12px;
+  text-align: center;
+  pointer-events: none;
+}
+.dwb-bool {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }

@@ -1,5 +1,6 @@
 import { COLORS, type Color } from "../editor/inline";
 import { boundsOf, newId, type Rect } from "./board";
+import { fromAbs, markSmooth, parseSvgD, parseVPath, toAbs, vpathD, type VNode, type VPath } from "./vector";
 
 /**
  * Draw：參考 draw.io 的圖表（流程圖、架構圖）。Dock 的一種文件（`kind: "draw"`）。
@@ -10,9 +11,11 @@ import { boundsOf, newId, type Rect } from "./board";
  * - 顏色用 App 的色盤名稱（`Paint`），畫面上換成 CSS 變數，跟著淺色／深色主題；
  *   匯出時才換成固定的顏色（`drawExport.ts`）。
  *
- * - 網頁設計（參考 Figma）：畫板（`frame`，裡面的圖形 `parent` 指向它、跟著搬、超出的裁掉）、圖片（`image`，
+ * - 介面設計（Sketch 文件用，參考 Figma；Draw 不能新增畫板，見 `src/sketch/sketch.ts`）：畫板（`frame`，裡面的圖形 `parent` 指向它、跟著搬、超出的裁掉）、圖片（`image`，
  *   `src` 是 `media/檔名` 或 data URL）、任意色碼（`#rrggbb`）、圓角、透明度、字型、字重、行高、字距、陰影、
  *   圖層（名稱、隱藏、鎖定、群組 `group`）。畫板裡一律用淺色主題的顏色（像一張紙），不跟著深色主題。
+ * - 向量（參考 Figma／Illustrator）：`kind: "path"` 的圖形，節點與把手存在 `path`（比例座標，`vector.ts`），
+ *   用鋼筆、鉛筆畫出來，或把其他圖形轉成路徑（`convertToPath`）。
  *
  * 記憶體裡 `DockDoc.content` 是 `serializeDiagram` 的 JSON 字串，存檔時寫成 `draw` 物件。這裡都是純函式。
  */
@@ -38,6 +41,7 @@ export const SHAPE_KINDS = [
   "text",
   "frame",
   "image",
+  "path",
 ] as const;
 export type ShapeKind = (typeof SHAPE_KINDS)[number];
 
@@ -57,10 +61,13 @@ export const SHAPE_INFO: Record<ShapeKind, { label: string; w: number; h: number
   text: { label: "Text", w: 120, h: 30 },
   frame: { label: "Frame", w: 390, h: 844 },
   image: { label: "Image", w: 240, h: 160 },
+  path: { label: "Vector", w: 100, h: 100 },
 };
 
 /** 圖形選單裡的種類（畫板與圖片在工具列上另外有按鈕） */
-export const MENU_KINDS: ShapeKind[] = SHAPE_KINDS.filter((k) => k !== "frame" && k !== "image");
+export const MENU_KINDS: ShapeKind[] = SHAPE_KINDS.filter((k) => k !== "frame" && k !== "image" && k !== "path");
+/** 可以轉成向量路徑的種類（文字、畫板、圖片、路徑本身以外） */
+export const canConvertToPath = (k: ShapeKind) => MENU_KINDS.includes(k) && k !== "text";
 
 /** 畫板的尺寸 */
 export const FRAME_PRESETS = [
@@ -90,6 +97,10 @@ export const FONTS = ["", "Segoe UI", "Arial", "Helvetica", "Verdana", "Georgia"
 export type Dash = "solid" | "dashed" | "dotted";
 export type HAlign = "left" | "center" | "right";
 export type VAlign = "top" | "middle" | "bottom";
+export type Cap = "butt" | "round" | "square";
+export type Join = "miter" | "round" | "bevel";
+export const CAPS: Cap[] = ["butt", "round", "square"];
+export const JOINS: Join[] = ["miter", "round", "bevel"];
 
 export interface ShapeStyle {
   fill: Paint;
@@ -115,6 +126,9 @@ export interface ShapeStyle {
   spacing: number;
   /** 圖片怎麼放進框裡 */
   fit: Fit;
+  /** 線的端點與轉角（向量路徑才改得到） */
+  cap: Cap;
+  join: Join;
 }
 
 export interface Shape {
@@ -137,6 +151,20 @@ export interface Shape {
   group?: string;
   /** 圖片：`media/檔名` 或 data URL */
   src?: string;
+  /** 向量路徑（`kind: "path"`）：比例座標，見 `vector.ts` */
+  path?: VPath;
+  /** 旋轉角度（度，順時針，繞中心；-180 < rot ≤ 180，小數點後兩位，0 不寫）。畫板不能轉；向量路徑轉的時候直接轉節點，不留角度 */
+  rot?: number;
+  /** Sketch：這個圖形是元件（`Diagram.components` 的 id）的本體 */
+  master?: string;
+  /** Sketch：這個圖形屬於元件的實例；`src` 是本體裡對應的圖形，實例的 id 是 `group` */
+  inst?: { comp: string; src: string };
+}
+
+/** Sketch 的元件（參考 Figma 的 Component）：本體是 `master` 指向它的圖形，實例跟著本體改（`src/sketch/sketch.ts`） */
+export interface Component {
+  id: string;
+  name: string;
 }
 
 export type Side = "top" | "right" | "bottom" | "left";
@@ -170,6 +198,8 @@ export interface Diagram {
   edges: Edge[];
   /** 顯示格線（也是拖曳時對齊的格子） */
   grid: boolean;
+  /** Sketch 的元件（沒有就不寫） */
+  components?: Component[];
 }
 
 export const GRID = 10;
@@ -196,7 +226,10 @@ export function defaultShapeStyle(kind: ShapeKind): ShapeStyle {
     lineHeight: 1.4,
     spacing: 0,
     fit: "cover",
+    cap: "butt",
+    join: "round",
   };
+  if (kind === "path") return { ...base, fill: "none", width: 2, cap: "round" };
   if (kind === "text") return { ...base, fill: "none", stroke: "none" };
   if (kind === "note") return { ...base, fill: "yellow", stroke: "yellow", shadow: "sm" };
   if (kind === "actor") return { ...base, valign: "bottom" };
@@ -231,7 +264,7 @@ function parseShapeStyle(v: unknown, kind: ShapeKind): ShapeStyle {
     fill: paint(o.fill, d.fill),
     stroke: paint(o.stroke, d.stroke),
     color: paint(o.color, d.color),
-    width: Math.max(0.5, Math.min(12, num(o.width, d.width))),
+    width: Math.max(0.5, Math.min(kind === "path" ? 40 : 12, num(o.width, d.width))),
     dash: pick(o.dash, DASHES, d.dash),
     size: Math.max(6, Math.min(400, num(o.size, d.size))),
     // 舊檔案是 bold: true
@@ -246,6 +279,8 @@ function parseShapeStyle(v: unknown, kind: ShapeKind): ShapeStyle {
     lineHeight: Math.max(0.5, Math.min(4, num(o.lineHeight, d.lineHeight))),
     spacing: Math.max(-20, Math.min(50, num(o.spacing, d.spacing))),
     fit: pick(o.fit, ["cover", "contain"] as const, d.fit),
+    cap: pick(o.cap, CAPS, d.cap),
+    join: pick(o.join, JOINS, d.join),
   };
 }
 
@@ -295,8 +330,9 @@ export function diagramFrom(raw: unknown): Diagram {
       kind,
       x: num(s.x, 0),
       y: num(s.y, 0),
-      w: Math.max(MIN_SIZE, num(s.w, SHAPE_INFO[kind].w)),
-      h: Math.max(MIN_SIZE, num(s.h, SHAPE_INFO[kind].h)),
+      // 讀檔只擋掉 0：細線（分隔線）可以只有 1px 高，MIN_SIZE 是拖曳改大小時的下限
+      w: Math.max(1, num(s.w, SHAPE_INFO[kind].w)),
+      h: Math.max(1, num(s.h, SHAPE_INFO[kind].h)),
       text: str(s.text),
       style: parseShapeStyle(s.style, kind),
     };
@@ -306,8 +342,31 @@ export function diagramFrom(raw: unknown): Diagram {
     if (s.locked === true) out.locked = true;
     if (typeof s.group === "string" && s.group) out.group = s.group;
     if (typeof s.src === "string" && s.src) out.src = s.src;
+    if (kind === "path") {
+      const vp = parseVPath(s.path);
+      if (!vp) return [];
+      out.path = vp;
+    }
+    const rot = normRot(num(s.rot, 0));
+    if (rot && kind !== "frame" && kind !== "path") out.rot = rot;
+    if (typeof s.master === "string" && s.master && kind !== "frame") out.master = s.master;
+    const inst = s.inst as Record<string, unknown> | null;
+    if (!out.master && inst && typeof inst === "object" && typeof inst.comp === "string" && typeof inst.src === "string" && out.group && kind !== "frame")
+      out.inst = { comp: inst.comp, src: inst.src };
     return [out];
   });
+  // 元件：指向不存在元件的本體與實例拿掉標記
+  const components: Component[] = [];
+  for (const c of Array.isArray(o.components) ? o.components : []) {
+    const x = c as Record<string, unknown> | null;
+    if (!x || typeof x !== "object" || typeof x.id !== "string" || !x.id || components.some((y) => y.id === x.id)) continue;
+    components.push({ id: x.id, name: typeof x.name === "string" && x.name.trim() ? x.name : "Component" });
+  }
+  const compIds = new Set(components.map((c) => c.id));
+  for (const s of shapes) {
+    if (s.master && !compIds.has(s.master)) delete s.master;
+    if (s.inst && !compIds.has(s.inst.comp)) delete s.inst;
+  }
   // 只能放在存在的畫板裡（畫板不能放進畫板）
   const frames = new Set(shapes.filter((s) => s.kind === "frame").map((s) => s.id));
   for (const s of shapes) if (s.parent !== undefined && (!frames.has(s.parent) || s.kind === "frame")) delete s.parent;
@@ -320,11 +379,18 @@ export function diagramFrom(raw: unknown): Diagram {
     seen.add(e.id);
     return [{ id: e.id, from, to, label: str(e.label), style: parseEdgeStyle(e.style) }];
   });
-  return { shapes, edges, grid: typeof o.grid === "boolean" ? o.grid : true };
+  const out: Diagram = { shapes, edges, grid: typeof o.grid === "boolean" ? o.grid : true };
+  if (components.length) out.components = components;
+  return out;
 }
 
 /** 存檔用的物件。 */
-export const diagramData = (d: Diagram) => ({ shapes: d.shapes, edges: d.edges, grid: d.grid });
+export const diagramData = (d: Diagram) => ({
+  shapes: d.shapes,
+  edges: d.edges,
+  grid: d.grid,
+  ...(d.components?.length ? { components: d.components } : {}),
+});
 export const serializeDiagram = (d: Diagram) => JSON.stringify(diagramData(d));
 
 /* ─── 幾何 ─── */
@@ -344,16 +410,69 @@ export const NORMAL: Record<Side, Pt> = {
   left: { x: -1, y: 0 },
 };
 
-export function sidePoint(r: Rect, side: Side): Pt {
-  if (side === "top") return { x: r.x + r.w / 2, y: r.y };
-  if (side === "bottom") return { x: r.x + r.w / 2, y: r.y + r.h };
-  if (side === "left") return { x: r.x, y: r.y + r.h / 2 };
-  return { x: r.x + r.w, y: r.y + r.h / 2 };
+/* ─── 旋轉 ─── */
+
+/** 有角度的外框（rot 是度，順時針，繞中心） */
+export type RotRect = Rect & { rot?: number };
+
+/** 角度整理到 -180 < a ≤ 180，只留小數點後兩位（0.01°）；四捨五入後是 0 就是 0。 */
+export function normRot(a: number): number {
+  let m = ((a % 360) + 360) % 360;
+  if (m > 180) m -= 360;
+  // 先換到 -180～180 再四捨五入，才不會出現 359.99 − 360 這種浮點數尾巴
+  const r = Math.round(m * 100) / 100;
+  if (r === -180) return 180;
+  return r === 0 ? 0 : r;
 }
 
-/** 面向某一點的邊（依寬高比例算，扁的圖形左右邊比較容易選到）。 */
-export function facingSide(r: Rect, toward: Pt): Side {
+/** 繞 c 轉 deg 度（順時針，畫面的 y 軸朝下） */
+export function rotatePt(p: Pt, c: Pt, deg: number): Pt {
+  if (!deg) return p;
+  const a = (deg * Math.PI) / 180;
+  const cos = Math.cos(a);
+  const sin = Math.sin(a);
+  const dx = p.x - c.x;
+  const dy = p.y - c.y;
+  return { x: c.x + dx * cos - dy * sin, y: c.y + dx * sin + dy * cos };
+}
+const rotateVec = (v: Pt, deg: number): Pt => rotatePt(v, { x: 0, y: 0 }, deg);
+
+/** 四個角（畫布座標，照 左上、右上、右下、左下） */
+export function cornersOf(r: RotRect): Pt[] {
   const c = centerOf(r);
+  return [
+    { x: r.x, y: r.y },
+    { x: r.x + r.w, y: r.y },
+    { x: r.x + r.w, y: r.y + r.h },
+    { x: r.x, y: r.y + r.h },
+  ].map((p) => rotatePt(p, c, r.rot ?? 0));
+}
+
+/** 轉過的圖形實際佔的範圍（沒轉就是外框本身）：對齊、框選、內容範圍用它。 */
+export function boxOf(r: RotRect): Rect {
+  if (!r.rot) return rectOf(r);
+  return boundsOf(cornersOf(r).map((p) => ({ x: p.x, y: p.y, w: 0, h: 0 })))!;
+}
+
+/** 邊的方向（轉過的圖形跟著轉） */
+export const sideNormal = (r: RotRect, side: Side): Pt => rotateVec(NORMAL[side], r.rot ?? 0);
+
+export function sidePoint(r: RotRect, side: Side): Pt {
+  const p =
+    side === "top"
+      ? { x: r.x + r.w / 2, y: r.y }
+      : side === "bottom"
+        ? { x: r.x + r.w / 2, y: r.y + r.h }
+        : side === "left"
+          ? { x: r.x, y: r.y + r.h / 2 }
+          : { x: r.x + r.w, y: r.y + r.h / 2 };
+  return r.rot ? rotatePt(p, centerOf(r), r.rot) : p;
+}
+
+/** 面向某一點的邊（依寬高比例算，扁的圖形左右邊比較容易選到；轉過的圖形用它自己的方向算）。 */
+export function facingSide(r: RotRect, toward0: Pt): Side {
+  const c = centerOf(r);
+  const toward = r.rot ? rotatePt(toward0, c, -r.rot) : toward0;
   const dx = (toward.x - c.x) / Math.max(r.w, 1);
   const dy = (toward.y - c.y) / Math.max(r.h, 1);
   if (Math.abs(dx) >= Math.abs(dy)) return dx >= 0 ? "right" : "left";
@@ -361,7 +480,7 @@ export function facingSide(r: Rect, toward: Pt): Side {
 }
 
 /** 離某一點最近的邊的中點；距離在 tol 以內才算（拖曳連線時吸附到邊上）。 */
-export function nearSide(r: Rect, p: Pt, tol: number): Side | null {
+export function nearSide(r: RotRect, p: Pt, tol: number): Side | null {
   let best: Side | null = null;
   let bd = tol;
   for (const s of SIDES) {
@@ -375,8 +494,10 @@ export function nearSide(r: Rect, p: Pt, tol: number): Side | null {
 }
 
 /** 從圖形中心往 toward 的射線碰到外框的點（橢圓、菱形算真的外框，其他用方框）。 */
-export function boundaryPoint(s: Shape, toward: Pt): Pt {
+export function boundaryPoint(s: Shape, toward0: Pt): Pt {
   const c = centerOf(s);
+  if (s.rot) return rotatePt(boundaryPoint({ ...s, rot: undefined }, rotatePt(toward0, c, -s.rot)), c, s.rot);
+  const toward = toward0;
   const dx = toward.x - c.x;
   const dy = toward.y - c.y;
   if (!dx && !dy) return c;
@@ -512,10 +633,15 @@ function resolve(end: End, other: Pt, route: Route, map: ShapeMap): { p: Pt; dir
   if (!("shape" in end)) return { p: { x: end.x, y: end.y }, dir: null };
   const s = map.get(end.shape);
   if (!s) return null;
-  if (end.side) return { p: sidePoint(s, end.side), dir: NORMAL[end.side] };
+  // 直角路線只能水平或垂直出去：轉過的圖形取最接近的方向
+  const dirOf = (side: Side) => {
+    const n = sideNormal(s, side);
+    return route === "orthogonal" && s.rot ? (Math.abs(n.x) >= Math.abs(n.y) ? { x: Math.sign(n.x), y: 0 } : { x: 0, y: Math.sign(n.y) }) : n;
+  };
+  if (end.side) return { p: sidePoint(s, end.side), dir: dirOf(end.side) };
   if (route === "straight") return { p: boundaryPoint(s, other), dir: null };
   const side = facingSide(s, other);
-  return { p: sidePoint(s, side), dir: NORMAL[side] };
+  return { p: sidePoint(s, side), dir: dirOf(side) };
 }
 
 /** 把點列畫成路徑，轉角圓一點。 */
@@ -685,6 +811,12 @@ export function shapePath(kind: ShapeKind, w: number, h: number, radius?: number
   }
 }
 
+/** 圖形的外框路徑（局部座標）：向量路徑畫節點，其他照種類 */
+export function shapeD(s: Pick<Shape, "kind" | "w" | "h" | "style" | "path">): string {
+  if (s.kind === "path") return s.path ? vpathD(s.path, s.w, s.h) : "";
+  return shapePath(s.kind, s.w, s.h, s.kind === "rounded" || s.style.radius !== null ? radiusOf(s) : undefined);
+}
+
 /** 圖形裡放文字的範圍（局部座標）：菱形、三角形等要往內縮；人形的文字在下面。 */
 export function textBox(kind: ShapeKind, w: number, h: number): Rect {
   const pad = 6;
@@ -762,13 +894,176 @@ export const setEdgeStyle = (d: Diagram, ids: Iterable<string>, patch: Partial<E
 /** 換圖形的種類（位置、大小、文字照舊；文字方塊與便利貼的預設顏色跟著換）。 */
 export function setKind(d: Diagram, ids: Iterable<string>, kind: ShapeKind): Diagram {
   return patchShapes(d, ids, (s) => {
-    if (s.kind === kind) return s;
+    if (s.kind === kind || s.kind === "path" || kind === "path") return s;
     const was = defaultShapeStyle(s.kind);
     const now = defaultShapeStyle(kind);
     const style = { ...s.style };
     for (const k of ["fill", "stroke", "valign", "shadow"] as const) if (style[k] === was[k]) (style as Record<string, unknown>)[k] = now[k];
     return { ...s, kind, style };
   });
+}
+
+/**
+ * 轉成向量路徑（參考 Figma 的 Flatten）：外框變成可以編輯節點的路徑，樣式照舊。
+ * 有文字的圖形，文字另外變成一個文字方塊，和路徑放在同一個群組。回傳新的選取。
+ */
+export function convertToPath(d: Diagram, ids: Iterable<string>): { diagram: Diagram; ids: string[] } {
+  const set = new Set(ids);
+  const shapes: Shape[] = [];
+  const picked: string[] = [];
+  let converted = false;
+  for (const s of d.shapes) {
+    if (!set.has(s.id) || !canConvertToPath(s.kind)) {
+      shapes.push(s);
+      if (set.has(s.id)) picked.push(s.id);
+      continue;
+    }
+    const flat = parseSvgD(shapeD(s)).map((sp) => ({ ...sp, nodes: sp.nodes.map((n) => ({ ...n, x: n.x + s.x, y: n.y + s.y })) }));
+    // 轉過的圖形：角度直接轉進節點
+    const abs = s.rot ? rotateAbsPath(flat, centerOf(s), s.rot) : flat;
+    if (!abs.length) {
+      shapes.push(s);
+      continue;
+    }
+    const fit = fromAbs(markSmooth(abs));
+    converted = true;
+    const style = { ...s.style };
+    if (s.kind === "actor" && style.fill === "default") style.fill = "none";
+    const text = s.text.trim();
+    const group = text ? (s.group ?? newId()) : s.group;
+    const out: Shape = { ...s, kind: "path", x: fit.x, y: fit.y, w: fit.w, h: fit.h, path: fit.path, text: "", style };
+    delete out.rot;
+    if (group) out.group = group;
+    shapes.push(out);
+    picked.push(out.id);
+    if (text) {
+      const tb = textBox(s.kind, s.w, s.h);
+      // 文字方塊留著角度，中心跟著轉
+      const tc = rotatePt({ x: s.x + tb.x + tb.w / 2, y: s.y + tb.y + tb.h / 2 }, centerOf(s), s.rot ?? 0);
+      const t: Shape = {
+        id: newId(),
+        kind: "text",
+        x: tc.x - tb.w / 2,
+        y: tc.y - tb.h / 2,
+        w: Math.max(MIN_SIZE, tb.w),
+        h: Math.max(MIN_SIZE, tb.h),
+        text: s.text,
+        style: { ...s.style, fill: "none", stroke: "none", shadow: "none" },
+        group,
+      };
+      if (s.rot) t.rot = s.rot;
+      if (s.parent) t.parent = s.parent;
+      shapes.push(t);
+      picked.push(t.id);
+    }
+  }
+  return { diagram: converted ? { ...d, shapes } : d, ids: picked };
+}
+
+/* ─── 旋轉的編輯 ─── */
+
+/** 畫布座標的路徑繞 c 轉 deg 度（節點轉、把手跟著轉方向） */
+export function rotateAbsPath(p: VPath, c: Pt, deg: number): VPath {
+  return p.map((sp) => ({
+    ...sp,
+    nodes: sp.nodes.map((n) => {
+      const q = rotatePt(n, c, deg);
+      const o: VNode = { x: q.x, y: q.y };
+      if (n.in) o.in = rotateVec(n.in, deg);
+      if (n.out) o.out = rotateVec(n.out, deg);
+      if (n.smooth) o.smooth = true;
+      return o;
+    }),
+  }));
+}
+
+/** 一個圖形繞 pivot 轉 deg 度：位置繞著轉、角度加上去；向量路徑直接轉節點（外框重新算）。畫板不轉。 */
+export function rotateShape(s: Shape, deg: number, pivot: Pt = centerOf(s)): Shape {
+  if (!deg || s.kind === "frame") return s;
+  if (s.kind === "path" && s.path) {
+    const fit = fromAbs(rotateAbsPath(toAbs(s.path, s), pivot, deg));
+    return { ...s, x: fit.x, y: fit.y, w: fit.w, h: fit.h, path: fit.path };
+  }
+  const c = rotatePt(centerOf(s), pivot, deg);
+  const out: Shape = { ...s, x: c.x - s.w / 2, y: c.y - s.h / 2 };
+  const rot = normRot((s.rot ?? 0) + deg);
+  if (rot) out.rot = rot;
+  else delete out.rot;
+  return out;
+}
+
+/** 選取的圖形一起繞 pivot 轉（沒有 pivot 就各自繞自己的中心）。 */
+export function rotateItems(d: Diagram, ids: Iterable<string>, deg: number, pivot?: Pt): Diagram {
+  if (!deg) return d;
+  return patchShapes(d, ids, (s) => rotateShape(s, deg, pivot));
+}
+
+/** 角度設成 deg（樣式列的 Rotation）；向量路徑沒有角度，就轉 deg 度。 */
+export function setRotation(d: Diagram, ids: Iterable<string>, deg: number): Diagram {
+  return patchShapes(d, ids, (s) => (s.kind === "path" ? rotateShape(s, deg) : rotateShape(s, normRot(deg - (s.rot ?? 0)))));
+}
+
+/** 改大小的另一邊（拖右下角時固定左上角） */
+const OPPOSITE_HANDLE: Record<Handle, Handle> = { n: "s", s: "n", e: "w", w: "e", ne: "sw", sw: "ne", nw: "se", se: "nw" };
+const handleAt = (r: Rect, h: Handle): Pt => ({
+  x: r.x + (h.includes("w") ? 0 : h.includes("e") ? r.w : r.w / 2),
+  y: r.y + (h.includes("n") ? 0 : h.includes("s") ? r.h : r.h / 2),
+});
+
+/**
+ * 轉過的圖形改大小：拖曳的距離換成圖形自己的方向，改完再移動，讓對面的控制點留在畫面上原本的位置。
+ * 沒轉就和 `resizeRect` 一樣。
+ */
+export function resizeRotated(r: RotRect, h: Handle, dx: number, dy: number, keep = false, min = MIN_SIZE): Rect {
+  const deg = r.rot ?? 0;
+  if (!deg) return resizeRect(r, h, dx, dy, keep, min);
+  const l = rotateVec({ x: dx, y: dy }, -deg);
+  const n = resizeRect(r, h, l.x, l.y, keep, min);
+  const opp = OPPOSITE_HANDLE[h];
+  const before = rotatePt(handleAt(r, opp), centerOf(r), deg);
+  const after = rotatePt(handleAt(n, opp), centerOf(n), deg);
+  return { x: n.x + before.x - after.x, y: n.y + before.y - after.y, w: n.w, h: n.h };
+}
+
+/** 可以做布林運算的圖形：向量路徑與可以轉成路徑的圖形 */
+export const canBoolean = (s: Shape) => s.kind === "path" || canConvertToPath(s.kind);
+
+/**
+ * 布林運算的準備：選取裡可以運算的圖形先轉成路徑（文字留下來變成文字方塊），
+ * 回傳轉好的圖表、參與運算的 id（照上下層順序，下面的在前）與它們畫布座標的路徑。少於兩個是 null。
+ */
+export function booleanSources(d: Diagram, ids: Iterable<string>): { diagram: Diagram; ids: string[]; paths: VPath[] } | null {
+  const set = new Set(ids);
+  const picked = d.shapes.filter((s) => set.has(s.id) && canBoolean(s));
+  if (picked.length < 2) return null;
+  const conv = convertToPath(
+    d,
+    picked.filter((s) => s.kind !== "path").map((s) => s.id),
+  ).diagram;
+  const pickedIds = new Set(picked.map((s) => s.id));
+  const shapes = conv.shapes.filter((s) => pickedIds.has(s.id) && s.path);
+  return { diagram: conv, ids: shapes.map((s) => s.id), paths: shapes.map((s) => toAbs(s.path!, s)) };
+}
+
+/**
+ * 布林運算的結果換掉參與運算的圖形：放在最下面那個的位置與圖層、用它的樣式與名稱、所在的畫板；
+ * 接在被換掉的圖形上的連線改接到結果。回傳新的 id。
+ */
+export function replaceWithPath(d: Diagram, ids: string[], abs: VPath): { diagram: Diagram; id: string } {
+  const set = new Set(ids);
+  const base = d.shapes.find((s) => set.has(s.id));
+  if (!base) return { diagram: d, id: "" };
+  const fit = fromAbs(abs);
+  const out: Shape = { ...base, id: newId(), kind: "path", x: fit.x, y: fit.y, w: fit.w, h: fit.h, path: fit.path, text: "" };
+  delete out.group;
+  const shapes: Shape[] = [];
+  for (const s of d.shapes) {
+    if (s.id === base.id) shapes.push(out);
+    else if (!set.has(s.id)) shapes.push(s);
+  }
+  const re = (end: End): End => ("shape" in end && set.has(end.shape) ? { shape: out.id, side: end.side } : end);
+  const edges = d.edges.map((e) => ({ ...e, from: re(e.from), to: re(e.to) })).filter((e) => !("shape" in e.from && "shape" in e.to && e.from.shape === e.to.shape));
+  return { diagram: { ...d, shapes, edges }, id: out.id };
 }
 
 /** 加上選取的畫板裡的圖形。 */
@@ -879,6 +1174,7 @@ export function pasteClip(d: Diagram, clip: Clip, dx: number, dy: number): { dia
   for (const s of clip.shapes) ids.set(s.id, newId());
   const groups = new Map<string, string>();
   const frames = new Set(d.shapes.filter((s) => s.kind === "frame").map((s) => s.id));
+  const comps = new Set((d.components ?? []).map((c) => c.id));
   const shapes = clip.shapes.map((s) => {
     const out: Shape = { ...s, id: ids.get(s.id)!, x: s.x + dx, y: s.y + dy };
     if (s.parent) {
@@ -891,6 +1187,11 @@ export function pasteClip(d: Diagram, clip: Clip, dx: number, dy: number): { dia
       if (!groups.has(s.group)) groups.set(s.group, newId());
       out.group = groups.get(s.group);
     }
+    // 複製元件的本體，貼上的是實例（參考 Figma）；元件已經不在就是一般的圖形
+    if (s.master) {
+      delete out.master;
+      if (comps.has(s.master) && out.group) out.inst = { comp: s.master, src: s.id };
+    } else if (s.inst && !comps.has(s.inst.comp)) delete out.inst;
     return out;
   });
   const mv = (end: End): End => ("shape" in end ? { shape: ids.get(end.shape) ?? end.shape, side: end.side } : { x: end.x + dx, y: end.y + dy });
@@ -1055,17 +1356,20 @@ export function addFrame(d: Diagram, preset: { label: string; w: number; h: numb
 /** 群組：至少兩個圖形；回傳群組 id。 */
 export function groupItems(d: Diagram, ids: Iterable<string>): { diagram: Diagram; group: string | null } {
   const set = new Set(ids);
-  const picked = d.shapes.filter((s) => set.has(s.id) && s.kind !== "frame");
+  // 元件的本體與實例本身就是一組，不能再和別的圖形群組
+  const picked = d.shapes.filter((s) => set.has(s.id) && s.kind !== "frame" && !s.master && !s.inst);
   if (picked.length < 2) return { diagram: d, group: null };
   const g = newId();
   return { diagram: patchShapes(d, picked.map((s) => s.id), (s) => ({ ...s, group: g })), group: g };
 }
 
+/** 取消群組；實例的取消群組就是解除連結（Detach），元件的本體不能取消群組。 */
 export function ungroupItems(d: Diagram, ids: Iterable<string>): Diagram {
   return patchShapes(d, ids, (s) => {
-    if (!s.group) return s;
+    if (!s.group || s.master) return s;
     const out = { ...s };
     delete out.group;
+    delete out.inst;
     return out;
   });
 }
@@ -1127,7 +1431,7 @@ export function contentBounds(d: Diagram): Rect | null {
   const map = shapeMap(d);
   const rects: Rect[] = d.shapes
     .filter((s) => !s.hidden)
-    .map((s) => (s.kind === "actor" ? { x: s.x - 40, y: s.y, w: s.w + 80, h: s.h + 30 } : s.kind === "frame" ? { x: s.x, y: s.y - 24, w: s.w, h: s.h + 24 } : rectOf(s)));
+    .map((s) => (s.rot ? boxOf(s) : s.kind === "actor" ? { x: s.x - 40, y: s.y, w: s.w + 80, h: s.h + 30 } : s.kind === "frame" ? { x: s.x, y: s.y - 24, w: s.w, h: s.h + 24 } : rectOf(s)));
   for (const e of d.edges) {
     const g = edgeGeometry(e, map);
     if (g) for (const p of g.pts) rects.push({ x: p.x, y: p.y, w: 0, h: 0 });
@@ -1139,7 +1443,7 @@ export function contentBounds(d: Diagram): Rect | null {
 export function itemsIn(d: Diagram, box: Rect): string[] {
   const map = shapeMap(d);
   const inside = (r: Rect) => r.x >= box.x && r.y >= box.y && r.x + r.w <= box.x + box.w && r.y + r.h <= box.y + box.h;
-  const out = d.shapes.filter((s) => !s.hidden && !s.locked && inside(rectOf(s))).map((s) => s.id);
+  const out = d.shapes.filter((s) => !s.hidden && !s.locked && inside(boxOf(s))).map((s) => s.id);
   for (const e of d.edges) {
     const g = edgeGeometry(e, map);
     if (g && g.pts.every((p) => inside({ x: p.x, y: p.y, w: 0, h: 0 }))) out.push(e.id);
