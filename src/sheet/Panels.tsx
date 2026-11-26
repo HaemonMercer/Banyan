@@ -9,7 +9,7 @@ import { addRule, COND_OPS, LOOKS, patchRule, patchTable, removeRule, type Cond,
 type Run = (fn: (w: Workbook) => Workbook) => void;
 
 /** 條件：運算子＋值（between 兩個值）；值在離開輸入框或按 Enter 時才存 */
-function CondEditor(props: { cond: Cond; onChange: (patch: Partial<Cond>) => void }) {
+export function CondEditor(props: { cond: Cond; onChange: (patch: Partial<Cond>) => void }) {
   const { cond } = props;
   const commit = (k: "value" | "value2") => (e: React.FocusEvent<HTMLInputElement>) => e.target.value !== (cond[k] ?? "") && props.onChange({ [k]: e.target.value });
   const enter = (e: React.KeyboardEvent<HTMLInputElement>) => {

@@ -3,7 +3,8 @@ import { createPortal } from "react-dom";
 import { objectEmbed } from "../desk/docLinks";
 import { ChartIcon, CloseIcon, SearchIcon, SheetIcon, TableIcon } from "../editor/icons";
 import { parseWorkbook } from "./model";
-import { renderSheetObject, sheetObjects, type SheetObject } from "./sheetEmbed";
+import { TableViewControls } from "./embedEdit";
+import { columnLabels, formatLook, renderSheetObject, sheetObjects, type SheetObject, type TableLook } from "./sheetEmbed";
 import "../drawer/imagePicker.css";
 
 /** 一份 Excel 文件（Desk 檔案 Dock 裡的 `sheet`） */
@@ -36,19 +37,25 @@ export function SheetPicker(props: { books: SheetBook[]; onDone: (md: string | n
   const list = cur < 0 ? [] : objects[cur].filter((o) => !words.length || hit(`${books[cur].file} ${books[cur].title}`) || hit(o.name));
   const sel = list.find((o) => o.id === picked) ?? list[0] ?? null;
 
+  // 要插入的資訊：哪些欄、排序、篩選（只對表格；換了表格就重來）
+  const [view, setView] = useState<TableLook>({});
+  const selKey = sel && cur >= 0 ? `${cur}\u0000${sel.id}` : "";
+  useEffect(() => setView({}), [selKey]);
+  const labels = useMemo(() => (sel?.kind === "table" && cur >= 0 ? columnLabels(books[cur].json, sel.id) : null), [sel, cur, books]);
+
   useEffect(() => searchRef.current?.focus(), []);
   // 預覽：跟文件裡顯示的一樣
   useEffect(() => {
     const box = previewRef.current;
     if (!box) return;
-    const r = sel && cur >= 0 ? renderSheetObject(books[cur].json, sel.id) : null;
+    const r = sel && cur >= 0 ? renderSheetObject(books[cur].json, sel.id, view) : null;
     box.replaceChildren(...(r ? [r.el] : []));
-  }, [sel, cur, books]);
+  }, [sel, cur, books, view]);
 
   const insert = (o: SheetObject | null = sel) => {
     if (!o || cur < 0) return;
     const b = books[cur];
-    onDone(objectEmbed(b.file, b.title, o.id));
+    onDone(objectEmbed(b.file, b.title, o.id, o === sel && o.kind === "table" ? formatLook(view) : ""));
   };
 
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
@@ -58,7 +65,7 @@ export function SheetPicker(props: { books: SheetBook[]; onDone: (md: string | n
       e.preventDefault();
       e.stopPropagation();
       onDone(null);
-    } else if (e.key === "Enter" && !(e.target instanceof HTMLButtonElement)) {
+    } else if (e.key === "Enter" && !(e.target instanceof HTMLButtonElement) && !(e.target as HTMLElement).closest?.(".xp-view")) {
       e.preventDefault();
       e.stopPropagation();
       insert();
@@ -135,6 +142,11 @@ export function SheetPicker(props: { books: SheetBook[]; onDone: (md: string | n
             </div>
             <div className="xp-preview">
               <div className="xp-preview-box" ref={previewRef} />
+              {labels && (
+                <div className="xp-view">
+                  <TableViewControls look={view} labels={labels} onChange={setView} pivot={{ json: books[cur].json, id: sel!.id }} />
+                </div>
+              )}
             </div>
           </div>
         )}

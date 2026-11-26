@@ -28,11 +28,13 @@ import {
   PasteIcon,
   PlayIcon,
   PlusIcon,
+  SearchIcon,
   TrashIcon,
 } from "../editor/icons";
 import { importSlides, saveImported, SLIDES_IMPORT, withImportedSlides } from "./docImport";
 import { duplicateSlides, insertSlide, insertSlides, joinSlides, moveGroup, moveSlides, removeSlides, sameSlide, setSlide, splitSlides } from "./file";
 import { clickPick, keepPick, noPick, stepPick, type Picked } from "./selection";
+import { clampZoom, useWheelZoom } from "./wheelZoom";
 import { BoxFormat, pickImageBoxes, ShapeGlyph, SlideCanvas, SlideView } from "./SlideCanvas";
 import { MAIN, MAIN_FRAME, newShapeBox, newTextBox, removeBoxes, SHAPES, type SlideBox } from "./slideBoxes";
 import {
@@ -60,6 +62,8 @@ import {
   LayoutFormat,
   Section,
   TBtn,
+  PIVOT_PANEL_EVENT,
+  TableFormat,
   TextFormat,
   TMenu,
   Toolbar,
@@ -67,6 +71,8 @@ import {
   useEditorStatus,
   useFormatTab,
   usePanel,
+  InspectorClose,
+  CollapseBtn,
   type StyleLib,
   ImageMenuItems,
   type ParaStyle,
@@ -221,7 +227,29 @@ export function SlideDeck(props: {
   const run = useEditorRun(scope);
   const [panel, setPanel] = usePanel<"format" | "animate" | "document">("slides", "format");
   const [fmtTab, setFmtTab] = useFormatTab("slides");
-  const [width, setWidth] = useState(720);
+  // 選了嵌入的表格：換到 Style 分頁（表格的樣子在那裡）；樞紐分析表換到 Pivot 分頁（欄位清單）
+  const tablePicked = st.active && !!st.table;
+  const pivotPicked = tablePicked && /\b(prow|pval):/.test(st.table);
+  useEffect(() => {
+    if (tablePicked) setFmtTab(pivotPicked ? "pivot" : "style");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tablePicked]);
+  // 浮動工具列的 Pivot、樞紐分析表的標題：打開右邊的 Pivot 分頁
+  useEffect(() => {
+    const open = () => {
+      setPanel("format");
+      setFmtTab("pivot");
+    };
+    window.addEventListener(PIVOT_PANEL_EVENT, open);
+    return () => window.removeEventListener(PIVOT_PANEL_EVENT, open);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  /** 左邊的縮圖（Navigator）收起來＝Keynote 的 Slide Only */
+  const [strip, setStrip] = usePanel<"off">("slides-strip", null);
+  /** 投影片符合中間區域的寬度；scale 是在這之上的縮放（Ctrl＋滾輪、Zoom 選單，1＝符合視窗） */
+  const [fitW, setFitW] = useState(720);
+  const [scale, setScale] = useState(1);
+  const width = Math.round(fitW * scale);
   const order = useMemo(() => slides.map((_s, i) => i), [slides]);
   const [pickRaw, setPick] = useState<Picked<number>>(noPick);
   // 投影片變少了（刪除、編輯時重新分張）：去掉不在的
@@ -241,7 +269,7 @@ export function SlideDeck(props: {
     const fit = () => {
       const w = el.clientWidth - 64;
       const h = el.clientHeight - 64;
-      setWidth(Math.max(240, Math.min(w, (h * SLIDE_W) / SLIDE_H, SLIDE_W * 1.4)));
+      setFitW(Math.max(240, Math.min(w, (h * SLIDE_W) / SLIDE_H, SLIDE_W * 1.4)));
     };
     fit();
     const ro = new ResizeObserver(fit);
@@ -249,6 +277,9 @@ export function SlideDeck(props: {
     return () => ro.disconnect();
     // 換檢視時中間的區域重新掛上
   }, [view]);
+
+  // Ctrl＋滾輪縮放投影片，游標下的那一點不動
+  useWheelZoom(stage, scale, setScale, () => stage.current?.querySelector<HTMLElement>(".deck-canvas-wrap") ?? null);
 
   /** 對第 i 張的操作要處理哪些投影片：它在多選裡就是整組 */
   const targets = (i: number) => (pick.sel.length > 1 && pick.sel.includes(i) ? pick.sel : [i]);
@@ -601,18 +632,33 @@ export function SlideDeck(props: {
 
   return (
     <DeckContext.Provider value={props.deck}>
+    <InspectorClose.Provider value={() => setPanel(null)}>
     <div className="office deck-office" ref={scope}>
       <Toolbar>
         <TMenu icon={<GalleryIcon />} label="View" title="Navigator or Light Table">
           {(close) => (
             <>
-              <MenuItem label="Navigator" current={view === "navigator"} onClick={() => (close(), setView("navigator"))} />
+              <MenuItem label="Navigator" current={view === "navigator" && !strip} onClick={() => (close(), setStrip(null), setView("navigator"))} />
+              <MenuItem label="Slide Only" current={view === "navigator" && !!strip} onClick={() => (close(), setStrip("off"), setView("navigator"))} />
               <MenuItem label="Light Table" current={view === "table"} onClick={() => (close(), setView("table"))} />
               <div className="popover-sep" />
               <MenuItem label="Edit Slide Masters" current={view === "masters"} onClick={() => (close(), editMasters())} />
             </>
           )}
         </TMenu>
+        {view !== "table" && (
+          <TMenu icon={<SearchIcon />} label={`${Math.round((width / SLIDE_W) * 100)}%`} title="Zoom (or Ctrl + scroll wheel)">
+            {(close) => (
+              <>
+                <MenuItem label="Fit" current={scale === 1} onClick={() => (close(), setScale(1))} />
+                <div className="popover-sep" />
+                {[0.5, 0.75, 1, 1.5, 2].map((z) => (
+                  <MenuItem key={z} label={`${z * 100}%`} current={scale !== 1 && Math.abs(width - z * SLIDE_W) < 2} onClick={() => (close(), setScale(clampZoom((z * SLIDE_W) / fitW)))} />
+                ))}
+              </>
+            )}
+          </TMenu>
+        )}
         {editing ? (
           <>
             <TMenu icon={<PlusIcon />} label="New Master" title="Add a slide master">
@@ -745,7 +791,8 @@ export function SlideDeck(props: {
         )}
         {view === "navigator" && (
         <>
-        <SlideStrip
+        {!strip && <SlideStrip
+          onCollapse={() => setStrip("off")}
           slides={slides}
           current={current}
           pick={pick}
@@ -766,7 +813,7 @@ export function SlideDeck(props: {
             redo: () => undo(true),
             present: (i) => props.onPresent(i),
           }}
-        />
+        />}
         <div className="deck-stage" ref={stage}>
           <div className="deck-canvas-wrap" style={{ width }}>
             <SlideCanvas
@@ -831,9 +878,12 @@ export function SlideDeck(props: {
         )}
         {panel === "format" && (
           // 分頁：Style（物件或投影片的外觀）、Text（段落樣式、字元樣式、字型）、Layout；選了物件才有 Arrange
-          <FormatInspector tabs={boxSel.length ? ["style", "text", "layout", "arrange"] : ["style", "text", "layout"]} tab={fmtTab} onTab={setFmtTab}>
+          <FormatInspector tabs={tablePicked ? ["style", "text", "layout", "pivot"] : boxSel.length ? ["style", "text", "layout", "arrange"] : ["style", "text", "layout"]} tab={fmtTab} onTab={setFmtTab}>
             {(t) =>
-              t === "text" ? (
+              tablePicked && t !== "arrange" ? (
+                // 選了嵌入的表格：Style／Text／Layout 都是表格的
+                <TableFormat st={st} run={run} part={t === "text" ? "text" : t === "layout" ? "layout" : t === "pivot" ? "pivot" : "style"} />
+              ) : t === "text" ? (
                 <TextFormat st={st} run={run} styles={SLIDE_STYLES} lib={props.styles} hint={TEXT_HINT} />
               ) : t === "layout" ? (
                 <LayoutFormat st={st} run={run} hint={TEXT_HINT} />
@@ -999,6 +1049,7 @@ export function SlideDeck(props: {
         )}
       </div>
     </div>
+    </InspectorClose.Provider>
     </DeckContext.Provider>
   );
 }
@@ -1339,6 +1390,7 @@ function SlideStrip(props: {
   anim: SlideAnim[];
   canPaste: boolean;
   act: StripActions;
+  onCollapse: () => void;
 }) {
   const { pick, onPick, act } = props;
   const list = useRef<HTMLDivElement>(null);
@@ -1476,6 +1528,10 @@ function SlideStrip(props: {
       aria-label="Slides"
       onContextMenu={(e) => openMenu(e, -1)}
     >
+      <div className="dc-side-head deck-strip-head" onContextMenu={(e) => e.stopPropagation()}>
+        <h4>Slides</h4>
+        <CollapseBtn side="left" title="Hide the slide navigator" onClick={props.onCollapse} />
+      </div>
       {props.slides.map((s, i) => (
         <div
           key={i}

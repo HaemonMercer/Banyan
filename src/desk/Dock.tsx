@@ -1,5 +1,5 @@
 import { restyleBoxes } from "../editor/layout";
-import { PaperColors, type StyleLib } from "./DocChrome";
+import { CollapseBtn, PaperColors, usePanel, type StyleLib } from "./DocChrome";
 import { adoptStyles, changeStyles, useSavedStyles } from "./styleLibrary";
 import { printPaper, printSheet, printSlides } from "./print";
 import { activeTableId } from "../sheet/SheetView";
@@ -15,8 +15,10 @@ import { toXlsx } from "../sheet/xlsx";
 import {
   ChevronRightIcon,
   CloseIcon,
+  SidebarIcon,
   DocIcon,
   DrawIcon,
+  SketchIcon,
   ExportIcon,
   FolderIcon,
   ImportIcon,
@@ -68,6 +70,7 @@ import {
 import { DOCK_IMPORT, importAsDoc, saveImported } from "./docImport";
 import { loadCollapsed, loadDockDoc, loadPanes, saveCollapsed, saveDockDoc, savePanes } from "./store";
 import { newId } from "./board";
+import { useWheelZoom } from "./wheelZoom";
 
 /**
  * Dock：把白板上的想法整理成可以發表的文件。左邊是這個檔案的文件清單（拖曳排序），右邊編輯。
@@ -82,7 +85,7 @@ import { newId } from "./board";
  */
 
 export const kindIcon = (k: DockKind) =>
-  k === "slides" ? <SlidesIcon /> : k === "word" ? <DocIcon /> : k === "sheet" ? <SheetIcon /> : k === "draw" ? <DrawIcon /> : <NoteIcon />;
+  k === "slides" ? <SlidesIcon /> : k === "word" ? <DocIcon /> : k === "sheet" ? <SheetIcon /> : k === "draw" ? <DrawIcon /> : k === "sketch" ? <SketchIcon /> : <NoteIcon />;
 
 export function Dock(props: {
   /** Desk 檔案名稱（匯出的預設檔名） */
@@ -344,6 +347,8 @@ export function Dock(props: {
       if (doc && ids.includes(doc.id)) props.onActive(file.docs.find((d) => !ids.includes(d.id))?.id ?? null);
     }
   };
+  /** 左邊的文件清單收起來（所有檔案共用，記在 localStorage） */
+  const [side, setSide] = usePanel<"off">("dock-list", null);
   const gallery = useMemo(
     () =>
       choosing
@@ -354,6 +359,13 @@ export function Dock(props: {
 
   return (
     <div className="dock">
+      {side ? (
+        <aside className="dock-side collapsed no-box">
+          <button className="icon-btn" title="Show the document list" aria-label="Show the document list" onClick={() => setSide(null)}>
+            <SidebarIcon />
+          </button>
+        </aside>
+      ) : (
       <aside className="dock-side no-box">
         <div className="ds-head">
           <span>Documents</span>
@@ -365,6 +377,7 @@ export function Dock(props: {
           <button className="icon-btn" title="New document" onClick={() => setAdding((v) => !v)}>
             <PlusIcon />
           </button>
+          <CollapseBtn side="left" title="Hide the document list" onClick={() => (setAdding(false), setSide("off"))} />
         </div>
         {adding && (
           <KindPicker
@@ -421,6 +434,7 @@ export function Dock(props: {
         />
         {!file.docs.length && !file.folders?.length && !adding && <p className="ds-empty">Nothing here yet. Send cards from the whiteboard, or start a document with +.</p>}
       </aside>
+      )}
       <section className="dock-main">
         {doc && tabCount(panes) ? (
           <div className="dock-panes" ref={splitRef}>
@@ -1026,6 +1040,10 @@ function DocPane(props: {
 
   const [exportMenu, setExportMenu] = useState(false);
   const body = useRef<HTMLDivElement>(null);
+  // 筆記的 Ctrl＋滾輪縮放：只改畫面（文字與頁寬一起放大），每份文件各自、不存；換文件回到 100%
+  const [noteZoom, setNoteZoom] = useState({ id: doc.id, z: 1 });
+  const zoom = noteZoom.id === doc.id ? noteZoom.z : 1;
+  useWheelZoom(body, zoom, (z) => setNoteZoom({ id: doc.id, z }), () => body.current?.querySelector<HTMLElement>(".dp-write") ?? null, doc.kind === "note");
   const exportDoc = async (format?: ExportFormat) => {
     setExportMenu(false);
     // 列印／存成 PDF：系統的列印對話框
@@ -1059,9 +1077,9 @@ function DocPane(props: {
       } else if (doc.kind === "slides") {
         name = `${base}.pptx`;
         bytes = await toPptx(doc.content, base, doc.anim ?? [], doc.deck ?? {});
-      } else if (doc.kind === "draw") {
+      } else if (doc.kind === "draw" || doc.kind === "sketch") {
         const d = parseDiagram(doc.content);
-        const f = (format ?? "png") as "html" | "png" | "svg" | "drawio";
+        const f = (format ?? (doc.kind === "sketch" ? "html" : "png")) as "html" | "png" | "svg" | "drawio";
         name = `${base}.${f}`;
         const images = f === "png" ? {} : await loadImages(d);
         bytes =
@@ -1130,8 +1148,8 @@ function DocPane(props: {
       >
         {doc.kind === "sheet" ? (
           <SheetView json={doc.content} onModify={props.onModifySheet} onSendNotes={props.onSendNotes} />
-        ) : doc.kind === "draw" ? (
-          <DrawView docId={doc.id} title={doc.title} value={doc.content} onChange={onContent} />
+        ) : doc.kind === "draw" || doc.kind === "sketch" ? (
+          <DrawView key={doc.kind} docId={doc.id} title={doc.title} value={doc.content} onChange={onContent} mode={doc.kind} />
         ) : doc.kind === "word" ? (
           <WordView
             value={doc.content}
@@ -1154,7 +1172,10 @@ function DocPane(props: {
             styles={styleLib}
           />
         ) : (
-          <div className="dp-write" style={doc.look?.size ? { ["--note-size" as string]: `${doc.look.size}px` } : undefined}>
+          <div
+            className="dp-write"
+            style={{ ...(doc.look?.size ? { ["--note-size" as string]: `${doc.look.size}px` } : {}), ...(zoom !== 1 ? { ["--note-zoom" as string]: String(zoom) } : {}) }}
+          >
             <Editor value={doc.content} onChange={onContent} placeholder="Start writing…" />
           </div>
         )}
@@ -1187,10 +1208,14 @@ const EXPORTS: Partial<Record<DockKind, { id: ExportFormat; label: string; hint:
     { id: "print", label: "Print or Save as PDF…", hint: "PDF" },
   ],
   draw: [
-    { id: "html", label: "Web page", hint: ".html" },
     { id: "png", label: "PNG image", hint: ".png" },
     { id: "svg", label: "SVG vector", hint: ".svg" },
     { id: "drawio", label: "draw.io file", hint: ".drawio" },
+  ],
+  sketch: [
+    { id: "html", label: "Web page (one section per frame)", hint: ".html" },
+    { id: "png", label: "PNG image", hint: ".png" },
+    { id: "svg", label: "SVG vector", hint: ".svg" },
   ],
 };
 

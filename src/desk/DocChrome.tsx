@@ -1,7 +1,7 @@
 import { createPortal } from "react-dom";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { editorBus, type EditorCommands, type EditorStatus } from "../editor/Editor";
-import { AlignCenterIcon, AlignLeftIcon, AlignRightIcon, ClipIcon, DrawerIcon, ImportIcon, IndentIcon, LinkIcon, OutdentIcon } from "../editor/icons";
+import { AlignCenterIcon, AlignLeftIcon, AlignRightIcon, ChevronLeftIcon, ChevronRightIcon, ClipIcon, DrawerIcon, ImportIcon, IndentIcon, LinkIcon, OutdentIcon } from "../editor/icons";
 import type { ImageTab } from "../drawer/drawerImages";
 import type { BlockType } from "../editor/ops";
 import { inkCss, type Ink } from "../editor/inline";
@@ -27,6 +27,11 @@ import {
 import type { BoxValue } from "../editor/layout";
 import { changeCharStyles, useCharStyles } from "./styleLibrary";
 import { PAPER_COLORS, type PaperColor } from "./pageSetup";
+import { objectRef } from "./docLinks";
+import { TableStyleControls, type TablePart } from "../sheet/embedEdit";
+import { columnNames, defaultPivotFor, parseLook, pivotFields } from "../sheet/sheetEmbed";
+import { PivotFields } from "../sheet/PivotFields";
+import { sheetSource } from "../pages/embeds";
 
 /**
  * Word 與簡報的外框（參考 Apple 的 Pages、Keynote）：
@@ -131,8 +136,22 @@ export function ImageMenuItems(props: { close: () => void; onImage: (tab: ImageT
   );
 }
 
+/** 側欄的摺疊按鈕（左欄指向左、右欄指向右）；mousedown 不搶編輯器的焦點 */
+export function CollapseBtn(props: { side: "left" | "right"; title: string; onClick: () => void }) {
+  return (
+    <button className="icon-btn dc-collapse" title={props.title} aria-label={props.title} onMouseDown={keepFocus} onClick={props.onClick}>
+      {props.side === "left" ? <ChevronLeftIcon /> : <ChevronRightIcon />}
+    </button>
+  );
+}
+
+/** 文件畫面提供「收起檢閱器」：檢閱器標題列上出現摺疊按鈕（沒有提供就不出現，例如 Tasks 的卡片） */
+export const InspectorClose = createContext<(() => void) | null>(null);
+
 /** 右邊的檢閱器：上方是分頁（只有一頁就是標題），下面是一段一段的設定 */
 export function Inspector(props: { title: string; children: ReactNode; tabs?: { id: string; label: string }[]; tab?: string; onTab?: (id: string) => void }) {
+  const close = useContext(InspectorClose);
+  const fold = close && <CollapseBtn side="right" title="Hide the inspector" onClick={close} />;
   return (
     <aside className="dc-insp editor-ui no-box" onMouseDown={keepFocus} aria-label={props.title}>
       {props.tabs ? (
@@ -142,9 +161,13 @@ export function Inspector(props: { title: string; children: ReactNode; tabs?: { 
               {t.label}
             </button>
           ))}
+          {fold}
         </div>
       ) : (
-        <div className="dc-insp-title">{props.title}</div>
+        <div className={`dc-insp-title${fold ? " has-fold" : ""}`}>
+          <span>{props.title}</span>
+          {fold}
+        </div>
       )}
       <div className="dc-insp-body">{props.children}</div>
     </aside>
@@ -417,9 +440,12 @@ const LISTS: { id: BlockType; label: string }[] = [
  * - Arrange：物件的位置、大小、旋轉、對齊與上下層（只有簡報選了物件時有）。
  * 跟著游標所在（或選取）的段落；Word 和簡報共用。
  */
-export type FormatTab = "style" | "text" | "layout" | "arrange";
+export type FormatTab = "style" | "text" | "layout" | "arrange" | "pivot";
 
-const TAB_LABELS: Record<FormatTab, string> = { style: "Style", text: "Text", layout: "Layout", arrange: "Arrange" };
+/** 文件裡（浮動工具列的 Pivot、樞紐分析表的標題）要右邊打開 Format 的 Pivot 分頁 */
+export const PIVOT_PANEL_EVENT = "banyan:pivot-panel";
+
+const TAB_LABELS: Record<FormatTab, string> = { style: "Style", text: "Text", layout: "Layout", arrange: "Arrange", pivot: "Pivot" };
 
 /** 記住上次看的分頁（每種文件一份）；看的分頁這次沒有（例如沒選物件的 Arrange）就顯示第一個 */
 export function useFormatTab(key: string, initial: FormatTab = "text"): [FormatTab, (t: FormatTab) => void] {
@@ -435,6 +461,51 @@ export function FormatInspector(props: { tabs: FormatTab[]; tab: FormatTab; onTa
     <Inspector title="Format" tabs={props.tabs.map((t) => ({ id: t, label: label(t) }))} tab={shown} onTab={(id) => props.onTab(id as FormatTab)}>
       {props.children(shown)}
     </Inspector>
+  );
+}
+
+/**
+ * 選了一個嵌入的 Excel 表格時，Style 分頁換成表格的樣子（使用者：「把表格的樣式完全搬到Style中」，像 Pages 選了表格時的檢閱器）：
+ * 顏色、交錯列、字的大小、列高、欄寬列高的平均／最適。只改這個位置，Excel 不變（`EditorCommands.tableLook`）。
+ */
+export function TableFormat(props: { st: Status; run: Run; part: TablePart | "pivot" }) {
+  const { st, run } = props;
+  if (!st.active || !st.table) return null;
+  const ref = objectRef(st.table);
+  const look = parseLook(ref?.opts ?? "");
+  if (props.part === "pivot") {
+    // Pivot 分頁：樞紐分析的欄位清單（像 Excel 選了樞紐分析表時右邊的欄位窗格）
+    const json = ref ? sheetSource(ref.doc) : undefined;
+    if (!ref || json === undefined) return null;
+    return (
+      <Section title="Pivot Table Fields">
+        <PivotFields
+          look={look}
+          names={columnNames(json, ref.id) ?? []}
+          fields={pivotFields(json, ref.id, look)}
+          start={() => defaultPivotFor(json, ref.id)}
+          onChange={(l) => run((c) => c.tableLook(l))}
+        />
+      </Section>
+    );
+  }
+  // 文件裡那張表格：Excel 本來的主題、交錯列（沒設時顯示的樣子），平均與最適要量它
+  const box = () => st.root?.querySelector<HTMLElement>(".row.selected .sheet-table") ?? null;
+  const b = box();
+  const name = b?.querySelector(".xe-title")?.textContent ?? "Table";
+  return (
+    <Section title={`Table · ${name}`}>
+      <TableStyleControls
+        look={look}
+        base={{ theme: b?.dataset.theme ?? "blue", banded: b?.dataset.banded === "1" }}
+        table={() => box()?.querySelector("table") ?? null}
+        onChange={(l) => run((c) => c.tableLook(l))}
+        part={props.part as TablePart}
+      />
+      {props.part === "style" && (
+        <p className="dc-empty dc-table-note">Only changes this copy. The data is shared with Excel. Filter, sort and columns are on the bar above the table.</p>
+      )}
+    </Section>
   );
 }
 
@@ -1102,7 +1173,7 @@ function SidesField(props: { label: string; value: Sides | undefined; onSet: (v:
 
 const LINE_SPACINGS = [1, 1.15, 1.5, 2, 2.5, 3];
 
-/** 檢閱器開著哪一個（記住，下次打開一樣） */
+/** 檢閱器（或側欄）開著哪一個（記住，下次打開一樣） */
 export function usePanel<T extends string>(key: string, initial: T | null): [T | null, (p: T | null) => void] {
   const [panel, setPanelRaw] = useState<T | null>(() => {
     try {

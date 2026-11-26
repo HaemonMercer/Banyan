@@ -157,6 +157,47 @@
   letter-spacing: 0.02em;
   text-transform: uppercase;
 }
+.ds-head > span {
+  flex: 1;
+}
+/* 收起來的文件清單：只剩一條窄欄與展開按鈕 */
+.dock-side.collapsed {
+  width: 36px;
+  padding: 10px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+/* 側欄的標題列（Word 的大綱、簡報的縮圖）：名稱＋摺疊按鈕 */
+.dc-side-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.dc-side-head h4 {
+  flex: 1;
+}
+.dc-collapse {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+.deck-strip-head {
+  position: sticky;
+  top: -14px;
+  z-index: 2;
+  margin: -14px -12px 0 -8px;
+  padding: 8px 8px 6px 14px;
+  background: var(--ed-chrome);
+  color: var(--ed-muted);
+}
+.deck-strip-head h4 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
 /* 「＋」的選單浮在清單上面（不把文件清單往下推） */
 .ds-kinds {
   position: absolute;
@@ -875,14 +916,15 @@ body.dock-resizing iframe {
 .kind-slides .dp-body {
   overflow: hidden;
 }
+/* --note-zoom：Ctrl＋滾輪縮放（只改畫面），文字與頁寬一起放大 */
 .dp-write {
-  max-width: 900px;
+  max-width: calc(900px * var(--note-zoom, 1));
   margin: 0 auto;
   padding: 28px 48px 120px;
 }
 /* 筆記的外觀（DockDoc.look）：文字大小寫成 --note-size，頁面顏色在 .dp-body（.dp-tinted 換成紙張的深色字） */
 .dp-write .md-editor {
-  font-size: var(--note-size, 16px);
+  font-size: calc(var(--note-size, 16px) * var(--note-zoom, 1));
 }
 .dp-body.dp-tinted {
   background: var(--paper-bg);
@@ -906,7 +948,7 @@ body.dock-resizing iframe {
   color: rgba(241, 240, 236, 0.55);
 }
 .dp-write.paper-width {
-  max-width: 794px;
+  max-width: calc(794px * var(--note-zoom, 1));
 }
 .dp-tip {
   margin: 0 0 16px;
@@ -1148,7 +1190,8 @@ body.dock-resizing iframe {
   overflow: auto;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  /* safe：放大到比畫面大時從左上開始，捲得到（Ctrl＋滾輪縮放） */
+  align-items: safe center;
   padding: 0 32px 32px;
   background: var(--board-bg, #f4f3f0);
 }
@@ -1465,7 +1508,7 @@ body.dock-resizing iframe {
 }
 .office .deck-stage {
   position: relative;
-  justify-content: center;
+  justify-content: safe center;
   padding-top: 24px;
 }
 
@@ -1585,6 +1628,25 @@ body.dock-resizing iframe {
   border-bottom: 1px solid var(--ed-faint);
   font-weight: 600;
   text-align: center;
+}
+/* 有摺疊按鈕時：按鈕放右邊，標題仍置中 */
+.dc-insp-title.has-fold {
+  position: relative;
+  padding-right: 32px;
+  padding-left: 32px;
+}
+.dc-insp-title .dc-collapse {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+}
+.dc-insp-tabs .dc-collapse {
+  flex: none;
+  align-self: center;
+  margin: 0 4px;
+  padding: 0;
+  border: none;
 }
 .dc-insp-tabs {
   display: flex;

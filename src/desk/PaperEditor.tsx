@@ -138,7 +138,7 @@ export function PaperEditor(props: {
   return (
     <div className="paper-host">
       <div className="paper-zoom" style={{ width: paper.w * zoom, height: (pages * STEP - GAP) * zoom }}>
-        <div className={`paper-sheets${paperIsDark(setup.color) ? " paper-dark" : ""}`} style={{ width: paper.w, height: pages * STEP - GAP, transform: zoom === 1 ? undefined : `scale(${zoom})`, ["--paper-bg" as string]: paperColorOf(setup.color) }}>
+        <div className={`paper-sheets${paperIsDark(setup.color) ? " paper-dark" : ""}`} style={{ width: paper.w, height: pages * STEP - GAP, transform: zoom === 1 ? undefined : `scale(${zoom})`, ["--paper-bg" as string]: paperColorOf(setup.color), ["--paper-zoom" as string]: String(zoom) }}>
           {Array.from({ length: pages }, (_, i) => (
             <div key={i} className="paper-page" style={{ top: i * STEP, width: paper.w, height: paper.h }} aria-hidden>
               {setup.header?.trim() && (

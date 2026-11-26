@@ -19,7 +19,7 @@ import { expandTemplate, findTemplate, getTemplates } from "../pages/templates";
 import { bibliographyMarkdown, citeStamp, subscribeCites, suggestCites } from "../drawer/citeRef";
 import { pickImages, type ImageTab } from "../drawer/drawerImages";
 import { pickSheetObject } from "../sheet/pickSheet";
-import { editEmbedCell, TableLookMenu } from "../sheet/embedEdit";
+import { addEmbedRow, editEmbedCell, startEmbedResize, TableLookMenu, type LookSection } from "../sheet/embedEdit";
 import { formatLook, parseLook, type TableLook } from "../sheet/sheetEmbed";
 import { docKindLabel, getDocLinks, linkMenu, objectEmbedOf, objectRef } from "../desk/docLinks";
 import { TaskGlyph, TaskIcon, WhenChip } from "../bujo/TaskGlyph";
@@ -260,6 +260,8 @@ export interface EditorStatus {
   boxName: string;
   /** 編輯中的區塊裡選取了文字（沒有選取時，功能區的粗斜體、顏色作用在整段） */
   textSel: boolean;
+  /** 只選了一個嵌入的 Excel 表格時，它的嵌入名稱（`檔案/標題#^id|選項`），檢閱器的 Style 改它的樣子；沒有是空字串 */
+  table: string;
 }
 
 /** 功能區的指令：編輯中就作用在編輯中的區塊／選取的文字，否則作用在選取的區塊 */
@@ -284,6 +286,10 @@ export interface EditorCommands {
   insertSheet: () => void;
   /** 在編輯中（或選取）的區塊後面插入一段 Markdown（分頁、目錄…） */
   insertMarkdown: (md: string) => void;
+  /** 改選取中的嵌入表格這個位置的樣子（`TableLook`，Excel 不變） */
+  tableLook: (look: TableLook) => void;
+  /** 選取中的嵌入表格（檢閱器的平均、最適要量；拿 Excel 本來的主題） */
+  tableBox: () => HTMLElement | null;
   undo: () => void;
   redo: () => void;
 }
@@ -300,6 +306,7 @@ const NO_STATUS: EditorStatus = {
   box: "",
   boxName: "",
   textSel: false,
+  table: "",
 };
 const handles = new Map<object, { status: EditorStatus; cmds: EditorCommands }>();
 const busListeners = new Set<() => void>();
@@ -395,7 +402,15 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
   const [taskMenu, setTaskMenu] = useState<{ line: number; x: number; y: number } | null>(null);
   const [whenMenu, setWhenMenu] = useState<{ line: number; x: number; y: number } | null>(null);
   /** 嵌入的 Excel 表格的 Style 選單：哪一行、哪個嵌入（名稱）、Excel 本來的樣子 */
-  const [lookMenu, setLookMenu] = useState<{ line: number; name: string; x: number; y: number; base: { theme: string; banded: boolean } } | null>(null);
+  const [lookMenu, setLookMenu] = useState<{
+    line: number;
+    name: string;
+    x: number;
+    y: number;
+    base: { theme: string; banded: boolean };
+    section: LookSection;
+    cell?: { r: number; c: number };
+  } | null>(null);
   /** 頁面連結的自動完成：目前選到第幾個、按 Esc 關掉的那個 `[[` 的位置 */
   const [refIndex, setRefIndex] = useState(0);
   const [refClosed, setRefClosed] = useState<number | null>(null);
@@ -1287,6 +1302,8 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
     if (next === before) return;
     lines[at] = next;
     commit({ source: lines.join("\n"), region: null, caret: 0 });
+    // 只改了那一行：表格保持選取（可以接著拖格線、改樣子）
+    select([at], at, at);
     setLookMenu((m) => (m ? { ...m, line: at, name: `${target.doc}#^${target.id}${opts ? `|${opts}` : ""}` } : m));
   };
 
@@ -1374,29 +1391,95 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
   const onUnitMouseDown = (e: MouseEvent<HTMLDivElement>, unit: Unit) => {
     if (e.button !== 0) return;
     const hit = e.target as HTMLElement;
-    // 嵌入的 Excel 表格：點格子直接編輯（改的是 Excel），Style 改這個位置的樣子；都不開始編輯原始碼
-    const cell = hit.closest<HTMLElement>(".sheet-table [data-r][data-c]");
-    if (cell && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+    // 嵌入的 Excel 表格：跟圖片一樣先點一下選取，選取之後點格子才編輯（改的是 Excel）；
+    // Style 改這個位置的樣子；都不開始編輯原始碼
+    const picked = selRef.current.includes(unit.start);
+    // 樞紐分析的 −／＋：收起、展開外層分組（不用先選取，跟 Excel 一樣）
+    const pvToggle = hit.closest<HTMLElement>(".xe-pivot .xe-pv-toggle");
+    const toggleBox = pvToggle?.closest<HTMLElement>(".sheet-embed");
+    if (pvToggle && toggleBox) {
       e.preventDefault();
       setMenu(null);
-      leaveEditing();
-      select([]);
-      editEmbedCell(cell);
+      const name = toggleBox.dataset.page ?? "";
+      const cur = parseLook(objectRef(name)?.opts ?? "");
+      if (cur.pivot) {
+        const k = pvToggle.dataset.key ?? "";
+        const col = new Set(cur.pivot.collapsed ?? []);
+        if (col.has(k)) col.delete(k);
+        else col.add(k);
+        setTableLook(unit.start, name, { ...cur, pivot: { ...cur.pivot, collapsed: col.size ? [...col] : undefined } });
+      }
       return;
     }
-    const styleBtn = hit.closest<HTMLElement>(".xe-style");
-    if (styleBtn) {
+    // 選取之後拖格線：改這個位置的欄寬、列高（寫在那一行的選項，Excel 不變）
+    const grip = hit.closest<HTMLElement>(".sheet-table .xe-colrs, .sheet-table .xe-rowrs");
+    const gripBox = grip?.closest<HTMLElement>(".sheet-embed");
+    if (grip && gripBox && picked) {
       e.preventDefault();
-      const box = styleBtn.closest<HTMLElement>(".sheet-embed");
-      const r = styleBtn.getBoundingClientRect();
-      if (box)
-        setLookMenu({
-          line: unit.start,
-          name: box.dataset.page ?? "",
-          x: r.right - 240,
-          y: r.bottom + 4,
-          base: { theme: box.dataset.theme ?? "blue", banded: box.dataset.banded === "1" },
+      setMenu(null);
+      const name = gripBox.dataset.page ?? "";
+      startEmbedResize(e, grip, (patch) => {
+        const cur = parseLook(objectRef(name)?.opts ?? "");
+        setTableLook(unit.start, name, {
+          ...cur,
+          ...patch,
+          colw: patch.colw ? { ...cur.colw, ...patch.colw } : cur.colw,
+          rh: patch.rh ? { ...cur.rh, ...patch.rh } : cur.rh,
         });
+      });
+      return;
+    }
+    // 嵌入表格的選單（參考 Notion 的 Linked database）：工具列的 Filter／Sort／Properties／Style、篩選排序的標籤、
+    // 選取中點欄標題（欄選單：改名、排序、篩選、藏起來、合併）
+    const openLook = (anchor: HTMLElement, section: LookSection, cell?: { r: number; c: number }) => {
+      const box = anchor.closest<HTMLElement>(".sheet-embed");
+      if (!box) return;
+      // Word、簡報：樞紐分析的欄位清單在右邊的 Format（Pivot 分頁），像 Excel 的欄位窗格
+      if (section === "pivot" && anchor.closest(".paper-content, .slide-content")) {
+        setMenu(null);
+        if (!picked) select([unit.start], unit.start, unit.start);
+        window.dispatchEvent(new Event("banyan:pivot-panel"));
+        return;
+      }
+      const r = anchor.getBoundingClientRect();
+      setMenu(null);
+      setLookMenu({
+        line: unit.start,
+        name: box.dataset.page ?? "",
+        x: r.left,
+        y: r.bottom + 4,
+        base: { theme: box.dataset.theme ?? "blue", banded: box.dataset.banded === "1" },
+        section,
+        cell,
+      });
+    };
+    const cell = hit.closest<HTMLElement>(".sheet-table [data-r][data-c]");
+    if (cell && !e.shiftKey && !e.ctrlKey && !e.metaKey && picked) {
+      e.preventDefault();
+      // 樞紐分析的格子是算出來的：不能改；點標題列打開欄位清單（像 Excel 點列標籤的篩選鈕）
+      if (cell.closest(".xe-pivot")) {
+        if (cell.closest("tr")?.classList.contains("h")) openLook(cell, "pivot");
+        return;
+      }
+      if (cell.tagName === "TH" && cell.closest("tr")?.classList.contains("h")) openLook(cell, "column", { r: Number(cell.dataset.r), c: Number(cell.dataset.c) });
+      else {
+        setMenu(null);
+        editEmbedCell(cell);
+      }
+      return;
+    }
+    const tool = hit.closest<HTMLElement>(".sheet-table .xe-tool, .sheet-table .xe-chip");
+    if (tool) {
+      e.preventDefault();
+      openLook(tool, (tool.dataset.sec ?? "style") as LookSection);
+      return;
+    }
+    const newRow = hit.closest<HTMLElement>(".sheet-table .xe-newrow");
+    if (newRow) {
+      e.preventDefault();
+      setMenu(null);
+      const box = newRow.closest<HTMLElement>(".sheet-embed");
+      if (box) addEmbedRow(box);
       return;
     }
     const link = hit.closest("a");
@@ -1417,7 +1500,8 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
     if (e.ctrlKey || e.metaKey) return toggle(unit);
 
     // 嵌入的 Excel 表格、圖表（格子以外的地方）：跟圖片一樣點一下選取（選取時才顯示來源列），連按兩下編輯原始碼
-    if (hit.closest(".sheet-embed")) {
+    // Word、簡報裡嵌入的頁面、文件也一樣（看起來像貼上的內容）
+    if (hit.closest(".sheet-embed") || (hit.closest(".page-embed:not(.remark-embed)") && hit.closest(".paper-content, .slide-content"))) {
       if (e.detail >= 2) {
         go(unit, "end");
         return;
@@ -2182,6 +2266,12 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
       const sel = selRef.current;
       placeMedia(md, s.region ? s.region.start : sel.length ? sel[sel.length - 1] : null);
     },
+    tableLook: (look) => {
+      const box = selectedTable();
+      const sel = selRef.current;
+      if (box && sel.length === 1) setTableLook(sel[0], box.dataset.page ?? "", look);
+    },
+    tableBox: () => selectedTable(),
     undo: () => undo(false),
     redo: () => undo(true),
   };
@@ -2192,6 +2282,12 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
   const statusBg = region ? ((blockBg(doc, region) as Ink | null) ?? null) : null;
   const selType = !region && selected.length ? (doc.units.find((u) => u.start === selected[0]) ?? null) : null;
   const statusType = editType ?? (selType ? blockTypeOf(selType) : null);
+  /** 只選了一個區塊、而且它是嵌入的 Excel 表格：那個嵌入（文件裡的元素） */
+  function selectedTable(): HTMLElement | null {
+    const sel = selRef.current;
+    if (stateRef.current.region || sel.length !== 1) return null;
+    return rootRef.current?.querySelector<HTMLElement>(`.row[data-start="${sel[0]}"] .sheet-table`) ?? null;
+  }
   useEffect(() => {
     const prev = handles.get(me)?.status;
     const next: EditorStatus = {
@@ -2206,6 +2302,7 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
       box: boxNow.css,
       boxName: boxNow.name ?? "",
       textSel: !!region && textSel,
+      table: selectedTable()?.dataset.page ?? "",
     };
     const same = prev && (Object.keys(next) as (keyof EditorStatus)[]).every((k) => prev[k] === next[k]);
     const status = same ? prev : next;
@@ -2225,6 +2322,8 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
         insertImage: (t) => cmdRef.current.insertImage(t),
         insertSheet: () => cmdRef.current.insertSheet(),
         insertMarkdown: (md) => cmdRef.current.insertMarkdown(md),
+        tableLook: (l) => cmdRef.current.tableLook(l),
+        tableBox: () => cmdRef.current.tableBox(),
         undo: () => cmdRef.current.undo(),
         redo: () => cmdRef.current.redo(),
       },
@@ -2394,7 +2493,12 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
       {lookMenu && (
         <TableLookMenu
           look={parseLook(objectRef(lookMenu.name)?.opts ?? "")}
+          doc={objectRef(lookMenu.name)?.doc ?? ""}
+          id={objectRef(lookMenu.name)?.id ?? ""}
           base={lookMenu.base}
+          section={lookMenu.section}
+          cell={lookMenu.cell}
+          table={() => [...(rootRef.current?.querySelectorAll<HTMLElement>(".sheet-embed") ?? [])].find((b) => b.dataset.page === lookMenu.name)?.querySelector("table") ?? null}
           x={lookMenu.x}
           y={lookMenu.y}
           onChange={(look) => setTableLook(lookMenu.line, lookMenu.name, look)}

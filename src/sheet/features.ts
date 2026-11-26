@@ -1,6 +1,6 @@
 import { show, type Calc } from "./calc";
 import { dateOfSerial, generalNumber, parseNumber, type Value } from "./formula";
-import { key, shiftFormula, updTable, type Cell, type Cond, type CondOp, type Look, type Rect, type Sheet, type Table, type Workbook } from "./model";
+import { key, shiftFormula, updTable, type Cell, type Cond, type CondOp, type Filter, type Look, type Rect, type Sheet, type Table, type Workbook } from "./model";
 
 /**
  * 試算表的進階功能（純函式）：
@@ -83,12 +83,17 @@ const cellText = (t: Table, calc: Calc, r: number, c: number) => show(calc.value
 
 /** 篩選開著時，不符合的內文列（標題列、表尾列永遠顯示） */
 export function hiddenRows(t: Table, calc: Calc): Set<number> {
+  return t.filterOn ? filteredOut(t, calc, t.filters) : new Set();
+}
+
+/** 不符合 filters（全部都要符合）的內文列；嵌入的表格自己的篩選也用它 */
+export function filteredOut(t: Table, calc: Calc, filters: Filter[]): Set<number> {
   const out = new Set<number>();
-  if (!t.filterOn || !t.filters.length) return out;
+  if (!filters.length) return out;
   const dupes = new Map<number, Set<string>>();
-  for (const f of t.filters) if (f.op === "dup" && !dupes.has(f.col)) dupes.set(f.col, dupSet(t, calc, { r0: t.hr, r1: t.rows - t.fr - 1, c0: f.col, c1: f.col }));
+  for (const f of filters) if (f.op === "dup" && !dupes.has(f.col)) dupes.set(f.col, dupSet(t, calc, { r0: t.hr, r1: t.rows - t.fr - 1, c0: f.col, c1: f.col }));
   for (let r = t.hr; r < t.rows - t.fr; r++) {
-    const ok = t.filters.every((f) => f.col < t.cols && matches(f, calc.value(t.id, r, f.col), cellText(t, calc, r, f.col), dupes.get(f.col)));
+    const ok = filters.every((f) => f.col < t.cols && matches(f, calc.value(t.id, r, f.col), cellText(t, calc, r, f.col), dupes.get(f.col)));
     if (!ok) out.add(r);
   }
   return out;

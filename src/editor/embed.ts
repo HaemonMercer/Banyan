@@ -16,7 +16,7 @@ import { citeLabel, citeReference, citeRemark } from "../drawer/citeRef";
 import type { Item, Remark } from "../drawer/model";
 import { embedSource, sheetSource } from "../pages/embeds";
 import { cleanName, pageKey } from "../pages/pageRef";
-import { parseLook, renderSheetObject } from "../sheet/sheetEmbed";
+import { parseLook, renderSheetObject, tableChrome } from "../sheet/sheetEmbed";
 import { highlightBlocksHtml } from "./codeHighlight";
 import { md } from "./markdown";
 import { PURIFY, resolveMedia } from "./media";
@@ -114,27 +114,26 @@ function sheetObjectElement(name: string, doc: string, id: string, opts: string)
   body.className = "pe-body";
   box.append(head, body);
   const json = sheetSource(doc);
-  const obj = json === undefined ? null : renderSheetObject(json, id, parseLook(opts));
-  if (obj) {
+  const look = parseLook(opts);
+  const obj = json === undefined ? null : renderSheetObject(json, id, look);
+  if (obj && obj.kind === "table" && json !== undefined) {
+    // 表格：選取時上方是 Notion 式的工具列與篩選、排序標籤，下方「＋ New」（`tableChrome`）
+    a.title = `Open ${doc} in Excel`;
+    box.classList.add("sheet-table");
+    box.setAttribute("data-banded", obj.table?.banded ? "1" : "0");
+    box.setAttribute("data-theme", obj.table?.theme ?? "blue");
+    const chrome = tableChrome(json, id, obj.name, look);
+    const bar = document.createElement("div");
+    bar.className = "xe-bar";
+    bar.append(chrome.bar[0], a, ...chrome.bar.slice(1));
+    head.replaceChildren(bar, ...(chrome.chips ? [chrome.chips] : []));
+    body.append(obj.el, ...(chrome.newRow ? [chrome.newRow] : []));
+  } else if (obj) {
     a.title = `Open ${doc} in Excel`;
     const sub = document.createElement("span");
     sub.className = "pe-sub";
     sub.textContent = obj.name;
     head.append(sub);
-    if (obj.kind === "table") {
-      box.classList.add("sheet-table");
-      box.setAttribute("data-banded", obj.table?.banded ? "1" : "0");
-      box.setAttribute("data-theme", obj.table?.theme ?? "blue");
-      const hint = document.createElement("span");
-      hint.className = "xe-hint";
-      hint.textContent = "Linked · edits update Excel";
-      const style = document.createElement("button");
-      style.className = "xe-style";
-      style.type = "button";
-      style.title = "Change how this table looks here (Excel keeps its own style)";
-      style.textContent = "Style";
-      head.append(hint, style);
-    }
     body.append(obj.el);
   } else {
     const n = document.createElement("div");

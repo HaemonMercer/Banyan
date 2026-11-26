@@ -3,6 +3,7 @@ import { CalendarIcon, ChartIcon, DocIcon, ImageIcon, ImportIcon, LinkIcon, List
 import { importWord, saveImported, withImportedText, WORD_IMPORT } from "./docImport";
 import { GAP, PaperEditor } from "./PaperEditor";
 import { DocFind } from "./DocFind";
+import { useWheelZoom } from "./wheelZoom";
 import { countWords, DEFAULT_PAGE, docStats, fontOf, headingsOf, MARGINS, PAPERS, marginOf, paperOf, tocMarkdown, type PageSetup } from "./pageSetup";
 import {
   Field,
@@ -15,6 +16,8 @@ import {
   Seg,
   SegBtn,
   TBtn,
+  PIVOT_PANEL_EVENT,
+  TableFormat,
   TextFormat,
   TMenu,
   Toolbar,
@@ -22,6 +25,8 @@ import {
   useEditorStatus,
   useFormatTab,
   usePanel,
+  CollapseBtn,
+  InspectorClose,
   PaperColors,
   type StyleLib,
   ImageMenuItems,
@@ -82,6 +87,23 @@ export function WordView(props: { value: string; onChange: (md: string) => void;
   const set = (patch: Partial<PageSetup>) => props.onPage({ ...setup, ...patch });
   const [panel, setPanel] = usePanel<"format" | "document">("word", "format");
   const [fmtTab, setFmtTab] = useFormatTab("word");
+  // 選了嵌入的表格：換到 Style 分頁（表格的樣子在那裡）；樞紐分析表換到 Pivot 分頁（欄位清單）
+  const tablePicked = st.active && !!st.table;
+  const pivotPicked = tablePicked && /\b(prow|pval):/.test(st.table);
+  useEffect(() => {
+    if (tablePicked) setFmtTab(pivotPicked ? "pivot" : "style");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tablePicked]);
+  // 浮動工具列的 Pivot、樞紐分析表的標題：打開右邊的 Pivot 分頁
+  useEffect(() => {
+    const open = () => {
+      setPanel("format");
+      setFmtTab("pivot");
+    };
+    window.addEventListener(PIVOT_PANEL_EVENT, open);
+    return () => window.removeEventListener(PIVOT_PANEL_EVENT, open);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [outline, setOutline] = usePanel<"on">("word-outline", null);
   // 匯入（`docImport.ts`）：接在文件最後面，原本是空的就換掉；圖片存到 media/
   const importRef = useRef<HTMLInputElement>(null);
@@ -120,6 +142,8 @@ export function WordView(props: { value: string; onChange: (md: string) => void;
   const heads = useMemo(() => headingsOf(props.value), [props.value]);
   const paper = paperOf(setup);
   const STEP = paper.h + GAP;
+  // Ctrl＋滾輪縮放，游標下的那一點不動
+  useWheelZoom(scroller, zoom, setZoom, () => scroller.current?.querySelector<HTMLElement>(".paper-zoom") ?? null);
 
   // 「第幾頁」：畫面中間是哪一頁
   useEffect(() => {
@@ -187,6 +211,7 @@ export function WordView(props: { value: string; onChange: (md: string) => void;
   const s = stats ? docStats(props.value) : null;
 
   return (
+    <InspectorClose.Provider value={() => setPanel(null)}>
     <div className="office word-office" ref={scope}>
       <Toolbar>
         <TMenu icon={<ListIcon />} label="View" title="Outline, find and replace">
@@ -286,7 +311,10 @@ export function WordView(props: { value: string; onChange: (md: string) => void;
       <div className="dc-main">
         {outline && (
           <nav className="dc-outline editor-ui" aria-label="Document outline">
-            <h4>Outline</h4>
+            <div className="dc-side-head">
+              <h4>Outline</h4>
+              <CollapseBtn side="left" title="Hide the outline" onClick={() => setOutline(null)} />
+            </div>
             {heads.length ? (
               heads.map((h, i) => (
                 <button key={i} className={`l${h.level}`} title={h.text} onClick={() => jump(i)}>
@@ -344,9 +372,12 @@ export function WordView(props: { value: string; onChange: (md: string) => void;
         </div>
         {panel === "format" && (
           // Word 只有文字（沒有可以自由擺放的物件）：Style（文字）與 Layout 兩個分頁，跟 Pages 一樣
-          <FormatInspector tabs={["text", "layout"]} tab={fmtTab} onTab={setFmtTab}>
+          <FormatInspector tabs={tablePicked ? ["style", "text", "layout", "pivot"] : ["text", "layout"]} tab={fmtTab} onTab={setFmtTab}>
             {(t) =>
-              t === "text" ? (
+              tablePicked ? (
+                // 選了嵌入的表格：Style／Text／Layout 都是表格的（使用者：「表格的Format 分成Sytle Text Layout」）
+                <TableFormat st={st} run={run} part={t === "text" ? "text" : t === "layout" ? "layout" : t === "pivot" ? "pivot" : "style"} />
+              ) : t === "text" ? (
                 <TextFormat st={st} run={run} styles={STYLES} lib={props.styles} code baseSize={setup.size} />
               ) : (
                 <LayoutFormat st={st} run={run} checklist shading />
@@ -410,6 +441,7 @@ export function WordView(props: { value: string; onChange: (md: string) => void;
         )}
       </div>
     </div>
+    </InspectorClose.Provider>
   );
 }
 
