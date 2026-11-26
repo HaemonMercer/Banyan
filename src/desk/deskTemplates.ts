@@ -8,7 +8,7 @@ import { topic, type MindMap } from "./mindmap";
  * Desk 檔案的範本：New file 時挑一個，一次擺好白板與 Dock 的文件。
  *
  * - 內建範本（`FILE_TEMPLATES`）：Blank、Project、Research、Presentation、Meeting。
- * - 使用者的範本：首頁檔案卡片「Save as template」把整個檔案（白板＋Dock）存進 `desk-templates/名稱.json`
+ * - 使用者的範本：首頁檔案卡片「Save as template」把整個檔案（白板＋Dock）存進 `desk/templates/名稱.json`
  *   （Rust 指令 `desk_template_*`，`store.ts` 的 `defaultDeskTemplateStore`），內容和 Desk 檔案一樣。
  *
  * 這裡都是純函式。

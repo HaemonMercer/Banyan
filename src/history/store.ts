@@ -2,7 +2,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { nameVersion, parseIndex, recordVersion, serializeIndex, type Version, type VersionIndex } from "./versions";
 
 /**
- * 版本歷史的儲存：App 裡是資料夾的 `history/<種類>/<名稱>/`（Rust 指令 history_read／history_write，
+ * 版本歷史的儲存：App 裡是資料夾的 `.banyan/history/<種類>/<名稱>/`（Rust 指令 history_read／history_write，
  * `index.json` 加上每個版本一個 `<id>.txt`）；只有前端時存在 localStorage。
  */
 

@@ -2,7 +2,8 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 
 /**
  * 資料的儲存位置（設定畫面用）。
- * 所有資料夾（journals/、pages/、media/、desk/、databases/）放在同一個地方；
+ * 所有資料放在同一個地方：上層是內容（journals/、pages/、desk/、drawer/、media/），
+ * Banyan 自己管理的（版本歷史、已存樣式、字預測模型）在 .banyan/；
  * 位置由 Rust 記在 App 設定資料夾的 settings.json（`storage_info`、`storage_set`）。
  * 瀏覽器預覽時資料在 localStorage，沒有位置可以換。
  */
@@ -14,6 +15,8 @@ export interface StorageInfo {
   defaultDir: string;
   /** 是不是使用者自己選的資料夾 */
   custom: boolean;
+  /** 資料夾是 Banyan 的安裝資料夾（或在它裡面），解除安裝或更新可能刪掉資料 */
+  inInstallDir: boolean;
 }
 
 export const canChooseStorage = (): boolean => isTauri();
@@ -28,9 +31,9 @@ export function setStorage(dir: string | null, copy: boolean): Promise<StorageIn
 }
 
 /** 選資料夾的對話框；取消就是 null。 */
-export async function pickFolder(start?: string): Promise<string | null> {
+export async function pickFolder(start?: string, title = "Choose a folder for your notes"): Promise<string | null> {
   const { open } = await import("@tauri-apps/plugin-dialog");
-  const picked = await open({ directory: true, multiple: false, defaultPath: start, title: "Choose a folder for your notes" });
+  const picked = await open({ directory: true, multiple: false, defaultPath: start, title });
   return typeof picked === "string" ? picked : null;
 }
 

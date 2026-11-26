@@ -19,7 +19,7 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
  */
 export function DeskView(props: {
   files: Docs;
-  /** 使用者存的檔案範本（`desk-templates/`） */
+  /** 使用者存的檔案範本（`desk/templates/`） */
   templates: Docs;
   onOpen: (name: string) => void;
   /** content：範本產生的檔案內容 */

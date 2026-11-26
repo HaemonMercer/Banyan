@@ -51,7 +51,7 @@ export function defaultDeskStore(): DocStore {
   return isTauri() ? tauriDeskStore() : localDeskStore(window.localStorage);
 }
 
-/** 使用者存的 Desk 檔案範本（`desk-templates/名稱.json`，`deskTemplates.ts`） */
+/** 使用者存的 Desk 檔案範本（`desk/templates/名稱.json`，`deskTemplates.ts`） */
 export function defaultDeskTemplateStore(): DocStore {
   return isTauri()
     ? {

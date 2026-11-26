@@ -4,7 +4,7 @@ import { charStyleSheet, cleanStyles, freeStyleName, type SavedStyle } from "../
 import { restyleBoxes, type BoxValue } from "../editor/layout";
 
 /**
- * 已存的樣式：所有 Word、簡報文件共用一份。存在資料夾的 `styles/block-styles.json`
+ * 已存的樣式：所有 Word、簡報文件共用一份。存在資料夾的 `.banyan/styles/block-styles.json`
  * （Rust `styles_read`／`styles_write`）；只有前端時存在 localStorage。
  *
  * - 段落樣式（`styles`）：段落類型＋區塊樣式，套用時寫進區塊（`<div class="box" data-style>`）。
