@@ -1,0 +1,53 @@
+/* 網頁 Demo 的提示標籤（DemoBanner.tsx）：畫面正下方，不擋住側邊欄與右下角的輸入法標籤 */
+.demo-badge {
+  position: fixed;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  z-index: 9000;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 32px);
+  padding: 6px 8px 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--ed-hover, rgba(0, 0, 0, 0.12));
+  background: var(--ed-bg, #fff);
+  color: var(--ed-text, #2f2e2b);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+  font: 13px/1.3 system-ui, sans-serif;
+}
+.demo-badge strong {
+  color: var(--ed-accent, #2f8f5b);
+  white-space: nowrap;
+}
+.demo-badge span {
+  opacity: 0.75;
+}
+.demo-badge button {
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+.demo-badge button:hover {
+  background: var(--ed-hover, rgba(0, 0, 0, 0.06));
+}
+.demo-badge .demo-x {
+  border: none;
+  padding: 3px 8px;
+  font-size: 15px;
+}
+.demo-badge.demo-min {
+  padding: 4px 12px;
+  color: var(--ed-accent, #2f8f5b);
+  font-weight: 600;
+}
+@media (max-width: 560px) {
+  .demo-badge span {
+    display: none;
+  }
+}
