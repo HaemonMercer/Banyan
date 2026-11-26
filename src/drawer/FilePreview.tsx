@@ -7,12 +7,16 @@ import { addImported, baseName, unzip } from "../sheet/importer";
 import { importTables, readSpreadsheet } from "../sheet/formats";
 import { newWorkbook, serializeWorkbook } from "../sheet/model";
 import { SheetView } from "../sheet/SheetView";
-import { codeLang, decodeText, docxHtml, looksText, pptxSlides, previewKind, type SlideText } from "./preview";
+import { decodeTableText } from "../sheet/formats";
+import { docParasHtml, docText, odpSlides, odtHtml, rtfHtml } from "../desk/docImport";
+import { BookView } from "./BookView";
+import { readBook, sniffImage, type Book } from "./ebook";
+import { codeLang, decodeText, docxHtml, docxImages, looksBig5, looksText, pptxSlides, previewKind, type SlideText } from "./preview";
 
 /**
  * Drawer 的檔案檢視：依種類顯示（`preview.ts`）。
- * 要讀內容的種類（文字、程式碼、Markdown、CSV、Excel、Word、PowerPoint）用 fetch 讀進來；
- * App 裡是 asset protocol 的網址，瀏覽器預覽是 data URL。
+ * 要讀內容的種類（文字、程式碼、Markdown、CSV、Excel、Word、PowerPoint、OpenDocument、RTF、電子書）用 fetch 讀進來；
+ * App 裡是 asset protocol 的網址，瀏覽器預覽是 data URL。文件裡的圖片做成 blob 網址，關掉時 revoke。
  * 只是預覽：試算表可以捲動、換工作表、選取複製，但改了不會存。
  */
 
@@ -29,17 +33,34 @@ type Loaded =
   | { kind: "html"; html: string }
   | { kind: "sheet"; json: string }
   | { kind: "slides"; slides: SlideText[] }
+  /** .odp：每張投影片已經是 HTML */
+  | { kind: "mdslides"; slides: { html: string; notes?: string }[] }
+  | { kind: "book"; book: Book }
   | { kind: "none" };
 
 const noop = () => {};
 
-async function load(name: string, src: string): Promise<Loaded> {
+/** 預覽用的圖片網址（blob），記在 urls 裡，關掉時 revoke */
+function blobber(urls: string[]) {
+  return (bytes: Uint8Array, _name: string) => {
+    const u = URL.createObjectURL(new Blob([bytes as BlobPart], { type: sniffImage(bytes) ?? "" }));
+    urls.push(u);
+    return Promise.resolve(u);
+  };
+}
+
+const clean = (html: string) => DOMPurify.sanitize(html, PURIFY) as string;
+
+async function load(name: string, src: string, urls: string[]): Promise<Loaded> {
   const kind = previewKind(name, src);
   const res = await fetch(mediaUrl(src));
   if (!res.ok) throw new Error(`Couldn't read the file (${res.status})`);
   const bytes = new Uint8Array(await res.arrayBuffer());
+  const save = blobber(urls);
   const text = () => {
-    const all = decodeText(bytes.length > MAX_TEXT ? bytes.subarray(0, MAX_TEXT) : bytes);
+    const part = bytes.length > MAX_TEXT ? bytes.subarray(0, MAX_TEXT) : bytes;
+    // 不是 UTF-8 的（Big5 的 .txt 小說）用試算表那套判斷編碼
+    const all = looksText(bytes) ? decodeText(part) : decodeTableText(part);
     return { text: all, cut: bytes.length > MAX_TEXT };
   };
   switch (kind) {
@@ -65,9 +86,42 @@ async function load(name: string, src: string): Promise<Loaded> {
       return { kind: "sheet", json: serializeWorkbook(importTables(wb, blank.id, got.tables, 40).wb) };
     }
     case "docx": {
-      const html = docxHtml(await unzip(bytes));
+      const files = await unzip(bytes);
+      const html = docxHtml(files, { images: true });
       if (html === null) return { kind: "error", message: "This file isn't a Word document" };
-      return { kind: "html", html: DOMPurify.sanitize(html, PURIFY) as string };
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      const ids = docxImages(files);
+      for (const img of [...doc.querySelectorAll("img[data-rid]")]) {
+        const b = files.get(ids.get(img.getAttribute("data-rid") ?? "") ?? "");
+        if (b && sniffImage(b)) img.setAttribute("src", await save(b, ""));
+        else img.remove();
+      }
+      return { kind: "html", html: clean(doc.body.innerHTML) };
+    }
+    case "odt": {
+      const html = await odtHtml(await unzip(bytes), save);
+      if (html === null) return { kind: "error", message: "This file isn't an OpenDocument text document" };
+      return { kind: "html", html: clean(html) };
+    }
+    case "rtf":
+      return { kind: "html", html: clean(rtfHtml(new TextDecoder("latin1").decode(bytes))) };
+    case "doc": {
+      // 有些網站的 .doc 其實是 HTML 或 RTF（和 Dock 的匯入一樣）
+      const head = decodeTableText(bytes.subarray(0, 512)).trimStart();
+      if (head.startsWith("{\\rtf")) return { kind: "html", html: clean(rtfHtml(new TextDecoder("latin1").decode(bytes))) };
+      if (/^<(!doctype|html|\?xml)/i.test(head)) return { kind: "html", html: clean(decodeTableText(bytes)) };
+      return { kind: "html", html: clean(docParasHtml(docText(bytes))) };
+    }
+    case "odp": {
+      const slides = await odpSlides(await unzip(bytes), save);
+      if (slides === null) return { kind: "error", message: "This file isn't an OpenDocument presentation" };
+      return { kind: "mdslides", slides: slides.map((s) => ({ html: renderEmbedded(s.md), ...(s.notes ? { notes: s.notes } : {}) })) };
+    }
+    case "ebook": {
+      const book = await readBook(name, bytes);
+      urls.push(...book.urls);
+      if (!book.chapters.length) return { kind: "error", message: "This book has no chapters" };
+      return { kind: "book", book };
     }
     case "pptx": {
       const slides = pptxSlides(await unzip(bytes));
@@ -76,7 +130,7 @@ async function load(name: string, src: string): Promise<Loaded> {
     }
     default: {
       // 不認得的副檔名：內容是文字就當純文字
-      if (!looksText(bytes)) return { kind: "none" };
+      if (!looksText(bytes) && !looksBig5(bytes)) return { kind: "none" };
       const t = text();
       return { kind: "text", text: t.text, lang: "", cut: t.cut };
     }
@@ -98,7 +152,13 @@ function catchLinks(onLink: (href: string) => void) {
   };
 }
 
-export function FilePreview(props: { name: string; src: string; onLink: (href: string) => void }) {
+export function FilePreview(props: {
+  name: string;
+  src: string;
+  onLink: (href: string) => void;
+  /** 電子書跳到某段原文（標註，`BookView` 的 `jump`） */
+  jump?: { ch: number; quote: string; stamp: number } | null;
+}) {
   const { name, src } = props;
   const kind = previewKind(name, src);
   const url = mediaUrl(src);
@@ -108,13 +168,16 @@ export function FilePreview(props: { name: string; src: string; onLink: (href: s
   useEffect(() => {
     if (direct) return;
     let live = true;
+    const urls: string[] = [];
     setLoaded({ kind: "loading" });
-    load(name, src).then(
+    load(name, src, urls).then(
       (l) => live && setLoaded(l),
       (e: unknown) => live && setLoaded({ kind: "error", message: e instanceof Error ? e.message : String(e) }),
     );
     return () => {
       live = false;
+      // 還在讀的話，之後才產生的網址也要 revoke
+      setTimeout(() => urls.forEach((u) => URL.revokeObjectURL(u)), 0);
     };
   }, [name, src, direct]);
 
@@ -143,14 +206,15 @@ export function FilePreview(props: { name: string; src: string; onLink: (href: s
       return (
         <div className="dr-empty">
           <strong>Can't preview this file here</strong>
-          Banyan opens text, code, Markdown, CSV, Excel (.xlsx), Word (.docx), PowerPoint (.pptx), PDF, images, audio and video.
+          Banyan opens text, code, Markdown, CSV, Excel, Word (.docx, .doc), OpenDocument (.odt, .ods, .odp), RTF, PowerPoint (.pptx), PDF, e-books (EPUB,
+          MOBI/AZW, FB2, CBZ), images, audio and video.
         </div>
       );
     case "text":
       return (
         <div className="dr-pv-scroll">
           <Notice cut={loaded.cut} />
-          <pre className="dr-pv-code">
+          <pre className={`dr-pv-code${loaded.lang ? "" : " plain"}`}>
             {code !== null ? <code className="hljs" dangerouslySetInnerHTML={{ __html: code }} /> : <code>{loaded.text}</code>}
           </pre>
         </div>
@@ -169,13 +233,32 @@ export function FilePreview(props: { name: string; src: string; onLink: (href: s
           <SheetView json={loaded.json} onModify={noop} />
         </div>
       );
+    case "book":
+      return <BookView book={loaded.book} storeKey={src} onLink={props.onLink} jump={props.jump} />;
+    case "mdslides":
+      return (
+        <div className="dr-pv-scroll">
+          {loaded.slides.length ? (
+            <div className="dr-pv-slides">
+              {loaded.slides.map((s, i) => (
+                <div className="dr-pv-slide content" key={i} title={s.notes} data-anno-page={`Slide ${i + 1}`}>
+                  <span className="dr-pv-num">{i + 1}</span>
+                  <div dangerouslySetInnerHTML={{ __html: s.html }} />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="dr-empty">This presentation has no slides</div>
+          )}
+        </div>
+      );
     case "slides":
       return (
         <div className="dr-pv-scroll">
           {loaded.slides.length ? (
             <div className="dr-pv-slides">
               {loaded.slides.map((s, i) => (
-                <div className="dr-pv-slide" key={i}>
+                <div className="dr-pv-slide" key={i} data-anno-page={`Slide ${i + 1}`}>
                   <span className="dr-pv-num">{i + 1}</span>
                   {s.title && <h2>{s.title}</h2>}
                   {s.body.map((b, j) => (

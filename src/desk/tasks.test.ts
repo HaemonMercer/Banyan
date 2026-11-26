@@ -4,6 +4,7 @@ import {
   addCheck,
   addList,
   appendTaskCards,
+  boardOrder,
   cardsByDay,
   checkProgress,
   dueLabel,
@@ -12,8 +13,10 @@ import {
   listCards,
   markdownCard,
   moveCard,
+  moveCards,
   moveList,
   parseTasks,
+  removeCards,
   removeList,
   serializeTasks,
   starterTasks,
@@ -21,6 +24,7 @@ import {
   tasksMarkdown,
   toggleLabel,
   updateCard,
+  updateCards,
   updateCheck,
   type TaskBoard,
   dueCards,
@@ -76,6 +80,24 @@ describe("tasks model", () => {
     const b = updateCard(board(), "1", { due: "2026-11-20", time: "08:00" });
     const cleared = updateCard(b, "1", { due: undefined, desc: "", labels: [], done: false });
     expect(cleared.cards[0]).toEqual({ id: "1", list: "a", title: "One" });
+  });
+
+  it("群選的卡片一起搬、改、刪", () => {
+    const b = board();
+    expect(boardOrder(b)).toEqual(["1", "3", "2"]);
+    // 兩張搬到 Done 的最前面：照看板上原本的順序
+    const m = moveCards(b, ["3", "1"], "b", 0);
+    expect(titles(m, "a")).toEqual([]);
+    expect(titles(m, "b")).toEqual(["One", "Three", "Two"]);
+    // before 不算搬動中的卡片；超過就是最後面
+    expect(titles(moveCards(b, ["1", "2"], "a", 1), "a")).toEqual(["Three", "One", "Two"]);
+    expect(titles(moveCards(b, ["2"], "a", 99), "a")).toEqual(["One", "Three", "Two"]);
+    expect(moveCards(b, ["1"], "nowhere", 0)).toBe(b);
+    expect(moveCards(b, [], "a", 0)).toBe(b);
+    const d = updateCards(b, ["1", "2"], { done: true });
+    expect(d.cards.filter((c) => c.done).map((c) => c.id)).toEqual(["1", "2"]);
+    expect(updateCards(d, ["1", "2"], { done: false }).cards.some((c) => "done" in c)).toBe(false);
+    expect(removeCards(b, ["1", "3"]).cards.map((c) => c.id)).toEqual(["2"]);
   });
 
   it("moves cards within and between lists", () => {

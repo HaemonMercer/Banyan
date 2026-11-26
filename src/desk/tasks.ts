@@ -203,6 +203,46 @@ export function moveCard(b: TaskBoard, id: string, list: string, before: number)
   return { ...b, cards: rest };
 }
 
+/* ─── 群選的卡片一起處理 ─── */
+
+/** 看板上卡片的順序：照清單，再照清單裡的順序（Shift＋點一下選一段用） */
+export const boardOrder = (b: TaskBoard): string[] => b.lists.flatMap((l) => listCards(b, l.id).map((c) => c.id));
+
+/** 改好幾張卡片（規則同 `updateCard`） */
+export function updateCards(b: TaskBoard, ids: Iterable<string>, patch: Partial<Omit<TaskCard, "id">>): TaskBoard {
+  let out = b;
+  for (const id of ids) out = updateCard(out, id, patch);
+  return out;
+}
+
+export function removeCards(b: TaskBoard, ids: Iterable<string>): TaskBoard {
+  const set = new Set(ids);
+  return { ...b, cards: b.cards.filter((c) => !set.has(c.id)) };
+}
+
+/**
+ * 好幾張卡片一起搬到清單 list 的第 before 張前面（before 是不算這些卡片的位置；超過就是最後面），
+ * 照它們在看板上原本的順序（`boardOrder`）排在一起。
+ */
+export function moveCards(b: TaskBoard, ids: Iterable<string>, list: string, before: number): TaskBoard {
+  const set = new Set(ids);
+  if (!set.size || !b.lists.some((l) => l.id === list)) return b;
+  const order = boardOrder(b);
+  const moving = b.cards.filter((c) => set.has(c.id)).sort((x, y) => order.indexOf(x.id) - order.indexOf(y.id)).map((c) => ({ ...c, list }));
+  if (!moving.length) return b;
+  const rest = b.cards.filter((c) => !set.has(c.id));
+  const inList = rest.filter((c) => c.list === list);
+  const anchor = inList[before];
+  let at: number;
+  if (anchor) at = rest.indexOf(anchor);
+  else {
+    const last = inList[inList.length - 1];
+    at = last ? rest.indexOf(last) + 1 : rest.length;
+  }
+  rest.splice(at, 0, ...moving);
+  return { ...b, cards: rest };
+}
+
 export function toggleLabel(b: TaskBoard, card: string, label: string): TaskBoard {
   const c = b.cards.find((x) => x.id === card);
   if (!c) return b;

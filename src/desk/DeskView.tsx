@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { AdobeColors } from "../editor/ColorPicker";
 import { BoardIcon, DeskIcon, WhiteboardIcon } from "../editor/icons";
 import { dayTitle } from "../journal/journal";
 import type { Docs } from "../journal/useJournals";
 import { newWorkbook, parseWorkbook, serializeWorkbook } from "../sheet/model";
-import { parseBoard, serializeBoard, type Card, type CardRef } from "./board";
+import { citesMarkdown, parseBoard, readingOrder, serializeBoard, type Card, type CardRef } from "./board";
 import { cardsIntoWorkbook, placeNotes } from "./bridge";
 import { sheetMarkdown } from "./boardSheet";
 import { mediaCardMarkdown } from "./boardMedia";
@@ -114,6 +115,8 @@ export function FileView(props: {
   onModify: (fn: (f: DeskFile) => DeskFile) => void;
   pages: Docs;
   journals: Docs;
+  /** 日記每一天的白板（「某天的白板」卡片用） */
+  dayBoards?: Docs;
   pageNames: string[];
   now: string;
   onOpenRef: (ref: CardRef) => void;
@@ -122,6 +125,8 @@ export function FileView(props: {
   /** 資料庫的列標題連到同名頁面 */
   onOpenPage: (title: string) => void;
   hasPage: (title: string) => boolean;
+  /** 白板上要選取、移到中間的卡片 id（Drawer 的關聯圖點過來） */
+  focus?: string;
 }) {
   const { name, onModify, pages, journals, now } = props;
   const file = useMemo(() => parseFile(props.json ?? ""), [props.json]);
@@ -152,7 +157,13 @@ export function FileView(props: {
 
   const onWrite = useCallback((j: string) => onModify((f) => ({ ...f, board: parseBoard(j) })), [onModify]);
 
-  const source = (c: Card) => {
+  // 卡片的引用（`Card.cites`）接在內容後面寫成 [[@…]]，送到 Dock 的文件參考文獻照算
+  const source = (c: Card): { title: string; content: string } => {
+    const s = cardSource(c);
+    const cites = c.ref.kind === "daycard" ? "" : citesMarkdown(c.cites);
+    return cites ? { ...s, content: s.content.trim() ? `${s.content.trimEnd()}\n\n${cites}` : cites } : s;
+  };
+  const cardSource = (c: Card): { title: string; content: string } => {
     if (c.ref.kind === "note") return { title: "", content: c.text };
     if (c.ref.kind === "code") return { title: "Code", content: codeFence(c.text, c.ref.lang) };
     if (c.ref.kind === "media") return { title: c.ref.type === "image" ? "Image" : "Video", content: mediaCardMarkdown(c.ref) };
@@ -161,6 +172,20 @@ export function FileView(props: {
     // 表格卡片送到 Excel 是整份活頁簿（`cardsIntoWorkbook`）；送到 Markdown 文件時是表格區塊（顯示的值）
     if (c.ref.kind === "sheet") return { title: "Table", content: sheetMarkdown(c.text) };
     if (c.ref.kind === "page") return { title: c.ref.name, content: pages.contents[c.ref.name] ?? "" };
+    // Drawer 的標註：送到 Markdown 文件是嵌入（顯示原文與評論，參考文獻照算）
+    if (c.ref.kind === "annot") return { title: "Annotation", content: `![[${c.ref.name}]]` };
+    // 某天白板上的一張卡片：照那張卡片
+    if (c.ref.kind === "daycard") {
+      const b = parseBoard(props.dayBoards?.contents[c.ref.date] || "{}");
+      const x = b.cards.find((y) => y.id === (c.ref as { card: string }).card);
+      return x && x.ref.kind !== "daycard" ? source(x) : { title: "", content: "" };
+    }
+    // 某天的白板：那張白板上的便利貼與頁面（照閱讀順序），一張一段
+    if (c.ref.kind === "dayboard") {
+      const b = parseBoard(props.dayBoards?.contents[c.ref.date] || "{}");
+      const parts = readingOrder(b.cards).map((x) => (x.ref.kind === "dayboard" ? "" : source(x).content.trim())).filter(Boolean);
+      return { title: `${dayTitle(c.ref.date, now)} whiteboard`, content: parts.join("\n\n") };
+    }
     return { title: dayTitle(c.ref.date, now), content: journals.contents[c.ref.date] ?? "" };
   };
   // 送到任務看板：便利貼的第一行是卡片標題、其他是說明；其他卡片用它的名稱
@@ -224,6 +249,7 @@ export function FileView(props: {
           onWrite={onWrite}
           pages={pages}
           journals={journals}
+          dayBoards={props.dayBoards}
           pageNames={props.pageNames}
           now={now}
           onOpen={props.onOpenRef}
@@ -232,10 +258,13 @@ export function FileView(props: {
           onSend={onSend}
           onOpenDoc={(id) => (id ? setActive(id) : props.onTab("dock"))}
           onOpenTasks={() => props.onTab("tasks")}
+          focus={props.focus}
         />
       ) : props.tab === "tasks" ? (
         <TasksView stateKey={name} title={name} value={tasksJson} onChange={onTasks} />
       ) : (
+        // Dock 裡所有的色盤用 Adobe 樣式的取色器（ColorPicker.tsx 的 AdobeColors）
+        <AdobeColors>
         <Dock
           name={name}
           file={file}
@@ -251,6 +280,7 @@ export function FileView(props: {
             props.onTab("board");
           }}
         />
+        </AdobeColors>
       )}
     </div>
   );

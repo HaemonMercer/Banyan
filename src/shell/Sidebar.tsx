@@ -7,6 +7,7 @@ import {
   DrawIcon,
   SketchIcon,
   DrawerIcon,
+  GalleryIcon,
   NoteIcon,
   SheetIcon,
   SlidesIcon,
@@ -21,12 +22,13 @@ import {
 import { dayTitle, relativeLabel } from "../journal/journal";
 import { sameTarget, targetKey, type NavTarget } from "./nav";
 
-export type MainView = "bujo" | "desk" | "drawer";
+export type MainView = "bujo" | "desk" | "drawer" | "cards";
 
 const MAIN: { kind: MainView; label: string; icon: ReactNode; keys: string }[] = [
   { kind: "bujo", label: "Calendar", icon: <CalendarIcon />, keys: "Alt+Shift+1" },
   { kind: "desk", label: "Desk", icon: <DeskIcon />, keys: "Alt+Shift+2" },
   { kind: "drawer", label: "Drawer", icon: <DrawerIcon />, keys: "Alt+Shift+3" },
+  { kind: "cards", label: "Card Library", icon: <GalleryIcon />, keys: "Alt+Shift+4" },
 ];
 
 /** Dock 文件的標題與種類（App 從 Desk 檔案查；查不到是 null：文件已經刪掉） */

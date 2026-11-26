@@ -1,10 +1,118 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode, type Ref } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { ClipIcon, CloseIcon, FolderIcon } from "../editor/icons";
 import { mediaFilePath } from "../editor/media";
 import { FilePreview } from "./FilePreview";
 
 /** Drawer 文獻庫與檔案庫共用的小元件：浮動選單、改名輸入框、附件／檔案檢視。 */
+
+/* ─── 框選（文獻庫的清單、檔案庫的大圖示與詳細資料共用） ─── */
+
+/**
+ * 在清單的空白處按下時呼叫：拖曳畫出框，框到的項目（`selector` 找到、`keyOf` 拿到 id）就選取；
+ * 按著 Ctrl／Shift 是加選（保留原本的 `base`），沒拖就是取消選取。拖到清單上下緣會自動捲動；
+ * 起點記在捲動內容的座標，捲動時框跟著內容走。
+ */
+export function boxSelect(
+  e: React.PointerEvent,
+  o: { root: HTMLElement; selector: string; keyOf: (el: HTMLElement) => string | undefined; base: string[]; onSel: (ids: string[]) => void },
+) {
+  if (e.button !== 0) return;
+  const { root } = o;
+  const add = e.ctrlKey || e.metaKey || e.shiftKey;
+  const keep = add ? o.base : [];
+  const r0 = root.getBoundingClientRect();
+  const sx = e.clientX - r0.left + root.scrollLeft;
+  const sy = e.clientY - r0.top + root.scrollTop;
+  let px = e.clientX;
+  let py = e.clientY;
+  let box: HTMLDivElement | null = null;
+  let raf = 0;
+  let last = "";
+  const update = () => {
+    const r = root.getBoundingClientRect();
+    // 起點換回畫面座標（捲動過就跟著移）
+    const ax = sx - root.scrollLeft + r.left;
+    const ay = sy - root.scrollTop + r.top;
+    const bx = Math.max(r.left, Math.min(r.right, px));
+    const by = Math.max(r.top, Math.min(r.bottom, py));
+    const x0 = Math.min(ax, bx);
+    const x1 = Math.max(ax, bx);
+    const y0 = Math.min(ay, by);
+    const y1 = Math.max(ay, by);
+    if (box) {
+      // 框只畫在清單看得到的範圍
+      const top = Math.max(y0, r.top);
+      const bottom = Math.min(y1, r.bottom);
+      Object.assign(box.style, { left: `${x0}px`, top: `${top}px`, width: `${x1 - x0}px`, height: `${Math.max(0, bottom - top)}px` });
+    }
+    const hits: string[] = [];
+    for (const el of root.querySelectorAll<HTMLElement>(o.selector)) {
+      const b = el.getBoundingClientRect();
+      if (b.right >= x0 && b.left <= x1 && b.bottom >= y0 && b.top <= y1) {
+        const k = o.keyOf(el);
+        if (k) hits.push(k);
+      }
+    }
+    const next = [...new Set([...keep, ...hits])];
+    const sig = next.join("|");
+    if (sig !== last) {
+      last = sig;
+      o.onSel(next);
+    }
+  };
+  // 拖到上下緣：自動捲動
+  const tick = () => {
+    const r = root.getBoundingClientRect();
+    const edge = 28;
+    const dy = py < r.top + edge ? -Math.ceil((r.top + edge - py) / 4) : py > r.bottom - edge ? Math.ceil((py - r.bottom + edge) / 4) : 0;
+    if (dy) {
+      const before = root.scrollTop;
+      root.scrollTop += dy;
+      if (root.scrollTop !== before) update();
+    }
+    raf = requestAnimationFrame(tick);
+  };
+  const move = (ev: PointerEvent) => {
+    px = ev.clientX;
+    py = ev.clientY;
+    if (!box) {
+      if (Math.hypot(px - e.clientX, py - e.clientY) < 4) return;
+      box = document.createElement("div");
+      box.className = "dr-box";
+      document.body.appendChild(box);
+      root.classList.add("boxing");
+      window.getSelection()?.removeAllRanges();
+      raf = requestAnimationFrame(tick);
+    }
+    update();
+  };
+  const stop = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    window.removeEventListener("keydown", esc, true);
+    cancelAnimationFrame(raf);
+    box?.remove();
+    root.classList.remove("boxing");
+  };
+  const up = () => {
+    const dragged = !!box;
+    stop();
+    if (!dragged && !add) o.onSel([]);
+  };
+  // Esc：取消框選，選取回到按下之前
+  const esc = (ev: KeyboardEvent) => {
+    if (ev.key !== "Escape") return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const dragged = !!box;
+    stop();
+    if (dragged) o.onSel(o.base);
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+  window.addEventListener("keydown", esc, true);
+}
 
 /* ─── 浮動選單（沿用白板的 .popover.block-menu） ─── */
 
@@ -23,7 +131,8 @@ export function Menu(props: { x: number; y: number; onClose: () => void; childre
   const { onClose } = props;
   useEffect(() => {
     const down = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && onClose();
-    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    // 檢視器裡的東西（例如電子書的面板）先處理 Esc 時會 preventDefault
+    const key = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && onClose();
     window.addEventListener("pointerdown", down, true);
     window.addEventListener("keydown", key);
     return () => {
@@ -97,10 +206,21 @@ export async function reveal(src: string) {
 
 /* ─── 附件檢視（內容依種類由 FilePreview 顯示） ─── */
 
-export function AttachmentViewer(props: { att: { name: string; src: string }; onClose: () => void }) {
+export function AttachmentViewer(props: {
+  att: { name: string; src: string };
+  onClose: () => void;
+  /** 右邊的面板（標註，`Annotations.tsx`） */
+  side?: ReactNode;
+  /** 工具列右邊多的按鈕 */
+  tools?: ReactNode;
+  bodyRef?: Ref<HTMLDivElement>;
+  bodyProps?: HTMLAttributes<HTMLDivElement>;
+  jump?: { ch: number; quote: string; stamp: number } | null;
+}) {
   const { att, onClose } = props;
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    // 檢視器裡的東西（例如電子書的面板）先處理 Esc 時會 preventDefault
+    const key = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && onClose();
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [onClose]);
@@ -114,12 +234,16 @@ export function AttachmentViewer(props: { att: { name: string; src: string }; on
             <FolderIcon /> Show in folder
           </button>
         )}
+        {props.tools}
         <button className="icon-btn" onClick={onClose} title="Close (Esc)">
           <CloseIcon />
         </button>
       </div>
-      <div className="dr-viewer-body">
-        <FilePreview name={att.name} src={att.src} onLink={(href) => void openLink(href)} />
+      <div className="dr-viewer-main">
+        <div className="dr-viewer-body" ref={props.bodyRef} {...props.bodyProps}>
+          <FilePreview name={att.name} src={att.src} onLink={(href) => void openLink(href)} jump={props.jump} />
+        </div>
+        {props.side}
       </div>
     </div>
   );

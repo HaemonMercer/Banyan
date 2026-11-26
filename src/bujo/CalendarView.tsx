@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
-import { contentHtml, escapeWithRefs } from "../editor/wysiwyg";
+import { escapeWithRefs } from "../editor/wysiwyg";
+import { useViewHtml } from "./useViewHtml";
 import { BoardIcon, CalendarIcon, ChevronLeftIcon, ChevronRightIcon, ClockIcon, JournalIcon } from "../editor/icons";
 import { parseFile, serializeFile } from "../desk/file";
 import { dueCards, updateCard } from "../desk/tasks";
@@ -792,7 +793,7 @@ function CellItem(props: {
   onState: (t: CalItem) => void;
 }) {
   const { task, now } = props;
-  const html = useMemo(() => contentHtml(task.title), [task.title]);
+  const html = useViewHtml(task.title);
   return (
     <div
       className={`cal-item t-${task.state}${isLate(task, now) ? " late" : ""}${task.board ? " from-board" : ""}`}
@@ -922,7 +923,7 @@ function TimeGrid(props: ViewProps & { days: string[]; nowMin: number; view: Vie
 function TimedItem(props: ViewProps & { task: CalItem; col: number; cols: number }) {
   const { task, col, cols, now } = props;
   const time = task.time!;
-  const html = useMemo(() => contentHtml(task.title), [task.title]);
+  const html = useViewHtml(task.title);
   const len = duration(time);
   const height = Math.max(len, 22) / 60 * HOUR - 2;
   return (
@@ -1086,7 +1087,7 @@ function Detail(props: {
   const ref = useRef<HTMLDivElement>(null);
   useDismiss(ref, props.onClose);
   const pos = usePlace(ref, props.x, props.y);
-  const html = useMemo(() => contentHtml(task.title), [task.title]);
+  const html = useViewHtml(task.title);
   const t = task.time;
   const [start, setStart] = useState(t ? clock(t.start) : "");
   const [end, setEnd] = useState(t?.end !== undefined ? clock(t.end) : "");
@@ -1268,7 +1269,7 @@ function OverdueRow(props: {
   const { task, now } = props;
   const board = task.board;
   // 看板卡片的標題是純文字（title 是跳脫過的）
-  const html = useMemo(() => contentHtml(board ? task.title : task.text), [board, task.title, task.text]);
+  const html = useViewHtml(board ? task.title : task.text);
   return (
     <div className="cal-od">
       <div className="cal-od-main">

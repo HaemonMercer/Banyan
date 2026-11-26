@@ -1087,6 +1087,191 @@
 .dr-viewer-body audio {
   width: min(520px, 90%);
 }
+.dr-viewer-main {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.dr-viewer-main > .dr-viewer-body {
+  min-width: 0;
+}
+
+/* ─── 標註（Annotations.tsx）：右邊的面板、選字後的劃記按鈕、預覽上的劃記 ─── */
+.dr-anno-side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: none;
+  width: 300px;
+  padding: 10px 12px 16px;
+  border-left: 1px solid var(--ed-faint);
+  overflow-y: auto;
+  background: var(--ed-bg);
+}
+.dr-anno-side-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.dr-anno-side-head .icon-btn {
+  margin-left: auto;
+}
+.dr-anno {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--ed-faint);
+  border-radius: 8px;
+  background: var(--ed-bg);
+}
+.dr-anno.lit {
+  border-color: var(--ed-accent);
+  box-shadow: 0 0 0 2px var(--ed-accent-soft);
+}
+.dr-anno-quote {
+  padding: 2px 6px;
+  border-left: 3px solid var(--anno-ink);
+  border-radius: 2px;
+  background: var(--anno-bg);
+  cursor: pointer;
+}
+.dr-anno-quote-text,
+.dr-anno-comment {
+  width: 100%;
+  padding: 2px 0;
+  border: none;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  background: transparent;
+  color: var(--ed-text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.dr-anno-quote-text {
+  cursor: text;
+}
+.dr-anno-comment::placeholder,
+.dr-anno-quote-text::placeholder {
+  color: var(--ed-muted);
+}
+.dr-anno-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.dr-anno-foot .dr-remark-tools {
+  margin-left: auto;
+}
+.dr-anno-colors {
+  display: inline-flex;
+  gap: 4px;
+}
+.dr-anno-dot {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  background: var(--anno-ink);
+  cursor: pointer;
+}
+.dr-anno-colors.small .dr-anno-dot {
+  width: 12px;
+  height: 12px;
+  border-width: 1.5px;
+}
+.dr-anno-dot.on {
+  border-color: var(--ed-bg);
+  box-shadow: 0 0 0 1.5px var(--anno-ink);
+}
+.dr-anno-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.dr-anno-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ed-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.dr-anno-group-head span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dr-anno-pop {
+  position: fixed;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--ed-popover);
+  box-shadow: var(--ed-shadow);
+  color: var(--ed-muted);
+  transform: translate(-50%, -100%);
+}
+.dr-anno-pop.below {
+  transform: translate(-50%, 0);
+}
+.dr-anno-pop-btn {
+  padding: 2px 8px;
+  border: none;
+  border-left: 1px solid var(--ed-faint);
+  background: transparent;
+  color: var(--ed-text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.dr-anno-pop-btn:hover {
+  color: var(--ed-accent);
+}
+.dr-place-menu .hint {
+  margin-left: auto;
+  color: var(--ed-muted);
+}
+.dr-place-back .label {
+  font-weight: 600;
+}
+/* 預覽上的劃記（CSS Custom Highlight API，`annotate.ts` 的 paintAnnotations） */
+::highlight(anno-yellow) {
+  background-color: rgba(250, 204, 21, 0.4);
+}
+::highlight(anno-red) {
+  background-color: rgba(239, 68, 68, 0.3);
+}
+::highlight(anno-green) {
+  background-color: rgba(34, 197, 94, 0.3);
+}
+::highlight(anno-blue) {
+  background-color: rgba(59, 130, 246, 0.3);
+}
+::highlight(anno-purple) {
+  background-color: rgba(168, 85, 247, 0.3);
+}
+::highlight(anno-orange) {
+  background-color: rgba(249, 115, 22, 0.32);
+}
+::highlight(anno-gray) {
+  background-color: rgba(120, 120, 120, 0.3);
+}
+::highlight(anno-focus) {
+  text-decoration: underline 2px;
+  text-underline-offset: 3px;
+}
 /* ─── 檔案預覽（FilePreview）：文字、程式碼、Markdown、Word、簡報、試算表 ─── */
 .dr-pv-scroll {
   align-self: stretch;
@@ -1204,6 +1389,25 @@
 }
 .dr-pv-page > :first-child {
   margin-top: 0;
+}
+/* 沒有語言的純文字（.txt 小說）：比較好讀的字型與行寬 */
+.dr-pv-code.plain {
+  max-width: 820px;
+  margin: 0 auto;
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1.8;
+}
+.dr-pv-slide.content > div > * {
+  margin: 0 0 6px;
+}
+.dr-pv-slide.content h1 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.dr-pv-slide.content img {
+  max-width: 100%;
+  max-height: 60%;
 }
 
 /* ─── 檔案庫（參考 Windows 檔案總管）：路徑列、大圖示／詳細資料、右欄檔案資訊 ─── */
@@ -1447,6 +1651,12 @@
 }
 .dr-file-glyph.k-doc .dr-file-ext {
   background: #2f6fd0;
+}
+.dr-file-glyph.k-book {
+  color: #9a6a2f;
+}
+.dr-file-glyph.k-book .dr-file-ext {
+  background: #9a6a2f;
 }
 .dr-file-glyph.k-sheet {
   color: #1f8a4c;
@@ -1836,4 +2046,191 @@
 .dr-attached > strong {
   display: block;
   margin-bottom: 4px;
+}
+
+/* ─── Graph 頁：關聯圖（`RelationGraph.tsx`） ─── */
+
+.drawer {
+  --gr-item: var(--tc-orange);
+  --gr-doc: var(--tc-purple);
+  --gr-page: var(--tc-blue);
+  --gr-day: var(--tc-green);
+  --gr-card: var(--tc-yellow);
+}
+.gr-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--gr-c);
+}
+.gr-item {
+  --gr-c: var(--gr-item);
+}
+.gr-doc {
+  --gr-c: var(--gr-doc);
+}
+.gr-page {
+  --gr-c: var(--gr-page);
+}
+.gr-day {
+  --gr-c: var(--gr-day);
+}
+.gr-card {
+  --gr-c: var(--gr-card);
+}
+.gr-kind.off {
+  color: var(--ed-muted);
+}
+.gr-kind.off .gr-dot {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--gr-c);
+}
+.gr-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  color: var(--ed-text-soft);
+  font-size: 13px;
+  cursor: pointer;
+}
+.gr-check input {
+  accent-color: var(--ed-accent);
+}
+.gr-canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--ed-bg);
+}
+.gr-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.gr-svg:active {
+  cursor: grabbing;
+}
+.gr-edge {
+  stroke: var(--ed-muted);
+  opacity: 0.55;
+}
+.gr-edge.gr-link {
+  stroke-dasharray: 4 3;
+}
+.gr-edge.on {
+  stroke: var(--ed-accent);
+  opacity: 1;
+}
+.gr-edge.dim {
+  opacity: 0.12;
+}
+.gr-node {
+  cursor: pointer;
+}
+.gr-node circle {
+  fill: var(--gr-c);
+  stroke: var(--ed-bg);
+  stroke-width: 1.5;
+}
+.gr-node.sel circle {
+  stroke: var(--ed-accent);
+  stroke-width: 3;
+}
+.gr-node text {
+  fill: var(--ed-text-soft);
+  paint-order: stroke;
+  stroke: var(--ed-bg);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.gr-node.gr-item text {
+  fill: var(--ed-text);
+  font-weight: 600;
+}
+.gr-node.dim {
+  opacity: 0.2;
+}
+.gr-empty {
+  max-width: 420px;
+  margin: 0 auto;
+  line-height: 1.5;
+}
+.gr-pane-head {
+  padding: 16px;
+  border-bottom: 1px solid var(--ed-faint);
+}
+.gr-pane-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ed-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.gr-pane-title {
+  margin: 6px 0 2px;
+  font-size: 17px;
+  line-height: 1.35;
+  word-break: break-word;
+}
+.gr-pane-detail {
+  color: var(--ed-muted);
+  font-size: 13px;
+}
+.gr-pane-ref {
+  margin-top: 10px;
+  color: var(--ed-text-soft);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.gr-pane-head .dr-actions {
+  margin-top: 12px;
+}
+.gr-section {
+  padding: 12px 10px;
+}
+.gr-section-head {
+  padding: 0 6px 6px;
+  color: var(--ed-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.dr-cited-row .gr-row-detail {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  color: var(--ed-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ─── 框選（`ui.tsx` 的 `boxSelect`）：畫在 body 上、畫面座標；拖曳中不選字 ─── */
+.dr-box {
+  position: fixed;
+  z-index: 50;
+  border: 1px solid var(--ed-accent);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ed-accent) 10%, transparent);
+  pointer-events: none;
+}
+.boxing,
+.boxing * {
+  user-select: none;
+}
+.gr-svg:focus {
+  outline: none;
+}
+.gr-box {
+  fill: color-mix(in srgb, var(--ed-accent) 10%, transparent);
+  stroke: var(--ed-accent);
+  stroke-width: 1;
+  pointer-events: none;
 }

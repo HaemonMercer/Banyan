@@ -244,3 +244,58 @@ button.journal-title:hover {
   content: "–  ";
   color: var(--ed-muted);
 }
+
+/* ─── Card Library 卡片右上角的「Add to Desk」與完成提示（`CardLibrary.tsx`） ─── */
+.jc-add {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--ed-faint);
+  border-radius: 7px;
+  background: var(--ed-bg);
+  color: var(--ed-text-soft);
+  opacity: 0;
+  cursor: pointer;
+}
+.jc-add svg {
+  width: 15px;
+  height: 15px;
+}
+.cl-cell:hover .jc-add,
+.jc-add:focus-visible {
+  opacity: 1;
+}
+.jc-add:hover {
+  border-color: var(--ed-accent);
+  color: var(--ed-accent);
+}
+@media (hover: none) {
+  .jc-add {
+    opacity: 1;
+  }
+}
+.jc-toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 14px;
+  border: 1px solid var(--ed-faint);
+  border-radius: 10px;
+  background: var(--ed-bg);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 12%);
+  font-size: 13px;
+  transform: translateX(-50%);
+}
+.jc-toast .journal-link {
+  color: var(--ed-accent);
+  font-weight: 600;
+}

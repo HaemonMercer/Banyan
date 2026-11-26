@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addCard, addEdge, addNote, addSection, emptyBoard } from "./board";
 import { addDoc, emptyFile, type DeskFile } from "./file";
-import { boardThumb, freeName, matchFile, sortFiles, timeAgo } from "./home";
+import { boardThumb, fileSummary, freeName, isRecent, matchFile, sortDesk, sortFiles, timeAgo } from "./home";
 
 const withNote = (text: string): DeskFile => ({ ...emptyFile(), board: addNote(emptyBoard(), 0, 0, text).board });
 
@@ -55,5 +55,32 @@ describe("Desk 首頁", () => {
     expect(t.view.x + t.view.w).toBeGreaterThan(600 + r.board.cards[1].w);
     const notes = t.items.filter((i) => i.kind === "card" && i.note);
     expect(notes).toHaveLength(1);
+  });
+});
+
+describe("Desk 首頁（檔案庫樣式）", () => {
+  it("最近是 7 天內打開或編輯過", () => {
+    const now = 100 * 86_400_000;
+    expect(isRecent(undefined, now)).toBe(false);
+    expect(isRecent({ opened: now - 86_400_000 }, now)).toBe(true);
+    expect(isRecent({ opened: now - 8 * 86_400_000, edited: now - 3 * 86_400_000 }, now)).toBe(true);
+    expect(isRecent({ edited: now - 8 * 86_400_000 }, now)).toBe(false);
+  });
+
+  it("依名稱、文件數、最近排序，可以反過來", () => {
+    const a = { name: "Alpha", file: addDoc(addDoc(emptyFile(), "word", "x").file, "note", "y").file };
+    const b = { name: "Beta", file: emptyFile() };
+    const c = { name: "Gamma", file: addDoc(emptyFile(), "word", "z").file };
+    const act = { Beta: { opened: 30 }, Gamma: { edited: 10 } };
+    const names = (l: { name: string }[]) => l.map((x) => x.name);
+    expect(names(sortDesk([c, a, b], act, "name", false))).toEqual(["Alpha", "Beta", "Gamma"]);
+    expect(names(sortDesk([c, a, b], act, "docs", true))).toEqual(["Alpha", "Gamma", "Beta"]);
+    expect(names(sortDesk([c, a, b], act, "active", true))).toEqual(["Beta", "Gamma", "Alpha"]);
+  });
+
+  it("內容摘要", () => {
+    const f = addDoc(withNote("hi"), "word", "Doc").file;
+    expect(fileSummary(f)).toEqual({ docs: "1 doc", board: "1 card", tasks: "" });
+    expect(fileSummary(emptyFile()).board).toBe("Empty");
   });
 });

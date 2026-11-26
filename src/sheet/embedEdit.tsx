@@ -133,7 +133,9 @@ export function editEmbedCell(td: HTMLElement): void {
   const scope = box.closest<HTMLElement>(".row") ?? box.parentElement ?? document.body;
   const index = [...scope.querySelectorAll(".sheet-embed")].indexOf(box);
 
-  const input = document.createElement("input");
+  // textarea：格子裡可以有換行（input 會把換行拿掉）；Alt＋Enter 換行，Enter 存檔
+  const input = document.createElement("textarea");
+  input.rows = 1;
   input.className = "xe-input editor-ui";
   input.value = raw;
   input.spellcheck = false;
@@ -210,6 +212,10 @@ export function editEmbedCell(td: HTMLElement): void {
       e.preventDefault();
       e.stopPropagation();
       finish(false);
+    } else if (e.key === "Enter" && e.altKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      document.execCommand("insertText", false, "\n");
     } else if (e.key === "Enter" || e.key === "Tab") {
       e.preventDefault();
       e.stopPropagation();

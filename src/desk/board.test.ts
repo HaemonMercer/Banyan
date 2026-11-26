@@ -4,6 +4,11 @@ import {
   addEdge,
   addNote,
   addSection,
+  boardData,
+  citesMarkdown,
+  parseCites,
+  withCite,
+  withoutCite,
   CARD_MIN_W,
   edgePath,
   emptyBoard,
@@ -264,5 +269,32 @@ describe("code cards", () => {
     const c = addCode(emptyBoard(), 0, 0, "let a = 1", "js").board.cards[0];
     const md = cardsMarkdown([c], (x) => ({ title: "Code", content: x.ref.kind === "code" ? codeFence(x.text, x.ref.lang) : "" }), "word");
     expect(md).toBe("```js\nlet a = 1\n```");
+  });
+});
+
+describe("卡片引用 Drawer 的文獻", () => {
+  it("讀寫：任何種類的卡片都可以有，去掉 @、不重複；沒有就不寫", () => {
+    const json = JSON.stringify({
+      cards: [
+        { id: "a", ref: { kind: "media", type: "image", src: "media/x.png" }, x: 0, y: 0, w: 200, h: 100, color: null, cites: ["@smith2020", "SMITH2020", "lee#r1", 3, "bad key"] },
+        { id: "b", ref: { kind: "note" }, x: 0, y: 0, w: 200, h: null, color: null, text: "hi", cites: [] },
+      ],
+    });
+    const b = parseBoard(json);
+    expect(b.cards[0].cites).toEqual(["smith2020", "lee#r1"]);
+    expect(b.cards[1].cites).toBeUndefined();
+    const out = boardData(b);
+    expect(out.cards[0]).toHaveProperty("cites", ["smith2020", "lee#r1"]);
+    expect(out.cards[1]).not.toHaveProperty("cites");
+    expect(parseBoard(serializeBoard(b)).cards[0].cites).toEqual(["smith2020", "lee#r1"]);
+  });
+  it("加上、拿掉、寫成 Markdown", () => {
+    expect(withCite({}, "a")).toEqual(["a"]);
+    expect(withCite({ cites: ["a"] }, "A")).toEqual(["a"]);
+    expect(withoutCite({ cites: ["a", "b"] }, "A")).toEqual(["b"]);
+    expect(withoutCite({ cites: ["a"] }, "a")).toBeUndefined();
+    expect(parseCites("a")).toBeUndefined();
+    expect(citesMarkdown(["a", "b#r2"])).toBe("[[@a]] [[@b#r2]]");
+    expect(citesMarkdown(undefined)).toBe("");
   });
 });

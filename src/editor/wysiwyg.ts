@@ -184,6 +184,18 @@ export function contentHtml(content: string, env: Record<string, unknown> = {}):
   return linkPages(DOMPurify.sanitize(resolveMedia(html), PURIFY) as string, true);
 }
 
+/**
+ * 唯讀顯示（行事曆、該做的事這類清單）：跟 `contentHtml` 一樣，但連結不保留原始碼——
+ * 文中引用顯示成 `(作者, 年)`，頁面連結加 `view-ref`，畫面上藏起 `[[`、`]]`。
+ */
+export function viewHtml(content: string): string {
+  const html = md
+    .renderInline(content, {})
+    .replace(/<br\s*\/?>\n/g, "<br>")
+    .replace(/\n/g, " ");
+  return linkPages(DOMPurify.sanitize(resolveMedia(html), PURIFY) as string).replace(/class="page-ref/g, 'class="page-ref view-ref');
+}
+
 // ─── DOM → Markdown ─────────────────────────────────────────────
 
 type FormatKey = string | null;

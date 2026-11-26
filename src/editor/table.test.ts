@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import {
+  clearColWidths,
   clearRange,
   colName,
   fillRange,
@@ -12,6 +13,8 @@ import {
   pasteCells,
   removeCols,
   removeRows,
+  MIN_COL_W,
+  setColWidths,
   resizeTable,
   sortRows,
   tableHtml,
@@ -99,5 +102,28 @@ describe("填滿控點", () => {
   it("往右填", () => {
     const d: TableData = { rows: [["Jan 1", "", ""]], header: false };
     expect(fillSeries(d, { r0: 0, c0: 0, r1: 0, c1: 0 }, { r0: 0, c0: 0, r1: 0, c1: 2 }).rows[0]).toEqual(["Jan 1", "Jan 2", "Jan 3"]);
+  });
+});
+
+describe("欄寬", () => {
+  it("寫成 colgroup，讀回來一樣", () => {
+    const d: TableData = { rows: [["A", "B"], ["1", "2"]], header: true, widths: [120, 80] };
+    const html = tableHtml(d);
+    expect(html.split("\n")[1]).toBe('<colgroup><col style="width: 120px"><col style="width: 80px"></colgroup>');
+    expect(parseTable(html)).toEqual(d);
+  });
+
+  it("第一次調欄寬用畫面上量到的寬度補齊其他欄，並限制範圍", () => {
+    const d = t([["A", "B", "C"]]);
+    expect(setColWidths(d, 1, [10], [100, 110, 96.4]).widths).toEqual([100, MIN_COL_W, 96]);
+    expect(clearColWidths({ ...d, widths: [1, 2, 3] })).toEqual(d);
+  });
+
+  it("加減欄跟著改欄寬", () => {
+    const d: TableData = { rows: [["a", "b", "c"]], header: false, widths: [100, 200, 300] };
+    expect(insertCols(d, 1).widths).toEqual([100, 200, 200, 300]);
+    expect(removeCols(d, 0, 2).widths).toEqual([300]);
+    expect(resizeTable(d, 1, 4).widths).toEqual([100, 200, 300, 300]);
+    expect(pasteCells(d, 0, 2, [["x", "y"]]).data.widths).toEqual([100, 200, 300, 300]);
   });
 });

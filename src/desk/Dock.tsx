@@ -25,16 +25,14 @@ import {
   NoteIcon,
   OpenIcon,
   PencilIcon,
-  PlayIcon,
   PlusIcon,
-  ReopenIcon,
   SheetIcon,
   SlidesIcon,
   SplitIcon,
   TrashIcon,
 } from "../editor/icons";
 import { activeDoc, cleanPanes, closeTab, cycleGroup, cycleTab, moveTab, nextDoc, onePane, openDoc, openDocs, openToSide, pinTab, reopenTab, splitGroup, tabCount, type Panes, type Side } from "./panes";
-import { PaneLayout, paneTargetAt, type PaneDrop, type TabInfo } from "./DockGroups";
+import { PaneLayout, paneTargetAt, RenameInput, type PaneDrop, type TabInfo } from "./DockGroups";
 import { saveExport, toDocx, toPptx } from "./export";
 import { DrawView } from "./DrawView";
 import { parseDiagram } from "./draw";
@@ -71,6 +69,9 @@ import { DOCK_IMPORT, importAsDoc, saveImported } from "./docImport";
 import { loadCollapsed, loadDockDoc, loadPanes, saveCollapsed, saveDockDoc, savePanes } from "./store";
 import { newId } from "./board";
 import { useWheelZoom } from "./wheelZoom";
+
+/** Dock 比這個窄時文件清單自動收起（1280px 視窗＋側邊欄約 1030px） */
+const DOCK_NARROW = 1100;
 
 /**
  * Dock：把白板上的想法整理成可以發表的文件。左邊是這個檔案的文件清單（拖曳排序），右邊編輯。
@@ -249,7 +250,7 @@ export function Dock(props: {
     const d = file.docs.find((x) => x.id === id);
     return d ? { title: d.title, icon: kindIcon(d.kind), hint: kindLabel(d.kind) } : null;
   };
-  const renderDoc = (id: string) => {
+  const renderDoc = (id: string, slot: HTMLElement | null) => {
     const d = file.docs.find((x) => x.id === id);
     if (!d) return null;
     return (
@@ -257,6 +258,7 @@ export function Dock(props: {
         key={d.id}
         fileName={props.name}
         doc={d}
+        slot={slot}
         onChange={(patch) => {
           pinIf(d.id);
           onChange((f) => updateDoc(f, d.id, patch));
@@ -349,6 +351,21 @@ export function Dock(props: {
   };
   /** 左邊的文件清單收起來（所有檔案共用，記在 localStorage） */
   const [side, setSide] = usePanel<"off">("dock-list", null);
+  /* Dock 不夠寬（側邊欄開著、視窗小）時文件清單自動收起，把位置讓給文件；
+     這時按展開只在這次打開（peek），不改記住的設定 */
+  const dockRef = useRef<HTMLDivElement>(null);
+  const [narrow, setNarrow] = useState(false);
+  const [peek, setPeek] = useState(false);
+  useLayoutEffect(() => {
+    const el = dockRef.current;
+    if (!el) return;
+    const measure = () => setNarrow(el.clientWidth < DOCK_NARROW);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const listHidden = side === "off" || (narrow && !peek);
   const gallery = useMemo(
     () =>
       choosing
@@ -358,10 +375,10 @@ export function Dock(props: {
   );
 
   return (
-    <div className="dock">
-      {side ? (
+    <div className="dock" ref={dockRef}>
+      {listHidden ? (
         <aside className="dock-side collapsed no-box">
-          <button className="icon-btn" title="Show the document list" aria-label="Show the document list" onClick={() => setSide(null)}>
+          <button className="icon-btn" title="Show the document list" aria-label="Show the document list" onClick={() => (side ? setSide(null) : setPeek(true))}>
             <SidebarIcon />
           </button>
         </aside>
@@ -369,15 +386,10 @@ export function Dock(props: {
       <aside className="dock-side no-box">
         <div className="ds-head">
           <span>Documents</span>
-          {canReopen && (
-            <button className="icon-btn" title="Reopen closed tab (Alt+Shift+T)" onClick={reopen}>
-              <ReopenIcon />
-            </button>
-          )}
           <button className="icon-btn" title="New document" onClick={() => setAdding((v) => !v)}>
             <PlusIcon />
           </button>
-          <CollapseBtn side="left" title="Hide the document list" onClick={() => (setAdding(false), setSide("off"))} />
+          <CollapseBtn side="left" title="Hide the document list" onClick={() => (setAdding(false), narrow ? setPeek(false) : setSide("off"))} />
         </div>
         {adding && (
           <KindPicker
@@ -443,6 +455,7 @@ export function Dock(props: {
               onUpdate={updatePanes}
               info={info}
               renderDoc={renderDoc}
+              onRename={(id, title) => onChange((f) => updateDoc(f, id, { title }))}
               onSplit={split}
               onReopen={canReopen ? reopen : undefined}
               outside={outside}
@@ -590,7 +603,7 @@ function DocList(props: {
   };
 
   const down = (e: React.PointerEvent, d: DockDoc) => {
-    if (e.button !== 0 || (e.target as HTMLElement).closest(".dl-del, .dl-ren, .dl-rename")) return;
+    if (e.button !== 0 || (e.target as HTMLElement).closest(".dl-del, .dl-rename")) return;
     const mods = { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey, alt: e.altKey };
     const x0 = e.clientX;
     const y0 = e.clientY;
@@ -631,7 +644,7 @@ function DocList(props: {
 
   /** 資料夾：點了收合／展開，拖曳排順序 */
   const downFolder = (e: React.PointerEvent, folder: DockFolder) => {
-    if (e.button !== 0 || (e.target as HTMLElement).closest(".dl-del, .dl-ren, .dl-rename")) return;
+    if (e.button !== 0 || (e.target as HTMLElement).closest(".dl-del, .dl-rename")) return;
     const y0 = e.clientY;
     let started = false;
     let before = -1;
@@ -758,7 +771,7 @@ function DocList(props: {
               onKeyDown={(e) => keyFolder(e, r)}
               onContextMenu={(e) => openMenu(e, { folder: r.folder.id })}
               onDoubleClick={(e) => {
-                if (!(e.target as HTMLElement).closest(".dl-del, .dl-ren, .dl-rename")) onRenaming(r.folder.id);
+                if (!(e.target as HTMLElement).closest(".dl-del, .dl-rename")) onRenaming(r.folder.id);
               }}
               title={`${r.folder.name} · ${r.count} ${r.count === 1 ? "document" : "documents"}`}
             >
@@ -774,9 +787,6 @@ function DocList(props: {
                 <>
                   <span className="dl-title">{r.folder.name}</span>
                   <span className="dl-kind">{r.count || ""}</span>
-                  <button className="dl-ren" title="Rename folder (F2)" aria-label="Rename folder" onClick={() => onRenaming(r.folder.id)}>
-                    ✎
-                  </button>
                 </>
               )}
               <button className="dl-del" title="Delete folder (documents move out)" onClick={() => props.onDeleteFolder(r.folder.id, false)}>
@@ -797,7 +807,7 @@ function DocList(props: {
               onKeyDown={(e) => key(e, r.doc, r.folder)}
               onContextMenu={(e) => openMenu(e, { docs: groupOf(r.doc.id) })}
               onDoubleClick={(e) => {
-                if (!(e.target as HTMLElement).closest(".dl-del, .dl-ren, .dl-rename")) onRenaming(r.doc.id);
+                if (!(e.target as HTMLElement).closest(".dl-del, .dl-rename")) onRenaming(r.doc.id);
               }}
               title={`${r.doc.title} · ${kindLabel(r.doc.kind)} · double-click or F2 to rename`}
             >
@@ -805,13 +815,7 @@ function DocList(props: {
               {renaming === r.doc.id ? (
                 renameRow(r.doc.id, r.doc.title, (title) => onChange((f) => updateDoc(f, r.doc.id, { title })))
               ) : (
-                <>
-                  <span className="dl-title">{r.doc.title}</span>
-                  <span className="dl-kind">{kindLabel(r.doc.kind)}</span>
-                  <button className="dl-ren" title="Rename (F2)" aria-label="Rename" onClick={() => onRenaming(r.doc.id)}>
-                    ✎
-                  </button>
-                </>
+                <span className="dl-title">{r.doc.title}</span>
               )}
               <button
                 className="dl-del"
@@ -1000,6 +1004,8 @@ function ListMenu(props: {
 function DocPane(props: {
   fileName: string;
   doc: DockDoc;
+  /** 群組分頁列右邊放這份文件按鈕的地方（`DockGroups` 的 slot） */
+  slot: HTMLElement | null;
   onChange: (patch: Partial<Omit<DockDoc, "id">>) => void;
   onModifySheet: (fn: (wb: Workbook) => Workbook) => void;
   /** 拿最新的內容與動畫改（簡報用） */
@@ -1106,36 +1112,20 @@ function DocPane(props: {
 
   return (
     <div className={`doc-pane kind-${doc.kind}`}>
-      <div className="dp-head">
-        <TitleInput value={doc.title} onChange={(title) => onChange({ title })} />
-        <span className="dp-kind">
-          {kindIcon(doc.kind)} {kindLabel(doc.kind)}
-          {doc.kind === "slides" && ` · ${slides.length} ${slides.length === 1 ? "slide" : "slides"}`}
-        </span>
-        <span className="dp-gap" />
-        {doc.kind === "slides" && (
-          <button className="dp-btn" onClick={() => setPresent(Math.min(current, slides.length - 1))} disabled={!slides.length} title="Present from this slide, full screen (Esc to stop)">
-            <PlayIcon /> Present
-          </button>
+      {props.slot &&
+        createPortal(
+          <div className="dp-actions editor-ui">
+            {doc.kind === "note" && <LookMenu look={doc.look} onLook={(look) => onChange({ look: isDefaultLook(look) ? undefined : look })} />}
+            {EXPORTS[doc.kind] ? (
+              <ExportMenu items={EXPORTS[doc.kind]!} open={exportMenu} busy={busy} onToggle={() => setExportMenu((v) => !v)} onClose={() => setExportMenu(false)} onPick={exportDoc} />
+            ) : (
+              <button className="dp-btn" onClick={() => exportDoc()} disabled={busy} title="Save as Markdown to your Downloads folder">
+                <ExportIcon /> {busy ? "Exporting…" : "Export"}
+              </button>
+            )}
+          </div>,
+          props.slot,
         )}
-        {doc.kind === "note" && <LookMenu look={doc.look} onLook={(look) => onChange({ look: isDefaultLook(look) ? undefined : look })} />}
-        {EXPORTS[doc.kind] ? (
-          <ExportMenu items={EXPORTS[doc.kind]!} open={exportMenu} busy={busy} onToggle={() => setExportMenu((v) => !v)} onClose={() => setExportMenu(false)} onPick={exportDoc} />
-        ) : (
-          <button className="dp-btn primary" onClick={() => exportDoc()} disabled={busy} title="Save to your Downloads folder">
-            <ExportIcon />{" "}
-            {busy
-              ? "Exporting…"
-              : doc.kind === "word"
-                ? "Export .docx"
-                : doc.kind === "slides"
-                  ? "Export .pptx"
-                  : doc.kind === "sheet"
-                    ? "Export .xlsx"
-                    : "Export .md"}
-          </button>
-        )}
-      </div>
       {note && (
         <div className="dp-note" role="status">
           {note}
@@ -1242,7 +1232,7 @@ function ExportMenu(props: {
   });
   return (
     <div className="dp-export" ref={ref}>
-      <button className="dp-btn primary" onClick={props.onToggle} disabled={props.busy} title="Save to your Downloads folder">
+      <button className={`dp-btn${props.open ? " on" : ""}`} onClick={props.onToggle} disabled={props.busy} title="Export or print">
         <ExportIcon /> {props.busy ? "Exporting…" : "Export"}
       </button>
       {props.open && (
@@ -1307,63 +1297,5 @@ function LookMenu(props: { look: NoteLook | undefined; onLook: (l: NoteLook) => 
         </div>
       )}
     </div>
-  );
-}
-
-/** 清單裡改名的輸入框：Enter 或離開完成（空的不改）、Esc 取消；按鍵不傳給清單 */
-function RenameInput(props: { value: string; onDone: (title: string | null) => void }) {
-  const ref = useRef<HTMLInputElement>(null);
-  const done = useRef(false);
-  useEffect(() => {
-    ref.current?.focus();
-    ref.current?.select();
-  }, []);
-  const finish = (t: string | null) => {
-    if (done.current) return;
-    done.current = true;
-    props.onDone(t === null ? null : t.trim() || null);
-  };
-  return (
-    <input
-      ref={ref}
-      className="dl-rename"
-      defaultValue={props.value}
-      spellCheck={false}
-      aria-label="Document name"
-      onBlur={(e) => finish(e.currentTarget.value)}
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.nativeEvent.isComposing) return;
-        if (e.key === "Enter") finish(e.currentTarget.value);
-        else if (e.key === "Escape") finish(null);
-      }}
-    />
-  );
-}
-
-function TitleInput(props: { value: string; onChange: (v: string) => void }) {
-  const [v, setV] = useState(props.value);
-  useEffect(() => setV(props.value), [props.value]);
-  const commit = () => {
-    const t = v.trim();
-    if (t && t !== props.value) props.onChange(t);
-    else setV(props.value);
-  };
-  return (
-    <input
-      className="dp-title"
-      value={v}
-      spellCheck={false}
-      onChange={(e) => setV(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.nativeEvent.isComposing) return;
-        if (e.key === "Enter") e.currentTarget.blur();
-        if (e.key === "Escape") {
-          setV(props.value);
-          e.currentTarget.blur();
-        }
-      }}
-    />
   );
 }

@@ -120,3 +120,45 @@ export function boardThumb(b: Board, maxTopics = 60): Thumb | null {
   const pad = Math.max(24, Math.max(box.w, box.h) * 0.06);
   return { view: { x: box.x - pad, y: box.y - pad, w: box.w + pad * 2, h: box.h + pad * 2 }, items };
 }
+
+/* ─── 檔案庫樣式的首頁（照 Drawer 的檔案庫）：範圍、排序、內容摘要 ─── */
+
+/** 左欄的範圍：全部、最近（7 天內打開或編輯過）、使用者的檔案範本 */
+export type DeskScope = "all" | "recent" | "templates";
+
+export const RECENT_DAYS = 7;
+
+export const isRecent = (a: FileActivity | undefined, now: number, days = RECENT_DAYS) => {
+  const t = lastActive(a);
+  return t > 0 && now - t < days * 86_400_000;
+};
+
+/** 詳細資料的欄：名稱、內容（文件數）、最近（打開或編輯） */
+export type DeskSortKey = "name" | "docs" | "active";
+
+export function sortDesk(list: FileEntry[], activity: Record<string, FileActivity>, key: DeskSortKey, desc: boolean): FileEntry[] {
+  const cmp = (a: FileEntry, b: FileEntry) =>
+    key === "name"
+      ? byName(a.name, b.name)
+      : key === "docs"
+        ? a.file.docs.length - b.file.docs.length || byName(a.name, b.name)
+        : lastActive(activity[a.name]) - lastActive(activity[b.name]) || byName(b.name, a.name);
+  return [...list].sort((a, b) => (desc ? -cmp(a, b) : cmp(a, b)));
+}
+
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+/** 檔案內容的摘要：Dock 文件數、白板上的東西、任務卡片（右欄、詳細資料用） */
+export function fileSummary(f: DeskFile): { docs: string; board: string; tasks: string } {
+  const b = f.board;
+  const parts = [
+    b.cards.length && count(b.cards.length, "card"),
+    b.sections.length && count(b.sections.length, "section"),
+    b.maps.length && count(b.maps.length, "mind map"),
+  ].filter(Boolean);
+  return {
+    docs: count(f.docs.length, "doc"),
+    board: parts.length ? parts.join(", ") : "Empty",
+    tasks: f.tasks ? count(f.tasks.cards.length, "card") : "",
+  };
+}

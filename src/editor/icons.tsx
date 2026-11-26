@@ -65,6 +65,13 @@ export const DocIcon = (p: IconProps) => (
   </svg>
 );
 
+export const BookIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M2.5 3.25c1.75-.75 3.75-.75 5.5.5v9.5c-1.75-1.25-3.75-1.25-5.5-.5v-9.5Z" />
+    <path d="M13.5 3.25c-1.75-.75-3.75-.75-5.5.5v9.5c1.75-1.25 3.75-1.25 5.5-.5v-9.5Z" />
+  </svg>
+);
+
 export const LinkIcon = (p: IconProps) => (
   <svg {...base(p)}>
     <path d="M6.75 9.25a2.5 2.5 0 0 0 3.5 0l2-2a2.5 2.5 0 0 0-3.5-3.5l-.5.5" />
@@ -779,6 +786,16 @@ export const DrawerIcon = (p: IconProps) => (
   <svg {...base(p)}>
     <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
     <path d="M2 8h12M6.5 5.25h3M6.5 10.75h3" />
+  </svg>
+);
+
+/** 關聯圖（三個相連的節點） */
+export const GraphIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <circle cx="4" cy="11.5" r="1.75" />
+    <circle cx="12" cy="11" r="1.75" />
+    <circle cx="8.5" cy="4" r="1.75" />
+    <path d="M5.4 10.4 7.6 5.5M9.5 5.5l1.7 3.9M5.75 11.4h4.5" />
   </svg>
 );
 

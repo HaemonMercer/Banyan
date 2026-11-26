@@ -31,13 +31,29 @@ export type CardRef =
   /** 圖表卡片（Draw）：圖表存在卡片的 text（`draw.ts` 的 `serializeDiagram`），白板上顯示圖，連按兩下在白板上編輯 */
   | { kind: "draw" }
   /** 表格卡片：一份小活頁簿存在卡片的 text（`sheet/model.ts` 的 JSON，公式照算），白板上顯示表格，連按兩下用 Excel 編輯（`boardSheet.ts`） */
-  | { kind: "sheet" };
+  | { kind: "sheet" }
+  /** 某天的白板（日記的 Whiteboard，`journal/dayBoards.ts`）：只是參照，顯示那張白板的縮圖，連按兩下打開那天的白板 */
+  | { kind: "dayboard"; date: string }
+  /**
+   * 某天白板上的一張卡片（只是參照）：畫面照那張卡片的樣子畫，便利貼、程式碼在這裡改就是改那天白板上的卡片；
+   * 位置與大小是這張卡片自己的。card 是那張卡片的 id。
+   */
+  | { kind: "daycard"; date: string; card: string }
+  /**
+   * Drawer 條目的標註（`drawer/model.ts` 的 `Annotation`；name 是 `@引用鍵#a1`）：只是參照，
+   * 畫面照標註現在的原文、評論、顏色畫，連按兩下在 Drawer 打開它。
+   */
+  | { kind: "annot"; name: string };
 
 /** 內容存在卡片自己的 text 裡（便利貼、程式碼、圖表、表格） */
 export const ownsText = (r: CardRef) => r.kind === "note" || r.kind === "code" || r.kind === "draw" || r.kind === "sheet";
 
 /** 大小固定的卡片（媒體、圖表、表格）：高度不跟著內容，可以縮得比一般卡片小 */
-export const fixedSize = (r: CardRef) => r.kind === "media" || r.kind === "draw" || r.kind === "sheet";
+export const fixedSize = (r: CardRef) => r.kind === "media" || r.kind === "draw" || r.kind === "sheet" || r.kind === "dayboard";
+
+/** 某天白板卡片的預設大小 */
+export const DAYBOARD_W = 320;
+export const DAYBOARD_H = 220;
 
 /** 在白板上方用完整的編輯器編輯的卡片（圖表用 Draw、表格用 Excel） */
 export const editsInPlace = (r: CardRef) => r.kind === "draw" || r.kind === "sheet";
@@ -45,6 +61,12 @@ export const editsInPlace = (r: CardRef) => r.kind === "draw" || r.kind === "she
 /** 指向頁面或日記的卡片（可以打開、刪除那份文件） */
 export type DocRef = Extract<CardRef, { kind: "page" | "day" }>;
 export const isDocRef = (r: CardRef): r is DocRef => r.kind === "page" || r.kind === "day";
+
+/** 指向別的東西的卡片（頁面、日記、某天的白板）：同一個東西在一張白板上只放一張 */
+export const isLinkRef = (r: CardRef) => isDocRef(r) || r.kind === "dayboard" || r.kind === "daycard" || r.kind === "annot";
+
+/** 標註卡片的預設寬度 */
+export const ANNOT_W = 300;
 
 export interface Card {
   id: string;
@@ -59,6 +81,11 @@ export interface Card {
   text: string;
   /** 外觀：填色、形狀、粗體（沒有就是預設：淡色底、圓角） */
   look?: CardLook;
+  /**
+   * 引用 Drawer 的文獻：引用鍵（`[[@引用鍵]]` 的 `引用鍵`），或備註 `引用鍵#r1`。
+   * 任何種類的卡片都可以有；白板上畫在卡片下方（文中引用的樣子），送到 Dock 時寫成 `[[@…]]`。
+   */
+  cites?: string[];
 }
 
 /** 卡片的填色：淡色底（預設）、實心、只有外框 */
@@ -144,6 +171,34 @@ export const ZOOM_MAX = 2.5;
 
 export const emptyBoard = (): Board => ({ cards: [], edges: [], sections: [], maps: [] });
 
+/** 卡片的引用：去掉開頭的 @ 與空白、不重複（不分大小寫）；沒有就是 undefined。 */
+export function parseCites(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: string[] = [];
+  for (const x of v) {
+    if (typeof x !== "string") continue;
+    const k = x.trim().replace(/^@+/, "").trim();
+    if (k && !/[\s\[\]|]/.test(k) && !out.some((o) => o.toLowerCase() === k.toLowerCase())) out.push(k);
+  }
+  return out.length ? out : undefined;
+}
+
+/** 這張卡片加上一個引用（已經有就不變）。 */
+export function withCite(c: Pick<Card, "cites">, key: string): string[] | undefined {
+  return parseCites([...(c.cites ?? []), key]);
+}
+
+/** 這張卡片拿掉一個引用（不分大小寫）。 */
+export function withoutCite(c: Pick<Card, "cites">, key: string): string[] | undefined {
+  return parseCites((c.cites ?? []).filter((k) => k.toLowerCase() !== key.toLowerCase()));
+}
+
+/** 卡片的引用寫成 Markdown：`[[@a]] [[@b#r1]]`（送到 Dock 的文件，參考文獻照算）。 */
+export const citesMarkdown = (cites: string[] | undefined) => (cites ?? []).map((k) => `[[@${k}]]`).join(" ");
+
+/** 白板上什麼都沒有（日記的白板空了就不存檔） */
+export const isEmptyBoard = (b: Board) => !b.cards.length && !b.edges.length && !b.sections.length && !b.maps.length;
+
 export function newId(): string {
   return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 }
@@ -167,6 +222,13 @@ function parseRef(v: unknown): CardRef | null {
   if (o.kind === "page" && typeof o.name === "string" && o.name.trim()) return { kind: "page", name: o.name };
   if (o.kind === "day" && typeof o.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(o.date)) {
     return { kind: "day", date: o.date };
+  }
+  if (o.kind === "dayboard" && typeof o.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(o.date)) {
+    return { kind: "dayboard", date: o.date };
+  }
+  if (o.kind === "annot" && typeof o.name === "string" && /^@[^\s#]+#a\d+$/i.test(o.name.trim())) return { kind: "annot", name: o.name.trim() };
+  if (o.kind === "daycard" && typeof o.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(o.date) && typeof o.card === "string" && o.card) {
+    return { kind: "daycard", date: o.date, card: o.card };
   }
   return null;
 }
@@ -205,6 +267,7 @@ export function parseBoard(json: unknown): Board {
       color: color(o.color),
       text: ownsText(ref) ? str(o.text) : "",
       ...(parseCardLook(o.look) ? { look: parseCardLook(o.look) } : {}),
+      ...(parseCites(o.cites) ? { cites: parseCites(o.cites) } : {}),
     });
   }
   const ids = new Set(cards.map((c) => c.id));
@@ -246,7 +309,13 @@ export function boardData(b: Board) {
                   ? { kind: "draw" }
                   : c.ref.kind === "sheet"
                     ? { kind: "sheet" }
-                    : { kind: "note" },
+                    : c.ref.kind === "dayboard"
+                      ? { kind: "dayboard", date: c.ref.date }
+                      : c.ref.kind === "daycard"
+                        ? { kind: "daycard", date: c.ref.date, card: c.ref.card }
+                        : c.ref.kind === "annot"
+                          ? { kind: "annot", name: c.ref.name }
+                          : { kind: "note" },
       x: round(c.x),
       y: round(c.y),
       w: round(c.w),
@@ -254,6 +323,7 @@ export function boardData(b: Board) {
       color: c.color,
       ...(ownsText(c.ref) ? { text: c.text } : {}),
       ...(c.look ? { look: c.look } : {}),
+      ...(c.cites?.length ? { cites: c.cites } : {}),
     })),
     edges: b.edges.map((e) => ({ id: e.id, from: e.from, to: e.to, label: e.label })),
     sections: b.sections.map((s) => ({
@@ -279,7 +349,9 @@ export function serializeBoard(b: Board): string {
 
 /** 是不是同一份文件（便利貼、媒體各自獨立，永遠不算相同）。 */
 export function sameRef(a: CardRef, b: CardRef): boolean {
-  if (a.kind !== b.kind || !isDocRef(a)) return false;
+  if (a.kind !== b.kind || !isLinkRef(a)) return false;
+  if (a.kind === "daycard") return a.date === (b as typeof a).date && a.card === (b as typeof a).card;
+  if (a.kind === "annot") return a.name.toLowerCase() === (b as typeof a).name.toLowerCase();
   return a.kind === "page" ? pageKey(a.name) === pageKey((b as { name: string }).name) : (a as { date: string }).date === (b as { date: string }).date;
 }
 
@@ -288,6 +360,9 @@ export function refLabel(r: CardRef): string {
   if (r.kind === "code") return "Code";
   if (r.kind === "draw") return "Diagram";
   if (r.kind === "sheet") return "Table";
+  if (r.kind === "dayboard") return `${r.date} whiteboard`;
+  if (r.kind === "daycard") return `${r.date} card`;
+  if (r.kind === "annot") return "Annotation";
   return r.kind === "page" ? r.name : r.kind === "day" ? r.date : "Note";
 }
 
@@ -303,11 +378,32 @@ export function findCard(b: Board, ref: CardRef): Card | undefined {
 export function addCard(b: Board, ref: CardRef, x: number, y: number): { board: Board; id: string; added: boolean } {
   const had = findCard(b, ref);
   if (had) return { board: b, id: had.id, added: false };
-  const card: Card = { id: newId(), ref, x: round(x), y: round(y), w: CARD_W, h: null, color: null, text: "" };
+  const sub = ref.kind === "dayboard";
+  const w = sub ? DAYBOARD_W : ref.kind === "annot" ? ANNOT_W : CARD_W;
+  const card: Card = { id: newId(), ref, x: round(x), y: round(y), w, h: sub ? DAYBOARD_H : null, color: null, text: "" };
   return { board: { ...b, cards: [...b.cards, card] }, id: card.id, added: true };
 }
 
 /** 在 (x, y)（左上角）貼一張便利貼。 */
+/**
+ * Drawer 的標註（名稱 `@引用鍵#a1`）放到白板：排在既有內容的右邊、由上往下一張一張；
+ * 已經在白板上的不重複放。回傳放好的白板與每個標註的卡片 id。
+ */
+export function placeAnnots(b: Board, names: string[], gap = 24, rowH = 180): { board: Board; ids: string[] } {
+  const have = boundsOf([...b.cards.map((c) => cardRect(c)), ...b.sections]);
+  const x = have ? have.x + have.w + 60 : 0;
+  let y = have ? have.y : 0;
+  let board = b;
+  const ids: string[] = [];
+  for (const name of names) {
+    const res = addCard(board, { kind: "annot", name }, x, y);
+    board = res.board;
+    ids.push(res.id);
+    if (res.added) y += rowH + gap;
+  }
+  return { board, ids };
+}
+
 export function addNote(b: Board, x: number, y: number, text = "", color: Color | null = NOTE_COLOR): { board: Board; id: string } {
   const card: Card = { id: newId(), ref: { kind: "note" }, x: round(x), y: round(y), w: NOTE_W, h: null, color, text };
   return { board: { ...b, cards: [...b.cards, card] }, id: card.id };
@@ -413,7 +509,7 @@ export function pasteItems(b: Board, clip: Board, dx: number, dy: number): { boa
   const ids: string[] = [];
   const cards: Card[] = [];
   for (const c of clip.cards) {
-    const had = isDocRef(c.ref) ? findCard(b, c.ref) ?? cards.find((x) => sameRef(x.ref, c.ref)) : undefined;
+    const had = isLinkRef(c.ref) ? findCard(b, c.ref) ?? cards.find((x) => sameRef(x.ref, c.ref)) : undefined;
     if (had) {
       idMap.set(c.id, had.id);
       continue;

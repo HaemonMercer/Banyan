@@ -4,7 +4,8 @@
  * 每個群組上方一排分頁：點了換文件、按兩下把預覽分頁固定、中鍵關掉、右鍵選單；
  * 拖分頁（指標事件）可以排順序、拖到別的群組的分頁列，或拖到群組內容的一邊分割出新群組
  * （放下的位置用 `paneTargetAt` 依指標下的 DOM 判斷，清單拖文件進來也用它）。
- * 分割中間的分隔線可以拖。文件內容由 Dock 的 `renderDoc` 畫（`DocPane`）。
+ * 分割中間的分隔線可以拖。文件內容由 Dock 的 `renderDoc` 畫（`DocPane`）；文件自己的按鈕（匯出、外觀）
+ * 用 portal 放進群組分頁列右邊的 `slot`，不另外佔一列。固定的分頁按兩下（或右鍵 Rename）改名。
  */
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -81,7 +82,10 @@ export function PaneLayout(props: {
   /** 改版面（操作中的分頁換了由 Dock 告訴 App） */
   onUpdate: (fn: (p: Panes) => Panes) => void;
   info: (id: string) => TabInfo | null;
-  renderDoc: (id: string) => React.ReactNode;
+  /** 畫文件；`slot` 是分頁列右邊放文件按鈕的地方（還沒掛上時是 null） */
+  renderDoc: (id: string, slot: HTMLElement | null) => React.ReactNode;
+  /** 分頁改名（文件標題） */
+  onRename: (id: string, title: string) => void;
   /** 分割操作中的群組（Alt＋\）：Dock 決定新群組開哪份文件 */
   onSplit: (side: Side) => void;
   onReopen?: () => void;
@@ -96,10 +100,29 @@ export function PaneLayout(props: {
   const many = groupsOf(panes.root).length > 1;
   const canClose = tabCount(panes) > 1;
   const drop = drag?.drop ?? props.outside;
+  /** 正在改名的分頁 */
+  const [renaming, setRenaming] = useState<string | null>(null);
+  /* 每個群組分頁列右邊放文件按鈕的元素；ref 函式每個群組固定一個，才不會每次 render 都重設 */
+  const [slots, setSlots] = useState<Record<string, HTMLElement>>({});
+  const slotRefs = useRef(new Map<string, (el: HTMLElement | null) => void>());
+  const slotRef = (gid: string) => {
+    let f = slotRefs.current.get(gid);
+    if (!f) {
+      f = (el) =>
+        setSlots((s) => {
+          if (el) return s[gid] === el ? s : { ...s, [gid]: el };
+          if (!(gid in s)) return s;
+          const { [gid]: _, ...rest } = s;
+          return rest;
+        });
+      slotRefs.current.set(gid, f);
+    }
+    return f;
+  };
 
   const downTab = (e: React.PointerEvent, id: string) => {
     if (e.button === 1) e.preventDefault(); // 中鍵：不要開自動捲動
-    if (e.button !== 0 || (e.target as HTMLElement).closest(".dg-close")) return;
+    if (e.button !== 0 || (e.target as HTMLElement).closest(".dg-close, .dl-rename")) return;
     onUpdate((p) => openDoc(p, id));
     const x0 = e.clientX;
     const y0 = e.clientY;
@@ -216,14 +239,29 @@ export function PaneLayout(props: {
                     e.preventDefault();
                     onUpdate((p) => closeTab(p, id));
                   }}
-                  onDoubleClick={() => onUpdate((p) => pinTab(p, id))}
+                  onDoubleClick={(e) => {
+                    if ((e.target as HTMLElement).closest(".dg-close, .dl-rename")) return;
+                    // 預覽分頁：固定；固定的：改名
+                    if (g.preview === id) onUpdate((p) => pinTab(p, id));
+                    else setRenaming(id);
+                  }}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     setMenu({ x: e.clientX, y: e.clientY, group: g.id, tab: id });
                   }}
                 >
                   <span className="dg-icon">{t.icon}</span>
-                  <span className="dg-title">{t.title || "Untitled"}</span>
+                  {renaming === id ? (
+                    <RenameInput
+                      value={t.title}
+                      onDone={(title) => {
+                        setRenaming(null);
+                        if (title !== null && title !== t.title) props.onRename(id, title);
+                      }}
+                    />
+                  ) : (
+                    <span className="dg-title">{t.title || "Untitled"}</span>
+                  )}
                   {canClose && (
                     <button className="dg-close" title="Close (Alt+W)" aria-label="Close" onPointerDown={(e) => e.stopPropagation()} onClick={() => onUpdate((p) => closeTab(p, id))}>
                       <CloseIcon />
@@ -235,6 +273,7 @@ export function PaneLayout(props: {
             {here && here.index !== undefined && <span className="dg-insert" style={{ left: here.mark }} />}
           </div>
           <div className="dg-actions">
+            <div className="dg-slot" ref={slotRef(g.id)} />
             <button
               className="icon-btn"
               title="Split right (Alt+\) · Alt+click to split down"
@@ -249,7 +288,7 @@ export function PaneLayout(props: {
           </div>
         </div>
         <div className="dg-body" data-group-body={g.id}>
-          {g.active ? props.renderDoc(g.active) : null}
+          {g.active ? props.renderDoc(g.active, slots[g.id] ?? null) : null}
           {here && here.index === undefined && <div className={`dg-drop ${here.side ?? "center"}`} />}
         </div>
       </div>
@@ -283,6 +322,7 @@ export function PaneLayout(props: {
                   {item("Close to the Right", () => onUpdate((p) => closeTabs(p, g.tabs.slice(i + 1))), { disabled: i === g.tabs.length - 1 })}
                   {many && item("Close Group", () => onUpdate((p) => closeGroup(p, g.id)))}
                   {sep()}
+                  {item("Rename", () => setRenaming(id), { hint: g.preview === id ? undefined : "Double-click" })}
                   {g.preview === id && item("Keep Open", () => onUpdate((p) => pinTab(p, id)), { hint: "Double-click" })}
                   {item("Split Right", () => onUpdate((p) => moveTab(p, id, { group: g.id, side: "right" })), { disabled: g.tabs.length < 2 || groupsOf(panes.root).length >= MAX_GROUPS })}
                   {item("Split Down", () => onUpdate((p) => moveTab(p, id, { group: g.id, side: "down" })), { disabled: g.tabs.length < 2 || groupsOf(panes.root).length >= MAX_GROUPS })}
@@ -309,6 +349,38 @@ export function PaneLayout(props: {
         </PopMenu>
       )}
     </>
+  );
+}
+
+/** 改名的輸入框（文件清單與分頁共用）：Enter 或離開完成（空的不改）、Esc 取消；按鍵不往外傳 */
+export function RenameInput(props: { value: string; onDone: (title: string | null) => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  const done = useRef(false);
+  useEffect(() => {
+    ref.current?.focus();
+    ref.current?.select();
+  }, []);
+  const finish = (t: string | null) => {
+    if (done.current) return;
+    done.current = true;
+    props.onDone(t === null ? null : t.trim() || null);
+  };
+  return (
+    <input
+      ref={ref}
+      className="dl-rename"
+      defaultValue={props.value}
+      spellCheck={false}
+      aria-label="Document name"
+      onBlur={(e) => finish(e.currentTarget.value)}
+      onPointerDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.nativeEvent.isComposing) return;
+        if (e.key === "Enter") finish(e.currentTarget.value);
+        else if (e.key === "Escape") finish(null);
+      }}
+    />
   );
 }
 

@@ -11,6 +11,7 @@ import {
   DrawerIcon,
   ExportIcon,
   FolderIcon,
+  GraphIcon,
   HashIcon,
   ImportIcon,
   LinkIcon,
@@ -40,8 +41,13 @@ import {
 } from "./cite";
 import { lookup, parseIdentifier } from "./lookup";
 import {
+  addAnnotation,
   addAttachment,
   addRemark,
+  attachmentOfFile,
+  removeAnnotation,
+  updateAnnotation,
+  type Annotation,
   moveRemark,
   remarkRef,
   removeRemark,
@@ -85,7 +91,8 @@ import {
 } from "./model";
 import { loadUi, saveUi } from "./store";
 import { setCiteStyle } from "./citeRef";
-import { AttachmentViewer, Menu, MenuRow, openLink, PickDialog, RenameInput, reveal, TagsEditor } from "./ui";
+import { AnnotationsTab, AnnotationViewer, DeskPlaceMenu, type AnnoActions, type DeskPlace } from "./Annotations";
+import { boxSelect, Menu, MenuRow, openLink, PickDialog, RenameInput, reveal, TagsEditor } from "./ui";
 import { FileGlyph } from "./FilesPane";
 import { FilesPane, type EntryDrag } from "./FilesPane";
 import { DuplicateFinder, DuplicatePrompt, type DuplicateCheck } from "./Duplicates";
@@ -113,6 +120,8 @@ import {
   type FileScope,
   type Place,
 } from "./files";
+import { RelationGraph } from "./RelationGraph";
+import { type GraphTarget } from "./graph";
 import "./drawer.css";
 
 /** 要在 Drawer 裡打開的備註（`item` 是條目 id）。 */
@@ -122,11 +131,14 @@ export interface DrawerFocus {
   stamp: number;
 }
 
-/** Drawer 的兩頁（像 Desk 檔案的 Whiteboard／Dock／Tasks）：文獻庫與檔案庫。由 App 的畫面決定（`{ kind: "drawer", tab }`）。 */
-export type DrawerTab = "library" | "files";
-export const nextDrawerTab = (t: DrawerTab): DrawerTab => (t === "library" ? "files" : "library");
+/** Drawer 的三頁（像 Desk 檔案的 Whiteboard／Dock／Tasks）：文獻庫、檔案庫、關聯圖。由 App 的畫面決定（`{ kind: "drawer", tab }`）。 */
+export type DrawerTab = "library" | "files" | "graph";
+export const DRAWER_TABS: readonly DrawerTab[] = ["library", "files", "graph"];
+export const nextDrawerTab = (t: DrawerTab): DrawerTab => DRAWER_TABS[(DRAWER_TABS.indexOf(t) + 1) % DRAWER_TABS.length];
+/** 存起來的頁名 → 頁（不認得就是文獻庫） */
+export const drawerTabOf = (v: unknown): DrawerTab => (DRAWER_TABS.includes(v as DrawerTab) ? (v as DrawerTab) : "library");
 
-/** Library／Files 切換：跟 `DeskSwitch` 一樣只有圖示，放在 App 頂端列的標題後面（Alt+D 輪流換） */
+/** Library／Files／Graph 切換：跟 `DeskSwitch` 一樣只有圖示，放在 App 頂端列的標題後面（Alt+D 輪流換） */
 export function DrawerSwitch(props: { tab: DrawerTab; onTab: (t: DrawerTab) => void }) {
   const item = (t: DrawerTab, label: string, icon: ReactNode) => (
     <button
@@ -141,9 +153,10 @@ export function DrawerSwitch(props: { tab: DrawerTab; onTab: (t: DrawerTab) => v
     </button>
   );
   return (
-    <div className="desk-switch" role="tablist" aria-label="Library or Files">
+    <div className="desk-switch" role="tablist" aria-label="Library, Files or Graph">
       {item("library", "Library", <DrawerIcon />)}
       {item("files", "Files", <FolderIcon />)}
+      {item("graph", "Graph", <GraphIcon />)}
     </div>
   );
 }
@@ -210,6 +223,15 @@ export function DrawerView(props: {
   /** 文獻庫或檔案庫 */
   tab: DrawerTab;
   onTab: (t: DrawerTab) => void;
+  /** 關聯圖用：Desk 檔案與每天白板的 JSON（鍵是檔名、日期） */
+  deskFiles: Record<string, string>;
+  dayBoards: Record<string, string>;
+  /** 關聯圖點了文件或卡片：打開它 */
+  onOpenGraph: (t: GraphTarget) => void;
+  /** 標註可以放到的 Desk 檔案（白板與 Markdown 的 Dock 文件） */
+  deskPlaces: DeskPlace[];
+  /** 標註（名稱 `@引用鍵#a1`）放到 Desk：file 是 null 就新增一個檔案，doc 是 null 放白板；回傳檔名 */
+  onAddToDesk: (names: string[], file: string | null, doc: string | null) => string;
 }) {
   const lib = useMemo(() => parseLibrary(props.json ?? ""), [props.json]);
   const { onModify, tab, onTab } = props;
@@ -246,7 +268,10 @@ export function DrawerView(props: {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [identify, setIdentify] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [viewing, setViewing] = useState<{ name: string; src: string } | null>(null);
+  /** 打開的附件或檔案：item＋att 是條目的附件，file 是檔案庫的檔案；focus 是打開時跳到的標註 */
+  const [viewing, setViewing] = useState<{ name: string; src: string; item?: string; att?: string; file?: string; focus?: string } | null>(null);
+  /** 放到 Desk 的選單：哪個條目的哪幾個標註 */
+  const [placing, setPlacing] = useState<{ item: string; ids: string[]; x: number; y: number } | null>(null);
   const [drag, setDrag] = useState<(Drag & { x: number; y: number }) | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const tableRef = useRef<HTMLDivElement>(null);
@@ -378,6 +403,50 @@ export function DrawerView(props: {
     void copyRich(`${embed ? "!" : ""}[[${remarkRef(it, r)}]]`);
     setNotice(embed ? "Copied — paste it on its own line to show this remark" : "Copied — paste it in a journal or page to cite this remark");
   };
+  const copyAnnotation = (it: Item, a: Annotation, embed: boolean) => {
+    void copyRich(`${embed ? "!" : ""}[[${remarkRef(it, a)}]]`);
+    setNotice(embed ? "Copied — paste it on its own line to show this annotation" : "Copied — paste it in a journal or page to cite this annotation");
+  };
+  /** 條目的標註操作（附件檢視、Annotations 分頁共用）；att 是新增的標註要記的附件 */
+  const annoActions = (itemId: string, att: string): AnnoActions => ({
+    onAdd: (init) => {
+      // 文獻庫已經讀進來，modify 是同步的：拿到新標註的 id
+      let id = "";
+      onModify((l) => {
+        const r = addAnnotation(l, itemId, { ...init, att });
+        id = r.id;
+        return r.lib;
+      });
+      return id;
+    },
+    onEdit: (id, p) => onModify((l) => updateAnnotation(l, itemId, id, p)),
+    onRemove: (id) => onModify((l) => removeAnnotation(l, itemId, id)),
+    onCopy: (a, embed) => {
+      const it = lib.items.find((i) => i.id === itemId);
+      if (it) copyAnnotation(it, a, embed);
+    },
+    onToDesk: (ids, x, y) => setPlacing({ item: itemId, ids, x, y }),
+  });
+  const placeAnnotations = (file: string | null, doc: string | null) => {
+    const p = placing;
+    setPlacing(null);
+    const it = p && lib.items.find((i) => i.id === p.item);
+    if (!p || !it?.key) return;
+    const names = p.ids.map((id) => remarkRef(it, { id }));
+    const name = props.onAddToDesk(names, file, doc);
+    const where = doc ? (props.deskPlaces.find((f) => f.name === file)?.docs.find((d) => d.id === doc)?.title ?? "the document") : "the whiteboard";
+    setNotice(`Added ${names.length === 1 ? "the annotation" : `${names.length} annotations`} to ${where} in “${name}”`);
+  };
+  /** 附件檢視裡的標註存在哪個條目的哪個附件 */
+  const viewTarget = useMemo(() => {
+    if (!viewing) return null;
+    if (viewing.item) {
+      const it = lib.items.find((i) => i.id === viewing.item);
+      const a = it?.attachments.find((x) => x.id === viewing.att);
+      if (it && a && !it.trashed) return { item: it, att: a };
+    }
+    return viewing.file ? attachmentOfFile(lib, viewing.file) : null;
+  }, [viewing, lib]);
   const copyBibtex = (items: Item[]) => {
     void copyRich(toBibtex(items));
     setNotice("Copied BibTeX");
@@ -886,6 +955,25 @@ export function DrawerView(props: {
     </button>
   );
 
+  if (tab === "graph")
+    return (
+      <RelationGraph
+        lib={lib}
+        sources={props.sources}
+        files={props.deskFiles}
+        dayBoards={props.dayBoards}
+        now={props.now}
+        onOpen={props.onOpenGraph}
+        onShowItem={(it) => {
+          setScope(it.trashed ? { kind: "trash" } : { kind: "all" });
+          onTab("library");
+          setQuery("");
+          setTags([]);
+          setSel([it.id]);
+        }}
+      />
+    );
+
   return (
     <div className={`drawer${drag ? " dragging" : ""}`}>
       <aside className="dr-side">
@@ -988,7 +1076,7 @@ export function DrawerView(props: {
           onSel={setFileSel}
           onModify={onModify}
           onAdd={(folder, list) => void saveAll(list).then((saved) => addIntoFiles(folder, saved))}
-          onView={setViewing}
+          onView={(f) => setViewing({ name: f.name, src: f.src, file: f.id })}
           onFindDuplicates={() => setDupTool(true)}
           onShowPlace={showPlace}
           onCreateItem={convertToItem}
@@ -1062,7 +1150,18 @@ export function DrawerView(props: {
           />
         )}
 
-        <div className="dr-table" ref={tableRef} tabIndex={0} onKeyDown={onTableKey}>
+        <div
+          className="dr-table"
+          ref={tableRef}
+          tabIndex={0}
+          onKeyDown={onTableKey}
+          onPointerDown={(e) => {
+            // 列以外的空白處：拖曳框選、點一下取消選取
+            if ((e.target as HTMLElement).closest(".dr-row, button, a, input")) return;
+            tableRef.current?.focus({ preventScroll: true });
+            boxSelect(e, { root: e.currentTarget, selector: ".dr-row[data-item]", keyOf: (el) => el.dataset.item, base: sel, onSel: setSel });
+          }}
+        >
           <div className="dr-row dr-head">
             {(
               [
@@ -1095,7 +1194,8 @@ export function DrawerView(props: {
               }}
               onDoubleClick={() => {
                 const a = it.attachments[0];
-                if (a) setViewing(a);
+                if (a?.kind === "link") void openLink(a.src);
+                else if (a) setViewing({ name: a.name, src: a.src, item: it.id, att: a.id, file: a.file });
                 else if (it.url || it.doi) void openLink(it.doi ? `https://doi.org/${it.doi}` : it.url);
               }}
               onContextMenu={(e) => {
@@ -1160,7 +1260,7 @@ export function DrawerView(props: {
               setFileTagSel([]);
               setFileSel([f.id]);
             }}
-            onView={setViewing}
+            onView={(a, anno) => setViewing({ name: a.name, src: a.src, item: current.id, att: a.id, file: a.file, focus: anno })}
             onOpenNotes={() => props.onOpenNotes(current)}
             onOpenSource={props.onOpenSource}
             onCopy={(what) =>
@@ -1173,6 +1273,7 @@ export function DrawerView(props: {
             onRemoveRemark={(r) => onModify((l) => removeRemark(l, current.id, r))}
             onMoveRemark={(r, dir) => onModify((l) => moveRemark(l, current.id, r, dir))}
             onCopyRemark={(r, embed) => copyRemark(current, r, embed)}
+            annoActions={annoActions(current.id, "")}
           />
         ) : selected.length > 1 ? (
           <div className="dr-multi">
@@ -1203,7 +1304,27 @@ export function DrawerView(props: {
       </>
       )}
 
-      {viewing && <AttachmentViewer att={viewing} onClose={() => setViewing(null)} />}
+      {viewing && (
+        <AnnotationViewer
+          key={`${viewing.src}\u0000${viewing.focus ?? ""}`}
+          att={viewing}
+          target={viewTarget}
+          actions={annoActions(viewTarget?.item.id ?? "", viewTarget?.att.id ?? "")}
+          focus={viewing.focus}
+          onCreateItem={
+            viewing.file && !viewTarget
+              ? () => {
+                  const f = lib.files.find((x) => x.id === viewing.file);
+                  if (f) convertToItem(f);
+                }
+              : undefined
+          }
+          onClose={() => setViewing(null)}
+        />
+      )}
+      {placing && (
+        <DeskPlaceMenu x={placing.x} y={placing.y} places={props.deskPlaces} onPick={placeAnnotations} onClose={() => setPlacing(null)} />
+      )}
 
       {drag && (
         <div className="dr-ghost" style={{ left: drag.x + 12, top: drag.y + 8 }}>
@@ -1634,7 +1755,7 @@ function CreatorsEditor(props: { creators: Creator[]; onChange: (cs: Creator[]) 
   );
 }
 
-type PaneTab = "info" | "remarks" | "attachments" | "cite";
+type PaneTab = "info" | "remarks" | "annotations" | "attachments" | "cite";
 
 /** 備註的文字框：跟著內容長高。 */
 function RemarkText(props: { value: string; onChange: (v: string) => void }) {
@@ -1673,7 +1794,8 @@ function ItemPane(props: {
   onFromFiles: () => void;
   /** 在檔案庫打開附件存的那一筆 */
   onShowFile: (fileId: string) => void;
-  onView: (a: Attachment) => void;
+  /** 打開附件；anno 是要跳到的標註 */
+  onView: (a: Attachment, anno?: string) => void;
   onOpenNotes: () => void;
   onOpenSource: (s: Source) => void;
   onCopy: (what: "ref" | "intext" | "bib" | "link") => void;
@@ -1684,9 +1806,11 @@ function ItemPane(props: {
   onRemoveRemark: (id: string) => void;
   onMoveRemark: (id: string, dir: -1 | 1) => void;
   onCopyRemark: (r: Remark, embed: boolean) => void;
+  annoActions: AnnoActions;
 }) {
   const it = props.item;
-  const [tab, setTab] = useState<PaneTab>(props.focus ? "remarks" : "info");
+  const focusTab = (f: DrawerFocus | null): PaneTab => (/^a\d+$/i.test(f?.remark ?? "") ? "annotations" : "remarks");
+  const [tab, setTab] = useState<PaneTab>(props.focus ? focusTab(props.focus) : "info");
   /** 標出來的備註（從引用點過來的，或剛新增的） */
   const [lit, setLit] = useState<string | null>(props.focus?.remark ?? null);
   const remarksRef = useRef<HTMLDivElement>(null);
@@ -1695,7 +1819,7 @@ function ItemPane(props: {
   const focusStamp = props.focus?.stamp;
   useEffect(() => {
     if (!props.focus) return;
-    setTab("remarks");
+    setTab(focusTab(props.focus));
     setLit(props.focus.remark);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusStamp]);
@@ -1720,7 +1844,7 @@ function ItemPane(props: {
   /** 每個備註被幾份文件引用（`[[@引用鍵#r1]]`） */
   const remarkCites = useMemo(() => {
     const m = new Map<string, ReturnType<typeof findBacklinks>>();
-    if (it.key) for (const r of it.remarks) m.set(r.id, findBacklinks(remarkRef(it, r), props.sources));
+    if (it.key) for (const r of [...it.remarks, ...it.annotations]) m.set(r.id, findBacklinks(remarkRef(it, r), props.sources));
     return m;
   }, [it, props.sources]);
   // 引用條目或它的備註都算
@@ -1773,6 +1897,7 @@ function ItemPane(props: {
             [
               ["info", "Info", 0],
               ["remarks", "Remarks", it.remarks.length],
+              ["annotations", "Annotations", it.annotations.length],
               ["attachments", "Attachments", it.attachments.length],
               ["cite", "Cite", 0],
             ] as [PaneTab, string, number][]
@@ -1932,6 +2057,10 @@ function ItemPane(props: {
               </button>
             </div>
           </div>
+        )}
+
+        {tab === "annotations" && (
+          <AnnotationsTab item={it} lit={lit} onLit={setLit} actions={props.annoActions} onOpen={(a, anno) => props.onView(a, anno)} />
         )}
 
         {tab === "attachments" && (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hexToHsv, hsvToHex, isHex, parseHex, STANDARD_COLORS, withRecent, type Hex } from "./ColorPicker";
+import { hexToHsv, hexToRgb, hsvToHex, isHex, keepHue, parseHex, rgbToHex, STANDARD_COLORS, withRecent, type Hex } from "./ColorPicker";
 import { inkCss } from "./inline";
 
 describe("自訂顏色", () => {
@@ -40,5 +40,19 @@ describe("自訂顏色", () => {
     expect(inkCss("tc", "red")).toBe("var(--tc-red)");
     expect(inkCss("hl", "red")).toBe("var(--bg-red)");
     expect(inkCss("bg", "#AABBCC")).toBe("#AABBCC");
+  });
+});
+
+describe("Adobe 樣式的取色器", () => {
+  it("RGB 與色碼互換，超出範圍的夾住", () => {
+    expect(hexToRgb("#2f7fd8" as Hex)).toEqual({ r: 47, g: 127, b: 216 });
+    expect(rgbToHex(47, 127, 216)).toBe("#2f7fd8");
+    expect(rgbToHex(300, -5, 12.6)).toBe("#ff000d");
+  });
+  it("換成灰色或黑色時留著原本的色相", () => {
+    const blue = hexToHsv("#2f7fd8" as Hex);
+    expect(keepHue(blue, "#808080" as Hex).h).toBeCloseTo(blue.h);
+    expect(keepHue(blue, "#000000" as Hex)).toEqual({ h: blue.h, s: blue.s, v: 0 });
+    expect(keepHue(blue, "#ff0000" as Hex).h).toBe(0);
   });
 });

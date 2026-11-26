@@ -1,4 +1,5 @@
 import { cleanFiles, type FileEntry, type Folder } from "./files";
+import type { Color } from "../editor/inline";
 
 /**
  * Drawer（參考 Zotero）：文獻庫的純函式。
@@ -9,6 +10,9 @@ import { cleanFiles, type FileEntry, type Folder } from "./files";
  * 附件存在 `media/`（和圖片相同，以內容雜湊命名），條目裡只記路徑。
  * 備註（`Remark`）是條目上的短筆記（摘錄、想法），可以記頁碼；別的地方寫 `[[@引用鍵#r1]]`
  * 引用它（文中引用帶頁碼），`![[@引用鍵#r1]]` 嵌入它的內容。
+ * 標註（`Annotation`，參考 Zotero）是在附件裡劃記的一段原文（加上顏色、評論、位置），存在條目上，
+ * 編號 `a1`、`a2`…；引用、嵌入的寫法和備註一樣（`[[@引用鍵#a1]]`、`![[@引用鍵#a1]]`），
+ * 白板上是 `CardRef` 的 `annot` 卡片。
  */
 
 export type ItemType =
@@ -64,6 +68,25 @@ export interface Remark {
   modified: number;
 }
 
+/** 標註的顏色（Zotero 的劃記顏色）；畫面用 `--bg-*`／`--tc-*` */
+export const ANNO_COLORS = ["yellow", "red", "green", "blue", "purple", "orange", "gray"] as const satisfies readonly Color[];
+export type AnnoColor = (typeof ANNO_COLORS)[number];
+
+/**
+ * 附件裡的標註：`quote` 是劃記的原文（PDF 這類選不到字的檔案可以手動貼上），`text` 是評論（Markdown），
+ * `page` 是頁碼或位置（和備註一樣加在文中引用裡）。id（`a1`、`a2`…）在條目裡不重複、刪掉也不再使用。
+ */
+export interface Annotation extends Remark {
+  quote: string;
+  color: AnnoColor;
+  /** 劃記在哪個附件（`Attachment.id`）；附件拿掉了標註還在 */
+  att: string;
+  /** 電子書的章節（從 0 算），回到原文時用 */
+  ch?: number;
+}
+
+export const isAnnotation = (r: Remark): r is Annotation => typeof (r as Annotation).quote === "string" && /^a\d+$/.test(r.id);
+
 /** 依類型顯示的欄位（標題、作者另外處理）。 */
 export type Field =
   | "date"
@@ -110,6 +133,9 @@ export interface Item {
   remarks: Remark[];
   /** 最後用掉的備註編號（`r` 後面的數字），刪掉的編號不再使用，舊的引用才不會指到別的備註 */
   remarkSeq: number;
+  annotations: Annotation[];
+  /** 最後用掉的標註編號（`a` 後面的數字），和 `remarkSeq` 一樣不重複使用 */
+  annoSeq: number;
   added: number;
   modified: number;
   /** 在垃圾桶裡 */
@@ -210,6 +236,8 @@ export function blankItem(type: ItemType = "article", now = Date.now()): Item {
     attachments: [],
     remarks: [],
     remarkSeq: 0,
+    annotations: [],
+    annoSeq: 0,
     added: now,
     modified: now,
   };
@@ -247,6 +275,26 @@ function cleanRemark(v: unknown): Remark | null {
 }
 
 const remarkNum = (id: string) => Number(id.slice(1)) || 0;
+
+function cleanAnnotation(v: unknown): Annotation | null {
+  const r = v && typeof v === "object" ? (v as Record<string, unknown>) : null;
+  if (!r) return null;
+  const id = str(r.id).trim();
+  if (!/^a\d+$/.test(id)) return null;
+  const added = typeof r.added === "number" ? r.added : 0;
+  const ch = typeof r.ch === "number" && Number.isInteger(r.ch) && r.ch >= 0 ? r.ch : undefined;
+  return {
+    id,
+    quote: str(r.quote),
+    text: str(r.text),
+    page: str(r.page),
+    color: (ANNO_COLORS as readonly string[]).includes(r.color as string) ? (r.color as AnnoColor) : "yellow",
+    att: str(r.att),
+    ...(ch !== undefined ? { ch } : {}),
+    added,
+    modified: typeof r.modified === "number" ? r.modified : added,
+  };
+}
 
 const uniq = (xs: string[]) => [...new Set(xs)];
 
@@ -287,6 +335,11 @@ export function cleanItem(v: unknown): Item | null {
     ? o.remarks.map(cleanRemark).filter((r): r is Remark => !!r && !seen.has(r.id) && !!seen.add(r.id))
     : [];
   out.remarkSeq = Math.max(typeof o.remarkSeq === "number" ? o.remarkSeq : 0, ...out.remarks.map((r) => remarkNum(r.id)));
+  const seenA = new Set<string>();
+  out.annotations = Array.isArray(o.annotations)
+    ? o.annotations.map(cleanAnnotation).filter((a): a is Annotation => !!a && !seenA.has(a.id) && !!seenA.add(a.id))
+    : [];
+  out.annoSeq = Math.max(typeof o.annoSeq === "number" ? o.annoSeq : 0, ...out.annotations.map((a) => remarkNum(a.id)));
   out.added = typeof o.added === "number" ? o.added : 0;
   out.modified = typeof o.modified === "number" ? o.modified : out.added;
   if (o.trashed === true) out.trashed = true;
@@ -515,6 +568,64 @@ export function moveRemark(lib: Library, id: string, remark: string, dir: -1 | 1
   return updateItem(lib, id, { remarks: rs }, now);
 }
 
+/* ─── 標註 ─── */
+
+/** 條目的備註或標註（id 不分大小寫；`r1` 是備註、`a1` 是標註）。 */
+export function itemNote(it: Item, id: string): Remark | Annotation | undefined {
+  const k = id.toLowerCase();
+  return it.remarks.find((r) => r.id.toLowerCase() === k) ?? it.annotations.find((a) => a.id.toLowerCase() === k);
+}
+
+export type AnnotationInit = Partial<Pick<Annotation, "quote" | "text" | "page" | "color" | "ch">> & { att: string };
+
+/** 加一個標註（放在最後）；回傳新標註的 id（找不到條目時是空字串）。 */
+export function addAnnotation(lib: Library, id: string, init: AnnotationInit, now = Date.now()): { lib: Library; id: string } {
+  const it = lib.items.find((i) => i.id === id);
+  if (!it) return { lib, id: "" };
+  const seq = it.annoSeq + 1;
+  const a: Annotation = {
+    id: `a${seq}`,
+    quote: init.quote ?? "",
+    text: init.text ?? "",
+    page: init.page ?? "",
+    color: init.color ?? "yellow",
+    att: init.att,
+    ...(init.ch !== undefined ? { ch: init.ch } : {}),
+    added: now,
+    modified: now,
+  };
+  return { lib: updateItem(lib, id, { annotations: [...it.annotations, a], annoSeq: seq }, now), id: a.id };
+}
+
+export function updateAnnotation(
+  lib: Library,
+  id: string,
+  anno: string,
+  patch: Partial<Pick<Annotation, "quote" | "text" | "page" | "color">>,
+  now = Date.now(),
+): Library {
+  const it = lib.items.find((i) => i.id === id);
+  if (!it || !it.annotations.some((a) => a.id === anno)) return lib;
+  return updateItem(lib, id, { annotations: it.annotations.map((a) => (a.id === anno ? { ...a, ...patch, modified: now } : a)) }, now);
+}
+
+/** 刪掉標註（編號不再使用，引用它的地方改成只引用條目）。 */
+export function removeAnnotation(lib: Library, id: string, anno: string, now = Date.now()): Library {
+  const it = lib.items.find((i) => i.id === id);
+  if (!it) return lib;
+  return updateItem(lib, id, { annotations: it.annotations.filter((a) => a.id !== anno) }, now);
+}
+
+/** 檔案庫的一個檔案連到哪個條目的哪個附件（標註存在條目上；沒連到條目就是 null）。 */
+export function attachmentOfFile(lib: Library, fileId: string): { item: Item; att: Attachment } | null {
+  for (const item of lib.items) {
+    if (item.trashed) continue;
+    const att = item.attachments.find((a) => a.file === fileId);
+    if (att) return { item, att };
+  }
+  return null;
+}
+
 /* ─── 收藏 ─── */
 
 export function addCollection(lib: Library, name: string, parent: string | null = null): { lib: Library; id: string } {
@@ -647,6 +758,7 @@ export function matches(it: Item, query: string): boolean {
     it.isbn,
     it.abstract,
     ...it.remarks.map((r) => r.text),
+    ...it.annotations.flatMap((a) => [a.quote, a.text]),
   ]
     .join("\n")
     .toLowerCase();

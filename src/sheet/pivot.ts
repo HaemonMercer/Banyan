@@ -343,6 +343,9 @@ export function removeField(spec: PivotSpec, area: PivotArea, index: number): Pi
  */
 export function placeField(spec: PivotSpec, c: number, area: PivotArea, at = Infinity, fn: PivotFn = "sum"): PivotSpec {
   let next: PivotSpec = { ...spec };
+  // at 是拿掉之前的位置：欄位本來就在這個區域、排在 at 前面，拿掉之後要往前一格
+  const was = area === "rows" ? (spec.rows ?? []).indexOf(c) : area === "filters" ? (spec.filterCols ?? []).indexOf(c) : -1;
+  if (was >= 0 && was < at) at--;
   if (area !== "values") {
     // 從 Rows、Columns、Filters 拿掉（Values 留著）
     next = { ...next, rows: (next.rows ?? []).filter((x) => x !== c), filterCols: (next.filterCols ?? []).filter((x) => x !== c), col: next.col === c ? undefined : next.col };
@@ -354,8 +357,13 @@ export function placeField(spec: PivotSpec, c: number, area: PivotArea, at = Inf
   if (area === "rows") next.rows = insert(next.rows ?? [], c);
   else if (area === "filters") next.filterCols = insert(next.filterCols ?? [], c);
   else if (area === "columns") {
-    if (next.col !== undefined && next.col !== c) next.rows = next.rows ?? [];
+    const old = next.col;
     next.col = c;
+    // 換掉的欄位不在任何區域了：它藏起來的項目也清掉（不然還在偷偷篩選）
+    if (old !== undefined && old !== c && !areasOf(next, old).length && next.hide?.[old]) {
+      const { [old]: _gone, ...rest } = next.hide;
+      next.hide = rest;
+    }
   } else next.values = insert(next.values ?? [], { col: c, fn });
   return tidy(next);
 }

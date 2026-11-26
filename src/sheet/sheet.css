@@ -1631,6 +1631,9 @@
   font-family: var(--ed-font);
   font-variant-numeric: tabular-nums;
   box-shadow: var(--ed-shadow);
+  resize: none;
+  overflow: hidden;
+  white-space: pre-wrap;
 }
 
 /* 這個位置的樣子：不上色、字的大小、撐滿寬度 */
@@ -1709,7 +1712,7 @@
   font: inherit;
   font-size: 12px;
 }
-.xe-view .xe-seg button {
+:is(.xe-view, .xp-view) .xe-seg button {
   display: block;
   flex: 1;
   padding: 4px 0;
@@ -1722,10 +1725,10 @@
   text-align: center;
   cursor: pointer;
 }
-.xe-view .xe-seg button + button {
+:is(.xe-view, .xp-view) .xe-seg button + button {
   border-left: 1px solid var(--ed-faint);
 }
-.xe-view .xe-seg button.on {
+:is(.xe-view, .xp-view) .xe-seg button.on {
   background: var(--ed-select);
   color: var(--ed-accent);
   font-weight: 600;

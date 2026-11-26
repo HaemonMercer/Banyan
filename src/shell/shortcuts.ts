@@ -10,6 +10,7 @@ export type ShortcutAction =
   | "view-bujo"
   | "view-desk"
   | "view-drawer"
+  | "view-cards"
   | "back"
   | "forward"
   | "newer-day"
@@ -50,6 +51,7 @@ const ALT_SHIFT: Record<string, ShortcutAction> = {
   Digit1: "view-bujo",
   Digit2: "view-desk",
   Digit3: "view-drawer",
+  Digit4: "view-cards",
 };
 
 const CTRL: Record<string, ShortcutAction> = {
@@ -75,6 +77,7 @@ export const SHORTCUT_GROUPS: { title: string; items: [keys: string[], label: st
       [["Alt", "Shift", "1"], "Calendar"],
       [["Alt", "Shift", "2"], "Desk"],
       [["Alt", "Shift", "3"], "Drawer"],
+      [["Alt", "Shift", "4"], "Card Library"],
       [["Alt", "←"], "Back"],
       [["Alt", "→"], "Forward"],
       [["Alt", "↑"], "Next day's journal"],
@@ -86,7 +89,7 @@ export const SHORTCUT_GROUPS: { title: string; items: [keys: string[], label: st
     items: [
       [["Ctrl", "\\"], "Show/hide sidebar"],
       [["Alt", "S"], "Favorite / unfavorite this page"],
-      [["Alt", "D"], "Cycle Whiteboard / Dock / Tasks (Desk file) or Library / Files (Drawer)"],
+      [["Alt", "D"], "Cycle Whiteboard / Dock / Tasks (Desk file) or Library / Files / Graph (Drawer)"],
       [["Alt", "H"], "Version history"],
       [["Alt", ","], "Settings"],
       [["Shift"], "Switch Chinese / English input (tap alone)"],
@@ -114,6 +117,7 @@ export const SHORTCUT_GROUPS: { title: string; items: [keys: string[], label: st
     items: [
       [["Double-click"], "Add a sticky note"],
       [["N"], "Add a sticky note"],
+      [["J"], "Add cards from journal whiteboards"],
       [["Enter"], "Edit the selected card"],
       [["Delete"], "Remove the selected items"],
       [["Space", "Drag"], "Move around"],

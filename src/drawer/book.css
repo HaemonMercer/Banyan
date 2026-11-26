@@ -1,0 +1,661 @@
+/* ─── 電子書（BookView，參考 Apple Books、Kindle）：主題、翻頁、外觀設定、目錄 ─── */
+.bk-reader {
+  --bk-bg: var(--ed-bg);
+  --bk-fg: var(--ed-text);
+  --bk-muted: var(--ed-muted);
+  --bk-line: var(--ed-faint);
+  --bk-hover: var(--ed-hover);
+  --bk-panel: var(--ed-bg);
+  --bk-accent: var(--ed-accent);
+  position: relative;
+  align-self: stretch;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  background: var(--bk-bg);
+  color: var(--bk-fg);
+  transition: background 0.2s, color 0.2s;
+}
+/* 閱讀主題固定的顏色（不跟 App 的淺色／深色走；Auto 才跟） */
+.bk-reader.theme-paper,
+.bk-swatch.theme-paper {
+  --bk-bg: #fdfcfa;
+  --bk-fg: #1d1d1f;
+  --bk-muted: #8a8a8e;
+  --bk-line: rgba(0, 0, 0, 0.1);
+  --bk-hover: rgba(0, 0, 0, 0.05);
+  --bk-panel: #ffffff;
+}
+.bk-reader.theme-sepia,
+.bk-swatch.theme-sepia {
+  --bk-bg: #f6eedc;
+  --bk-fg: #4a3b2c;
+  --bk-muted: #9a8669;
+  --bk-line: rgba(90, 60, 20, 0.15);
+  --bk-hover: rgba(90, 60, 20, 0.07);
+  --bk-panel: #fbf5e8;
+  --bk-accent: #a0672a;
+}
+.bk-reader.theme-gray,
+.bk-swatch.theme-gray {
+  --bk-bg: #4b4b4f;
+  --bk-fg: #ececee;
+  --bk-muted: #b0b0b5;
+  --bk-line: rgba(255, 255, 255, 0.14);
+  --bk-hover: rgba(255, 255, 255, 0.08);
+  --bk-panel: #57575c;
+  --bk-accent: #9fd6b2;
+}
+.bk-reader.theme-night,
+.bk-swatch.theme-night {
+  --bk-bg: #121212;
+  --bk-fg: #bdbdbd;
+  --bk-muted: #777;
+  --bk-line: rgba(255, 255, 255, 0.1);
+  --bk-hover: rgba(255, 255, 255, 0.06);
+  --bk-panel: #1e1e1e;
+  --bk-accent: #7cc49a;
+}
+
+/* 上方與下方：很淡，滑鼠不動就淡出 */
+.bk-top,
+.bk-foot {
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  transition: opacity 0.35s;
+}
+.bk-top {
+  height: 44px;
+}
+.bk-foot {
+  height: 40px;
+  color: var(--bk-muted);
+  font-size: 12px;
+}
+.bk-reader.idle .bk-top,
+.bk-reader.idle .bk-foot,
+.bk-reader.idle .bk-turn {
+  opacity: 0;
+}
+.bk-reader.idle .bk-top:hover,
+.bk-reader.idle .bk-foot:hover {
+  opacity: 1;
+}
+.bk-heading {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.25;
+  text-align: center;
+}
+.bk-heading strong,
+.bk-heading span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bk-heading strong {
+  font-family: "Segoe UI Variable", "Segoe UI", "Microsoft JhengHei UI", "Microsoft JhengHei", sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+}
+.bk-heading span {
+  color: var(--bk-muted);
+  font-size: 11.5px;
+}
+.bk-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--bk-fg);
+  font: inherit;
+  cursor: pointer;
+}
+.bk-icon:hover,
+.bk-icon.on {
+  background: var(--bk-hover);
+}
+.bk-aa,
+.bk-sizes button {
+  font-family: Georgia, serif;
+  font-size: 18px;
+  line-height: 1;
+}
+.bk-aa .small,
+.bk-sizes .small {
+  font-size: 0.7em;
+}
+
+.bk-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.bk-stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  justify-content: center;
+  overflow: hidden;
+}
+
+/* 翻頁：CSS 多欄，一頁（或兩頁並排）一個對開，用 translateX 換頁 */
+.bk-viewport {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+}
+.bk-flow {
+  column-fill: auto;
+  will-change: transform;
+}
+.bk-flow.turning {
+  transition: transform 0.28s cubic-bezier(0.25, 0.8, 0.3, 1);
+}
+.bk-end {
+  display: block;
+  height: 1px;
+}
+.bk-spine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: linear-gradient(to bottom, transparent, var(--bk-line) 15%, var(--bk-line) 85%, transparent);
+}
+.bk-turn {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--bk-muted);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 0.2s;
+}
+.bk-turn.prev {
+  left: 0;
+}
+.bk-turn.next {
+  right: 0;
+}
+.bk-stage:hover .bk-turn:not(:disabled) {
+  opacity: 0.55;
+}
+.bk-stage .bk-turn:not(:disabled):hover {
+  opacity: 1;
+}
+.bk-turn:disabled {
+  cursor: default;
+}
+
+/* 捲動：一章一長頁，置中的一欄 */
+.bk-scroll {
+  flex: 1;
+  overflow: auto;
+}
+.bk-column {
+  margin: 0 auto;
+  padding: 40px 24px 24px;
+}
+.bk-chapter-nav {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 auto 48px;
+  padding: 0 24px;
+}
+.bk-chapter-nav button {
+  max-width: 45%;
+  overflow: hidden;
+  padding: 8px 14px;
+  border: 1px solid var(--bk-line);
+  border-radius: 999px;
+  background: none;
+  color: var(--bk-fg);
+  font: inherit;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.bk-chapter-nav button:hover {
+  background: var(--bk-hover);
+}
+
+/* 內文的排版（書自己的樣式表不套用） */
+.bk-text {
+  font-family: var(--bk-font);
+  font-size: var(--bk-size);
+  line-height: var(--bk-lh);
+  text-align: var(--bk-align);
+  hyphens: auto;
+  overflow-wrap: break-word;
+  font-kerning: normal;
+  text-rendering: optimizeLegibility;
+}
+.bk-text p {
+  margin: 0 0 0.75em;
+  orphans: 2;
+  widows: 2;
+}
+.bk-text h1,
+.bk-text h2,
+.bk-text h3,
+.bk-text h4 {
+  margin: 1.4em 0 0.8em;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: center;
+  break-after: avoid;
+}
+.bk-text h1 {
+  font-size: 1.5em;
+}
+.bk-text h2 {
+  font-size: 1.3em;
+}
+.bk-text h3 {
+  font-size: 1.12em;
+}
+.bk-text h4 {
+  font-size: 1em;
+}
+.bk-text > div > :first-child,
+.bk-text > :first-child {
+  margin-top: 0;
+}
+.bk-text img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0.6em auto;
+  break-inside: avoid;
+}
+.bk-reader.paged .bk-text img {
+  max-height: calc(var(--bk-page-h) - 2em);
+  object-fit: contain;
+}
+.bk-text a {
+  color: var(--bk-accent);
+  text-decoration: none;
+}
+.bk-text a:hover {
+  text-decoration: underline;
+}
+.bk-text blockquote,
+.bk-text .bk-epigraph,
+.bk-text .bk-poem {
+  margin: 0.8em 1.5em;
+  font-style: italic;
+}
+.bk-text table {
+  border-collapse: collapse;
+  font-size: 0.9em;
+  break-inside: avoid;
+}
+.bk-text td,
+.bk-text th {
+  padding: 3px 8px;
+  border: 1px solid var(--bk-line);
+}
+.bk-text sup,
+.bk-text sub {
+  line-height: 0;
+}
+.bk-text hr {
+  width: 30%;
+  margin: 1.5em auto;
+  border: 0;
+  border-top: 1px solid var(--bk-line);
+}
+.bk-text pre,
+.bk-text code {
+  font-size: 0.85em;
+  white-space: pre-wrap;
+}
+.bk-text .bk-page {
+  margin: 0;
+  text-align: center;
+}
+.bk-text ::selection {
+  background: var(--ed-select);
+}
+
+/* 下方：位置、進度條、這一章還剩幾頁 */
+.bk-foot-side {
+  flex: 0 0 auto;
+  width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.bk-foot-side.end {
+  text-align: right;
+}
+.bk-progress {
+  flex: 1;
+  min-width: 60px;
+  height: 14px;
+  margin: 0;
+  background: none;
+  cursor: pointer;
+  appearance: none;
+}
+.bk-progress::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--bk-muted) var(--bk-fill), var(--bk-line) var(--bk-fill));
+}
+.bk-progress::-webkit-slider-thumb {
+  width: 11px;
+  height: 11px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: var(--bk-fg);
+  opacity: 0;
+  appearance: none;
+  transition: opacity 0.15s;
+}
+.bk-foot:hover .bk-progress::-webkit-slider-thumb,
+.bk-progress:focus-visible::-webkit-slider-thumb {
+  opacity: 1;
+}
+.bk-progress::-moz-range-track {
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--bk-muted) var(--bk-fill), var(--bk-line) var(--bk-fill));
+}
+.bk-progress::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--bk-fg);
+}
+
+/* 目錄：左邊的抽屜，上方是封面與書名 */
+.bk-toc {
+  z-index: 4;
+  display: flex;
+  flex: 0 0 300px;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--bk-line);
+  background: var(--bk-panel);
+}
+.bk-toc-head {
+  display: flex;
+  gap: 14px;
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--bk-line);
+}
+.bk-toc-head img,
+.bk-cover-blank {
+  flex: none;
+  width: 64px;
+  height: 92px;
+  border-radius: 3px;
+  object-fit: cover;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+.bk-cover-blank {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bk-hover);
+  color: var(--bk-muted);
+  font-family: Georgia, "PMingLiU", serif;
+  font-size: 28px;
+}
+.bk-toc-head div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12.5px;
+}
+.bk-toc-head strong {
+  font-family: "Segoe UI Variable", "Segoe UI", "Microsoft JhengHei UI", "Microsoft JhengHei", sans-serif;
+  font-size: 14px;
+  line-height: 1.3;
+}
+.bk-toc-head span,
+.bk-toc-head em {
+  color: var(--bk-muted);
+  font-style: normal;
+}
+.bk-toc-head em {
+  margin-top: auto;
+}
+.bk-toc nav {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 0 12px;
+  overflow: auto;
+}
+.bk-toc nav button {
+  position: relative;
+  padding: 7px 18px;
+  border: 0;
+  background: none;
+  color: var(--bk-fg);
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+.bk-toc nav button:hover {
+  background: var(--bk-hover);
+}
+.bk-toc nav button.on {
+  color: var(--bk-accent);
+  font-weight: 600;
+}
+.bk-toc nav button.on::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 0;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: var(--bk-accent);
+}
+
+/* 外觀設定（Aa）：右上角的面板 */
+.bk-look {
+  position: absolute;
+  top: 4px;
+  right: 12px;
+  z-index: 5;
+  display: flex;
+  width: 300px;
+  max-height: calc(100% - 12px);
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  overflow: auto;
+  border: 1px solid var(--bk-line);
+  border-radius: 14px;
+  background: var(--bk-panel);
+  color: var(--bk-fg);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.22);
+  font-size: 13px;
+}
+.bk-sizes {
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  border: 1px solid var(--bk-line);
+  border-radius: 10px;
+}
+.bk-sizes button {
+  flex: 1;
+  height: 38px;
+  border: 0;
+  background: none;
+  color: var(--bk-fg);
+  font-size: 22px;
+  cursor: pointer;
+}
+.bk-sizes button:hover:not(:disabled) {
+  background: var(--bk-hover);
+}
+.bk-sizes button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.bk-sizes span {
+  min-width: 34px;
+  color: var(--bk-muted);
+  font-size: 12px;
+  text-align: center;
+}
+.bk-themes {
+  display: flex;
+  justify-content: space-between;
+}
+.bk-swatch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.bk-swatch span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border: 1px solid var(--bk-line);
+  border-radius: 50%;
+  background: var(--bk-bg);
+  color: var(--bk-fg);
+  font-family: Georgia, serif;
+  font-size: 16px;
+}
+.bk-swatch.theme-auto span {
+  background: linear-gradient(135deg, #fdfcfa 50%, #1e1e1e 50%);
+  color: #888;
+}
+.bk-swatch.on span {
+  box-shadow: 0 0 0 2px var(--bk-panel), 0 0 0 4px var(--ed-accent);
+}
+.bk-swatch em {
+  font-size: 11px;
+  font-style: normal;
+}
+.bk-fonts {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--bk-line);
+  border-radius: 10px;
+}
+.bk-fonts button {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 0;
+  background: none;
+  color: var(--bk-fg);
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+}
+.bk-fonts button + button {
+  border-top: 1px solid var(--bk-line);
+}
+.bk-fonts button:hover {
+  background: var(--bk-hover);
+}
+.bk-fonts small {
+  flex: 1;
+  color: var(--bk-muted);
+  font-size: 12px;
+}
+.bk-fonts svg {
+  align-self: center;
+  color: var(--ed-accent);
+}
+.bk-seg-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.bk-seg {
+  display: flex;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--bk-hover);
+}
+.bk-seg button {
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--bk-fg);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.bk-seg button.on {
+  background: var(--bk-panel);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+  font-weight: 600;
+}
+.bk-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+}
+.bk-toggle input {
+  accent-color: var(--ed-accent);
+}
+
+@media (max-width: 720px) {
+  .bk-foot-side {
+    width: auto;
+    max-width: 30%;
+  }
+  .bk-toc {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: min(300px, 85%);
+    box-shadow: 4px 0 20px rgba(0, 0, 0, 0.2);
+  }
+}

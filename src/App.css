@@ -107,6 +107,15 @@ body {
   .save-state.saving::before {
     animation: none;
   }
+  /* 系統要求減少動態：介面的過場一律變成瞬間（留 0.01ms 讓 transitionend 照常觸發）；
+     簡報的轉場是使用者的內容，desk.css 自己換成淡入，不在這裡處理 */
+  *,
+  ::before,
+  ::after {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 .tool {

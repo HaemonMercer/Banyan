@@ -462,7 +462,7 @@ export function cardsMarkdown(cards: Card[], source: CardSource, kind: DockKind)
     .map((c) => {
       const { title, content } = source(c);
       const body = content.trim();
-      if (c.ref.kind === "note" || c.ref.kind === "media" || c.ref.kind === "code" || c.ref.kind === "sheet") return body;
+      if (c.ref.kind === "note" || c.ref.kind === "media" || c.ref.kind === "code" || c.ref.kind === "sheet" || c.ref.kind === "annot") return body;
       return body ? `## ${title}\n\n${body}` : `## ${title}`;
     })
     .filter(Boolean);

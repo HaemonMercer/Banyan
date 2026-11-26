@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { BoardIcon, CalendarIcon, ExportIcon, CheckboxIcon, ChevronLeftIcon, ChevronRightIcon, ClockIcon, CloseIcon, MoreIcon, PlusIcon, TextIcon, TrashIcon } from "../editor/icons";
 import { monthGrid, monthName, today, WEEKDAYS_SHORT } from "../journal/journal";
+import { boxSelect } from "../drawer/ui";
 import { Field, Inspector, MenuItem, Section, TBtn, TMenu, Toolbar } from "./DocChrome";
 import { saveExport } from "./export";
 import { TASKS_VIEW_PREFIX } from "./store";
@@ -8,6 +9,7 @@ import {
   addCard,
   addCheck,
   addList,
+  boardOrder,
   cardsByDay,
   checkProgress,
   dueLabel,
@@ -15,9 +17,11 @@ import {
   hasDue,
   listCards,
   moveCard,
+  moveCards,
   moveList,
   parseTasks,
   removeCard,
+  removeCards,
   removeCheck,
   removeList,
   renameLabel,
@@ -27,6 +31,7 @@ import {
   tasksMarkdown,
   toggleLabel,
   updateCard,
+  updateCards,
   updateCheck,
   type TaskBoard,
   type TaskCard,
@@ -38,6 +43,10 @@ import "./tasks.css";
  * 拖曳清單標題換順序；有卡片設了截止日才出現 Calendar 檢視（月曆，拖到別天就是改截止日）。
  * 選了卡片，右邊的檢閱器（`DocChrome.tsx` 的 `Inspector`）改標題、清單、截止日、標籤、說明與檢查清單。
  *
+ * 群選：Ctrl＋點一下加選／取消、Shift＋點一下選一段（照 `boardOrder`）、在空白處拖曳框選（`drawer/ui.tsx` 的 `boxSelect`，
+ * Ctrl／Shift 是加選）、Ctrl＋A 全選、Esc 取消、Delete 全刪；拖選取中的卡片整組一起搬（Calendar 是一起改截止日）。
+ * 選了好幾張時檢閱器換成 `BulkInspector`（搬到清單、完成、截止日、標籤、刪除）。
+ *
  * 拖曳用指標事件（`data-list`、`data-card`、`data-date`），不要用 HTML5 drag／drop（Tauri 收不到）。
  * 改看板一律經過 `commit`（同時記復原；打字時同一個欄位連續的修改併成一步）。
  */
@@ -45,7 +54,8 @@ import "./tasks.css";
 type View = "board" | "calendar";
 
 type Drag =
-  | { kind: "card"; id: string; x: number; y: number; dx: number; dy: number; w: number; over: { list: string; index: number } | { date: string } | null }
+  /** ids：一起搬的卡片（拖的那張在選取裡就是整組） */
+  | { kind: "card"; id: string; ids: string[]; x: number; y: number; dx: number; dy: number; w: number; over: { list: string; index: number } | { date: string } | null }
   | { kind: "list"; id: string; x: number; y: number; dx: number; dy: number; w: number; over: number | null };
 
 const viewKey = (id: string) => TASKS_VIEW_PREFIX + id;
@@ -58,6 +68,18 @@ const loadView = (id: string): View => {
 };
 
 const typing = (t: EventTarget | null) => t instanceof HTMLElement && !!t.closest("input, textarea, select, [contenteditable]");
+
+/** 按下時的修飾鍵（點一下沒有拖曳時才用） */
+interface Mods {
+  ctrl: boolean;
+  shift: boolean;
+}
+
+/** 在看板／月曆的空白處按下：拖曳框選卡片，沒拖就是取消選取 */
+function startBox(e: ReactPointerEvent, sel: string[], onSel: (ids: string[]) => void, selector: string) {
+  if ((e.target as HTMLElement).closest(".tk-card, .tk-chip, .tk-list-head, button, input, textarea, select, .tk-add-form, .popover")) return;
+  boxSelect(e, { root: e.currentTarget as HTMLElement, selector, keyOf: (el) => el.dataset.card, base: sel, onSel });
+}
 
 /** stateKey：記住檢視的鍵（Desk 檔名）；title：匯出的檔名 */
 export function TasksView(props: { stateKey: string; title: string; value: string; onChange: (json: string) => void }) {
@@ -107,8 +129,27 @@ export function TasksView(props: { stateKey: string; title: string; value: strin
   const dated = hasDue(board);
   const shown: View = dated ? view : "board";
 
-  const [sel, setSel] = useState<string | null>(null);
-  const card = board.cards.find((c) => c.id === sel) ?? null;
+  const [selRaw, setSel] = useState<string[]>([]);
+  // 刪掉的卡片不算
+  const sel = useMemo(() => selRaw.filter((id) => board.cards.some((c) => c.id === id)), [selRaw, board.cards]);
+  const card = sel.length === 1 ? (board.cards.find((c) => c.id === sel[0]) ?? null) : null;
+  const anchor = useRef<string | null>(null);
+  /** 點一下卡片：Shift 選一段、Ctrl 加選／取消、不按就只選它 */
+  const pick = (id: string, m: Mods) => {
+    if (m.shift && anchor.current) {
+      const order = boardOrder(board);
+      const a = order.indexOf(anchor.current);
+      const b = order.indexOf(id);
+      if (a >= 0 && b >= 0) {
+        const range = order.slice(Math.min(a, b), Math.max(a, b) + 1);
+        setSel(m.ctrl ? [...new Set([...sel, ...range])] : range);
+        return;
+      }
+    }
+    anchor.current = id;
+    if (m.ctrl || m.shift) setSel(sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]);
+    else setSel([id]);
+  };
   const [focusList, setFocusList] = useState<string | null>(null);
 
   const newList = () => {
@@ -150,12 +191,16 @@ export function TasksView(props: { stateKey: string; title: string; value: strin
     } else if (mod && e.key.toLowerCase() === "y") {
       e.preventDefault();
       undo(true);
-    } else if ((e.key === "Delete" || e.key === "Backspace") && card) {
+    } else if ((e.key === "Delete" || e.key === "Backspace") && sel.length) {
       e.preventDefault();
-      commit((b) => removeCard(b, card.id));
-      setSel(null);
-    } else if (e.key === "Escape" && sel) {
-      setSel(null);
+      commit((b) => removeCards(b, sel));
+      setSel([]);
+    } else if (e.key === "Escape" && sel.length) {
+      setSel([]);
+    } else if (mod && e.key.toLowerCase() === "a") {
+      // 全選：Board 是所有卡片，Calendar 是有截止日的
+      e.preventDefault();
+      setSel(shown === "board" ? boardOrder(board) : board.cards.filter((c) => c.due).map((c) => c.id));
     }
   };
 
@@ -184,12 +229,13 @@ export function TasksView(props: { stateKey: string; title: string; value: strin
       <div className="dc-main">
         <div className="dc-doc">
           {shown === "board" ? (
-            <BoardView board={board} commit={commit} sel={sel} onSel={setSel} focusList={focusList} onFocused={() => setFocusList(null)} onNewList={newList} />
+            <BoardView board={board} commit={commit} sel={sel} onSel={setSel} onPick={pick} focusList={focusList} onFocused={() => setFocusList(null)} onNewList={newList} />
           ) : (
-            <CalendarView board={board} commit={commit} sel={sel} onSel={setSel} />
+            <CalendarView board={board} commit={commit} sel={sel} onSel={setSel} onPick={pick} />
           )}
         </div>
-        {card && <CardInspector board={board} card={card} commit={commit} onClose={() => setSel(null)} />}
+        {card && <CardInspector board={board} card={card} commit={commit} onClose={() => setSel([])} />}
+        {sel.length > 1 && <BulkInspector board={board} ids={sel} commit={commit} onClose={() => setSel([])} />}
       </div>
     </div>
   );
@@ -199,15 +245,16 @@ type Commit = (fn: (b: TaskBoard) => TaskBoard, key?: string) => void;
 
 /* ─── 拖曳（卡片與清單共用） ─── */
 
-function useDrag(onDrop: (d: Drag) => void, onClick: (id: string) => void) {
+function useDrag(onDrop: (d: Drag) => void, onClick: (id: string, m: Mods) => void) {
   const [drag, setDrag] = useState<Drag | null>(null);
   const latest = useRef<Drag | null>(null);
   latest.current = drag;
   const drop = useRef(onDrop);
   drop.current = onDrop;
 
-  const start = (e: ReactPointerEvent, kind: Drag["kind"], id: string, locate: (x: number, y: number, d: Drag) => Drag["over"]) => {
+  const start = (e: ReactPointerEvent, kind: Drag["kind"], id: string, locate: (x: number, y: number, d: Drag) => Drag["over"], ids: string[] = [id]) => {
     if (e.button !== 0 || typing(e.target) || (e.target as HTMLElement).closest("button")) return;
+    const mods = { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey };
     const el = e.currentTarget as HTMLElement;
     const box = (kind === "list" ? (el.closest(".tk-list") as HTMLElement) : el).getBoundingClientRect();
     const sx = e.clientX;
@@ -217,7 +264,7 @@ function useDrag(onDrop: (d: Drag) => void, onClick: (id: string) => void) {
       if (!moving && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 4) return;
       moving = true;
       const base = { id, x: ev.clientX, y: ev.clientY, dx: sx - box.left, dy: sy - box.top, w: box.width };
-      const d = (kind === "card" ? { kind, ...base, over: null } : { kind, ...base, over: null }) as Drag;
+      const d = (kind === "card" ? { kind, ...base, ids, over: null } : { kind, ...base, over: null }) as Drag;
       d.over = locate(ev.clientX, ev.clientY, d) as never;
       setDrag(d);
     };
@@ -227,7 +274,7 @@ function useDrag(onDrop: (d: Drag) => void, onClick: (id: string) => void) {
       window.removeEventListener("pointercancel", up);
       const d = latest.current;
       setDrag(null);
-      if (!moving) onClick(id);
+      if (!moving) onClick(id, mods);
       else if (d) drop.current(d);
     };
     window.addEventListener("pointermove", move);
@@ -238,11 +285,11 @@ function useDrag(onDrop: (d: Drag) => void, onClick: (id: string) => void) {
 }
 
 /** 指標底下的清單與插入位置（不算拖曳中的卡片） */
-function cardSpot(x: number, y: number, id: string): { list: string; index: number } | null {
+function cardSpot(x: number, y: number, ids: string[]): { list: string; index: number } | null {
   const hit = document.elementFromPoint(x, y) as HTMLElement | null;
   const col = hit?.closest<HTMLElement>("[data-list]");
   if (!col) return null;
-  const cards = [...col.querySelectorAll<HTMLElement>("[data-card]")].filter((c) => c.dataset.card !== id);
+  const cards = [...col.querySelectorAll<HTMLElement>("[data-card]")].filter((c) => !ids.includes(c.dataset.card!));
   const index = cards.filter((c) => {
     const r = c.getBoundingClientRect();
     return r.top + r.height / 2 < y;
@@ -271,8 +318,9 @@ function listSpot(x: number, id: string, root: HTMLElement | null): number | nul
 function BoardView(props: {
   board: TaskBoard;
   commit: Commit;
-  sel: string | null;
-  onSel: (id: string | null) => void;
+  sel: string[];
+  onSel: (ids: string[]) => void;
+  onPick: (id: string, m: Mods) => void;
   focusList: string | null;
   onFocused: () => void;
   onNewList: () => void;
@@ -285,14 +333,14 @@ function BoardView(props: {
     (d) => {
       if (d.kind === "card" && d.over && "list" in d.over) {
         const o = d.over;
-        commit((b) => moveCard(b, d.id, o.list, o.index));
+        commit((b) => moveCards(b, d.ids, o.list, o.index));
       } else if (d.kind === "list" && d.over !== null) {
         const to = d.over;
         commit((b) => moveList(b, d.id, to));
       }
     },
-    // 點一下（沒有拖曳）：卡片是選取，清單標題是改名
-    (id) => (board.cards.some((c) => c.id === id) ? props.onSel(id) : setEditList(id)),
+    // 點一下（沒有拖曳）：卡片是選取（Ctrl／Shift 加選），清單標題是改名
+    (id, m) => (board.cards.some((c) => c.id === id) ? props.onPick(id, m) : setEditList(id)),
   );
   const [editList, setEditList] = useState<string | null>(null);
   useEffect(() => {
@@ -302,6 +350,7 @@ function BoardView(props: {
     }
   }, [props.focusList]); // eslint-disable-line react-hooks/exhaustive-deps
   const dragCard = drag?.kind === "card" ? board.cards.find((c) => c.id === drag.id) : undefined;
+  const dragIds = drag?.kind === "card" ? drag.ids : [];
   const dragList = drag?.kind === "list" ? board.lists.find((l) => l.id === drag.id) : undefined;
   const cardOver = drag?.kind === "card" && drag.over && "list" in drag.over ? drag.over : null;
   const listOver = drag?.kind === "list" ? drag.over : null;
@@ -311,13 +360,11 @@ function BoardView(props: {
     <div
       className={`tk-board${drag ? " dragging" : ""}`}
       ref={root}
-      onPointerDown={(e) => {
-        if (e.target === e.currentTarget) props.onSel(null);
-      }}
+      onPointerDown={(e) => startBox(e, props.sel, props.onSel, ".tk-card[data-card]")}
     >
       {board.lists.map((l) => {
         const cards = listCards(board, l.id);
-        const shownCards = cards.filter((c) => c.id !== drag?.id);
+        const shownCards = cards.filter((c) => !dragIds.includes(c.id));
         const dropAt = cardOver?.list === l.id ? cardOver.index : -1;
         const beforeIdx = others.findIndex((x) => x.id === l.id);
         return (
@@ -357,8 +404,12 @@ function BoardView(props: {
                     <CardFace
                       card={c}
                       board={board}
-                      selected={props.sel === c.id}
-                      onPointerDown={(e) => start(e, "card", c.id, (x, y) => cardSpot(x, y, c.id))}
+                      selected={props.sel.includes(c.id)}
+                      onPointerDown={(e) => {
+                        // 拖的那張在選取裡：整組一起搬（照看板上的順序）
+                        const ids = props.sel.includes(c.id) && props.sel.length > 1 ? boardOrder(board).filter((x) => props.sel.includes(x)) : [c.id];
+                        start(e, "card", c.id, (x, y) => cardSpot(x, y, ids), ids);
+                      }}
                       onToggleDone={() => commit((b) => updateCard(b, c.id, { done: !c.done }))}
                     />
                   </div>
@@ -392,7 +443,12 @@ function BoardView(props: {
       <button className="tk-new-list" onClick={props.onNewList}>
         <PlusIcon /> Add a list
       </button>
-      {dragCard && drag && <div className="tk-ghost" style={{ left: drag.x - drag.dx, top: drag.y - drag.dy, width: drag.w }}>{<CardFace card={dragCard} board={board} selected={false} />}</div>}
+      {dragCard && drag && (
+        <div className={`tk-ghost${dragIds.length > 1 ? " stack" : ""}`} style={{ left: drag.x - drag.dx, top: drag.y - drag.dy, width: drag.w }}>
+          <CardFace card={dragCard} board={board} selected={false} />
+          {dragIds.length > 1 && <span className="tk-ghost-n">{dragIds.length}</span>}
+        </div>
+      )}
       {dragList && drag && (
         <div className="tk-ghost tk-ghost-list" style={{ left: drag.x - drag.dx, top: drag.y - drag.dy, width: drag.w }}>
           <div className="tk-list-head">
@@ -546,7 +602,7 @@ function CardFace(props: { card: TaskCard; board: TaskBoard; selected: boolean; 
 
 /* ─── Calendar 檢視 ─── */
 
-function CalendarView(props: { board: TaskBoard; commit: Commit; sel: string | null; onSel: (id: string | null) => void }) {
+function CalendarView(props: { board: TaskBoard; commit: Commit; sel: string[]; onSel: (ids: string[]) => void; onPick: (id: string, m: Mods) => void }) {
   const { board, commit } = props;
   const now = today();
   const [ym, setYm] = useState(() => {
@@ -568,12 +624,13 @@ function CalendarView(props: { board: TaskBoard; commit: Commit; sel: string | n
     (d) => {
       if (d.kind === "card" && d.over && "date" in d.over) {
         const date = d.over.date;
-        commit((b) => updateCard(b, d.id, { due: date }));
+        commit((b) => updateCards(b, d.ids, { due: date }));
       }
     },
-    (id) => props.onSel(id),
+    (id, m) => props.onPick(id, m),
   );
   const over = drag?.kind === "card" && drag.over && "date" in drag.over ? drag.over.date : null;
+  const dragIds = drag?.kind === "card" ? drag.ids : [];
   const dragCard = drag?.kind === "card" ? board.cards.find((c) => c.id === drag.id) : undefined;
   const firstList = board.lists[0]?.id;
 
@@ -598,7 +655,7 @@ function CalendarView(props: { board: TaskBoard; commit: Commit; sel: string | n
           <span key={d}>{d}</span>
         ))}
       </div>
-      <div className="tk-cal-grid">
+      <div className="tk-cal-grid" onPointerDown={(e) => startBox(e, props.sel, props.onSel, ".tk-chip[data-card]")}>
         {weeks.flat().map((day) => (
           <div
             key={day}
@@ -613,8 +670,13 @@ function CalendarView(props: { board: TaskBoard; commit: Commit; sel: string | n
             {byDay.get(day)!.map((c) => (
               <div
                 key={c.id}
-                className={`tk-chip due-${dueState(c, now)}${props.sel === c.id ? " selected" : ""}${drag?.id === c.id ? " lifted" : ""}`}
-                onPointerDown={(e) => start(e, "card", c.id, (x, yy) => daySpot(x, yy))}
+                className={`tk-chip due-${dueState(c, now)}${props.sel.includes(c.id) ? " selected" : ""}${dragIds.includes(c.id) ? " lifted" : ""}`}
+                data-card={c.id}
+                onPointerDown={(e) => {
+                  // 拖的那張在選取裡：選取中有截止日的一起改到那天
+                  const ids = props.sel.includes(c.id) && props.sel.length > 1 ? props.sel.filter((x) => board.cards.find((k) => k.id === x)?.due) : [c.id];
+                  start(e, "card", c.id, (x, yy) => daySpot(x, yy), ids);
+                }}
                 title={`${c.title || "Untitled"}${c.time ? ` · ${c.time}` : ""} · ${board.lists.find((l) => l.id === c.list)?.title || "Untitled list"}`}
               >
                 <ChipLabels card={c} board={board} />
@@ -643,6 +705,7 @@ function CalendarView(props: { board: TaskBoard; commit: Commit; sel: string | n
       {dragCard && drag && (
         <div className="tk-ghost tk-chip" style={{ left: drag.x - drag.dx, top: drag.y - drag.dy, width: drag.w }}>
           <span className="tk-chip-title">{dragCard.title || "Untitled"}</span>
+          {dragIds.length > 1 && <span className="tk-ghost-n">{dragIds.length}</span>}
         </div>
       )}
     </div>
@@ -797,6 +860,112 @@ function CardInspector(props: { board: TaskBoard; card: TaskCard; commit: Commit
           }}
         >
           <TrashIcon /> Delete Card
+        </button>
+      </Section>
+    </Inspector>
+  );
+}
+
+/* ─── 選了好幾張卡片的檢閱器 ─── */
+
+function BulkInspector(props: { board: TaskBoard; ids: string[]; commit: Commit; onClose: () => void }) {
+  const { board, ids, commit } = props;
+  const cards = board.cards.filter((c) => ids.includes(c.id));
+  const n = cards.length;
+  const doneCount = cards.filter((c) => c.done).length;
+  const dues = new Set(cards.map((c) => c.due ?? ""));
+  const sameDue = dues.size === 1 ? [...dues][0] : "";
+  const anyDue = cards.some((c) => c.due);
+  const checkRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (checkRef.current) checkRef.current.indeterminate = doneCount > 0 && doneCount < n;
+  }, [doneCount, n]);
+  // 各清單幾張
+  const where = board.lists
+    .map((l) => [l.title || "Untitled list", cards.filter((c) => c.list === l.id).length] as const)
+    .filter(([, k]) => k)
+    .map(([t, k]) => `${k} in ${t}`)
+    .join(" · ");
+  return (
+    <Inspector title="Cards">
+      <div className="tk-insp-close">
+        <button className="icon-btn" title="Clear selection (Esc)" aria-label="Clear selection" onClick={props.onClose}>
+          <CloseIcon />
+        </button>
+      </div>
+      <Section>
+        <strong className="tk-bulk-n">{n} cards selected</strong>
+        <p className="dc-note">{where}</p>
+        <Field label="Move to">
+          <select
+            className="dc-input"
+            value=""
+            aria-label="Move the selected cards to a list"
+            onChange={(e) => {
+              const to = e.target.value;
+              if (to) commit((b) => moveCards(b, boardOrder(b).filter((x) => ids.includes(x)), to, Infinity));
+            }}
+          >
+            <option value="" disabled>
+              Choose a list…
+            </option>
+            {board.lists.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.title || "Untitled list"}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <label className="dc-check">
+          <input ref={checkRef} type="checkbox" checked={doneCount === n} onChange={(e) => commit((b) => updateCards(b, ids, { done: e.target.checked }))} /> Mark as complete
+        </label>
+      </Section>
+      <Section title="Due Date">
+        <input
+          className="dc-input"
+          type="date"
+          value={sameDue}
+          aria-label="Due date for the selected cards"
+          onChange={(e) => e.target.value && commit((b) => updateCards(b, ids, { due: e.target.value }))}
+        />
+        {dues.size > 1 && <p className="dc-note">The cards have different due dates — picking one sets it on all of them.</p>}
+        {anyDue && (
+          <div className="tk-due-info">
+            <button className="tk-link" onClick={() => commit((b) => updateCards(b, ids, { due: undefined }))}>
+              Remove due dates
+            </button>
+          </div>
+        )}
+      </Section>
+      <Section title="Labels">
+        <div className="tk-bulk-labels">
+          {board.labels.map((l) => {
+            const has = cards.filter((c) => c.labels?.includes(l.id)).length;
+            const all = has === n;
+            return (
+              <button
+                key={l.id}
+                className={`tk-swatch c-${l.color}${all ? " on" : has ? " some" : ""}`}
+                title={`${l.name || l.color}${all ? " — remove from all" : " — add to all"}`}
+                aria-pressed={all}
+                // 全部都有就全部拿掉，否則加到還沒有的
+                onClick={() => commit((b) => ids.reduce((x, id) => (!!x.cards.find((c) => c.id === id)?.labels?.includes(l.id) === all ? toggleLabel(x, id, l.id) : x), b))}
+              >
+                {all ? "✓" : has ? "–" : ""}
+              </button>
+            );
+          })}
+        </div>
+      </Section>
+      <Section>
+        <button
+          className="tk-delete"
+          onClick={() => {
+            commit((b) => removeCards(b, ids));
+            props.onClose();
+          }}
+        >
+          <TrashIcon /> Delete {n} Cards
         </button>
       </Section>
     </Inspector>

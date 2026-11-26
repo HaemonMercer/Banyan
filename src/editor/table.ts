@@ -8,6 +8,7 @@
  *
  * 每一列一行、中間不能有空行（HTML 區塊遇到空行就結束）。任何 CommonMark 渲染器都會照樣輸出。
  * 儲存格內容是純文字（換行寫成 <br>）。標題欄（第一欄）寫成 `<th scope="row">`，和標題列分得開。
+ * 調過欄寬的表格在 `<table>` 下一行寫 `<colgroup><col style="width: 120px">…</colgroup>`（每一欄都寫，px）。
  *
  * 編輯照內建 Excel 表格的操作（`TableEditor.tsx`）；這裡是它用的純函式，範圍一律是 `CellRect`。
  */
@@ -19,6 +20,18 @@ export interface TableData {
   header: boolean;
   /** 第一欄是標題欄（<th scope="row">） */
   headerCol?: boolean;
+  /** 每一欄的寬度（px）；沒有＝照內容自動 */
+  widths?: number[];
+}
+
+/** 欄寬的範圍（px） */
+export const MIN_COL_W = 40;
+export const MAX_COL_W = 1200;
+const clampW = (w: number) => Math.round(Math.max(MIN_COL_W, Math.min(MAX_COL_W, w)));
+
+/** 欄寬補齊到 n 欄（多的拿掉，少的照最後一欄） */
+function fitWidths(w: number[], n: number): number[] {
+  return Array.from({ length: n }, (_x, i) => w[i] ?? w[w.length - 1]);
 }
 
 /** 格子範圍（包含兩端） */
@@ -54,7 +67,10 @@ export function parseTable(text: string): TableData | null {
   const header = [...trs[0].children].some((c) => isTh(c) && c.getAttribute("scope") !== "row");
   const body = header ? trs.slice(1) : trs;
   const headerCol = trs.some((tr) => rowHead(tr.children[0])) || (body.length > 0 && body.every((tr) => isTh(tr.children[0])));
-  return { rows: normalize(rows), header, ...(headerCol ? { headerCol } : {}) };
+  const out = normalize(rows);
+  const cols = [...table.querySelectorAll("col")].map((c) => /(?:^|;)\s*width:\s*([\d.]+)px/i.exec(c.getAttribute("style") ?? "")?.[1]);
+  const widths = cols.length && cols.every(Boolean) ? fitWidths(cols.map((w) => clampW(Number(w))), out[0].length) : undefined;
+  return { rows: out, header, ...(headerCol ? { headerCol } : {}), ...(widths ? { widths } : {}) };
 }
 
 /** 每一列補齊到同樣的欄數。 */
@@ -78,7 +94,8 @@ export function tableHtml(d: TableData): string {
     });
     return "<tr>" + cells.join("") + "</tr>";
   });
-  return ["<table>", ...lines, "</table>"].join("\n");
+  const cols = d.widths?.length ? ["<colgroup>" + fitWidths(d.widths, rows[0].length).map((w) => `<col style="width: ${clampW(w)}px">`).join("") + "</colgroup>"] : [];
+  return ["<table>", ...cols, ...lines, "</table>"].join("\n");
 }
 
 /** 新表格：3 欄 × 3 列，第一列是標題列。 */
@@ -119,7 +136,14 @@ export function insertRows(d: TableData, at: number, n = 1): TableData {
 }
 
 export function insertCols(d: TableData, at: number, n = 1): TableData {
-  return { ...d, rows: d.rows.map((r) => [...r.slice(0, at), ...Array(n).fill(""), ...r.slice(at)]) };
+  const out: TableData = { ...d, rows: d.rows.map((r) => [...r.slice(0, at), ...Array(n).fill(""), ...r.slice(at)]) };
+  if (d.widths) {
+    // 新的欄照旁邊那一欄的寬度
+    const w = fitWidths(d.widths, d.rows[0]?.length ?? 1);
+    const like = w[Math.min(at, w.length - 1)];
+    out.widths = [...w.slice(0, at), ...Array(n).fill(like), ...w.slice(at)];
+  }
+  return out;
 }
 
 /** 刪除列（至少留一列；標題列刪掉了就不再有標題列） */
@@ -132,7 +156,26 @@ export function removeRows(d: TableData, r0: number, n = 1): TableData {
 export function removeCols(d: TableData, c0: number, n = 1): TableData {
   const cols = d.rows[0]?.length ?? 1;
   if (n >= cols) return d;
-  return { ...d, rows: d.rows.map((r) => r.filter((_, i) => i < c0 || i >= c0 + n)), headerCol: d.headerCol && c0 > 0 ? true : undefined };
+  const keep = (_: unknown, i: number) => i < c0 || i >= c0 + n;
+  const out: TableData = { ...d, rows: d.rows.map((r) => r.filter(keep)), headerCol: d.headerCol && c0 > 0 ? true : undefined };
+  if (d.widths) out.widths = fitWidths(d.widths, cols).filter(keep);
+  return out;
+}
+
+/** 設定第 c 欄起 widths.length 欄的寬度；還沒調過欄寬的表格先用 current（畫面上量到的寬度）補齊其他欄 */
+export function setColWidths(d: TableData, c: number, widths: number[], current: number[]): TableData {
+  const n = d.rows[0]?.length ?? 1;
+  const w = fitWidths(d.widths ?? current.map(clampW), n);
+  widths.forEach((x, i) => {
+    if (c + i < n) w[c + i] = clampW(x);
+  });
+  return { ...d, widths: w };
+}
+
+/** 欄寬回到照內容自動 */
+export function clearColWidths(d: TableData): TableData {
+  const { widths: _w, ...rest } = d;
+  return rest;
 }
 
 /** 改成 rows × cols（角落的圓拖曳增減）：多的補空格，少的從下面、右邊拿掉 */
@@ -140,7 +183,7 @@ export function resizeTable(d: TableData, rows: number, cols: number): TableData
   const nr = Math.max(1, Math.min(MAX_ROWS, rows));
   const nc = Math.max(1, Math.min(MAX_COLS, cols));
   const out = Array.from({ length: nr }, (_, r) => Array.from({ length: nc }, (_x, c) => d.rows[r]?.[c] ?? ""));
-  return { ...d, rows: out };
+  return { ...d, rows: out, ...(d.widths ? { widths: fitWidths(d.widths, nc) } : {}) };
 }
 
 /** 範圍裡有沒有內容（拿掉之前提示用） */
@@ -241,14 +284,19 @@ export function parseTsv(text: string): string[][] {
 }
 
 /** 從 (r, c) 開始貼上；超出表格就把表格撐大。回傳新的資料與貼上的範圍 */
-export function pasteCells(d: TableData, r: number, c: number, cells: string[][]): { data: TableData; rect: CellRect } {
+export function pasteCells(d: TableData, r: number, c: number, cells: string[][]): { data: TableData; rect: CellRect; dropped: boolean } {
   const h = cells.length;
   const w = Math.max(1, ...cells.map((x) => x.length));
-  const rows = Math.max(d.rows.length, r + h);
-  const cols = Math.max(d.rows[0]?.length ?? 1, c + w);
-  const grown = resizeTable(d, rows, cols);
+  const grown = resizeTable(d, Math.max(d.rows.length, r + h), Math.max(d.rows[0]?.length ?? 1, c + w));
+  // 表格有大小上限：放不下的格子丟掉（dropped 讓畫面提示）
+  const rows = grown.rows.length;
+  const cols = grown.rows[0]?.length ?? 1;
   const out = grown.rows.map((row, i) => (i < r || i >= r + h ? row : row.map((v, j) => (j < c || j >= c + w ? v : (cells[i - r][j - c] ?? "")))));
-  return { data: { ...grown, rows: out }, rect: { r0: r, c0: c, r1: Math.min(rows, r + h) - 1, c1: Math.min(cols, c + w) - 1 } };
+  return {
+    data: { ...grown, rows: out },
+    rect: { r0: r, c0: c, r1: Math.min(rows, r + h) - 1, c1: Math.min(cols, c + w) - 1 },
+    dropped: r + h > rows || c + w > cols,
+  };
 }
 
 /**

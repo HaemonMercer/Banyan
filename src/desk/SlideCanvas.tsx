@@ -961,7 +961,7 @@ export function BoxFormat(props: {
 
 /** 物件的顏色：跟 Word 的檢閱器一樣的顏色按鈕，點了打開顏色選單 */
 function ColorPick(props: { kind: "color" | "bg"; value: Ink | null; title: string; onPick: (c: Ink | null) => void }) {
-  return <ColorWell kind={props.kind} value={props.value} title={props.title} glyph={props.title === "Fill color" ? "fill" : "line"} onPick={props.onPick} />;
+  return <ColorWell kind={props.kind} value={props.value} title={props.title} glyph={props.title === "Fill color" ? "fill" : "line"} pill onPick={props.onPick} />;
 }
 
 /** 形狀的小圖（工具列的 Shape 選單、檢閱器的形狀） */

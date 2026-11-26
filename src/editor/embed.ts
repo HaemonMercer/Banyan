@@ -13,7 +13,7 @@ import DOMPurify from "dompurify";
 import { TASK_LABEL, type TaskState } from "../bujo/tasks";
 import { docKindLabel, docLinkOf, objectRef } from "../desk/docLinks";
 import { citeLabel, citeReference, citeRemark } from "../drawer/citeRef";
-import type { Item, Remark } from "../drawer/model";
+import { isAnnotation, type Item, type Remark } from "../drawer/model";
 import { embedSource, sheetSource } from "../pages/embeds";
 import { cleanName, pageKey } from "../pages/pageRef";
 import { parseLook, renderSheetObject, tableChrome } from "../sheet/sheetEmbed";
@@ -80,6 +80,30 @@ function remarkElement(name: string, item: Item, remark: Remark): HTMLElement {
   const body = document.createElement("div");
   body.className = "pe-body";
   box.append(head, body);
+  // 標註：劃記的原文（標註的顏色）在上，評論在下
+  if (isAnnotation(remark)) {
+    box.classList.add("anno-embed");
+    if (remark.quote.trim()) {
+      const q = document.createElement("div");
+      q.className = `anno-quote anno-${remark.color}`;
+      q.textContent = remark.quote.trim();
+      body.append(q);
+    }
+    if (remark.text.trim()) {
+      const c = document.createElement("div");
+      c.className = "anno-comment";
+      c.innerHTML = renderEmbedded(remark.text);
+      body.append(c);
+    }
+    if (!remark.quote.trim() && !remark.text.trim()) {
+      const n = document.createElement("div");
+      n.className = "pe-note";
+      n.textContent = "Empty annotation";
+      body.append(n);
+      box.classList.add("empty");
+    }
+    return box;
+  }
   if (remark.text.trim()) body.innerHTML = renderEmbedded(remark.text);
   else {
     const n = document.createElement("div");

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { isTauri } from "@tauri-apps/api/core";
 import { highlightCode, parseCodeBlock } from "../editor/codeHighlight";
@@ -24,7 +24,13 @@ import {
   ImageIcon,
   MindMapIcon,
   TrashIcon,
+  WhiteboardIcon,
+  DeskIcon,
+  QuoteIcon,
+  BrushIcon,
 } from "../editor/icons";
+import { citeItem, citeLabel, citeReference, citeRemark, citeStamp, remarkTitle, subscribeCites, suggestAnnotations, suggestCites } from "../drawer/citeRef";
+import { isAnnotation } from "../drawer/model";
 import { importMediaPath, kindOf, mediaUrl, saveMedia } from "../editor/media";
 import { parseDiagram } from "./draw";
 import { loadImages, pngBlob, toSvg } from "./drawExport";
@@ -38,7 +44,7 @@ import { parseWorkbook, serializeWorkbook, titleCss, type Workbook } from "../sh
 import { COLORS, COLOR_LABELS, type Color } from "../editor/inline";
 import { dayTitle, isDateKey, weekday } from "../journal/journal";
 import type { Docs } from "../journal/useJournals";
-import { cleanName, pageKey } from "../pages/pageRef";
+import { cleanName, openPage, pageKey } from "../pages/pageRef";
 import {
   addCard,
   addEdge,
@@ -58,6 +64,8 @@ import {
   CARD_MIN_W,
   CARD_W,
   CODE_W,
+  DAYBOARD_W,
+  ANNOT_W,
   cardRect,
   clipText,
   contains,
@@ -69,6 +77,7 @@ import {
   flipEdge,
   intersects,
   isDocRef,
+  isLinkRef,
   MEDIA_MIN,
   moveItems,
   NOTE_W,
@@ -95,6 +104,8 @@ import {
   type MediaType,
   type Rect,
   type Section,
+  withCite,
+  withoutCite,
 } from "./board";
 import { embedUrl, fitMediaSize, mediaFromUrl, resizeKeepRatio } from "./boardMedia";
 import { DOCK_KINDS, kindLabel, type DockKind } from "./file";
@@ -123,6 +134,10 @@ import {
 import { insertMindMap, insertMindMapAt, mindMapSpot } from "./templates";
 import { alignBounds, measureBetween, snapMove, snapResizeGrid, type Guide, type Measure } from "../align/align";
 import { AlignOverlay } from "../align/AlignMarks";
+import { BoardThumb } from "./BoardThumb";
+import { dayCardOf, filterCards, gatherCards, pickFromDay, placeJournalCards, referable, type CardSources } from "../journal/dayBoards";
+import { CardsDialog } from "../journal/CardsDialog";
+import { DeskMenu } from "./DeskMenu";
 import "./board.css";
 
 /**
@@ -157,6 +172,13 @@ type Menu =
 
 type Picker = { x: number; y: number; wx: number; wy: number };
 
+/** 把卡片放到 Desk 檔案的白板：檔案清單、放進去（file 是 null＝新增一個檔案，回傳檔名）、打開檔案 */
+export interface DeskTarget {
+  files: string[];
+  onAdd: (ids: string[], file: string | null) => string;
+  onOpenFile: (name: string) => void;
+}
+
 /** 送到 Dock 的目標：既有的文件，或新增一份 */
 export type SendTarget = { doc: string } | { kind: DockKind } | { tasks: true };
 
@@ -175,16 +197,33 @@ interface Props {
   /** 刪除卡片指向的頁面或日記（App 確認），刪了回傳 true，這張白板上指向它的卡片也拿掉 */
   onDeleteRef?: (ref: CardRef) => boolean;
   /** Dock 裡的文件（送到 Dock 的選單用） */
-  dock: { id: string; title: string; kind: DockKind }[];
-  /** 把卡片（已照閱讀順序排好）送到 Dock，回傳那份文件的標題 */
-  onSend: (cards: Card[], to: SendTarget) => string;
+  dock?: { id: string; title: string; kind: DockKind }[];
+  /** 把卡片（已照閱讀順序排好）送到 Dock，回傳那份文件的標題；沒有就沒有「Send to Dock」（日記的白板） */
+  onSend?: (cards: Card[], to: SendTarget) => string;
   /** 打開 Dock 的某份文件 */
-  onOpenDoc: (id: string | null) => void;
+  onOpenDoc?: (id: string | null) => void;
+  /** 日記每一天的白板（`journal/dayBoards.ts`）：「某天的白板」卡片的縮圖、卡片挑選器裡的白板 */
+  dayBoards?: Docs;
+  /** 打開時選取這張卡片並移到畫面中間（Cards 分頁點了某張卡片） */
+  focus?: string;
+  /** 日記的白板：選取的卡片放到 Desk 檔案的白板（沒有 `onSend` 時，送出按鈕變成「Add to Desk」） */
+  desk?: DeskTarget;
   /** 打開這個檔案的 Tasks（送到 Tasks 之後按 Open） */
   onOpenTasks?: () => void;
 }
 
-const refKey = (r: CardRef) => (r.kind === "page" ? pageKey(r.name) : r.kind === "day" ? r.date : "");
+const refKey = (r: CardRef) =>
+  r.kind === "page"
+    ? pageKey(r.name)
+    : r.kind === "day"
+      ? r.date
+      : r.kind === "dayboard"
+        ? `board:${r.date}`
+        : r.kind === "daycard"
+          ? `card:${r.date}:${r.card}`
+          : r.kind === "annot"
+            ? `annot:${r.name.toLowerCase()}`
+            : "";
 
 export function Whiteboard(props: Props) {
   const { name, pages, journals, now, json, onWrite } = props;
@@ -414,6 +453,20 @@ export function Whiteboard(props: Props) {
 
   const [menu, setMenu] = useState<Menu | null>(null);
   const [picker, setPicker] = useState<Picker | null>(null);
+  /** 引用 Drawer 文獻的搜尋框（右鍵選單的 Cite from Drawer…）：要加到哪幾張卡片 */
+  const [citePick, setCitePick] = useState<{ x: number; y: number; ids: string[] } | null>(null);
+  /** Insert ▸ Annotation：挑 Drawer 的標註放到 at（畫布座標）；x、y 是挑選器在畫面上的位置 */
+  const [annotPick, setAnnotPick] = useState<{ x: number; y: number; at: { x: number; y: number } } | null>(null);
+  // 文獻庫或引用格式改了，卡片下方的引用跟著重畫
+  useSyncExternalStore(subscribeCites, citeStamp);
+  /** 日記卡片的對話框（J） */
+  const [cardsOpen, setCardsOpen] = useState(false);
+  const openJournalCards = () => {
+    if (!props.dayBoards) return;
+    setMenu(null);
+    setPicker(null);
+    setCardsOpen(true);
+  };
   const [box, setBox] = useState<Rect | null>(null);
   const [link, setLink] = useState<{ from: string; x: number; y: number; over: string | null } | null>(null);
   const [editLabel, setEditLabel] = useState<string | null>(null);
@@ -495,7 +548,7 @@ export function Whiteboard(props: Props) {
     drop: { map: string; topic: string; mode: DropMode } | null;
   } | null>(null);
   /** 剛送出：顯示「Sent to …」一下 */
-  const [sent, setSent] = useState<{ title: string; doc: string | null; n: number; tasks?: boolean } | null>(null);
+  const [sent, setSent] = useState<{ title: string; doc: string | null; n: number; tasks?: boolean; desk?: boolean } | null>(null);
   useEffect(() => {
     if (!sent) return;
     const t = setTimeout(() => setSent(null), 4000);
@@ -1079,7 +1132,7 @@ export function Whiteboard(props: Props) {
         if (!fixedSize(c.ref)) apply(updateCard(boardRef.current, c.id, { h: null }));
       } else if (c?.ref.kind === "note" || c?.ref.kind === "code") focusCardEditor(c.id);
       else if (c && editsInPlace(c.ref) && !t.closest("[data-connect]")) setCardEdit(c.id);
-      else if (c && isDocRef(c.ref) && !t.closest("[data-connect]")) props.onOpen(c.ref);
+      else if (c && isLinkRef(c.ref) && !t.closest("[data-connect]")) props.onOpen(c.ref);
       return;
     }
     const secEl = t.closest<HTMLElement>(".bs-head");
@@ -1163,6 +1216,8 @@ export function Whiteboard(props: Props) {
     } else if (!ctrl && !e.altKey && k === "n") {
       const c = viewCenter();
       newNote(c.x, c.y);
+    } else if (!ctrl && !e.altKey && k === "j" && props.dayBoards) {
+      openJournalCards();
     } else if (e.key === "Enter" && selRef.current.length === 1) {
       const c = boardRef.current.cards.find((x) => x.id === selRef.current[0]);
       if (c && editsInPlace(c.ref)) setCardEdit(c.id);
@@ -1212,6 +1267,20 @@ export function Whiteboard(props: Props) {
 
   /* ─── 新增 ─── */
 
+  // Cards 分頁點了某張卡片：選取它、移到畫面中間（等版面量好高度）
+  const focusId = props.focus;
+  useEffect(() => {
+    if (!focusId) return;
+    const t = setTimeout(() => {
+      const c = boardRef.current.cards.find((x) => x.id === focusId);
+      if (!c) return;
+      select([c.id]);
+      centerOn(rectOf(c));
+    }, 60);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusId]);
+
   const place = (ref: CardRef, wx: number, wy: number) => {
     const had = findCard(boardRef.current, ref);
     if (had) {
@@ -1219,7 +1288,11 @@ export function Whiteboard(props: Props) {
       centerOn(rectOf(had));
       return;
     }
-    const res = addCard(boardRef.current, ref, wx - CARD_W / 2, wy - 20);
+    let res = addCard(boardRef.current, ref, wx - (ref.kind === "dayboard" ? DAYBOARD_W : ref.kind === "annot" ? ANNOT_W : CARD_W) / 2, wy - 20);
+    if (ref.kind === "daycard") {
+      const src = dayCardOf(props.dayBoards?.contents ?? {}, ref.date, ref.card);
+      if (src) res = { ...res, board: updateCard(res.board, res.id, { w: src.w, h: src.h, x: Math.round(wx - src.w / 2) }) };
+    }
     apply(res.board);
     select([res.id]);
   };
@@ -1251,7 +1324,11 @@ export function Whiteboard(props: Props) {
     else if (kind === "media") pickMedia(at);
     else if (kind === "code") newCode(at.x, at.y);
     else if (kind === "draw") newDraw(at.x, at.y);
-    else newTable(at.x, at.y);
+    else if (kind === "annot") {
+      const cam = camRef.current;
+      const v = viewport();
+      setAnnotPick({ x: Math.min(Math.max(8, at.x * cam.zoom + cam.x - 180), v.w - 368), y: Math.max(8, at.y * cam.zoom + cam.y - 40), at });
+    } else newTable(at.x, at.y);
   };
   /** 正在白板上方編輯的卡片（圖表用 Draw、表格用 Excel） */
   const [cardEdit, setCardEdit] = useState<string | null>(null);
@@ -1299,6 +1376,47 @@ export function Whiteboard(props: Props) {
     return res.id;
   };
 
+  // 某天白板上的卡片（`daycard`）：便利貼、程式碼在這裡改，就是改那天白板上的那張
+  const dayBoardsRef = useRef(props.dayBoards);
+  dayBoardsRef.current = props.dayBoards;
+  const onOpenRef = useRef(props.onOpen);
+  onOpenRef.current = props.onOpen;
+  const editDayCard = useCallback((id: string, patch: (c: Card) => Partial<Omit<Card, "id">> | null) => {
+    const ref = boardRef.current.cards.find((x) => x.id === id)?.ref;
+    const docs = dayBoardsRef.current;
+    if (ref?.kind !== "daycard" || !docs) return;
+    docs.modify(ref.date, (j) => {
+      const b = parseBoard(j || "{}");
+      const c = b.cards.find((x) => x.id === ref.card);
+      const p = c && patch(c);
+      return c && p ? serializeBoard(updateCard(b, c.id, p)) : j;
+    });
+  }, []);
+  /** 改卡片的引用；某天白板上的卡片（`daycard`）改的是那天白板上的那張 */
+  const editCites = (ids: string[], fn: (c: Card) => string[] | undefined) => {
+    let next = boardRef.current;
+    for (const id of ids) {
+      const c = next.cards.find((x) => x.id === id);
+      if (!c) continue;
+      if (c.ref.kind === "daycard") editDayCard(id, (src) => (sameCites(fn(src), src.cites) ? null : { cites: fn(src) }));
+      else if (!sameCites(fn(c), c.cites)) next = updateCard(next, id, { cites: fn(c) });
+    }
+    if (next !== boardRef.current) apply(next);
+  };
+  /** 畫面上這張卡片的引用（`daycard` 是那天白板上那張的） */
+  const citesOf = (c: Card): string[] => {
+    if (c.ref.kind !== "daycard") return c.cites ?? [];
+    return dayCardOf(props.dayBoards?.contents ?? {}, c.ref.date, c.ref.card)?.cites ?? [];
+  };
+  const onDayText = useCallback((id: string, text: string) => editDayCard(id, (c) => (c.text === text ? null : { text })), [editDayCard]);
+  const onDayLang = useCallback(
+    (id: string, lang: string) => editDayCard(id, (c) => (c.ref.kind === "code" && c.ref.lang !== lang ? { ref: { kind: "code", lang } } : null)),
+    [editDayCard],
+  );
+  const onDayOpen = useCallback((id: string) => {
+    const ref = boardRef.current.cards.find((x) => x.id === id)?.ref;
+    if (ref) onOpenRef.current(ref);
+  }, []);
   const onNoteText = useCallback(
     (id: string, text: string) => {
       const c = boardRef.current.cards.find((x) => x.id === id);
@@ -1457,10 +1575,20 @@ export function Whiteboard(props: Props) {
       });
     return readingOrder([...b.cards.filter((c) => selRef.current.includes(c.id)), ...maps], heightsRef.current);
   };
+  /** 選取的卡片放到 Desk 檔案的白板（日記的白板） */
+  const addToDesk = (file: string | null) => {
+    setSend(null);
+    const ids = boardRef.current.cards.filter((c) => selRef.current.includes(c.id)).map((c) => c.id);
+    if (!ids.length || !props.desk) return;
+    const title = props.desk.onAdd(ids, file);
+    setSent({ title, doc: null, n: ids.length, desk: true });
+    focusCanvas();
+  };
   const sendTo = (to: SendTarget) => {
     setSend(null);
     const cards = selectedCards();
     if (!cards.length) return;
+    if (!props.onSend) return;
     const title = props.onSend(cards, to);
     setSent({ title, doc: "doc" in to ? to.doc : null, n: cards.length, tasks: "tasks" in to });
     focusCanvas();
@@ -1497,7 +1625,10 @@ export function Whiteboard(props: Props) {
   const [cardFocus, setCardFocus] = useState(false);
   const empty = !board.cards.length && !board.sections.length && !board.maps.length;
   /** 選取的卡片與區段（下方的樣式列用） */
-  const selectedCardList = useMemo(() => board.cards.filter((c) => selectedSet.has(c.id) && !fixedSize(c.ref) && c.ref.kind !== "code"), [board.cards, selectedSet]);
+  const selectedCardList = useMemo(
+    () => board.cards.filter((c) => selectedSet.has(c.id) && !fixedSize(c.ref) && c.ref.kind !== "code" && c.ref.kind !== "daycard"),
+    [board.cards, selectedSet],
+  );
   const selectedSectionList = useMemo(() => board.sections.filter((s) => selectedSet.has(s.id)), [board.sections, selectedSet]);
   const styledList = useMemo(() => [...selectedCardList, ...selectedSectionList], [selectedCardList, selectedSectionList]);
   const styleBar = !!topicSel || (styledList.length > 0 && !cardFocus);
@@ -1644,59 +1775,124 @@ export function Whiteboard(props: Props) {
             {mmDrag.text || "\u00a0"}
           </div>
         )}
-        {board.cards.map((c) => {
-          if (c.ref.kind === "code") {
+        {(() => {
+          const renderCard = (c: Card, live: boolean): React.ReactNode => {
+              if (c.ref.kind === "code") {
+                return (
+                  <CodeCard
+                    key={c.id}
+                    card={c}
+                    selected={selectedSet.has(c.id)}
+                    linkTarget={link?.over === c.id}
+                    onHeight={onHeight}
+                    onText={live ? onDayText : onNoteText}
+                    onLang={live ? onDayLang : onCodeLang}
+                    onExit={focusCanvas}
+                  />
+                );
+              }
+              if (c.ref.kind === "media") {
+                return <MediaCard key={c.id} card={c} selected={selectedSet.has(c.id)} linkTarget={link?.over === c.id} />;
+              }
+              if (c.ref.kind === "draw") {
+                return <DrawCard key={c.id} card={c} selected={selectedSet.has(c.id)} linkTarget={link?.over === c.id} onEdit={live ? onDayOpen : setCardEdit} />;
+              }
+              if (c.ref.kind === "dayboard") {
+                const d = c.ref.date;
+                return (
+                  <DayBoardCard
+                    key={c.id}
+                    card={c}
+                    json={props.dayBoards?.contents[d]}
+                    exists={!!props.dayBoards?.dates?.has(d)}
+                    docs={props.dayBoards}
+                    now={now}
+                    selected={selectedSet.has(c.id)}
+                    linkTarget={link?.over === c.id}
+                  />
+                );
+              }
+              if (c.ref.kind === "sheet") {
+                return <SheetCard key={c.id} card={c} selected={selectedSet.has(c.id)} linkTarget={link?.over === c.id} onEdit={live ? onDayOpen : setCardEdit} />;
+              }
+              if (c.ref.kind === "annot") {
+                return <AnnotCard key={c.id} card={c} selected={selectedSet.has(c.id)} linkTarget={link?.over === c.id} onHeight={onHeight} />;
+              }
+              if (c.ref.kind === "note") {
+                return (
+                  <NoteCard
+                    key={c.id}
+                    card={c}
+                    selected={selectedSet.has(c.id)}
+                    linkTarget={link?.over === c.id}
+                    onHeight={onHeight}
+                    onText={live ? onDayText : onNoteText}
+                  />
+                );
+              }
+              const docs = c.ref.kind === "page" ? pages : journals;
+              const key = c.ref.kind === "page" ? c.ref.name : c.ref.date;
+              return (
+                <BoardCard
+                  key={c.id}
+                  card={c}
+                  content={docs.contents[key]}
+                  exists={!!docs.dates?.has(key)}
+                  docs={docs}
+                  docKey={key}
+                  now={now}
+                  selected={selectedSet.has(c.id)}
+                  linkTarget={link?.over === c.id}
+                  onHeight={onHeight}
+                />
+              );
+          };
+          // 卡片下方的引用（文中引用的樣子），點了打開條目的筆記
+          const chips = (c: Card, cites: string[] | undefined) => {
+            if (!cites?.length) return null;
+            const r = cardRect(c, heights);
             return (
-              <CodeCard
-                key={c.id}
-                card={c}
-                selected={selectedSet.has(c.id)}
-                linkTarget={link?.over === c.id}
-                onHeight={onHeight}
-                onText={onNoteText}
-                onLang={onCodeLang}
-                onExit={focusCanvas}
+              <CiteChips
+                key={`${c.id}:cites`}
+                x={r.x}
+                y={r.y + r.h + 6}
+                w={r.w}
+                cites={cites}
+                onRemove={(k) => editCites([c.id], (x) => withoutCite(x, k))}
               />
             );
-          }
-          if (c.ref.kind === "media") {
-            return <MediaCard key={c.id} card={c} selected={selectedSet.has(c.id)} linkTarget={link?.over === c.id} />;
-          }
-          if (c.ref.kind === "draw") {
-            return <DrawCard key={c.id} card={c} selected={selectedSet.has(c.id)} linkTarget={link?.over === c.id} onEdit={setCardEdit} />;
-          }
-          if (c.ref.kind === "sheet") {
-            return <SheetCard key={c.id} card={c} selected={selectedSet.has(c.id)} linkTarget={link?.over === c.id} onEdit={setCardEdit} />;
-          }
-          if (c.ref.kind === "note") {
-            return (
-              <NoteCard
-                key={c.id}
-                card={c}
-                selected={selectedSet.has(c.id)}
-                linkTarget={link?.over === c.id}
-                onHeight={onHeight}
-                onText={onNoteText}
-              />
+          };
+          return board.cards.map((c) => {
+            if (c.ref.kind !== "daycard") return [renderCard(c, false), chips(c, c.cites)];
+            // 某天白板上的一張卡片：照那張卡片畫（位置、大小是這張的），左上角標出是哪一天的
+            const r = c.ref;
+            const src = dayCardOf(props.dayBoards?.contents ?? {}, r.date, r.card);
+            const badge = (
+              <button
+                key={`${c.id}:badge`}
+                className="bdc-badge board-ui"
+                style={{ left: c.x, top: c.y - 22 }}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => props.onOpen(r)}
+                title="Open this card on its day's whiteboard"
+              >
+                <WhiteboardIcon />
+                {dayTitle(r.date, now)}
+              </button>
             );
-          }
-          const docs = c.ref.kind === "page" ? pages : journals;
-          const key = c.ref.kind === "page" ? c.ref.name : c.ref.date;
-          return (
-            <BoardCard
-              key={c.id}
-              card={c}
-              content={docs.contents[key]}
-              exists={!!docs.dates?.has(key)}
-              docs={docs}
-              docKey={key}
-              now={now}
-              selected={selectedSet.has(c.id)}
-              linkTarget={link?.over === c.id}
-              onHeight={onHeight}
-            />
-          );
-        })}
+            if (!src || src.ref.kind === "daycard") {
+              return [
+                <div key={c.id} className="board-card daycard-missing" data-id={c.id} style={cardStyle({ ...c, h: c.h ?? 80 })}>
+                  <div className="bm-broken">{props.dayBoards?.ready === false ? "Loading…" : `Card not found on ${dayTitle(r.date, now)}`}</div>
+                  <span className="bc-resize both" data-resize={c.id} data-mode="both" />
+                </div>,
+                badge,
+              ];
+            }
+            const shown = { ...src, id: c.id, x: c.x, y: c.y, w: c.w, h: c.h };
+            return [renderCard(shown, true), badge, chips(shown, src.cites)];
+          });
+        })()}
       </div>
 
       {box && <div className="board-box" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />}
@@ -1731,6 +1927,7 @@ export function Whiteboard(props: Props) {
             onSendToDock={() => {
               const x = cur();
               if (!x) return;
+              if (!props.onSend) return;
               const title = props.onSend([x], { kind: x.ref.kind === "sheet" ? "sheet" : "draw" });
               setCardEdit(null);
               setSent({ title, doc: null, n: 1 });
@@ -1744,8 +1941,8 @@ export function Whiteboard(props: Props) {
         <div className="board-empty">
           <p className="be-title">Put your thoughts here, in any order</p>
           <p className="be-hint">
-            Double-click anywhere (or press N) for a sticky note, or paste text, images, GIFs and video links. When ideas take shape, select
-            them and send them to the Dock.
+            Double-click anywhere (or press N) for a sticky note, or paste text, images, GIFs and video links.
+            {props.onSend ? " When ideas take shape, select them and send them to the Dock." : " Every card here also shows up in All cards."}
           </p>
           <div className="be-actions">
             <button
@@ -1787,6 +1984,11 @@ export function Whiteboard(props: Props) {
         >
           <DocIcon />
         </button>
+        {props.dayBoards && (
+          <button className="bt-icon" onClick={openJournalCards} title="Add cards from your journal whiteboards (J)" aria-label="Add journal cards">
+            <CalendarIcon />
+          </button>
+        )}
         <div className="bt-insert-wrap" ref={insertRef}>
           <button
             className={`bt-icon${insertOpen ? " on" : ""}`}
@@ -1827,7 +2029,21 @@ export function Whiteboard(props: Props) {
                 {selected.length || topicMany.length}
               </span>
             )}
-            {(topicSel || [...board.cards, ...board.maps].some((c) => selectedSet.has(c.id))) && (
+            {!props.onSend && props.desk && board.cards.some((c) => selectedSet.has(c.id)) && (
+              <button
+                className="bt-send bt-icon"
+                onClick={(e) => {
+                  const v = viewport();
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setSend(send ? null : { x: r.left - v.left, y: r.bottom - v.top + 6 });
+                }}
+                title="Add to Desk — put the selected cards on a Desk file's whiteboard"
+                aria-label="Add to Desk"
+              >
+                <DeskIcon />
+              </button>
+            )}
+            {props.onSend && (topicSel || [...board.cards, ...board.maps].some((c) => selectedSet.has(c.id))) && (
               <button
                 className="bt-send bt-icon"
                 onClick={(e) => {
@@ -1902,7 +2118,10 @@ export function Whiteboard(props: Props) {
         />
       )}
 
-      {send && <SendMenu x={send.x} y={send.y} dock={props.dock} onPick={sendTo} onClose={() => setSend(null)} />}
+      {send && props.onSend && <SendMenu x={send.x} y={send.y} dock={props.dock ?? []} onPick={sendTo} onClose={() => setSend(null)} />}
+      {send && !props.onSend && props.desk && (
+        <DeskMenu x={send.x} y={send.y} files={props.desk.files} onPick={addToDesk} onClose={() => setSend(null)} />
+      )}
 
       {notice && !sent && (
         <div className="board-toast board-ui" role="status">
@@ -1911,17 +2130,88 @@ export function Whiteboard(props: Props) {
       )}
       {sent && (
         <div className="board-toast board-ui" role="status">
-          Sent {sent.n === 1 ? "1 card" : `${sent.n} cards`} to “{sent.title}”
+          {sent.desk ? "Added" : "Sent"} {sent.n === 1 ? "1 card" : `${sent.n} cards`} to “{sent.title}”
           <button
             onClick={() => {
               setSent(null);
-              if (sent.tasks) props.onOpenTasks?.();
-              else props.onOpenDoc(sent.doc);
+              if (sent.desk) props.desk?.onOpenFile(sent.title);
+              else if (sent.tasks) props.onOpenTasks?.();
+              else props.onOpenDoc?.(sent.doc);
             }}
           >
             Open
           </button>
         </div>
+      )}
+
+      {cardsOpen && props.dayBoards && (
+        <CardsDialog
+          boards={props.dayBoards}
+          pages={pages}
+          journals={journals}
+          now={now}
+          exclude={name.startsWith("day:") ? name.slice(4) : undefined}
+          onBoard={(date, c) => !!findCard(boardRef.current, isLinkRef(c.ref) ? c.ref : { kind: "daycard", date, card: c.id })}
+          onClose={() => {
+            setCardsOpen(false);
+            focusCanvas();
+          }}
+          onAdd={(picks) => {
+            const contents = props.dayBoards?.contents ?? {};
+            // 新的日子在上面；放在畫面左上方一點
+            const days = [...picks.keys()].sort().reverse().map((d) => pickFromDay(contents, d, picks.get(d)!));
+            const v = viewport();
+            const at = toWorld(camRef.current, v.w * 0.2, v.h * 0.18);
+            const res = placeJournalCards(boardRef.current, days, { x: Math.round(at.x), y: Math.round(at.y) });
+            setCardsOpen(false);
+            if (res.added) {
+              apply(res.board);
+              select(res.ids);
+            }
+            focusCanvas();
+          }}
+        />
+      )}
+
+      {annotPick && (
+        <CitePicker
+          x={annotPick.x}
+          y={annotPick.y}
+          annots
+          cited={new Set(board.cards.flatMap((c) => (c.ref.kind === "annot" ? [c.ref.name.slice(1)] : [])))}
+          many={1}
+          onPick={(key) => {
+            place({ kind: "annot", name: `@${key}` }, annotPick.at.x, annotPick.at.y);
+            setAnnotPick(null);
+            focusCanvas();
+          }}
+          onClose={() => {
+            setAnnotPick(null);
+            focusCanvas();
+          }}
+        />
+      )}
+
+      {citePick && (
+        <CitePicker
+          x={citePick.x}
+          y={citePick.y}
+          cited={(() => {
+            // 每張要加的卡片都已經有的引用
+            const lists = citePick.ids.map((id) => boardRef.current.cards.find((c) => c.id === id)).filter((c): c is Card => !!c).map(citesOf);
+            return new Set(lists.length ? lists.reduce((a, b) => a.filter((k) => b.some((x) => x.toLowerCase() === k.toLowerCase()))) : []);
+          })()}
+          many={citePick.ids.length}
+          onPick={(key) => {
+            editCites(citePick.ids, (c) => withCite(c, key));
+            setCitePick(null);
+            focusCanvas();
+          }}
+          onClose={() => {
+            setCitePick(null);
+            focusCanvas();
+          }}
+        />
       )}
 
       {picker && (
@@ -1930,6 +2220,9 @@ export function Whiteboard(props: Props) {
           y={picker.y}
           pageNames={props.pageNames}
           journalDates={journals.dates}
+          boardDates={props.dayBoards?.dates ?? null}
+          boardContents={props.dayBoards?.contents}
+          self={name}
           now={now}
           onBoard={onBoard}
           onPick={(ref) => {
@@ -1951,6 +2244,8 @@ export function Whiteboard(props: Props) {
           count={selected.length}
           topics={topicMany.length}
           canDeleteRef={!!props.onDeleteRef}
+          canSend={!!props.onSend}
+          canAddDesk={!props.onSend && !!props.desk}
           onClose={() => setMenu(null)}
           act={(a) => {
             setMenu(null);
@@ -1958,7 +2253,7 @@ export function Whiteboard(props: Props) {
             switch (a.type) {
               case "open": {
                 const c = b.cards.find((x) => x.id === a.id);
-                if (c && isDocRef(c.ref)) props.onOpen(c.ref);
+                if (c && isLinkRef(c.ref)) props.onOpen(c.ref);
                 else if (c && editsInPlace(c.ref)) setCardEdit(c.id);
                 return;
               }
@@ -1972,6 +2267,10 @@ export function Whiteboard(props: Props) {
               }
               case "send":
                 return setSend({ x: menu.x, y: menu.y });
+              case "cite": {
+                const ids = selRef.current.filter((id) => b.cards.some((c) => c.id === id));
+                return setCitePick({ x: menu.x, y: menu.y, ids: ids.length ? ids : [a.id] });
+              }
               case "add-note":
                 return newNote(a.x, a.y);
               case "color":
@@ -2121,6 +2420,64 @@ const BoardCard = memo(function BoardCard(props: {
             compact
             placeholder={isDay ? "What happened this day?" : "Write something…"}
           />
+        )}
+      </div>
+      {(["top", "right", "bottom", "left"] as const).map((side) => (
+        <span key={side} className={`bc-dot ${side}`} data-connect={card.id} title="Drag to another card to connect" />
+      ))}
+      <span className="bc-resize width" data-resize={card.id} data-mode="width" />
+      <span className="bc-resize both" data-resize={card.id} data-mode="both" title="Drag to resize · double-click for automatic height" />
+    </div>
+  );
+});
+
+/* ─── Drawer 的標註 ─── */
+
+/**
+ * 標註卡片（`CardRef` 的 `annot`）：只是參照，畫面照 Drawer 裡那個標註現在的樣子畫
+ * （劃記顏色的原文、評論、文中引用）；連按兩下（或右鍵 Open in Drawer）在 Drawer 打開它。
+ */
+const AnnotCard = memo(function AnnotCard(props: { card: Card; selected: boolean; linkTarget: boolean; onHeight: (id: string, h: number) => void }) {
+  const { card, onHeight } = props;
+  const ref = useRef<HTMLDivElement>(null);
+  // 文獻庫改了（改評論、換顏色）就重畫
+  useSyncExternalStore(subscribeCites, citeStamp);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const report = () => onHeight(card.id, el.offsetHeight);
+    report();
+    const ro = new ResizeObserver(report);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [card.id, onHeight]);
+  const name = (card.ref as Extract<CardRef, { kind: "annot" }>).name;
+  const rm = citeRemark(name);
+  const a = rm && isAnnotation(rm.remark) ? rm.remark : null;
+  return (
+    <div
+      ref={ref}
+      className={`board-card annot-card${a ? ` anno-${a.color}` : " missing"}${props.selected ? " selected" : ""}${props.linkTarget ? " link-target" : ""}${lookClass(card)}`}
+      data-id={card.id}
+      style={cardStyle(card)}
+      title={rm ? remarkTitle(rm.item, rm.remark) : undefined}
+    >
+      <div className="bc-head" title="Drag to move · double-click to open in Drawer">
+        <span className="bc-icon">
+          <BrushIcon />
+        </span>
+        <span className="bc-title">{rm ? `(${citeLabel(rm.item, undefined, rm.remark.page)})` : name}</span>
+        {rm && <span className="bc-sub">{rm.item.title.trim() || "Untitled"}</span>}
+      </div>
+      <div className="bc-body annot-body" style={card.h === null ? { maxHeight: CARD_AUTO_MAX_H } : undefined}>
+        {!a ? (
+          <div className="bm-broken">{citeItem(name) ? "This annotation was deleted" : `${name} isn't in your Drawer`}</div>
+        ) : (
+          <>
+            {a.quote.trim() && <div className="anno-quote">{a.quote.trim()}</div>}
+            {a.text.trim() && <div className="annot-comment">{a.text.trim()}</div>}
+            {!a.quote.trim() && !a.text.trim() && <div className="bm-broken">Empty annotation</div>}
+          </>
         )}
       </div>
       {(["top", "right", "bottom", "left"] as const).map((side) => (
@@ -2362,6 +2719,51 @@ const MediaCard = memo(function MediaCard(props: { card: Card; selected: boolean
   );
 });
 
+/**
+ * 某天的白板（日記的 Whiteboard）：只是參照，顯示那張白板的縮圖，內容永遠是最新的；
+ * 連按兩下（或右鍵 Open whiteboard）打開那天的白板。
+ */
+const DayBoardCard = memo(function DayBoardCard(props: {
+  card: Card;
+  json: string | undefined;
+  exists: boolean;
+  docs: Docs | undefined;
+  now: string;
+  selected: boolean;
+  linkTarget: boolean;
+}) {
+  const { card, exists, docs } = props;
+  const date = (card.ref as Extract<CardRef, { kind: "dayboard" }>).date;
+  const load = docs?.load;
+  useEffect(() => {
+    if (exists) load?.(date);
+  }, [exists, date, load]);
+  const board = useMemo(() => parseBoard(props.json ?? "{}"), [props.json]);
+  const n = board.cards.length;
+  return (
+    <div
+      className={`board-card media dayboard${props.selected ? " selected" : ""}${props.linkTarget ? " link-target" : ""}`}
+      data-id={card.id}
+      style={cardStyle(card)}
+      title="Double-click to open this day's whiteboard"
+    >
+      <div className="bdb-head">
+        <WhiteboardIcon />
+        <span className="bdb-title">{dayTitle(date, props.now)}</span>
+        <span className="bdb-sub">{weekday(date)}</span>
+        <span className="bdb-count">{exists ? `${n} card${n === 1 ? "" : "s"}` : docs?.dates ? "Empty" : ""}</span>
+      </div>
+      <div className="bm-body bdb-body">
+        {exists && props.json === undefined ? <div className="bm-broken">Loading…</div> : <BoardThumb board={board} />}
+      </div>
+      {(["top", "right", "bottom", "left"] as const).map((side) => (
+        <span key={side} className={`bc-dot ${side}`} data-connect={card.id} title="Drag to another card to connect" />
+      ))}
+      <span className="bc-resize both" data-resize={card.id} data-mode="both" title="Drag to resize" />
+    </div>
+  );
+});
+
 /** 可以複製成圖片的卡片：嵌入的影片（YouTube 等，iframe 拍不到）以外都可以 */
 function canCopyImage(c: Card): boolean {
   return !(c.ref.kind === "media" && c.ref.type === "embed");
@@ -2369,7 +2771,7 @@ function canCopyImage(c: Card): boolean {
 
 /* ─── 新增的種類（工具列 Insert ▾ 與右鍵選單共用；便利貼、頁面另外有自己的按鈕） ─── */
 
-type InsertKind = "section" | "map" | "media" | "code" | "draw" | "table";
+type InsertKind = "section" | "map" | "media" | "code" | "draw" | "table" | "annot";
 const INSERTS: { id: InsertKind; icon: React.ReactNode; label: string; hint: string }[] = [
   { id: "section", icon: <SectionIcon />, label: "Section", hint: "Group cards" },
   { id: "map", icon: <MindMapIcon />, label: "Mind map", hint: "Tab / Enter to grow" },
@@ -2377,6 +2779,7 @@ const INSERTS: { id: InsertKind; icon: React.ReactNode; label: string; hint: str
   { id: "code", icon: <span className="bt-code">{"</>"}</span>, label: "Code", hint: "Or paste a ``` block" },
   { id: "draw", icon: <DrawIcon />, label: "Diagram", hint: "Shapes and arrows" },
   { id: "table", icon: <SheetIcon />, label: "Table", hint: "Or paste cells" },
+  { id: "annot", icon: <BrushIcon />, label: "Annotation", hint: "From your Drawer" },
 ];
 
 /* ─── 圖表卡片（Draw） ─── */
@@ -2684,6 +3087,12 @@ function CardPicker(props: {
   y: number;
   pageNames: string[];
   journalDates: Set<string> | null;
+  /** 有白板的日子（`journal/dayBoards.ts`） */
+  boardDates: Set<string> | null;
+  /** 每天白板的內容：打字時也找那些白板上的單張卡片（`daycard`） */
+  boardContents?: Record<string, string>;
+  /** 這張白板的名稱（日記的白板是 `day:日期`，不能放自己） */
+  self: string;
   now: string;
   onBoard: Set<string>;
   onPick: (ref: CardRef) => void;
@@ -2709,14 +3118,35 @@ function CardPicker(props: {
       if (isDateKey(name) && d === name) continue;
       out.push({ ref: { kind: "day", date: d }, label, hint: d === props.now ? "Today" : "Journal" });
     }
+    // 有白板的日子（放上去是「某天的白板」卡片，只是參照）
+    const boards = [...(props.boardDates ?? [])].filter((d) => `day:${d}` !== props.self).sort().reverse();
+    for (const d of boards) {
+      if (out.length > 80) break;
+      const label = `${dayTitle(d, props.now)} whiteboard`;
+      if (q && !(d.includes(q) || label.toLowerCase().includes(q) || "whiteboard".includes(q) || (d === props.now && "today".includes(q)))) continue;
+      out.push({ ref: { kind: "dayboard", date: d }, label, hint: "Whiteboard" });
+    }
+    // 某天白板上的單張卡片（有打字才找，最多 20 張）
+    if (q && props.boardContents) {
+      const src: CardSources = { page: () => undefined, day: () => undefined, dayTitle: (d) => dayTitle(d, props.now) };
+      const mine = props.boardContents;
+      const contents: Record<string, string> = {};
+      for (const d of Object.keys(mine)) if (mine[d] && `day:${d}` !== props.self) contents[d] = mine[d];
+      const hits = filterCards(gatherCards(contents, src).filter((g) => referable(g.kind)), query, src).slice(0, 20);
+      for (const g of hits) {
+        out.push({ ref: { kind: "daycard", date: g.date, card: g.card.id }, label: g.title, hint: `${dayTitle(g.date, props.now)} card` });
+      }
+    }
     // 沒有同名的頁面：可以新增（有符合的就排在它們後面，Enter 先選到既有的頁面）
     if (name && !isDateKey(name) && !props.pageNames.some((n) => pageKey(n) === q)) {
       const item = { ref: { kind: "page" as const, name }, label: `Create page “${name}”`, hint: "New", create: true };
       if (pagesHit.length) out.splice(Math.min(pagesHit.length, 40), 0, item);
+      // 只符合日記或白板：新增頁面排在最後（Enter 先選到既有的）
+      else if (out.length) out.push(item);
       else out.unshift(item);
     }
     return out;
-  }, [query, props.pageNames, props.journalDates, props.now]);
+  }, [query, props.pageNames, props.journalDates, props.boardDates, props.boardContents, props.self, props.now]);
 
   useEffect(() => setActive(0), [query]);
   useEffect(() => {
@@ -2753,7 +3183,7 @@ function CardPicker(props: {
     <div className="board-picker popover" ref={ref} style={pos}>
       <input
         value={query}
-        placeholder="Search pages and journals, or type a new page name"
+        placeholder="Search pages, journals and journal cards, or type a new page name"
         spellCheck={false}
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={(e) => {
@@ -2784,7 +3214,7 @@ function CardPicker(props: {
             onMouseEnter={() => setActive(i)}
             onClick={() => props.onPick(it.ref)}
           >
-            <span className="glyph">{it.create ? <PlusIcon /> : it.ref.kind === "day" ? <CalendarIcon /> : <DocIcon />}</span>
+            <span className="glyph">{it.create ? <PlusIcon /> : it.ref.kind === "day" ? <CalendarIcon /> : it.ref.kind === "dayboard" ? <WhiteboardIcon /> : it.ref.kind === "daycard" ? <NoteIcon /> : <DocIcon />}</span>
             <span className="label">{it.label}</span>
             {!it.create && props.onBoard.has(refKey(it.ref)) ? (
               <span className="bp-tag">On board</span>
@@ -2810,10 +3240,168 @@ function CardPicker(props: {
   );
 }
 
+/* ─── 引用 Drawer 的文獻 ─── */
+
+const sameCites = (a: string[] | undefined, b: string[] | undefined) => (a ?? []).join("\u0000") === (b ?? []).join("\u0000");
+
+/** 卡片下方的引用：「(Smith, 2020)」，點了打開條目的筆記（備註的引用在 Drawer 打開那個備註），滑過出現 × */
+function CiteChips(props: { x: number; y: number; w: number; cites: string[]; onRemove: (key: string) => void }) {
+  return (
+    <div
+      className="bc-cites board-ui"
+      style={{ left: props.x, top: props.y, maxWidth: Math.max(props.w, 200) }}
+      onPointerDown={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+    >
+      {props.cites.map((k) => {
+        const item = citeItem(`@${k}`);
+        const rm = citeRemark(`@${k}`);
+        const label = item ? citeLabel(item, undefined, rm?.remark.page ?? "") : `@${k}`;
+        const title = rm ? remarkTitle(rm.item, rm.remark) : item ? citeReference(item) : `@${k} isn't in your Drawer`;
+        return (
+          <span key={k} className={`bc-cite${item ? "" : " missing"}`}>
+            <button className="bc-cite-open" onClick={() => openPage(`@${k}`)} title={title}>
+              <QuoteIcon />
+              {label}
+            </button>
+            <button className="bc-cite-x" onClick={() => props.onRemove(k)} title="Remove citation" aria-label={`Remove citation ${label}`}>
+              <CloseIcon />
+            </button>
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+/** 搜尋 Drawer 的條目與備註（和編輯器裡打 `[[@` 的建議一樣），選一筆加到卡片上 */
+function CitePicker(props: {
+  x: number;
+  y: number;
+  /** 已經引用的（每張卡片都有） */
+  cited: Set<string>;
+  /** 要加到幾張卡片 */
+  many: number;
+  /** 只列標註（Insert ▸ Annotation，放一張標註卡片；cited 是已經在白板上的） */
+  annots?: boolean;
+  onPick: (key: string) => void;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const ref = useRef<HTMLDivElement>(null);
+  const items = useMemo(() => (props.annots ? suggestAnnotations(query, 30) : suggestCites(query, 30)), [query, props.annots]);
+  const has = (k: string) => [...props.cited].some((x) => x.toLowerCase() === k.toLowerCase());
+  // 先選到還沒引用的那一筆（Enter 不會白按）
+  useEffect(() => setActive(Math.max(0, items.findIndex((it) => !has(it.key)))), [items]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    ref.current?.querySelector(".active")?.scrollIntoView({ block: "nearest" });
+  }, [active]);
+  useEffect(() => {
+    const focus = () => ref.current?.querySelector("input")?.focus({ preventScroll: true });
+    focus();
+    const t = setTimeout(focus, 30);
+    return () => clearTimeout(t);
+  }, []);
+  const [pos, setPos] = useState({ left: props.x, top: props.y });
+  useLayoutEffect(() => {
+    const host = ref.current?.parentElement?.getBoundingClientRect();
+    if (!host) return;
+    setPos({
+      left: Math.max(8, Math.min(props.x, host.width - 360 - 8)),
+      top: Math.max(8, Math.min(props.y, host.height - 380 - 8)),
+    });
+  }, [props.x, props.y]);
+  useEffect(() => {
+    const down = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) props.onClose();
+    };
+    window.addEventListener("pointerdown", down, true);
+    return () => window.removeEventListener("pointerdown", down, true);
+  });
+  return (
+    <div className="board-picker cite-picker popover" ref={ref} style={pos} role="dialog" aria-label="Cite from Drawer">
+      <input
+        value={query}
+        placeholder={
+          props.annots
+            ? "Search annotations: quote, comment, title or author"
+            : props.many > 1
+              ? `Cite on ${props.many} cards: search your Drawer`
+              : "Search your Drawer: title, author, year, key or remark"
+        }
+        spellCheck={false}
+        data-no-assist
+        onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            setActive((i) => Math.min(i + 1, items.length - 1));
+          } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            setActive((i) => Math.max(i - 1, 0));
+          } else if (e.key === "Enter") {
+            e.preventDefault();
+            const it = items[active];
+            if (it) props.onPick(it.key);
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            props.onClose();
+          }
+        }}
+      />
+      <div className="bp-list">
+        {items.length === 0 && (
+          <div className="popover-empty">
+            {props.annots
+              ? query.trim()
+                ? "No matching annotations"
+                : "No annotations yet — open an attachment in Drawer and highlight some text"
+              : query.trim()
+                ? "No matching items or remarks"
+                : "Your Drawer has no items with a citation key yet"}
+          </div>
+        )}
+        {items.map((it, i) => (
+          <button
+            key={it.key}
+            className={`${i === active ? "active" : ""}${has(it.key) ? " cited" : ""}`}
+            // 用 mousemove：搜尋框開在滑鼠底下時，游標停著不動不要搶走選取
+            onMouseMove={() => i !== active && setActive(i)}
+            onClick={() => props.onPick(it.key)}
+            title={`@${it.key}`}
+          >
+            <span className="glyph">{props.annots ? <BrushIcon /> : it.key.includes("#") ? <NoteIcon /> : <QuoteIcon />}</span>
+            <span className="cp-text">
+              <span className="label">{it.title}</span>
+              {it.detail && <span className="cp-detail">{it.detail}</span>}
+            </span>
+            {has(it.key) ? <span className="bp-tag">{props.annots ? "On board" : "Cited"}</span> : <span className="bp-hint">@{it.key}</span>}
+          </button>
+        ))}
+      </div>
+      <div className="popover-footer">
+        <span>
+          <kbd>↑</kbd>
+          <kbd>↓</kbd> choose
+        </span>
+        <span>
+          <kbd>Enter</kbd> {props.annots ? "place" : "cite"}
+        </span>
+        <span>
+          <kbd>Esc</kbd> close
+        </span>
+      </div>
+    </div>
+  );
+}
+
 /* ─── 右鍵選單 ─── */
 
 type MenuAction =
-  | { type: "open" | "auto-height" | "remove" | "rename" | "label" | "flip" | "send" | "delete-ref" | "copy-image"; id: string }
+  | { type: "open" | "auto-height" | "remove" | "rename" | "label" | "flip" | "send" | "delete-ref" | "copy-image" | "cite"; id: string }
   | { type: "color"; id: string; color: Color | null }
   | { type: "group" | "fit" }
   | { type: "add-card" | "add-section" | "add-note" | "add-map" | "add-media" | "add-code" | "add-draw" | "add-table"; x: number; y: number }
@@ -2828,6 +3416,10 @@ function BoardMenu(props: {
   topics: number;
   /** 頁面／日記卡片可以「刪除頁面」 */
   canDeleteRef: boolean;
+  /** 有「Send to Dock」（日記的白板沒有） */
+  canSend: boolean;
+  /** 有「Add to Desk」（日記的白板） */
+  canAddDesk: boolean;
   onClose: () => void;
   act: (a: MenuAction) => void;
 }) {
@@ -2882,12 +3474,18 @@ function BoardMenu(props: {
     body = (
       <>
         {many && <div className="popover-count">{props.count} items selected</div>}
-        {isDocRef(c.ref) && (
+        {isLinkRef(c.ref) && (
           <button onClick={() => act({ type: "open", id: c.id })}>
             <span className="glyph">
               <OpenIcon />
             </span>
-            <span className="label">Open {c.ref.kind === "day" ? "journal" : "page"}</span>
+            <span className="label">
+              {c.ref.kind === "daycard"
+                ? "Open on its whiteboard"
+                : c.ref.kind === "annot"
+                  ? "Open in Drawer"
+                  : `Open ${c.ref.kind === "day" ? "journal" : c.ref.kind === "dayboard" ? "whiteboard" : "page"}`}
+            </span>
           </button>
         )}
         {editsInPlace(c.ref) && (
@@ -2898,6 +3496,12 @@ function BoardMenu(props: {
             <span className="label">{c.ref.kind === "sheet" ? "Edit table" : "Edit diagram"}</span>
           </button>
         )}
+        <button onClick={() => act({ type: "cite", id: c.id })} title="Cite an item from your Drawer on this card">
+          <span className="glyph">
+            <QuoteIcon />
+          </span>
+          <span className="label">{many ? `Cite on ${props.count} cards…` : "Cite from Drawer…"}</span>
+        </button>
         {(many || canCopyImage(c)) && (
           <button onClick={() => act({ type: "copy-image", id: c.id })}>
             <span className="glyph">
@@ -2907,12 +3511,22 @@ function BoardMenu(props: {
             <span className="hint">Ctrl+Shift+C</span>
           </button>
         )}
-        <button onClick={() => act({ type: "send", id: c.id })}>
-          <span className="glyph">
-            <SendIcon />
-          </span>
-          <span className="label">Send to Dock…</span>
-        </button>
+        {props.canSend && (
+          <button onClick={() => act({ type: "send", id: c.id })}>
+            <span className="glyph">
+              <SendIcon />
+            </span>
+            <span className="label">Send to Dock…</span>
+          </button>
+        )}
+        {props.canAddDesk && (
+          <button onClick={() => act({ type: "send", id: c.id })}>
+            <span className="glyph">
+              <DeskIcon />
+            </span>
+            <span className="label">{many ? `Add ${props.count} cards to Desk…` : "Add to Desk…"}</span>
+          </button>
+        )}
         {c.h !== null && !fixedSize(c.ref) && (
           <button onClick={() => act({ type: "auto-height", id: c.id })}>
             <span className="glyph">↕</span>
@@ -2927,7 +3541,7 @@ function BoardMenu(props: {
             <span className="label">Group in a section</span>
           </button>
         )}
-        {!fixedSize(c.ref) && c.ref.kind !== "code" && swatches(c.id, c.color)}
+        {!fixedSize(c.ref) && c.ref.kind !== "code" && c.ref.kind !== "daycard" && swatches(c.id, c.color)}
         <div className="popover-sep" />
         <button className="danger" onClick={() => act({ type: "remove", id: c.id })}>
           <span className="glyph">
@@ -3005,12 +3619,14 @@ function BoardMenu(props: {
             <span className="hint">Ctrl+.</span>
           </button>
         )}
-        <button onClick={() => act({ type: "topic-send" })}>
-          <span className="glyph">
-            <SendIcon />
-          </span>
-          <span className="label">Send mind map to Dock…</span>
-        </button>
+        {props.canSend && (
+          <button onClick={() => act({ type: "topic-send" })}>
+            <span className="glyph">
+              <SendIcon />
+            </span>
+            <span className="label">Send mind map to Dock…</span>
+          </button>
+        )}
         <button onClick={() => act({ type: "topic-image" })}>
           <span className="glyph">
             <ImageIcon />

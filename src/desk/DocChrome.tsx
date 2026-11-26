@@ -5,7 +5,7 @@ import { AlignCenterIcon, AlignLeftIcon, AlignRightIcon, ChevronLeftIcon, Chevro
 import type { ImageTab } from "../drawer/drawerImages";
 import type { BlockType } from "../editor/ops";
 import { inkCss, type Ink } from "../editor/inline";
-import { ColorMenu, CustomColor } from "../editor/ColorPicker";
+import { ColorMenu, ColorPickerPanel, NoCustomColor, type Hex } from "../editor/ColorPicker";
 import {
   BLOCK_FONTS,
   BORDER_COLORS,
@@ -250,67 +250,65 @@ export function Popup<T extends string | number>(props: {
   );
 }
 
-/** 頁面顏色（Word 的版面設定、Dock 筆記共用）：一排淺色色塊 */
+/** 頁面顏色（Word 的版面設定、Dock 筆記共用）：顏色條＋取色器（`ColorPill`），條打開一排淺色色塊 */
 export function PaperColors(props: { value: PaperColor | undefined; onPick: (c: PaperColor) => void }) {
   const cur = props.value ?? "white";
+  const preset = PAPER_COLORS.find((c) => c.id === cur);
   return (
-    <div className="dc-paper-pick">
-    <div className="dc-paper-colors" role="radiogroup" aria-label="Page color">
-      {PAPER_COLORS.map((c) => (
-        <button
-          key={c.id}
-          role="radio"
-          aria-checked={cur === c.id}
-          className={`dc-paper-color${cur === c.id ? " on" : ""}`}
-          style={{ background: c.css }}
-          title={c.label}
-          aria-label={c.label}
-          onClick={() => props.onPick(c.id)}
-        />
-      ))}
-    </div>
-      <CustomColor value={cur.startsWith("#") ? cur : null} onPick={(c) => props.onPick(c)} />
-    </div>
+    <ColorPill
+      title="Page color"
+      css={preset?.css ?? cur}
+      custom={cur.startsWith("#") ? cur : null}
+      onCustom={(c) => props.onPick(c)}
+      swatches={
+        <div className="dc-paper-colors" role="radiogroup" aria-label="Page color">
+          {PAPER_COLORS.map((c) => (
+            <button
+              key={c.id}
+              role="radio"
+              aria-checked={cur === c.id}
+              className={`dc-paper-color${cur === c.id ? " on" : ""}`}
+              style={{ background: c.css }}
+              title={c.label}
+              aria-label={c.label}
+              onClick={() => props.onPick(c.id)}
+            />
+          ))}
+        </div>
+      }
+    />
   );
 }
 
-/** 顏色按鈕：一個色塊，點了列出顏色 */
-export function ColorWell(props: {
-  kind: "color" | "highlight" | "bg";
-  value: Ink | null;
-  disabled?: boolean;
-  title: string;
-  /** 按鈕上的圖示（預設照 kind：文字 A、螢光筆、油漆桶；投影片物件用 fill／line） */
-  glyph?: "fill" | "line";
-  onPick: (c: Ink | null) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  /** 選單畫在 body 上（檢閱器會捲動、裁掉超出的部分，打開 Custom 的色彩方塊時選單會被切掉） */
+/**
+ * 浮在 body 上的選單（檢閱器會捲動、裁掉超出的部分）：跟 anchor 右邊對齊，下面放不下就放上面，
+ * 都放不下就貼著視窗底；選單長高或捲動時重算。點外面、按 Esc 關掉。
+ */
+function useFloating(open: boolean, close: () => void, anchor: RefObject<HTMLElement | null>, menu: RefObject<HTMLElement | null>) {
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   useEffect(() => {
     if (!open) return;
     const down = (e: PointerEvent) => {
       const t = e.target as Node;
-      if (!ref.current?.contains(t) && !menu.current?.contains(t)) setOpen(false);
+      if (!anchor.current?.contains(t) && !menu.current?.contains(t)) close();
     };
-    const key = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const key = (e: KeyboardEvent) => e.key === "Escape" && close();
     window.addEventListener("pointerdown", down, true);
     window.addEventListener("keydown", key);
     return () => {
       window.removeEventListener("pointerdown", down, true);
       window.removeEventListener("keydown", key);
     };
+    // close 每次 render 都是新的函式，只看 open
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
-  // 位置：跟按鈕右邊對齊，下面放不下就放上面，都放不下就貼著視窗底；選單長高（打開 Custom）或捲動時重算
   useLayoutEffect(() => {
     if (!open) return setPos(null);
     const el = menu.current;
-    const anchor = ref.current;
-    if (!el || !anchor) return;
+    const a0 = anchor.current;
+    if (!el || !a0) return;
     const place = () => {
-      const a = anchor.getBoundingClientRect();
+      const a = a0.getBoundingClientRect();
       const w = el.offsetWidth;
       const h = el.offsetHeight;
       const vw = window.innerWidth;
@@ -329,9 +327,119 @@ export function ColorWell(props: {
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
     };
-  }, [open]);
+  }, [open, anchor, menu]);
+  return pos;
+}
+
+/** 浮動選單的外框（畫在 body 上；mousedown 不搶焦點） */
+function FloatMenu(props: { menu: RefObject<HTMLDivElement | null>; pos: { left: number; top: number } | null; className?: string; children: ReactNode; onClick?: (e: React.MouseEvent) => void }) {
+  return createPortal(
+    <div
+      ref={props.menu}
+      className={`popover dc-menu dc-swatch-menu dc-swatch-float editor-ui${props.className ? ` ${props.className}` : ""}`}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={props.onClick}
+      style={{ position: "fixed", left: props.pos?.left ?? -9999, top: props.pos?.top ?? 0, right: "auto", bottom: "auto", visibility: props.pos ? undefined : "hidden" }}
+    >
+      {props.children}
+    </div>,
+    document.body,
+  );
+}
+
+/**
+ * 顏色欄（使用者畫的草圖：「Background ( 顏色條 | ◯ )」）：一個膠囊，左邊長條是目前的顏色，
+ * 點了打開色盤；右邊的圓圈打開 Adobe 樣式的取色器（`ColorPickerPanel`）。放在 `Field` 裡，標籤在左邊。
+ * css 是長條顯示的顏色（null＝沒有顏色，畫斜線）；custom 是取色器一開始的顏色（色碼才算）。
+ * 色盤裡按了任何按鈕就關掉；色盤裡的自訂顏色藏起來（`NoCustomColor`），自訂顏色一律從圓圈選。
+ */
+export function ColorPill(props: {
+  title: string;
+  css: string | null;
+  swatches: ReactNode;
+  custom: string | null | undefined;
+  onCustom: (c: Hex) => void;
+  disabled?: boolean;
+}) {
+  const [open, setOpen] = useState<"swatches" | "picker" | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const close = () => setOpen(null);
+  const pos = useFloating(!!open, close, ref, menu);
+  const toggle = (k: "swatches" | "picker") => setOpen((o) => (o === k ? null : k));
+  return (
+    <div className={`dc-pill${open ? " open" : ""}${props.disabled ? " disabled" : ""}`} ref={ref}>
+      <button
+        className={`dc-pill-bar${props.css ? "" : " none"}${open === "swatches" ? " on" : ""}`}
+        style={props.css ? { background: props.css } : undefined}
+        title={props.title}
+        aria-label={props.title}
+        aria-expanded={open === "swatches"}
+        disabled={props.disabled}
+        onClick={() => toggle("swatches")}
+      />
+      <button
+        className={`dc-pill-wheel${open === "picker" ? " on" : ""}`}
+        title={`${props.title}: choose any color`}
+        aria-label={`${props.title}: choose any color`}
+        aria-expanded={open === "picker"}
+        disabled={props.disabled}
+        onClick={() => toggle("picker")}
+      >
+        <span />
+      </button>
+      {open === "swatches" && (
+        <FloatMenu menu={menu} pos={pos} className="dc-pill-pop" onClick={(e) => (e.target as Element).closest("button") && close()}>
+          <NoCustomColor>{props.swatches}</NoCustomColor>
+        </FloatMenu>
+      )}
+      {open === "picker" && (
+        <FloatMenu menu={menu} pos={pos} className="dc-pill-pop dc-pill-picker">
+          <ColorPickerPanel
+            value={props.custom}
+            onPick={(c) => {
+              close();
+              props.onCustom(c);
+            }}
+          />
+        </FloatMenu>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 顏色按鈕：一個色塊，點了列出顏色。pill 是放在 `Field` 裡的樣子（`ColorPill`：顏色條＋取色器）；
+ * 沒有 pill 的是字型列上的小按鈕（A、螢光筆）。
+ */
+export function ColorWell(props: {
+  kind: "color" | "highlight" | "bg";
+  value: Ink | null;
+  disabled?: boolean;
+  title: string;
+  /** 按鈕上的圖示（預設照 kind：文字 A、螢光筆、油漆桶；投影片物件用 fill／line） */
+  glyph?: "fill" | "line";
+  pill?: boolean;
+  onPick: (c: Ink | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const pos = useFloating(open && !props.pill, () => setOpen(false), ref, menu);
   const pre = props.kind === "color" ? "tc" : props.kind === "highlight" ? "hl" : "bg";
   const v = props.value;
+  const noneLabel = props.glyph === "fill" ? "No fill" : props.glyph === "line" ? "No border" : undefined;
+  if (props.pill)
+    return (
+      <ColorPill
+        title={props.title}
+        css={v ? inkCss(pre, v) : props.kind === "color" && !props.glyph ? "var(--ed-text)" : null}
+        custom={v && v.startsWith("#") ? v : null}
+        onCustom={(c) => props.onPick(c)}
+        disabled={props.disabled}
+        swatches={<ColorMenu kind={props.kind} value={props.value} noneLabel={noneLabel} onPick={props.onPick} />}
+      />
+    );
   /** 按鈕上的顏色條（Word、Google 文件：字母下面一條目前的顏色）；沒有顏色時文字是預設色、螢光與背景是斜線 */
   const bar = v ? inkCss(pre, v) : props.kind === "color" && !props.glyph ? "var(--ed-text)" : null;
   return (
@@ -343,26 +451,19 @@ export function ColorWell(props: {
         </span>
         <span className="dc-caret">⌄</span>
       </button>
-      {open &&
-        createPortal(
-        <div
-          ref={menu}
-          className="popover dc-menu dc-swatch-menu dc-swatch-float editor-ui"
-          onMouseDown={(e) => e.preventDefault()}
-          style={{ position: "fixed", left: pos?.left ?? -9999, top: pos?.top ?? 0, right: "auto", bottom: "auto", visibility: pos ? undefined : "hidden" }}
-        >
+      {open && (
+        <FloatMenu menu={menu} pos={pos}>
           <ColorMenu
             kind={props.kind}
             value={props.value}
-            noneLabel={props.glyph === "fill" ? "No fill" : props.glyph === "line" ? "No border" : undefined}
+            noneLabel={noneLabel}
             onPick={(c) => {
               setOpen(false);
               props.onPick(c);
             }}
           />
-        </div>,
-          document.body,
-        )}
+        </FloatMenu>
+      )}
     </div>
   );
 }
@@ -979,10 +1080,17 @@ export function LayoutFormat(props: { st: Status; run: Run; checklist?: boolean;
       <Section title="Border & Fill">
         {props.shading && (
           <Field label="Fill">
-            <ColorWell kind="bg" value={st.bg} title="Paragraph background" onPick={(c) => run((x) => x.blockBg(c))} />
+            <ColorWell pill kind="bg" value={st.bg} title="Paragraph background" onPick={(c) => run((x) => x.blockBg(c))} />
           </Field>
         )}
-        {/* 第一格是「沒有框線」；再按一次選中的顏色也是拿掉框線 */}
+        {/* 框線顏色：顏色條打開色盤（第一格是「沒有框線」；再按一次選中的顏色也是拿掉框線），圓圈是取色器 */}
+        <Field label="Border">
+          <ColorPill
+            title="Border color"
+            css={!s.border ? null : !s.borderColor || s.borderColor === "default" ? "var(--ed-faint)" : s.borderColor.startsWith("#") ? s.borderColor : `var(--tc-${s.borderColor})`}
+            custom={s.border && s.borderColor?.startsWith("#") ? s.borderColor : null}
+            onCustom={(c) => set({ border: s.border || 1, borderColor: c })}
+            swatches={
         <div className="dc-border-colors" role="group" aria-label="Border color">
           <button
             className={`dc-border-color none${s.border ? "" : " on"}`}
@@ -1005,7 +1113,9 @@ export function LayoutFormat(props: { st: Status; run: Run; checklist?: boolean;
             );
           })}
         </div>
-        <CustomColor value={s.border ? s.borderColor : null} onPick={(c) => set({ border: s.border || 1, borderColor: c })} />
+            }
+          />
+        </Field>
         <div className="dc-nums">
           <PtField label="Border (pt)" value={s.border} step={0.5} onSet={(border) => set({ border: border || undefined })} />
           <PtField label="Corners (pt)" value={s.radius} onSet={(radius) => set({ radius: radius || undefined })} />

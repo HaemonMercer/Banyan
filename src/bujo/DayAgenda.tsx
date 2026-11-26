@@ -1,5 +1,5 @@
 import { useMemo, type MouseEvent } from "react";
-import { contentHtml } from "../editor/wysiwyg";
+import { useViewHtml } from "./useViewHtml";
 import { PagesIcon } from "../editor/icons";
 import { dayTitle, isDateKey } from "../journal/journal";
 import type { Docs } from "../journal/useJournals";
@@ -86,7 +86,7 @@ function AgendaRow(props: {
   onCancel: () => void;
 }) {
   const { task, late } = props;
-  const html = useMemo(() => contentHtml(task.title), [task.title]);
+  const html = useViewHtml(task.title);
   const open = (e: MouseEvent) => {
     const a = (e.target as HTMLElement).closest("a");
     e.preventDefault();

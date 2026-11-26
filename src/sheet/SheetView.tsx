@@ -1,4 +1,3 @@
-import { CustomColor } from "../editor/ColorPicker";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -18,7 +17,7 @@ import {
   TableIcon,
   TrashIcon,
 } from "../editor/icons";
-import { Field, Inspector, InspectorClose, MenuItem, Popup, Section, Seg, SegBtn, TBtn, TMenu, Toolbar, usePanel } from "../desk/DocChrome";
+import { ColorPill, Field, Inspector, InspectorClose, MenuItem, Popup, Section, Seg, SegBtn, TBtn, TMenu, Toolbar, usePanel } from "../desk/DocChrome";
 import { ChartView } from "./ChartView";
 import { fitRows } from "./rowFit";
 import { Calc, isFormula, numberOf, show, sortKey } from "./calc";
@@ -1787,7 +1786,7 @@ function SheetFormat(props: {
             )}
           </Section>
           <Section title="Fill">
-            <Swatches value={s.fill} colors={FILL_COLORS} onPick={(c) => style({ fill: c })} />
+            <Swatches title="Cell fill" value={s.fill} colors={FILL_COLORS} onPick={(c) => style({ fill: c })} />
           </Section>
           <Section title="Border">
             <div className="sv-borders">
@@ -1849,7 +1848,7 @@ function SheetFormat(props: {
             </Field>
           </Section>
           <Section title="Text Color">
-            <Swatches value={s.color} colors={TEXT_COLORS} onPick={(c) => style({ color: c })} />
+            <Swatches title="Text color" value={s.color} colors={TEXT_COLORS} onPick={(c) => style({ color: c })} />
           </Section>
           <Section title="Alignment">
             <Seg label="Alignment">
@@ -1927,7 +1926,7 @@ function TitleFormat(props: { t: Table; run: (fn: (w: Workbook) => Workbook) => 
         />
       </Field>
       <div className="dc-sublabel">Color</div>
-      <Swatches value={ts.color} colors={TEXT_COLORS} onPick={(c) => set({ color: c })} />
+      <Swatches title="Title color" value={ts.color} colors={TEXT_COLORS} onPick={(c) => set({ color: c })} />
     </>
   );
 }
@@ -2003,17 +2002,23 @@ function Stepper(props: { label: string; value: number; min?: number; max: numbe
   );
 }
 
-function Swatches(props: { value?: string; colors: string[]; onPick: (c: string | undefined) => void }) {
+/** 顏色：顏色條＋取色器（DocChrome 的 `ColorPill`，使用者畫的草圖），顏色條打開色盤（第一格是沒有顏色） */
+function Swatches(props: { value?: string; colors: string[]; title: string; onPick: (c: string | undefined) => void }) {
   return (
-    <>
-    <div className="sv-swatches">
-      <button className={`none${!props.value ? " on" : ""}`} title="None" onClick={() => props.onPick(undefined)} />
-      {props.colors.map((c) => (
-        <button key={c} className={props.value === c ? "on" : ""} style={{ background: c }} title={c} onClick={() => props.onPick(c)} />
-      ))}
-    </div>
-    <CustomColor value={props.value && !props.colors.includes(props.value) ? props.value : null} onPick={props.onPick} />
-    </>
+    <ColorPill
+      title={props.title}
+      css={props.value ?? null}
+      custom={props.value ?? null}
+      onCustom={props.onPick}
+      swatches={
+        <div className="sv-swatches">
+          <button className={`none${!props.value ? " on" : ""}`} title="None" onClick={() => props.onPick(undefined)} />
+          {props.colors.map((c) => (
+            <button key={c} className={props.value === c ? "on" : ""} style={{ background: c }} title={c} onClick={() => props.onPick(c)} />
+          ))}
+        </div>
+      }
+    />
   );
 }
 

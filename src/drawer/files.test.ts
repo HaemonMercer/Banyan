@@ -270,6 +270,8 @@ describe("重複內容", () => {
 describe("顯示", () => {
   it("類型與大小", () => {
     expect(fileKind("x.PDF")).toBe("pdf");
+    expect(fileKind("novel.epub")).toBe("book");
+    expect(fileKind("a.fb2.zip")).toBe("book");
     expect(typeName("x.pdf")).toBe("PDF Document");
     expect(typeName("x.png")).toBe("PNG Image");
     expect(typeName("x.xyz")).toBe("XYZ File");

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
+  BookIcon,
   ChevronRightIcon,
   ClipIcon,
   CloseIcon,
@@ -51,7 +52,7 @@ import {
   type Place,
 } from "./files";
 import type { Library } from "./model";
-import { Menu, MenuRow, RenameInput, reveal, TagsEditor } from "./ui";
+import { boxSelect, Menu, MenuRow, RenameInput, reveal, TagsEditor } from "./ui";
 
 /**
  * Drawer 的檔案庫頁中間與右欄：資料邏輯和文獻庫一樣——左欄（DrawerView）選範圍
@@ -93,7 +94,7 @@ const dateLabel = (ms: number, now: string) => (ms ? dayTitle(dateKey(new Date(m
 
 export function FileGlyph(props: { name: string; src?: string; large?: boolean }) {
   const k = fileKind(props.name, props.src);
-  const Icon = k === "image" ? ImageIcon : k === "video" ? VideoIcon : k === "sheet" ? SheetIcon : k === "slides" ? SlidesIcon : DocIcon;
+  const Icon = k === "image" ? ImageIcon : k === "video" ? VideoIcon : k === "sheet" ? SheetIcon : k === "slides" ? SlidesIcon : k === "book" ? BookIcon : DocIcon;
   return (
     <span className={`dr-file-glyph k-${k}${props.large ? " large" : ""}`}>
       <Icon />
@@ -432,7 +433,10 @@ export function FilesPane(props: {
           data-drop={folder ? `f:${folder}` : inTrash ? "f-trash" : undefined}
           onKeyDown={onKey}
           onPointerDown={(e) => {
-            if (e.target === e.currentTarget || (e.target as HTMLElement).classList.contains("dr-tiles")) onSel([]);
+            // 檔案以外的空白處：拖曳框選（按著 Ctrl／Shift 是加選）、點一下取消選取
+            if ((e.target as HTMLElement).closest("[data-entry], button, a, input, .dr-head")) return;
+            bodyRef.current?.focus({ preventScroll: true });
+            boxSelect(e, { root: e.currentTarget, selector: "[data-entry]", keyOf: (el) => el.dataset.entry, base: sel, onSel });
           }}
           onContextMenu={(e) => {
             e.preventDefault();

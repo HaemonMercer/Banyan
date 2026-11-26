@@ -173,11 +173,12 @@ function LearnRow() {
   const [error, setError] = useState<string | null>(null);
 
   const learn = async () => {
-    const dir = await pickFolder(info?.dir, "Choose a folder of your writing");
-    if (!dir) return;
     setError(null);
-    setBusy("Reading files…");
     try {
+      // 瀏覽器預覽沒有對話框外掛：錯誤也顯示在這裡
+      const dir = await pickFolder(info?.dir, "Choose a folder of your writing");
+      if (!dir) return;
+      setBusy("Reading files…");
       setInfo(await learnFromFolder(dir, (done, total) => setBusy(`Learning… ${done} / ${total} files`)));
     } catch (e) {
       setError(String(e));

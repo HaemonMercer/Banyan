@@ -564,3 +564,40 @@ button.tk-due:hover {
 .tk-delete:hover {
   background: var(--ed-danger-soft);
 }
+
+/* ─── 群選：拖整組時影子上的張數、好幾張的檢閱器 ─── */
+.tk-ghost.stack {
+  box-shadow: 4px 4px 0 -1px var(--ed-bg), 4px 4px 0 0 var(--ed-faint), 0 8px 24px rgb(0 0 0 / 18%);
+}
+.tk-ghost-n {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--ed-accent);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 20px;
+  text-align: center;
+  box-sizing: border-box;
+}
+.tk-bulk-n {
+  display: block;
+  font-size: 15px;
+}
+.tk-bulk-labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tk-swatch.some {
+  opacity: 0.75;
+}
+.tk-board.boxing,
+.tk-cal-grid.boxing {
+  user-select: none;
+}

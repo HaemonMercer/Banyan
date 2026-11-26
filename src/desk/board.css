@@ -130,6 +130,26 @@
   font-size: 12.5px;
 }
 
+/* Drawer 的標註卡片：文中引用不截斷、條目標題截斷；原文是劃記顏色的底（editor.css 的 .anno-quote） */
+.annot-card .bc-title {
+  flex: none;
+}
+.annot-card .bc-sub {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.annot-body {
+  user-select: none;
+  cursor: inherit;
+}
+.annot-comment {
+  margin-top: 6px;
+  white-space: pre-wrap;
+}
+
 .bc-body {
   flex: 1;
   min-height: 0;
@@ -1670,4 +1690,201 @@
 .board .board-world .board-section.bold .bs-head {
   font-size: 17px;
   font-weight: 800;
+}
+
+/* ─── 某天的白板卡片（日記的 Whiteboard，只是參照，顯示縮圖） ─── */
+.board-card.dayboard {
+  display: flex;
+  flex-direction: column;
+  background: var(--ed-bg);
+  border-color: var(--ed-faint);
+}
+.bdb-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 7px 10px 5px;
+  color: var(--ed-text-soft);
+  font-size: 13px;
+  cursor: grab;
+}
+.bdb-head svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+.bdb-title {
+  color: var(--ed-text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.bdb-sub,
+.bdb-count {
+  color: var(--ed-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.bdb-count {
+  margin-left: auto;
+}
+.bdb-body {
+  margin: 0 6px 6px;
+  background: var(--ed-hover);
+}
+.bdb-body .dh-thumb {
+  width: 100%;
+  height: 100%;
+}
+
+/* ─── 某天白板上的一張卡片（`daycard`）：左上角的日期標籤，點了打開那天的白板 ─── */
+.bdc-badge {
+  position: absolute;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 7px 0 5px;
+  border: 1px solid var(--ed-faint);
+  border-radius: 9px;
+  background: var(--ed-bg);
+  color: var(--ed-text-soft);
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.bdc-badge:hover {
+  border-color: var(--ed-accent);
+  color: var(--ed-accent);
+}
+.bdc-badge svg {
+  width: 12px;
+  height: 12px;
+}
+.board-card.daycard-missing {
+  display: flex;
+  border-style: dashed;
+  background: var(--ed-bg);
+}
+
+/* ─── Add to Desk 的選單（日記的白板、All cards） ─── */
+.desk-menu {
+  min-width: 240px;
+}
+.desk-menu-list {
+  max-height: 260px;
+  overflow-y: auto;
+}
+.desk-menu-search {
+  width: calc(100% - 16px);
+  margin: 2px 8px 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--ed-faint);
+  border-radius: 6px;
+  background: var(--ed-bg);
+  color: var(--ed-text);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+.desk-menu-search:focus {
+  border-color: var(--ed-accent);
+}
+
+/* ─── 卡片引用 Drawer 的文獻（`Card.cites`）：卡片下方一排文中引用，滑過出現 × ─── */
+.bc-cites {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.bc-cite {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  height: 20px;
+  border: 1px solid var(--ed-faint);
+  border-radius: 10px;
+  background: var(--ed-bg);
+  color: var(--ed-text-soft);
+  font-size: 11.5px;
+}
+.bc-cite:hover {
+  border-color: var(--ed-accent);
+}
+.bc-cite.missing {
+  border-style: dashed;
+  color: var(--ed-muted);
+}
+.bc-cite button {
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.bc-cite-open {
+  gap: 4px;
+  min-width: 0;
+  padding: 0 4px 0 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bc-cite-open:hover {
+  color: var(--ed-accent);
+}
+.bc-cite svg {
+  flex: none;
+  width: 11px;
+  height: 11px;
+}
+.bc-cite-x {
+  width: 0;
+  padding: 0;
+  overflow: hidden;
+  color: var(--ed-muted);
+}
+.bc-cite:hover .bc-cite-x {
+  width: 16px;
+  padding-right: 4px;
+}
+.bc-cite-x:hover {
+  color: var(--ed-text);
+}
+.cite-picker {
+  width: 360px;
+}
+.cite-picker .cp-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  text-align: left;
+}
+.cite-picker .cp-text .label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cp-detail {
+  overflow: hidden;
+  color: var(--ed-muted);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cite-picker .bp-hint {
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cite-picker button.cited .cp-text {
+  opacity: 0.55;
 }

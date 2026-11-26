@@ -1,4 +1,3 @@
-import { CustomColor } from "../editor/ColorPicker";
 import { DECK_THEMES, DeckContext, SLIDE_BGS, themeOf, type DeckSetup } from "./deckSetup";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -76,6 +75,7 @@ import {
   type StyleLib,
   ImageMenuItems,
   type ParaStyle,
+  ColorPill,
 } from "./DocChrome";
 import {
   animAt,
@@ -110,6 +110,8 @@ import {
 
 /** 設計尺寸 960×540；畫面上用 transform 縮放 */
 const SLIDE_W = 960;
+/** 左邊縮圖的寬度（desk.css 的 .deck-strip 寬度跟著它：8＋18＋6＋縮圖＋12） */
+const THUMB_W = 140;
 const SLIDE_H = 540;
 
 /**
@@ -267,7 +269,9 @@ export function SlideDeck(props: {
     const el = stage.current;
     if (!el) return;
     const fit = () => {
-      const w = el.clientWidth - 64;
+      // 左右留白照 CSS（窄的時候留得少，desk.css 的 .deck-stage）
+      const cs = getComputedStyle(el);
+      const w = el.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
       const h = el.clientHeight - 64;
       setFitW(Math.max(240, Math.min(w, (h * SLIDE_W) / SLIDE_H, SLIDE_W * 1.4)));
     };
@@ -942,13 +946,22 @@ export function SlideDeck(props: {
             )}
             {!boxSel.length && (
               <Section title={many ? `Slide Background · ${group.length} slides` : "Slide Background"}>
-                <div className="deck-bgs">
-                  <button className={`deck-bg theme${!cur.bg ? " on" : ""}`} title="Theme background" style={{ background: themeOf(props.deck).c.bg }} onClick={() => setSlideMeta({ bg: undefined })} />
-                  {SLIDE_BGS.map((b) => (
-                    <button key={b.id} className={`deck-bg${cur.bg === b.id ? " on" : ""}`} title={b.label} style={{ background: b.id }} onClick={() => setSlideMeta({ bg: b.id })} />
-                  ))}
-                </div>
-                <CustomColor value={cur.bg && !SLIDE_BGS.some((b) => b.id === cur.bg) ? cur.bg : null} onPick={(bg) => setSlideMeta({ bg })} />
+                <Field label="Background">
+                  <ColorPill
+                    title="Slide background"
+                    css={cur.bg ?? themeOf(props.deck).c.bg}
+                    custom={cur.bg ?? null}
+                    onCustom={(bg) => setSlideMeta({ bg })}
+                    swatches={
+                      <div className="deck-bgs">
+                        <button className={`deck-bg theme${!cur.bg ? " on" : ""}`} title="Theme background" style={{ background: themeOf(props.deck).c.bg }} onClick={() => setSlideMeta({ bg: undefined })} />
+                        {SLIDE_BGS.map((b) => (
+                          <button key={b.id} className={`deck-bg${cur.bg === b.id ? " on" : ""}`} title={b.label} style={{ background: b.id }} onClick={() => setSlideMeta({ bg: b.id })} />
+                        ))}
+                      </div>
+                    }
+                  />
+                </Field>
                 <label className="dc-check">
                   <input type="checkbox" checked={!!cur.skip} onChange={(e) => setSlideMeta({ skip: e.target.checked ? true : undefined })} /> Skip slide when presenting
                 </label>
@@ -1086,13 +1099,22 @@ function MasterFormat(props: {
         <p className="dc-note">Turn slide numbers and the footer on in the Document inspector.</p>
       </Section>
       <Section title="Background">
-        <div className="deck-bgs">
-          <button className={`deck-bg theme${!m.bg ? " on" : ""}`} title="Theme background" style={{ background: props.themeBg }} onClick={() => props.onPatch({ bg: undefined })} />
-          {SLIDE_BGS.map((b) => (
-            <button key={b.id} className={`deck-bg${m.bg === b.id ? " on" : ""}`} title={b.label} style={{ background: b.id }} onClick={() => props.onPatch({ bg: b.id })} />
-          ))}
-        </div>
-        <CustomColor value={m.bg && !SLIDE_BGS.some((b) => b.id === m.bg) ? m.bg : null} onPick={(bg) => props.onPatch({ bg })} />
+        <Field label="Background">
+          <ColorPill
+            title="Master background"
+            css={m.bg ?? props.themeBg}
+            custom={m.bg ?? null}
+            onCustom={(bg) => props.onPatch({ bg })}
+            swatches={
+              <div className="deck-bgs">
+                <button className={`deck-bg theme${!m.bg ? " on" : ""}`} title="Theme background" style={{ background: props.themeBg }} onClick={() => props.onPatch({ bg: undefined })} />
+                {SLIDE_BGS.map((b) => (
+                  <button key={b.id} className={`deck-bg${m.bg === b.id ? " on" : ""}`} title={b.label} style={{ background: b.id }} onClick={() => props.onPatch({ bg: b.id })} />
+                ))}
+              </div>
+            }
+          />
+        </Field>
         <p className="dc-note">A slide’s own background (Format ▸ Style) wins over the master’s.</p>
       </Section>
       <Section>
@@ -1185,7 +1207,7 @@ function MasterStrip(props: {
           >
             <span className="deck-num">{i + 1}</span>
             <div className="deck-master-tile">
-              <SlideView source="" meta={masterAsMeta(m)} layout={m} width={168} num={1} />
+              <SlideView source="" meta={masterAsMeta(m)} layout={m} width={THUMB_W} num={1} />
               <span className="deck-master-name" title={`${m.name}${i === 0 ? " (default)" : ""} · ${used} ${used === 1 ? "slide" : "slides"}`}>
                 <span>{m.name}</span>
                 {i === 0 && <em>Default</em>}
@@ -1558,7 +1580,7 @@ function SlideStrip(props: {
             <PlusIcon />
           </button>
           <span className="deck-num">{i + 1}</span>
-          <SlideView source={s} meta={props.anim[i]} width={168} num={i + 1} />
+          <SlideView source={s} meta={props.anim[i]} width={THUMB_W} num={i + 1} />
           {props.anim[i]?.skip && (
             <span className="deck-skip-mark" title="Skipped when presenting">
               <EyeOffIcon />

@@ -12,6 +12,7 @@ import {
 import { createPortal } from "react-dom";
 import type { Surface } from "./RichBlock";
 import {
+  clearColWidths,
   clearRange,
   colName,
   fillRange,
@@ -27,6 +28,7 @@ import {
   removeRows,
   resizeTable,
   setCell,
+  setColWidths,
   sortRows,
   tableHtml,
   toTsv,
@@ -79,6 +81,8 @@ export const TableEditor = forwardRef<Surface, Props>(function TableEditor(p, re
   const [ghost, setGhost] = useState<{ rows: number; cols: number } | null>(null);
   const [fillTo, setFillTo] = useState<CellRect | null>(null);
   const [liveHead, setLiveHead] = useState<{ k: "row" | "col"; on: boolean } | null>(null);
+  /** 拖曳欄寬中：畫面先照這組寬度畫，放開才寫回去 */
+  const [liveWidths, setLiveWidths] = useState<number[] | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: Item[] } | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [, setVersion] = useState(0);
@@ -305,6 +309,8 @@ export const TableEditor = forwardRef<Surface, Props>(function TableEditor(p, re
         { label: "Fill Right", hint: "Ctrl+R", onClick: () => change(fillRange(d, rect, "right")), disabled: nc < 2 },
         { label: "Clear Contents", hint: "Del", onClick: () => change(clearRange(d, rect)) },
         "sep",
+        { label: "Reset Column Widths", onClick: () => change(clearColWidths(d)), disabled: !d.widths },
+        "sep",
         { label: "Header Row", hint: d.header ? "✓" : "", onClick: () => change({ ...d, header: !d.header }) },
         { label: "Header Column", hint: d.headerCol ? "✓" : "", onClick: () => change({ ...d, headerCol: d.headerCol ? undefined : true }) },
       ],
@@ -477,6 +483,36 @@ export const TableEditor = forwardRef<Surface, Props>(function TableEditor(p, re
     );
   };
 
+  /**
+   * 欄名列上欄與欄之間的分隔：拖曳調整左邊那一欄的寬度（同 Excel、Numbers）。
+   * 選了好幾整欄、拖的是其中一欄時，選取的欄都改成同樣的寬度。
+   */
+  const widthDrag = (e: ReactPointerEvent, c: number) => {
+    if (!geo || e.button !== 0) return;
+    const cur = Array.from({ length: nCols }, (_x, i) => geo.xs[i + 1] - geo.xs[i]);
+    const z = zoomOf(bodyRef.current!);
+    const x0 = e.clientX;
+    const whole = rect.r0 === 0 && rect.r1 === nRows - 1 && c >= rect.c0 && c <= rect.c1;
+    const span = whole ? { c0: rect.c0, n: rect.c1 - rect.c0 + 1 } : { c0: c, n: 1 };
+    let next: TableData | null = null;
+    finish();
+    document.body.classList.add("tb-resizing");
+    drag(
+      e,
+      (ev) => {
+        const w = cur[c] + (ev.clientX - x0) / z;
+        next = setColWidths(d, span.c0, Array(span.n).fill(w), cur);
+        setLiveWidths(next.widths!);
+      },
+      () => {
+        document.body.classList.remove("tb-resizing");
+        setLiveWidths(null);
+        if (next && next.widths!.join() !== (d.widths ?? cur).join()) change(next);
+        else focusInput();
+      },
+    );
+  };
+
   // ─── 鍵盤 ───────────────────────────────────────────────
 
   const move = (dr: number, dc: number, extend: boolean, jump: boolean) => {
@@ -581,12 +617,14 @@ export const TableEditor = forwardRef<Surface, Props>(function TableEditor(p, re
     if (cells.length === 1 && cells[0].length === 1) cells = Array.from({ length: rect.r1 - rect.r0 + 1 }, () => Array(rect.c1 - rect.c0 + 1).fill(cells[0][0]));
     const out = pasteCells(d, rect.r0, rect.c0, cells);
     change(out.data, { r: out.rect.r0, c: out.rect.c0 }, { r: out.rect.r1, c: out.rect.c1 });
+    if (out.dropped) flash("Some cells didn’t fit: tables can have up to 1000 rows and 60 columns");
   };
 
   // ─── 畫面 ───────────────────────────────────────────────
 
   const headerRow = liveHead?.k === "row" ? liveHead.on : d.header;
   const headerCol = liveHead?.k === "col" ? liveHead.on : !!d.headerCol;
+  const widths = liveWidths ?? d.widths;
   const box = (x: CellRect) =>
     geo ? { left: geo.xs[x.c0], top: geo.ys[x.r0], width: geo.xs[x.c1 + 1] - geo.xs[x.c0], height: geo.ys[x.r1 + 1] - geo.ys[x.r0] } : undefined;
   const cur = box({ r0: sel.a.r, c0: sel.a.c, r1: sel.a.r, c1: sel.a.c });
@@ -636,6 +674,15 @@ export const TableEditor = forwardRef<Surface, Props>(function TableEditor(p, re
                   {colName(c)}
                 </div>
               ))}
+              {Array.from({ length: nCols }, (_x, c) => (
+                <span
+                  key={c}
+                  className="tb-colrs"
+                  style={{ left: geo.xs[c + 1] - X0 - 3 }}
+                  title="Drag to change the column width"
+                  onPointerDown={(e) => widthDrag(e, c)}
+                />
+              ))}
               <span
                 className={`tb-headh col${liveHead?.k === "col" ? " live" : ""}`}
                 style={{ left: (headerCol ? geo.xs[1] : geo.xs[0]) - X0 - 2 }}
@@ -676,6 +723,13 @@ export const TableEditor = forwardRef<Surface, Props>(function TableEditor(p, re
           </>
         )}
         <table ref={tableRef} onPointerDown={onCellDown} onDoubleClick={() => (finish(), startEdit(true), focusInput())}>
+          {widths && (
+            <colgroup>
+              {Array.from({ length: nCols }, (_x, c) => (
+                <col key={c} style={{ width: widths[c] ?? widths[widths.length - 1] }} />
+              ))}
+            </colgroup>
+          )}
           <tbody>
             {d.rows.map((row, r) => (
               <tr key={r}>

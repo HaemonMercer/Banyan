@@ -4,7 +4,7 @@ import { objectEmbed } from "../desk/docLinks";
 import { ChartIcon, CloseIcon, SearchIcon, SheetIcon, TableIcon } from "../editor/icons";
 import { parseWorkbook } from "./model";
 import { TableViewControls } from "./embedEdit";
-import { columnLabels, formatLook, renderSheetObject, sheetObjects, type SheetObject, type TableLook } from "./sheetEmbed";
+import { columnLabels, defaultPivotFor, formatLook, renderSheetObject, sheetObjects, type SheetObject, type TableLook } from "./sheetEmbed";
 import "../drawer/imagePicker.css";
 
 /** 一份 Excel 文件（Desk 檔案 Dock 裡的 `sheet`） */
@@ -39,8 +39,16 @@ export function SheetPicker(props: { books: SheetBook[]; onDone: (md: string | n
 
   // 要插入的資訊：哪些欄、排序、篩選（只對表格；換了表格就重來）
   const [view, setView] = useState<TableLook>({});
+  /** 插入成普通表格還是樞紐分析表（使用者：「插入excel的表格時可以選擇普通表格還是pivot」） */
+  const [asPivot, setAsPivot] = useState(false);
   const selKey = sel && cur >= 0 ? `${cur}\u0000${sel.id}` : "";
-  useEffect(() => setView({}), [selKey]);
+  useEffect(() => (setView({}), setAsPivot(false)), [selKey]);
+  const chooseKind = (pivot: boolean) => {
+    if (pivot === asPivot || !sel || cur < 0) return;
+    setAsPivot(pivot);
+    // 換種類：輸出的欄列不一樣，欄寬、列高、排序、合併重來（跟 PivotFields 開關時一樣）
+    setView((v) => ({ ...v, pivot: pivot ? defaultPivotFor(books[cur].json, sel.id) : undefined, colw: undefined, rh: undefined, sort: undefined, merge: undefined }));
+  };
   const labels = useMemo(() => (sel?.kind === "table" && cur >= 0 ? columnLabels(books[cur].json, sel.id) : null), [sel, cur, books]);
 
   useEffect(() => searchRef.current?.focus(), []);
@@ -144,7 +152,15 @@ export function SheetPicker(props: { books: SheetBook[]; onDone: (md: string | n
               <div className="xp-preview-box" ref={previewRef} />
               {labels && (
                 <div className="xp-view">
-                  <TableViewControls look={view} labels={labels} onChange={setView} pivot={{ json: books[cur].json, id: sel!.id }} />
+                  <div className="xe-label">Insert as</div>
+                  <div className="xe-seg xp-kind" role="radiogroup" aria-label="Insert as">
+                    {[false, true].map((p) => (
+                      <button key={String(p)} role="radio" aria-checked={asPivot === p} className={asPivot === p ? "on" : ""} onClick={() => chooseKind(p)}>
+                        {p ? "Pivot Table" : "Table"}
+                      </button>
+                    ))}
+                  </div>
+                  <TableViewControls look={view} labels={labels} onChange={setView} pivot={asPivot ? { json: books[cur].json, id: sel!.id } : undefined} />
                 </div>
               )}
             </div>
@@ -153,7 +169,9 @@ export function SheetPicker(props: { books: SheetBook[]; onDone: (md: string | n
         <div className="ip-foot">
           <span className="ip-count xp-hint">{sel?.kind === "chart"
               ? "Linked: the chart updates when the spreadsheet changes."
-              : "Linked: edit cells right in the document and Excel changes too. The table's look can differ (Style)."}</span>
+              : asPivot
+                ? "Linked: the pivot table recalculates when the spreadsheet changes. Change its fields later with Pivot."
+                : "Linked: edit cells right in the document and Excel changes too. The table's look can differ (Style)."}</span>
           <button className="dr-btn" onClick={() => onDone(null)}>
             Cancel
           </button>

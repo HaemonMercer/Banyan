@@ -6,13 +6,38 @@
  * - CSV／TSV、Excel（.xlsx）：轉成試算表，用 `SheetView` 顯示（公式照算）。
  * - Word（.docx）：`docxHtml` 讀 `word/document.xml`，保留標題、段落、粗體斜體底線刪除線、清單、表格、連結。
  * - PowerPoint（.pptx）：`pptxSlides` 讀每張投影片的文字（標題＋內文）。
+ * - 其他文件（.doc、.odt、.rtf、.odp）：用 Dock 匯入的解析（`desk/docImport.ts`）。
+ * - 電子書（EPUB、MOBI／AZW／AZW3、FB2、CBZ）：`ebook.ts`，`BookView.tsx` 顯示。
  * - 其他副檔名：內容看起來是文字（`looksText`）就當純文字顯示。
  */
 import { normLang } from "../editor/codeHighlight";
 
-export type PreviewKind = "image" | "video" | "audio" | "pdf" | "html" | "markdown" | "code" | "table" | "xlsx" | "docx" | "pptx" | "other";
+export type PreviewKind =
+  | "image"
+  | "video"
+  | "audio"
+  | "pdf"
+  | "html"
+  | "markdown"
+  | "code"
+  | "table"
+  | "xlsx"
+  | "docx"
+  | "pptx"
+  | "doc"
+  | "odt"
+  | "rtf"
+  | "odp"
+  | "ebook"
+  | "other";
 
 const extOf = (name: string) => (/\.([^./\\]+)$/.exec(name)?.[1] ?? "").toLowerCase();
+
+/** 檔名是不是電子書（EPUB、Kindle、FictionBook 含 `.fb2.zip`、漫畫 .cbz；`ebook.ts` 讀） */
+export function isEbook(name: string): boolean {
+  const n = name.toLowerCase();
+  return /^(epub|mobi|azw|azw3|kf8|prc|fb2|fbz|cbz)$/.test(extOf(n)) || n.endsWith(".fb2.zip");
+}
 
 /** 沒有特別語言、但一定是文字的副檔名 */
 const PLAIN = /^(txt|text|log|ini|cfg|conf|toml|env|properties|bib|ris|tex|rst|org|srt|vtt|gitignore|editorconfig)$/;
@@ -48,6 +73,8 @@ export function previewKind(name: string, src = ""): PreviewKind {
   if (/^(xlsx|xlsm|xls|ods)$/.test(e)) return "xlsx";
   if (e === "docx") return "docx";
   if (e === "pptx") return "pptx";
+  if (e === "doc" || e === "odt" || e === "rtf" || e === "odp") return e;
+  if (isEbook(name)) return "ebook";
   if (codeLang(name) !== null) return "code";
   return "other";
 }
@@ -61,6 +88,18 @@ export function looksText(bytes: Uint8Array): boolean {
   try {
     // 最後一個字可能被切斷，少看幾個位元組
     new TextDecoder("utf-8", { fatal: true }).decode(head.subarray(0, head.length === bytes.length ? head.length : head.length - 4));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 不是 UTF-8、但是合法的 Big5（繁體中文的 .txt 小說常見）：開頭 8 KB 沒有 NUL，用 Big5 解碼不出錯。 */
+export function looksBig5(bytes: Uint8Array): boolean {
+  const head = bytes.subarray(0, 8192);
+  if (!head.length || head.includes(0)) return false;
+  try {
+    new TextDecoder("big5", { fatal: true }).decode(head.subarray(0, head.length === bytes.length ? head.length : head.length - 2));
     return true;
   } catch {
     return false;

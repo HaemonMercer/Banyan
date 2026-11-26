@@ -1307,6 +1307,12 @@ kbd {
   vertical-align: middle;
   white-space: pre-wrap;
 }
+/* 調過欄寬（`<colgroup>`）：照 <col> 的寬度，不再有欄寬下限；長的字斷開才不會撐寬 */
+.content table:not(.xl-table):has(> colgroup) :is(th, td),
+.bc-body .content table:not(.xl-table):has(> colgroup) :is(th, td) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 /* 空的格子也有一行的高度，整列都空的時候才不會塌成一條線 */
 .content table:not(.xl-table) th:empty::after,
 .content table:not(.xl-table) td:empty::after {
@@ -1436,6 +1442,29 @@ kbd {
   background: color-mix(in srgb, var(--ed-accent) 18%, var(--ed-bg));
   color: var(--ed-accent);
   font-weight: 600;
+}
+/* 欄與欄之間的分隔：拖曳調整欄寬 */
+.tb-colrs {
+  position: absolute;
+  z-index: 2;
+  top: -2px;
+  width: 6px;
+  height: 20px;
+  cursor: col-resize;
+}
+.tb-colrs:hover::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--ed-accent);
+}
+body.tb-resizing,
+body.tb-resizing * {
+  cursor: col-resize !important;
 }
 /* 標題列、標題欄的控點（拖曳切換） */
 .tb-headh {
@@ -1917,6 +1946,14 @@ li.task.t-cancelled > .task-glyph {
   color: var(--ed-muted);
   opacity: 0.55;
 }
+/* 唯讀清單（viewHtml）：不顯示 [[ ]]，只留連結文字 */
+.page-ref.view-ref .pr-b {
+  display: none;
+}
+.page-ref.view-ref:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .row:not(.editing) .page-ref:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -2329,6 +2366,30 @@ li.task.t-cancelled .when-chip {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 嵌入 Drawer 的標註：原文是劃記顏色的底，評論在下面 */
+.anno-quote {
+  padding: 2px 6px;
+  border-left: 3px solid var(--anno-ink, var(--tc-yellow));
+  border-radius: 2px;
+  background: var(--anno-bg, var(--bg-yellow));
+  white-space: pre-wrap;
+}
+.anno-comment {
+  margin-top: 4px;
+}
+.anno-comment > :first-child {
+  margin-top: 0;
+}
+.anno-comment > :last-child {
+  margin-bottom: 0;
+}
+.anno-yellow { --anno-ink: var(--tc-yellow); --anno-bg: var(--bg-yellow); }
+.anno-red { --anno-ink: var(--tc-red); --anno-bg: var(--bg-red); }
+.anno-green { --anno-ink: var(--tc-green); --anno-bg: var(--bg-green); }
+.anno-blue { --anno-ink: var(--tc-blue); --anno-bg: var(--bg-blue); }
+.anno-purple { --anno-ink: var(--tc-purple); --anno-bg: var(--bg-purple); }
+.anno-orange { --anno-ink: var(--tc-orange); --anno-bg: var(--bg-orange); }
+.anno-gray { --anno-ink: var(--tc-gray); --anno-bg: var(--bg-gray); }
 .page-embed li.pe-item {
   list-style: none;
   margin-left: -1.2em;
@@ -2675,6 +2736,14 @@ li.task.t-cancelled .when-chip {
 body:has(.board-zoom) .ime-badge {
   bottom: 56px;
 }
+/* Excel 底下的狀態列（右邊是縮放）：往上讓開 */
+body:has(.sv-status) .ime-badge {
+  bottom: 44px;
+}
+/* 心智圖的樣式列出現時縮放按鈕再往上（board.css 的 .has-mm-bar） */
+body:has(.board.has-mm-bar .board-zoom) .ime-badge {
+  bottom: 104px;
+}
 
 /* ─── 自訂顏色（`ColorPicker.tsx`，所有色盤下方共用） ─── */
 .custom-color {
@@ -2910,6 +2979,261 @@ body:has(.board-zoom) .ime-badge {
 }
 .custom-color .cc-dropper {
   border-style: solid;
+}
+
+/* ─── Adobe 樣式的取色器（ColorPicker.tsx 的 AdobeColor，Dock 裡的色盤） ───
+   參考 Photoshop 的 Color Picker：方形的飽和度／亮度區（圓圈標記）、右邊直的色相條（兩邊的三角形）、
+   新／目前顏色上下對照、H S B／R G B 兩欄數值、# 色碼與 OK */
+.adobe-color {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 212px;
+  margin-top: 8px;
+  padding-top: 8px;
+}
+.adobe-color .ac-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 18px;
+}
+.adobe-color .ac-title {
+  color: var(--ed-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.adobe-color .ac-icon {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ed-text-soft);
+  cursor: pointer;
+}
+.adobe-color .ac-icon:hover {
+  background: var(--ed-hover);
+  color: var(--ed-text);
+}
+.adobe-color .ac-main {
+  display: flex;
+  gap: 10px;
+}
+.adobe-color .ac-field {
+  position: relative;
+  flex: 1;
+  aspect-ratio: 1;
+  max-height: 200px;
+  border: 1px solid rgba(0, 0, 0, 0.25);
+  cursor: crosshair;
+  touch-action: none;
+}
+.adobe-color .ac-white,
+.adobe-color .ac-black {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.adobe-color .ac-white {
+  background: linear-gradient(to right, #fff, rgba(255, 255, 255, 0));
+}
+.adobe-color .ac-black {
+  background: linear-gradient(to top, #000, rgba(0, 0, 0, 0));
+}
+/* 標記是白圈＋黑圈（Photoshop 的樣子），在任何顏色上都看得到 */
+.adobe-color .ac-ring {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid #fff;
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.6),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.adobe-color .ac-hue {
+  position: relative;
+  flex: none;
+  width: 14px;
+  border: 1px solid rgba(0, 0, 0, 0.25);
+  background: linear-gradient(to top, #f00 0%, #ff0 16.67%, #0f0 33.33%, #0ff 50%, #00f 66.67%, #f0f 83.33%, #f00 100%);
+  cursor: ns-resize;
+  touch-action: none;
+}
+/* 色相條兩邊的三角形箭頭 */
+.adobe-color .ac-arrows {
+  position: absolute;
+  left: -6px;
+  right: -6px;
+  height: 0;
+  pointer-events: none;
+}
+.adobe-color .ac-arrows::before,
+.adobe-color .ac-arrows::after {
+  content: "";
+  position: absolute;
+  top: -5px;
+  border: 5px solid transparent;
+}
+.adobe-color .ac-arrows::before {
+  left: 0;
+  border-left-color: var(--ed-text);
+  border-right-width: 0;
+}
+.adobe-color .ac-arrows::after {
+  right: 0;
+  border-right-color: var(--ed-text);
+  border-left-width: 0;
+}
+.adobe-color .ac-info {
+  display: flex;
+  gap: 10px;
+}
+.adobe-color .ac-compare {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 40px;
+  border: 1px solid rgba(0, 0, 0, 0.25);
+}
+.adobe-color .ac-new,
+.adobe-color .ac-current {
+  flex: 1;
+  min-height: 28px;
+}
+.adobe-color .ac-current {
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+}
+.adobe-color .ac-current:disabled {
+  cursor: default;
+}
+.adobe-color .ac-current.none {
+  background:
+    linear-gradient(135deg, transparent 46%, var(--ed-danger, #d44c47) 46%, var(--ed-danger, #d44c47) 54%, transparent 54%),
+    var(--ed-bg);
+}
+.adobe-color .ac-nums {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.adobe-color .ac-num,
+.adobe-color .ac-hex {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.adobe-color .ac-num-label {
+  flex: none;
+  width: 10px;
+  color: var(--ed-text-soft);
+  font-size: 11px;
+  font-weight: 600;
+}
+.adobe-color .ac-num input,
+.adobe-color .ac-hex input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  height: 22px;
+  padding: 0 5px;
+  border: 1px solid var(--ed-faint);
+  border-radius: 3px;
+  background: var(--ed-bg);
+  color: var(--ed-text);
+  font: 12px var(--ed-mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+.adobe-color .ac-num input:focus,
+.adobe-color .ac-hex input:focus {
+  border-color: var(--ed-accent);
+  box-shadow: 0 0 0 2px var(--ed-select);
+}
+.adobe-color .ac-hex.bad input {
+  border-color: var(--ed-danger, #d44c47);
+}
+.adobe-color .ac-unit {
+  flex: none;
+  width: 10px;
+  color: var(--ed-muted);
+  font-size: 11px;
+}
+.adobe-color .ac-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.adobe-color .ac-hex {
+  flex: 1;
+}
+.adobe-color .ac-hex input {
+  text-transform: lowercase;
+}
+.adobe-color .ac-ok {
+  flex: none;
+  justify-content: center;
+  width: auto; /* 選單的 .popover button 是 100% 寬 */
+  height: 24px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--ed-accent);
+  color: #fff;
+  font: 600 12px var(--ed-font);
+  cursor: pointer;
+}
+.adobe-color .ac-ok:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.adobe-color .ac-ok:disabled {
+  background: var(--ed-faint);
+  color: var(--ed-muted);
+  cursor: default;
+}
+.adobe-color .ac-recent {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+/* 最近用過：Adobe 色票面板的小方塊 */
+.adobe-color .ac-swatch {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid rgba(0, 0, 0, 0.2);
+  border-radius: 0;
+  cursor: pointer;
+}
+.adobe-color .ac-swatch:hover {
+  outline: 1px solid var(--ed-text);
+  outline-offset: 1px;
+}
+.adobe-color .ac-swatch.on {
+  outline: 2px solid var(--ed-accent);
+  outline-offset: 1px;
+}
+/* 深色主題：外框用淺色線 */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .adobe-color :is(.ac-field, .ac-hue, .ac-compare, .ac-swatch) {
+    border-color: rgba(255, 255, 255, 0.22);
+  }
+}
+:root[data-theme="dark"] .adobe-color :is(.ac-field, .ac-hue, .ac-compare, .ac-swatch) {
+  border-color: rgba(255, 255, 255, 0.22);
 }
 .block-menu .color-pick {
   padding: 0 8px 6px;

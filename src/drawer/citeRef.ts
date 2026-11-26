@@ -12,7 +12,7 @@
  * 引用格式改變時重畫。
  */
 import { bibliography, inText, reference, toMarkdown, toText, type Style } from "./cite";
-import { matches, parseCiteName, yearOf, creatorSummary, type Item, type Remark } from "./model";
+import { creatorSummary, isAnnotation, itemNote, matches, parseCiteName, yearOf, type Item, type Remark } from "./model";
 import { extractRefs } from "../pages/pageRef";
 
 let byKey = new Map<string, Item>();
@@ -59,11 +59,11 @@ export function citeItem(name: string): Item | undefined {
   return c ? byKey.get(c.key.toLowerCase()) : undefined;
 }
 
-/** `@引用鍵#r1` → 條目與備註（條目或備註不認得就是 undefined）。 */
+/** `@引用鍵#r1`（或標註 `#a1`）→ 條目與備註／標註（條目或備註不認得就是 undefined）。 */
 export function citeRemark(name: string): { item: Item; remark: Remark } | undefined {
   const c = parseCiteName(name);
   const item = c?.remark ? byKey.get(c.key.toLowerCase()) : undefined;
-  const remark = item?.remarks.find((r) => r.id.toLowerCase() === c!.remark!.toLowerCase());
+  const remark = item && itemNote(item, c!.remark!);
   return item && remark ? { item, remark } : undefined;
 }
 
@@ -74,8 +74,15 @@ export function citeLabel(it: Item, s: Style = style, page = ""): string {
 
 /** 備註滑過時的說明：備註的文字（太長就截斷），下面是參考文獻。 */
 export function remarkTitle(it: Item, r: Remark, s: Style = style): string {
-  const text = r.text.trim().replace(/\s+/g, " ");
-  const short = text.length > 240 ? text.slice(0, 239) + "…" : text;
+  const cut = (t: string) => {
+    const one = t.trim().replace(/\s+/g, " ");
+    return one.length > 240 ? one.slice(0, 239) + "…" : one;
+  };
+  // 標註：原文加引號，評論在下一行
+  if (isAnnotation(r)) {
+    return [r.quote.trim() ? `“${cut(r.quote)}”` : "(empty annotation)", cut(r.text), citeReference(it, s)].filter(Boolean).join("\n");
+  }
+  const short = cut(r.text);
   return [short ? `“${short}”` : "(empty remark)", citeReference(it, s)].join("\n");
 }
 
@@ -104,8 +111,8 @@ export function suggestCites(query: string, limit = 8, list: Item[] = items): Ci
     const it = usable.find((i) => i.key.toLowerCase() === q.slice(0, hash));
     const rq = q.slice(hash + 1);
     if (!it) return [];
-    return it.remarks
-      .filter((r) => !rq || r.id.toLowerCase().startsWith(rq) || r.text.toLowerCase().includes(rq))
+    return [...it.remarks, ...it.annotations]
+      .filter((r) => !rq || r.id.toLowerCase().startsWith(rq) || noteText(r).toLowerCase().includes(rq))
       .slice(0, limit)
       .map((r) => remarkSuggestion(it, r));
   }
@@ -125,9 +132,9 @@ export function suggestCites(query: string, limit = 8, list: Item[] = items): Ci
   if (q) {
     const words = q.split(/\s+/).filter(Boolean);
     for (const it of usable) {
-      for (const r of it.remarks) {
+      for (const r of [...it.remarks, ...it.annotations]) {
         if (out.length >= limit) return out;
-        const t = r.text.toLowerCase();
+        const t = noteText(r).toLowerCase();
         if (words.every((w) => t.includes(w))) out.push(remarkSuggestion(it, r));
       }
     }
@@ -135,12 +142,34 @@ export function suggestCites(query: string, limit = 8, list: Item[] = items): Ci
   return out;
 }
 
+/** 只找標註（白板的 Insert ▸ Annotation）：每個字都要出現在原文、評論、頁碼或條目的標題、作者裡；沒打字時新的在前。 */
+export function suggestAnnotations(query: string, limit = 30, list: Item[] = items): CiteSuggestion[] {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const out: { s: CiteSuggestion; at: number }[] = [];
+  for (const it of list) {
+    if (it.trashed || !it.key) continue;
+    const about = `${it.title} ${creatorSummary(it)} ${yearOf(it.date)} ${it.key}`.toLowerCase();
+    for (const a of it.annotations) {
+      const hay = `${a.quote}\n${a.text}\n${a.page}\n${about}`.toLowerCase();
+      if (words.every((w) => hay.includes(w))) out.push({ s: remarkSuggestion(it, a), at: a.modified });
+    }
+  }
+  return out
+    .sort((a, b) => b.at - a.at)
+    .slice(0, limit)
+    .map((x) => x.s);
+}
+
+/** 備註的文字；標註是原文加評論（搜尋用） */
+const noteText = (r: Remark) => (isAnnotation(r) ? `${r.quote}\n${r.text}` : r.text);
+
 function remarkSuggestion(it: Item, r: Remark): CiteSuggestion {
-  const text = r.text.trim().replace(/\s+/g, " ");
+  const anno = isAnnotation(r);
+  const text = (anno ? r.quote.trim() || r.text : r.text).trim().replace(/\s+/g, " ");
   return {
     key: `${it.key}#${r.id}`,
-    title: text ? (text.length > 80 ? text.slice(0, 79) + "…" : text) : "Empty remark",
-    detail: ["Remark", creatorSummary(it), yearOf(it.date), r.page.trim() && `p. ${r.page.trim()}`].filter(Boolean).join(" · "),
+    title: text ? (text.length > 80 ? text.slice(0, 79) + "…" : text) : anno ? "Empty annotation" : "Empty remark",
+    detail: [anno ? "Annotation" : "Remark", creatorSummary(it), yearOf(it.date), r.page.trim() && `p. ${r.page.trim()}`].filter(Boolean).join(" · "),
   };
 }
 

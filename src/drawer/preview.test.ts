@@ -25,7 +25,7 @@ describe("檔案預覽的種類", () => {
     expect(previewKind("talk.pptx")).toBe("pptx");
     expect(previewKind("main.py")).toBe("code");
     expect(previewKind("notes.txt")).toBe("code");
-    expect(previewKind("old.doc")).toBe("other");
+    expect(previewKind("old.doc")).toBe("doc");
     expect(previewKind("noext")).toBe("other");
   });
 

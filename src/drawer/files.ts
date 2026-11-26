@@ -539,7 +539,7 @@ export function extOf(name: string): string {
   return i > 0 ? name.slice(i + 1).toLowerCase() : "";
 }
 
-export type FileKind = "image" | "video" | "audio" | "pdf" | "text" | "sheet" | "slides" | "doc" | "archive" | "file";
+export type FileKind = "image" | "video" | "audio" | "pdf" | "text" | "sheet" | "slides" | "doc" | "book" | "archive" | "file";
 
 export function fileKind(name: string, src = ""): FileKind {
   const e = extOf(name);
@@ -551,6 +551,7 @@ export function fileKind(name: string, src = ""): FileKind {
   if (/^(xlsx?|ods|numbers)$/.test(e)) return "sheet";
   if (/^(pptx?|odp|key)$/.test(e)) return "slides";
   if (/^(docx?|odt|rtf|pages)$/.test(e)) return "doc";
+  if (/^(epub|mobi|azw3?|kf8|prc|fb2|fbz|cbz)$/.test(e) || name.toLowerCase().endsWith(".fb2.zip")) return "book";
   if (/^(zip|rar|7z|tar|gz)$/.test(e)) return "archive";
   return "file";
 }
@@ -564,6 +565,7 @@ const KIND_LABEL: Record<FileKind, string> = {
   sheet: "Spreadsheet",
   slides: "Presentation",
   doc: "Document",
+  book: "E-book",
   archive: "Archive",
   file: "File",
 };

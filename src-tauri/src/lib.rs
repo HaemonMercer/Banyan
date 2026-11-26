@@ -13,7 +13,7 @@ use tauri::{AppHandle, Manager};
 //
 // 上層是使用者的內容，Banyan 自己管理的放在 `.banyan/`：
 //
-//   journals/          日記
+//   journals/          日記；boards/ 是每天的白板
 //   pages/             頁面
 //   desk/              Desk 檔案；templates/ 是使用者存的檔案範本
 //   drawer/            library.json（文獻庫與檔案庫）
@@ -26,6 +26,7 @@ use tauri::{AppHandle, Manager};
 // 舊版的位置（desk-templates/、history/、styles/、predict/）在啟動與換位置時由 `migrate_layout` 搬過來。
 
 const JOURNALS: &str = "journals";
+const JOURNAL_BOARDS: &str = "journals/boards";
 const PAGES: &str = "pages";
 const MEDIA: &str = "media";
 const DESK: &str = "desk";
@@ -193,9 +194,12 @@ fn storage_set(app: AppHandle, dir: Option<String>, copy: bool) -> Result<Storag
         Some(p) => p.clone(),
         None => default_root(&app)?,
     };
+    if !same_dir(&old, &new) {
+        // 只換位置（不複製）時，新資料夾也可能是舊版的結構
+        migrate_layout(&new)?;
+    }
     if copy && !same_dir(&old, &new) {
         migrate_layout(&old)?;
-        migrate_layout(&new)?;
         for sub in DATA_SUBDIRS {
             copy_missing(&old.join(sub), &new.join(sub))?;
         }
@@ -347,6 +351,36 @@ fn journal_read(app: AppHandle, date: String) -> Result<String, String> {
 #[tauri::command]
 fn journal_write(app: AppHandle, date: String, content: String) -> Result<(), String> {
     write_or_remove(&journals_root(&app)?.join(journal_file(&date)?), &content)
+}
+
+// ─── 每天的白板 ──────────────────────────────────────────────────
+//
+// 日記的每一天也有一張白板（Journal 的 Whiteboard 分頁），存在 journals/boards/2026_11_17.json，
+// 內容是白板的 JSON（和 Desk 檔案的 `board` 同一種格式）。白板空了前端寫空字串，檔案就刪掉。
+
+fn board_file(date: &str) -> Result<String, String> {
+    Ok(journal_file(date)?.replace(".md", ".json"))
+}
+
+/// 有白板的日期，新的在前。
+#[tauri::command]
+fn day_board_list(app: AppHandle) -> Result<Vec<String>, String> {
+    let mut dates: Vec<String> = file_names(&data_dir(&app, JOURNAL_BOARDS)?)?
+        .iter()
+        .filter_map(|f| f.strip_suffix(".json").and_then(|s| journal_date(&format!("{s}.md"))))
+        .collect();
+    dates.sort_unstable_by(|a, b| b.cmp(a));
+    Ok(dates)
+}
+
+#[tauri::command]
+fn day_board_read(app: AppHandle, date: String) -> Result<String, String> {
+    read_or_empty(&data_dir(&app, JOURNAL_BOARDS)?.join(board_file(&date)?))
+}
+
+#[tauri::command]
+fn day_board_write(app: AppHandle, date: String, content: String) -> Result<(), String> {
+    write_atomic(&data_dir(&app, JOURNAL_BOARDS)?.join(board_file(&date)?), &content)
 }
 
 // ─── 頁面 ────────────────────────────────────────────────────────
@@ -721,12 +755,26 @@ fn corpus_files(dir: String) -> Result<Vec<CorpusFile>, String> {
     }
     let mut out = Vec::new();
     collect_corpus(&root, &mut out);
+    // 記住列出來的檔案：corpus_read 只能讀這些（不讓網頁讀任意檔案）
+    if let Ok(mut set) = corpus_allowed().lock() {
+        *set = out.iter().map(|f| PathBuf::from(&f.path)).collect();
+    }
     Ok(out)
 }
 
-/// 讀一個文字檔（不是 UTF-8 的字元換成 �）
+/// 最近一次 corpus_files 列出的檔案
+fn corpus_allowed() -> &'static std::sync::Mutex<std::collections::HashSet<PathBuf>> {
+    static SET: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> = std::sync::OnceLock::new();
+    SET.get_or_init(Default::default)
+}
+
+/// 讀一個文字檔（不是 UTF-8 的字元換成 �）；只能讀 corpus_files 列出的檔案
 #[tauri::command]
 fn corpus_read(path: String) -> Result<String, String> {
+    let allowed = corpus_allowed().lock().map(|set| set.contains(&PathBuf::from(&path))).unwrap_or(false);
+    if !allowed {
+        return Err(format!("not in the chosen folder: {path}"));
+    }
     let bytes = fs::read(&path).map_err(|e| e.to_string())?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
@@ -797,6 +845,10 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
+            // 舊版的資料夾位置搬到新位置（失敗不擋啟動，舊資料留在原處）
+            if let Ok(root) = data_root(app.handle()) {
+                let _ = migrate_layout(&root);
+            }
             allow_media(app.handle());
             Ok(())
         })
@@ -807,6 +859,9 @@ pub fn run() {
             journal_list,
             journal_read,
             journal_write,
+            day_board_list,
+            day_board_read,
+            day_board_write,
             page_list,
             page_read,
             page_write,
@@ -886,6 +941,8 @@ mod tests {
         assert_eq!(journal_date("2026_11_17.md").as_deref(), Some("2026-11-17"));
         assert_eq!(journal_date("notes.md"), None);
         assert_eq!(journal_date("2026_11_17.txt"), None);
+        assert_eq!(board_file("2026-11-17").unwrap(), "2026_11_17.json");
+        assert!(board_file("../x").is_err());
     }
 
     #[test]
