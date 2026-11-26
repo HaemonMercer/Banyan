@@ -57,6 +57,7 @@ import { setSheetPicker } from "./sheet/pickSheet";
 import { setSheetWriter } from "./sheet/embedEdit";
 import { InputModeBadge, PredictBar } from "./editor/PredictBar";
 import { setPredictCorpus, switchInputScheme } from "./editor/predict";
+import { loadFolderNgram } from "./editor/predictLearn";
 import { installFieldPrediction } from "./editor/fieldPredict";
 import { collectDocLinks, docLinkOf, objectRef, docRenames, linkKey, renameDocInLinks, renameFileInLinks, setDocLinks, type DocLink } from "./desk/docLinks";
 import { loadDockDoc, renameFileState, saveDockDoc } from "./desk/store";
@@ -354,6 +355,8 @@ function App() {
 
   // 字預測：文字框、輸入框（便利貼、格子、標題、搜尋…）也有預測
   useEffect(() => installFieldPrediction(), []);
+  // 字預測：設定裡用使用者的資料夾訓練過的下一個字模型
+  useEffect(() => void loadFolderNgram(), []);
   // 字預測：英文補完優先用使用者寫過的字（日記與頁面）
   useEffect(
     () => setPredictCorpus([...Object.values(journals.contents), ...Object.values(pages.contents)]),
@@ -384,7 +387,7 @@ function App() {
     if (!had) files.update(name, content ?? serializeFile(emptyFile()));
     openFile(had ?? name);
   };
-  // 使用者存的 Desk 檔案範本（desk-templates/）
+  // 使用者存的 Desk 檔案範本（desk/templates/）
   const deskTemplateStore = useMemo(defaultDeskTemplateStore, []);
   const fileTemplates = useDocs(deskTemplateStore);
   const modifyFile = files.modify;

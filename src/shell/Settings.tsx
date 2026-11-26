@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { FolderIcon, MonitorIcon, MoonIcon, SunIcon } from "../editor/icons";
+import { forgetFolder, learnFromFolder, learnInfo, type LearnInfo } from "../editor/predictLearn";
 import { setTypingPref, typingPrefs, type TypingPrefs } from "../editor/typing";
 import { inputSnapshot, predictPrefs, setPredictPrefs, subscribeInput, type ChineseInput } from "../editor/predict";
 import type { ThemePref } from "./nav";
@@ -156,11 +157,63 @@ function PredictRows() {
           ))}
         </select>
       </label>
+      <LearnRow />
       <p className="set-note">
         Chinese: Space, Enter or 1–9 picks a character, ← → move the highlight, ↑ ↓ (or - =) change page, Backspace removes a code, Esc cancels.
         Suggestions: click or press 1–9, ← → then Tab or Enter, Esc hides the bar. Alt+0–9 types the digit.
       </p>
     </>
+  );
+}
+
+/** 用使用者自己的文本訓練下一個字的預測（`editor/predictLearn.ts`） */
+function LearnRow() {
+  const [info, setInfo] = useState<LearnInfo | null>(learnInfo);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const learn = async () => {
+    const dir = await pickFolder(info?.dir, "Choose a folder of your writing");
+    if (!dir) return;
+    setError(null);
+    setBusy("Reading files…");
+    try {
+      setInfo(await learnFromFolder(dir, (done, total) => setBusy(`Learning… ${done} / ${total} files`)));
+    } catch (e) {
+      setError(String(e));
+    }
+    setBusy(null);
+  };
+
+  const forget = async () => {
+    try {
+      await forgetFolder();
+      setInfo(null);
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const summary = info
+    ? `Learned from ${info.files} files in ${info.dir} (${info.chars >= 1e6 ? `${(info.chars / 1e6).toFixed(1)}M` : `${Math.round(info.chars / 1000)}K`} characters)`
+    : "Pick a folder of .txt or .md files you wrote; next-word suggestions will follow how you write.";
+  return (
+    <div className="set-row">
+      <div className="set-label">
+        <span>Learn from your writing</span>
+        <small>{error ?? busy ?? summary}</small>
+      </div>
+      <div className="set-actions">
+        <button type="button" className="set-btn" disabled={!!busy} onClick={learn}>
+          {info ? "Learn again…" : "Choose a folder…"}
+        </button>
+        {info && !busy && (
+          <button type="button" className="set-btn" onClick={forget}>
+            Forget
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -304,7 +357,7 @@ function StorageSection(props: { saving: boolean }) {
       <div className="set-row">
         <div className="set-label">
           <span>Notes folder</span>
-          <small>Journals, pages, media and Desk files are saved here</small>
+          <small>Journals, pages, Desk files, Drawer and media are saved here; Banyan's own data is in .banyan</small>
         </div>
       </div>
 
@@ -317,6 +370,12 @@ function StorageSection(props: { saving: boolean }) {
             <code title={info?.dir}>{info?.dir ?? "…"}</code>
             {info && !info.custom && <span className="set-badge">Default</span>}
           </div>
+          {info?.inInstallDir && (
+            <p className="set-error" role="alert">
+              This is the folder Banyan is installed in, so uninstalling or updating Banyan could delete your notes.
+              Choose Change… to move them to another folder.
+            </p>
+          )}
           <div className="set-actions">
             <button className="set-btn primary" disabled={!info || busy || !!pending} onClick={choose}>
               Change…

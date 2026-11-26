@@ -22,6 +22,7 @@ import {
   imeTemp,
   maxCode,
   myPairs,
+  ngramModels,
   myWords,
   predictAfter,
   predictChars,
@@ -36,6 +37,7 @@ import {
   wordBefore,
   type Prediction,
 } from "./predict";
+import { enContexts, ngramScores } from "./ngram";
 import { markdownEnglish } from "./punct";
 import { hidePredictions, movePrediction, predictions, showPredictions, type PredictState } from "./PredictBar";
 
@@ -297,7 +299,7 @@ export function createPredictor(t: PredictTarget): Predictor {
     const d = w || prev ? predictData() : null;
     if (!d) return false;
     if (prev) {
-      const next = predictAfter(d.englishNext, myPairs(), prev);
+      const next = predictAfter(d.englishNext, myPairs(), prev, 5, ngramModels(d, "en"), enContexts(before));
       if (!next.length) return false;
       show("after", next, (i) => {
         hidePredictions();
@@ -307,7 +309,10 @@ export function createPredictor(t: PredictTarget): Predictor {
       return true;
     }
     if (!w) return false;
-    const items = predictWords(d.english, myWords(), w);
+    // 前面打完的字預測的下一個字：符合正在打的字的排前面
+    const ctx = enContexts(before.slice(0, before.length - w.length));
+    const after = ctx.length ? ngramScores(ngramModels(d, "en"), ctx) : undefined;
+    const items = predictWords(d.english, myWords(), w, 5, after);
     if (!items.length) return false;
     show("word", items, (i) => {
       hidePredictions();
@@ -324,7 +329,7 @@ export function createPredictor(t: PredictTarget): Predictor {
     const before = t.textBefore();
     const d = before ? predictData() : null;
     if (!before || !d) return false;
-    const items = predictNext(d.phrases, before);
+    const items = predictNext(d.phrases, before, 9, ngramModels(d, "zh"));
     if (!items.length) return false;
     show("next", items, (i) => {
       hidePredictions();

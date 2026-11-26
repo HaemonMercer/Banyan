@@ -6,6 +6,7 @@
 //! 文件操作經過 `Doc`（TSF 的實作在 `tsf/session.rs`，測試用字串），所以整個狀態機是可以測試的純邏輯。
 
 use super::learn::Learned;
+use super::ngram::{Weighted, en_contexts, ngram_scores};
 use super::predict::{
     Scheme, code_radicals, data, page_count, page_items, predict_after, predict_chars, predict_next, predict_words, word_after,
     word_before,
@@ -484,7 +485,8 @@ impl Machine {
             return;
         }
         let Some(b) = doc.before() else { return };
-        let items = predict_next(&data().phrases, &b, 9);
+        let d = data();
+        let items = predict_next(&d.phrases, &b, 9, &[Weighted { model: &d.zh_model, weight: 1.0 }]);
         if !items.is_empty() {
             self.list = Some(List::new(Kind::Next, items));
         }
@@ -524,14 +526,18 @@ impl Machine {
     fn predict_word(&mut self, b: &[char]) {
         let d = data();
         if let Some(w) = word_before(b) {
-            let items = predict_words(&d.english, &self.learned.words, &w, 5);
+            // 前面打完的字預測的下一個字：符合正在打的字的排前面
+            let ctx = en_contexts(&b[..b.len() - w.chars().count()]);
+            let boost = ngram_scores(&[Weighted { model: &d.en_model, weight: 1.0 }], &ctx, |_| true);
+            let items = predict_words(&d.english, &self.learned.words, &w, 5, &boost);
             if !items.is_empty() {
                 let mut l = List::new(Kind::Word, items);
                 l.word = w;
                 self.list = Some(l);
             }
         } else if let Some(prev) = word_after(b) {
-            let items = predict_after(&d.english_next, &self.learned.pairs, &prev, 5);
+            let m = [Weighted { model: &d.en_model, weight: 1.0 }];
+            let items = predict_after(&d.english_next, &self.learned.pairs, &prev, 5, &m, &en_contexts(b));
             if !items.is_empty() {
                 self.list = Some(List::new(Kind::After, items));
             }

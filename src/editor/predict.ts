@@ -8,9 +8,23 @@
  *   碼表是 Rime 倉頡五代、字頻與聯想詞來自 rime-essay（`predict/`，`scripts/build-predict.mjs` 產生）。
  * - 英文下一個字：打完一個字、空一格後，列出常接在它後面的字（`predict/english-next.txt` 與使用者寫過的接法）。
  * - 聯想：選好字後，列出以游標前一兩個字開頭的詞，顯示接下來的字。
+ * - 下一個字的模型（`ngram.ts`）：從大量文本歸納「前面幾個字 → 接下來的字」，聯想與英文下一個字都先用它。
+ *   內建的用維基百科訓練（`predict/zh-ngram.txt`、`en-ngram.txt`，`scripts/train-predict.ts`），
+ *   使用者還有兩份：設定裡選資料夾訓練的（`setFolderNgram`，`predictLearn.ts`）與日記、頁面算出來的（`myNgram`）。
  *
  * 除了 `loadPredictData` 與設定，都是純函式。
  */
+import {
+  hanOnly,
+  NgramTrainer,
+  ngramScores,
+  parseNgram,
+  topScores,
+  zhContexts,
+  type NgramLang,
+  type NgramModel,
+  type WeightedModel,
+} from "./ngram";
 
 export type ChineseInput = "cangjie" | "quick" | "off";
 
@@ -164,6 +178,9 @@ export interface PredictData {
   english: string[];
   /** 內建的英文下一個字 */
   englishNext: Map<string, string[]>;
+  /** 內建的下一個字模型 */
+  zhModel: NgramModel;
+  enModel: NgramModel;
 }
 
 export function parseChars(text: string): CharEntry[] {
@@ -223,26 +240,31 @@ export function predictChars(chars: CharEntry[], code: string, mode: "cangjie" |
   return [...exact, ...more].slice(0, limit);
 }
 
-/** 聯想：游標前的文字 → 接下來可能打的字（詞的其餘部分）；先用最後兩個字，再用最後一個字 */
-export function predictNext(phrases: Map<string, string[]>, before: string, limit = 9): Prediction[] {
+/**
+ * 聯想：游標前的文字 → 接下來可能打的字。兩種來源一起排：下一個字的模型（models，看前面最多三個字）
+ * 與詞庫（rime-essay 的常用詞，以最後兩個字、最後一個字開頭的詞的其餘部分，越前面的詞分數越高）。
+ * 詞庫是一般文章的詞頻，可以平衡內建模型（維基百科）偏百科的用字。
+ */
+export function predictNext(phrases: Map<string, string[]>, before: string, limit = 9, models: WeightedModel[] = []): Prediction[] {
   const tail = [...before].slice(-2);
-  const out: Prediction[] = [];
-  const seen = new Set<string>();
-  const add = (stem: string) => {
-    if (!stem || !/^[㐀-鿿豈-﫿]+$/.test(stem)) return;
+  const score = ngramScores(models, zhContexts(before), hanOnly);
+  const add = (stem: string, weight: number) => {
+    if (!stem || !/^[㐀-鿿豈-﫿]+$/.test(stem)) return;
+    let rank = 0;
     for (const w of phrases.get(String.fromCodePoint(stem.codePointAt(0)!)) ?? []) {
-      if (out.length >= limit) return;
+      if (rank >= PHRASE_RANKS) return;
       if (w.length <= stem.length || !w.startsWith(stem)) continue;
       const rest = w.slice(stem.length);
-      if (seen.has(rest)) continue;
-      seen.add(rest);
-      out.push({ text: rest });
+      score.set(rest, (score.get(rest) ?? 0) + weight / (rank++ + 2));
     }
   };
-  if (tail.length === 2) add(tail.join(""));
-  add(tail[tail.length - 1] ?? "");
-  return out;
+  if (tail.length === 2) add(tail.join(""), 0.6);
+  add(tail[tail.length - 1] ?? "", 0.4);
+  return topScores(score, limit).map((text) => ({ text }));
 }
+
+/** 詞庫每個前綴最多看幾個詞 */
+const PHRASE_RANKS = 20;
 
 /** 游標前面正在打的英文單字（一個字母以上，前面不能緊接數字或撇號） */
 export function wordBefore(before: string): string | null {
@@ -283,15 +305,21 @@ export function countPairs(texts: Iterable<string>): Map<string, Map<string, num
   return out;
 }
 
-/** 下一個字：使用者寫過的接法排前面（次數多的先），其次是內建的 */
+/**
+ * 下一個字：使用者寫過的接法排前面（次數多的先），其次是下一個字的模型（models，前文 contexts 長的在前，
+ * 預設只有 prev），最後是內建的清單。
+ */
 export function predictAfter(
   common: Map<string, string[]>,
   mine: Map<string, Map<string, number>>,
   prev: string,
   limit = 5,
+  models: WeightedModel[] = [],
+  contexts: string[] = [prev],
 ): Prediction[] {
   const score = new Map<string, number>();
-  (common.get(prev) ?? []).forEach((w, i) => score.set(w, 1 / (i + 10)));
+  (common.get(prev) ?? []).forEach((w, i) => score.set(w, 0.5 / (i + 10)));
+  for (const [w, n] of ngramScores(models, contexts)) score.set(w, (score.get(w) ?? 0) + n / 2);
   for (const [w, n] of mine.get(prev) ?? []) score.set(w, (score.get(w) ?? 0) + n);
   return [...score.entries()]
     .sort((a, b) => b[1] - a[1])
@@ -315,12 +343,23 @@ export function countWords(texts: Iterable<string>): Map<string, number> {
  * 英文補完：以 prefix 開頭、比它長的字。使用者寫過兩次以上的字排前面（次數多的先），其次是常用字。
  * 大小寫跟著打的字：開頭大寫就大寫開頭，全部大寫（兩個字母以上）就全部大寫。
  */
-export function predictWords(common: string[], mine: Map<string, number>, prefix: string, limit = 5): Prediction[] {
+export function predictWords(
+  common: string[],
+  mine: Map<string, number>,
+  prefix: string,
+  limit = 5,
+  /** 前文（前面打完的字）預測的下一個字的分數：符合 prefix 的排前面 */
+  after?: Map<string, number>,
+): Prediction[] {
   const p = prefix.toLowerCase();
   const score = new Map<string, number>();
   common.forEach((w, i) => {
     if (w.length > p.length && w.startsWith(p)) score.set(w, 1 / (i + 10));
   });
+  for (const [w, n] of after ?? []) {
+    const l = w.toLowerCase();
+    if (l.length > p.length && l.startsWith(p)) score.set(l, (score.get(l) ?? 0) + n * 2);
+  }
   for (const [w, n] of mine) {
     if (n < 2 || w.length <= p.length || !w.startsWith(p)) continue;
     score.set(w, (score.get(w) ?? 0) + n);
@@ -348,13 +387,18 @@ export function loadPredictData(): Promise<PredictData> {
     import("./predict/phrases.txt?raw"),
     import("./predict/english.txt?raw"),
     import("./predict/english-next.txt?raw"),
-  ]).then(([c, p, e, n]) => {
+    import("./predict/zh-ngram.txt?raw"),
+    import("./predict/en-ngram.txt?raw"),
+  ]).then(([c, p, e, n, zh, en]) => {
     data = {
       chars: parseChars(c.default),
       phrases: parsePhrases(p.default),
       english: parseWords(e.default),
       englishNext: parseNextWords(n.default),
+      zhModel: parseNgram(zh.default),
+      enModel: parseNgram(en.default),
     };
+    dictWords = null;
     return data;
   });
   return loading;
@@ -369,6 +413,8 @@ export function predictData(): PredictData | null {
 let corpus: string[] = [];
 let corpusWords: Map<string, number> | null = null;
 let corpusPairs: Map<string, Map<string, number>> | null = null;
+let corpusNgram: Partial<Record<NgramLang, NgramModel>> = {};
+let dictWords: Set<string> | null = null;
 
 let recount: ReturnType<typeof setTimeout> | null = null;
 
@@ -379,12 +425,13 @@ let recount: ReturnType<typeof setTimeout> | null = null;
  */
 export function setPredictCorpus(texts: string[]) {
   corpus = texts;
-  if (!corpusWords && !corpusPairs) return;
+  if (!corpusWords && !corpusPairs && !corpusNgram.zh && !corpusNgram.en) return;
   if (recount) clearTimeout(recount);
   recount = setTimeout(() => {
     recount = null;
     corpusWords = null;
     corpusPairs = null;
+    corpusNgram = {};
   }, 3000);
 }
 
@@ -396,4 +443,32 @@ export function myPairs(): Map<string, Map<string, number>> {
 export function myWords(): Map<string, number> {
   corpusWords ??= countWords(corpus);
   return corpusWords;
+}
+
+/** 日記、頁面算出來的下一個字模型（中文分詞要等內建資料載入） */
+export function myNgram(lang: NgramLang): NgramModel {
+  const cached = corpusNgram[lang];
+  if (cached) return cached;
+  const d = data;
+  if (lang === "zh" && !d) return new Map();
+  if (lang === "zh") dictWords ??= new Set([...d!.phrases.values()].flat());
+  const t = new NgramTrainer(lang, dictWords ?? new Set());
+  for (const text of corpus) t.feed(text);
+  return (corpusNgram[lang] = t.model({ minTotal: 1, minCount: 1 }));
+}
+
+const folderNgram: Record<NgramLang, NgramModel> = { zh: new Map(), en: new Map() };
+
+/** 設定裡選資料夾訓練的模型（`predictLearn.ts` 讀檔後傳進來；空字串＝沒有） */
+export function setFolderNgram(lang: NgramLang, text: string) {
+  folderNgram[lang] = parseNgram(text);
+}
+
+/** 預測下一個字用的所有模型：使用者自己的（資料夾、日記與頁面）比內建的重 */
+export function ngramModels(d: PredictData, lang: NgramLang): WeightedModel[] {
+  return [
+    { model: lang === "zh" ? d.zhModel : d.enModel, weight: 1 },
+    { model: folderNgram[lang], weight: 2 },
+    { model: myNgram(lang), weight: 2 },
+  ];
 }

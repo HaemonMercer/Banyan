@@ -3,6 +3,8 @@
 //! 資料和 App 用同一份（`src/editor/predict/`，`scripts/build-predict.mjs` 從 Rime 產生），編譯時嵌進 DLL。
 
 use std::collections::HashMap;
+
+use super::ngram::{Model, Weighted, is_han, ngram_scores, parse_ngram, zh_contexts};
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +65,9 @@ pub struct Data {
     pub english: Vec<String>,
     /// 內建的英文下一個字
     pub english_next: HashMap<String, Vec<String>>,
+    /// 內建的下一個字模型（`ngram.rs`）
+    pub zh_model: Model,
+    pub en_model: Model,
 }
 
 pub fn parse_chars(text: &str) -> Vec<CharEntry> {
@@ -130,6 +135,8 @@ pub fn data() -> &'static Data {
         phrases: parse_phrases(dict!("phrases.txt")),
         english: parse_words(dict!("english.txt")),
         english_next: parse_next_words(dict!("english-next.txt")),
+        zh_model: parse_ngram(dict!("zh-ngram.txt")),
+        en_model: parse_ngram(dict!("en-ngram.txt")),
     })
 }
 
@@ -159,20 +166,21 @@ pub fn predict_chars(chars: &[CharEntry], code: &str, scheme: Scheme, limit: usi
     exact
 }
 
-fn is_han(c: char) -> bool {
-    matches!(c as u32, 0x3400..=0x9FFF | 0xF900..=0xFAFF)
-}
+/// 詞庫每個前綴最多看幾個詞
+const PHRASE_RANKS: usize = 20;
 
-/// 聯想：游標前的文字 → 接下來可能打的字（詞的其餘部分）；先用最後兩個字，再用最後一個字
-pub fn predict_next(phrases: &HashMap<char, Vec<String>>, before: &[char], limit: usize) -> Vec<String> {
+/// 聯想：游標前的文字 → 接下來可能打的字。兩種來源一起排：下一個字的模型（看前面最多三個字）
+/// 與詞庫（以最後兩個字、最後一個字開頭的詞的其餘部分，越前面的詞分數越高）
+pub fn predict_next(phrases: &HashMap<char, Vec<String>>, before: &[char], limit: usize, models: &[Weighted]) -> Vec<String> {
     let tail = &before[before.len().saturating_sub(2)..];
-    let mut out: Vec<String> = Vec::new();
-    let mut add = |stem: &[char]| {
+    let mut score = ngram_scores(models, &zh_contexts(before), |w| w.chars().all(is_han));
+    let mut add = |stem: &[char], weight: f64| {
         if stem.is_empty() || !stem.iter().all(|&c| is_han(c)) {
             return;
         }
+        let mut rank = 0;
         for w in phrases.get(&stem[0]).map(|v| v.as_slice()).unwrap_or(&[]) {
-            if out.len() >= limit {
+            if rank >= PHRASE_RANKS {
                 return;
             }
             let wc: Vec<char> = w.chars().collect();
@@ -180,18 +188,17 @@ pub fn predict_next(phrases: &HashMap<char, Vec<String>>, before: &[char], limit
                 continue;
             }
             let rest: String = wc[stem.len()..].iter().collect();
-            if !out.contains(&rest) {
-                out.push(rest);
-            }
+            bump(&mut score, &rest, weight / (rank as f64 + 2.0));
+            rank += 1;
         }
     };
     if tail.len() == 2 {
-        add(tail);
+        add(tail, 0.6);
     }
     if let Some(l) = tail.last() {
-        add(std::slice::from_ref(l));
+        add(std::slice::from_ref(l), 0.4);
     }
-    out
+    ranked(score, limit)
 }
 
 fn word_char(c: char) -> bool {
@@ -246,16 +253,21 @@ fn bump(score: &mut Vec<(String, f64)>, w: &str, n: f64) {
     }
 }
 
-/// 下一個字：使用者寫過的接法排前面（次數多的先），其次是內建的
+/// 下一個字：使用者寫過的接法排前面（次數多的先），其次是下一個字的模型（前文 contexts 長的在前），最後是內建的清單
 pub fn predict_after(
     common: &HashMap<String, Vec<String>>,
     mine: &HashMap<String, Vec<(String, u32)>>,
     prev: &str,
     limit: usize,
+    models: &[Weighted],
+    contexts: &[String],
 ) -> Vec<String> {
     let mut score: Vec<(String, f64)> = Vec::new();
     for (i, w) in common.get(prev).into_iter().flatten().enumerate() {
-        bump(&mut score, w, 1.0 / (i as f64 + 10.0));
+        bump(&mut score, w, 0.5 / (i as f64 + 10.0));
+    }
+    for (w, n) in ngram_scores(models, contexts, |_| true) {
+        bump(&mut score, &w, n / 2.0);
     }
     for (w, n) in mine.get(prev).into_iter().flatten() {
         bump(&mut score, w, *n as f64);
@@ -264,12 +276,25 @@ pub fn predict_after(
 }
 
 /// 英文補完：以 prefix 開頭、比它長的字。使用者打過兩次以上的字排前面，其次是常用字；大小寫跟著打的字
-pub fn predict_words(common: &[String], mine: &HashMap<String, u32>, prefix: &str, limit: usize) -> Vec<String> {
+/// after：前文預測的下一個字的分數，符合 prefix 的排前面
+pub fn predict_words(
+    common: &[String],
+    mine: &HashMap<String, u32>,
+    prefix: &str,
+    limit: usize,
+    after: &[(String, f64)],
+) -> Vec<String> {
     let p = prefix.to_lowercase();
     let mut score: Vec<(String, f64)> = Vec::new();
     for (i, w) in common.iter().enumerate() {
         if w.len() > p.len() && w.starts_with(&p) {
             score.push((w.clone(), 1.0 / (i as f64 + 10.0)));
+        }
+    }
+    for (w, n) in after {
+        let l = w.to_lowercase();
+        if l.len() > p.len() && l.starts_with(&p) {
+            bump(&mut score, &l, n * 2.0);
         }
     }
     let mut mine: Vec<(&String, &u32)> = mine.iter().collect();
@@ -301,6 +326,7 @@ pub fn predict_words(common: &[String], mine: &HashMap<String, u32>, prefix: &st
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::ngram::en_contexts;
 
     fn cs(s: &str) -> Vec<char> {
         s.chars().collect()
@@ -334,13 +360,13 @@ mod tests {
     #[test]
     fn next() {
         let d = data();
-        assert!(predict_next(&d.phrases, &cs("我們明"), 9).contains(&"天".to_string()));
+        assert!(predict_next(&d.phrases, &cs("我們明"), 9, &[]).contains(&"天".to_string()));
         let mut tiny = HashMap::new();
         tiny.insert('天', vec!["天氣".to_string(), "天空".to_string()]);
         tiny.insert('明', vec!["明天見".to_string()]);
-        assert_eq!(predict_next(&tiny, &cs("明天"), 9), vec!["見", "氣", "空"]);
-        assert!(predict_next(&d.phrases, &cs("hello"), 9).is_empty());
-        assert!(predict_next(&d.phrases, &cs("，"), 9).is_empty());
+        assert_eq!(predict_next(&tiny, &cs("明天"), 9, &[]), vec!["見", "氣", "空"]);
+        assert!(predict_next(&d.phrases, &cs("hello"), 9, &[]).is_empty());
+        assert!(predict_next(&d.phrases, &cs("，"), 9, &[]).is_empty());
     }
 
     #[test]
@@ -351,14 +377,14 @@ mod tests {
         assert_eq!(word_before(&cs("中文ab")).as_deref(), Some("ab"));
         assert_eq!(word_before(&cs("abc1")), None);
         let d = data();
-        assert_eq!(predict_words(&d.english, &HashMap::new(), "beca", 5)[0], "because");
+        assert_eq!(predict_words(&d.english, &HashMap::new(), "beca", 5, &[])[0], "because");
         let mut mine = HashMap::new();
         mine.insert("banyan".to_string(), 3);
         mine.insert("bandwidth".to_string(), 1);
-        assert_eq!(predict_words(&d.english, &mine, "ban", 5)[0], "banyan");
-        assert_eq!(predict_words(&d.english, &mine, "Ban", 5)[0], "Banyan");
-        assert_eq!(predict_words(&d.english, &mine, "BAN", 5)[0], "BANYAN");
-        assert!(!predict_words(&d.english, &mine, "ban", 5).contains(&"bandwidth".to_string()));
+        assert_eq!(predict_words(&d.english, &mine, "ban", 5, &[])[0], "banyan");
+        assert_eq!(predict_words(&d.english, &mine, "Ban", 5, &[])[0], "Banyan");
+        assert_eq!(predict_words(&d.english, &mine, "BAN", 5, &[])[0], "BANYAN");
+        assert!(!predict_words(&d.english, &mine, "ban", 5, &[]).contains(&"bandwidth".to_string()));
     }
 
     #[test]
@@ -371,11 +397,30 @@ mod tests {
         assert_eq!(word_after(&cs("page3 ")), None);
         let d = data();
         let none = HashMap::new();
-        assert_eq!(predict_after(&d.english_next, &none, "want", 5)[0], "to");
-        assert_eq!(predict_after(&d.english_next, &none, "thank", 5), vec!["you"]);
-        assert!(predict_after(&d.english_next, &none, "zebra", 5).is_empty());
+        assert_eq!(predict_after(&d.english_next, &none, "want", 5, &[], &["want".to_string()])[0], "to");
+        assert_eq!(predict_after(&d.english_next, &none, "thank", 5, &[], &["thank".to_string()]), vec!["you"]);
+        assert!(predict_after(&d.english_next, &none, "zebra", 5, &[], &["zebra".to_string()]).is_empty());
         let mut mine = HashMap::new();
         mine.insert("banyan".to_string(), vec![("notes".to_string(), 2), ("app".to_string(), 1)]);
-        assert_eq!(predict_after(&d.english_next, &mine, "banyan", 5), vec!["notes", "app"]);
+        assert_eq!(predict_after(&d.english_next, &mine, "banyan", 5, &[], &["banyan".to_string()]), vec!["notes", "app"]);
+    }
+
+    #[test]
+    fn with_model() {
+        let model = parse_ngram("明天\t10\t早上 6 見 4\nwant to\t9\tgo 9\nto\t20\tbe 20\n");
+        let m = [Weighted { model: &model, weight: 1.0 }];
+        let mut phrases = HashMap::new();
+        phrases.insert('明', vec!["明天".to_string(), "明白".to_string()]);
+        assert_eq!(predict_next(&phrases, &cs("明天"), 9, &m), vec!["早上", "見"]);
+        let none = HashMap::new();
+        let after = |b: &str| predict_after(&HashMap::new(), &none, "to", 5, &m, &en_contexts(&cs(b)));
+        assert_eq!(after("want to ")[0], "go");
+        assert_eq!(after("used to ")[0], "be");
+        let boost = ngram_scores(&m, &en_contexts(&cs("want to ")), |_| true);
+        let common = ["good".to_string(), "go".to_string()];
+        assert_eq!(predict_words(&common, &HashMap::new(), "g", 5, &boost)[0], "go");
+        assert_eq!(predict_words(&common, &HashMap::new(), "g", 5, &[])[0], "good");
+        // 內建的模型：「明天」後面不是只有詞庫的接法
+        assert!(!predict_next(&data().phrases, &cs("我們"), 9, &[Weighted { model: &data().zh_model, weight: 1.0 }]).is_empty());
     }
 }
