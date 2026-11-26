@@ -24,7 +24,7 @@
 | CSS class | 模組前綴＋kebab-case | `desk-switch`、`sv-pop`、`mm-bar` |
 
 - **Windows 不分大小寫**：同一資料夾裡不能有只差大小寫的檔名（例如 `refIndex.ts` 與 `RefIndex.tsx`）。
-- 新的資料種類或子資料夾要同時加進 Rust 的 `DATA_SUBDIRS`，並用 `data_root()` 取得位置。
+- 新的資料種類或子資料夾：使用者的內容放上層、Banyan 自己管理的放 `.banyan/` 底下，在 `lib.rs` 開頭加路徑常數並用 `data_dir()` 取得位置；新的上層資料夾要加進 `DATA_SUBDIRS`，搬了位置要加進 `MOVED_DIRS`。讀的時候不要建立資料夾。
 
 ## 3. TypeScript 與 React
 
