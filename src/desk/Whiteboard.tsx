@@ -10,6 +10,7 @@ import {
   DocIcon,
   BoardIcon,
   DrawIcon,
+  SketchIcon,
   FitIcon,
   MinusIcon,
   NoteIcon,
@@ -29,10 +30,11 @@ import { parseDiagram } from "./draw";
 import { loadImages, pngBlob, toSvg } from "./drawExport";
 import { copyPng, svgToPng } from "./imageClip";
 import { mapSvg } from "./mindmapExport";
+import { snapCard, snapItems, snapPng } from "./cardImage";
 import { DrawView } from "./DrawView";
 import { newCardWorkbook, sheetCardSize, sheetPreview, tabularClip } from "./boardSheet";
 import { SheetView } from "../sheet/SheetView";
-import { parseWorkbook, serializeWorkbook, type Workbook } from "../sheet/model";
+import { parseWorkbook, serializeWorkbook, titleCss, type Workbook } from "../sheet/model";
 import { COLORS, COLOR_LABELS, type Color } from "../editor/inline";
 import { dayTitle, isDateKey, weekday } from "../journal/journal";
 import type { Docs } from "../journal/useJournals";
@@ -369,9 +371,25 @@ export function Whiteboard(props: Props) {
   /** 心智圖：選取的主題、正在編輯的主題、拖曳中的主題 */
   const [topicSel, setTopicSelState] = useState<{ map: string; topic: string } | null>(null);
   const topicSelRef = useRef<{ map: string; topic: string } | null>(null);
+  /** 同一張圖裡所有選取的主題（含 `topicSel`；Ctrl／Shift＋點、框選可以選好幾個） */
+  const [topicMany, setTopicManyState] = useState<string[]>([]);
+  const topicManyRef = useRef<string[]>([]);
+  /** 選一個主題（其他選取的主題取消） */
   const setTopicSel = useCallback((t: { map: string; topic: string } | null) => {
     topicSelRef.current = t;
     setTopicSelState(t);
+    topicManyRef.current = t ? [t.topic] : [];
+    setTopicManyState(topicManyRef.current);
+  }, []);
+  /** 選好幾個主題；`main` 是工具列、按鍵操作的那一個（省略或不在裡面就是最後一個） */
+  const setTopicPick = useCallback((map: string, topics: string[], main?: string) => {
+    const list = [...new Set(topics)];
+    const primary = main && list.includes(main) ? main : list[list.length - 1];
+    const t = primary ? { map, topic: primary } : null;
+    topicSelRef.current = t;
+    setTopicSelState(t);
+    topicManyRef.current = t ? list : [];
+    setTopicManyState(topicManyRef.current);
   }, []);
   type Editing = { map: string; topic: string; text: string; selectAll: boolean };
 
@@ -389,9 +407,10 @@ export function Whiteboard(props: Props) {
     const ts = topicSelRef.current;
     if (ts) {
       const m = board.maps.find((x) => x.id === ts.map);
-      if (!m || !findTopic(m, ts.topic)) setTopicSel(null);
+      const alive = m ? topicManyRef.current.filter((id) => findTopic(m, id)) : [];
+      if (alive.length !== topicManyRef.current.length) setTopicPick(ts.map, alive, ts.topic);
     }
-  }, [board, select, setTopicSel]);
+  }, [board, select, setTopicPick]);
 
   const [menu, setMenu] = useState<Menu | null>(null);
   const [picker, setPicker] = useState<Picker | null>(null);
@@ -489,17 +508,41 @@ export function Whiteboard(props: Props) {
     const t = setTimeout(() => setNotice(null), 4000);
     return () => clearTimeout(t);
   }, [notice]);
-  /** 心智圖或 Draw 卡片複製成圖片（PNG） */
-  const copyAsImage = (what: { map: string } | { card: string }) => {
+  /** 心智圖（選的主題和它底下的主題，中心主題是整張圖）或卡片複製成圖片（PNG；Draw 用匯出的圖，其他卡片拍下畫面） */
+  const copyAsImage = (what: { map: string; topics?: string[] } | { card: string } | { items: string[] }) => {
     const b = boardRef.current;
     let make: (() => Promise<Blob>) | null = null;
     let label = "";
-    if ("map" in what) {
+    if ("items" in what) {
+      // 群選：一張圖裡放選取的卡片、區段（連同裡面的東西）、心智圖，以及兩端都在裡面的連線
+      const ids = new Set(what.items);
+      const secs = b.sections.filter((x) => ids.has(x.id));
+      const inside = (r: Rect) => secs.some((sec) => r.x >= sec.x && r.y >= sec.y && r.x + r.w <= sec.x + sec.w && r.y + r.h <= sec.y + sec.h);
+      for (const c of b.cards) if (inside(rectOf(c))) ids.add(c.id);
+      for (const m of b.maps) if (inside(mapBounds(m))) ids.add(m.id);
+      const edges = new Set(b.edges.filter((ed) => ids.has(ed.from) && ids.has(ed.to)).map((ed) => ed.id));
+      const rect = boundsOf(rectsOf(b, ids));
+      const world = rootRef.current?.querySelector<HTMLElement>(".board-world");
+      if (rect && world) {
+        const keep = (el: Element) => {
+          const h = el as HTMLElement;
+          if (h.dataset.id) return ids.has(h.dataset.id);
+          if (h.dataset.mapRoot) return ids.has(h.dataset.mapRoot);
+          if (el.classList.contains("board-edges")) return true;
+          const edge = h.dataset.edge ?? el.querySelector<HTMLElement>("[data-edge]")?.dataset.edge;
+          return !!edge && edges.has(edge);
+        };
+        const snap = snapItems(world, keep, rect);
+        make = () => snapPng(snap);
+        label = `${what.items.length} items`;
+      }
+    } else if ("map" in what) {
       const m = b.maps.find((x) => x.id === what.map);
       if (m) {
-        const { svg, w, h } = mapSvg(m);
+        const { svg, w, h } = mapSvg(m, what.topics);
         make = () => svgToPng(svg, w, h);
-        label = "mind map";
+        const n = what.topics?.length ?? 0;
+        label = !n || what.topics!.includes(m.root.id) ? "mind map" : n > 1 ? `${n} topics` : "topic";
       }
     } else {
       const c = b.cards.find((x) => x.id === what.card);
@@ -507,6 +550,14 @@ export function Whiteboard(props: Props) {
         const d = parseDiagram(c.text ?? "");
         make = () => pngBlob(d);
         label = "diagram";
+      } else if (c && canCopyImage(c)) {
+        // 其他卡片：拍下畫面上的樣子（要在這裡同步拍，之後才非同步畫成 PNG）
+        const el = rootRef.current?.querySelector<HTMLElement>(`.board-card[data-id="${CSS.escape(c.id)}"]`);
+        if (el) {
+          const snap = snapCard(el);
+          make = () => snapPng(snap);
+          label = "card";
+        }
       }
     }
     if (!make) return;
@@ -514,6 +565,18 @@ export function Whiteboard(props: Props) {
       () => setNotice(`Copied ${label} as image`),
       (err) => setNotice(`Couldn't copy: ${err instanceof Error ? err.message : String(err)}`),
     );
+  };
+
+  /** 選取的東西複製成圖片：只有一張卡片或心智圖時用它自己的圖，其他（好幾個、區段）拍成一張 */
+  const copySelectionImage = (sel: readonly string[]) => {
+    const b = boardRef.current;
+    if (sel.length === 1) {
+      const c = b.cards.find((x) => x.id === sel[0]);
+      if (c && canCopyImage(c)) return copyAsImage({ card: c.id });
+      if (b.maps.some((m) => m.id === sel[0])) return copyAsImage({ map: sel[0] });
+    }
+    const items = sel.filter((id) => b.cards.some((c) => c.id === id) || b.sections.some((x) => x.id === id) || b.maps.some((m) => m.id === id));
+    if (items.length) copyAsImage({ items });
   };
 
   const focusCanvas = () => rootRef.current?.focus({ preventScroll: true });
@@ -532,7 +595,7 @@ export function Whiteboard(props: Props) {
     setPicker(null);
     setSend(null);
     if (editRef.current) endEdit("blur");
-    if (!t.closest("[data-topic], [data-fold]") && e.button === 0 && !spaceRef.current) setTopicSel(null);
+    if (!t.closest("[data-topic], [data-fold]") && e.button === 0 && !spaceRef.current && !(e.shiftKey || e.ctrlKey || e.metaKey)) setTopicSel(null);
     const x0 = e.clientX;
     const y0 = e.clientY;
 
@@ -567,6 +630,14 @@ export function Whiteboard(props: Props) {
       const tid = topicEl.dataset.topic!;
       const m = base.maps.find((x) => x.id === mapId);
       if (!m) return;
+      if (additive) {
+        // Ctrl／Shift＋點：加進或拿掉（同一張圖；換一張圖就重新開始）
+        select([]);
+        const cur = topicSelRef.current?.map === mapId ? topicManyRef.current : [];
+        if (cur.includes(tid)) setTopicPick(mapId, cur.filter((x) => x !== tid), topicSelRef.current?.topic);
+        else setTopicPick(mapId, [...cur, tid], tid);
+        return;
+      }
       setTopicSel({ map: mapId, topic: tid });
       if (tid === m.root.id) {
         const keep = selRef.current.includes(mapId);
@@ -769,6 +840,8 @@ export function Whiteboard(props: Props) {
 
     // 空白處：框選（沒拖曳就是取消選取）
     const keep = additive ? selRef.current : [];
+    const ts0 = topicSelRef.current;
+    const keepTopics = additive && ts0 ? { map: ts0.map, topics: topicManyRef.current, main: ts0.topic } : null;
     const v = viewport();
     let moved = false;
     track(
@@ -790,6 +863,19 @@ export function Whiteboard(props: Props) {
           ...b.sections.filter((s) => contains(wr, s)).map((s) => s.id),
           ...b.maps.filter((m) => intersects(wr, layoutMap(m).nodes.get(m.root.id)!)).map((m) => m.id),
         ];
+        // 沒框到卡片、區段、中心主題，只框到一張圖的主題：選那些主題（Ctrl／Shift 加進原本選的主題）
+        const topicHits = hits.length
+          ? []
+          : b.maps.flatMap((m) => [...layoutMap(m).nodes.values()].filter((n) => intersects(wr, n)).map((n) => ({ map: m.id, topic: n.id })));
+        if (!keep.length && new Set(topicHits.map((h) => h.map)).size === 1) {
+          const map = topicHits[0].map;
+          const prev = keepTopics?.map === map ? keepTopics.topics : [];
+          select([]);
+          setTopicPick(map, [...prev, ...topicHits.map((h) => h.topic)], keepTopics?.main);
+          return;
+        }
+        if (keepTopics) setTopicPick(keepTopics.map, keepTopics.topics, keepTopics.main);
+        else if (topicSelRef.current) setTopicSel(null);
         select([...new Set([...keep, ...hits])]);
       },
       () => {
@@ -924,7 +1010,17 @@ export function Whiteboard(props: Props) {
     const b = boardRef.current;
     const m = b.maps.find((x) => x.id === ts.map);
     const f = m && findTopic(m, ts.topic);
-    if (!f) return;
+    if (!f || !m) return;
+    const many = topicManyRef.current.filter((id) => id !== m.root.id);
+    if (topicManyRef.current.length > 1 && many.length) {
+      // 好幾個：中心主題不刪（要刪整張圖就只選中心主題）；刪完選第一個還在的父主題
+      let maps = b.maps;
+      for (const id of many) maps = removeTopic(maps, ts.map, id);
+      apply({ ...b, maps });
+      const next = maps.find((x) => x.id === ts.map);
+      const parent = many.map((id) => findTopic(m, id)?.parent?.id).find((p) => p && next && findTopic(next, p));
+      return setTopicSel(parent ? { map: ts.map, topic: parent } : null);
+    }
     apply({ ...b, maps: removeTopic(b.maps, ts.map, ts.topic) });
     if (!f.parent) return setTopicSel(null);
     // 選同層的下一個（沒有就上一個，再沒有就父主題）
@@ -945,6 +1041,16 @@ export function Whiteboard(props: Props) {
     else if ((e.key === "F2" || e.code === "Space") && !ctrl) startEdit(ts.map, ts.topic);
     else if (ctrl && (e.key === "." || e.code === "Period")) apply({ ...boardRef.current, maps: toggleCollapse(boardRef.current.maps, ts.map, ts.topic) });
     else if (e.key === "Escape") setTopicSel(null);
+    else if (ctrl && !e.altKey && e.key.toLowerCase() === "a") {
+      // 整張圖看得到的主題
+      const all: string[] = [];
+      const walk = (t: typeof m.root) => {
+        all.push(t.id);
+        if (!t.collapsed) t.children.forEach(walk);
+      };
+      walk(m.root);
+      setTopicPick(ts.map, all, ts.topic);
+    }
     else if (!ctrl && !e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowRight")) {
       const n = neighbor(m, ts.topic, e.key);
       if (n) {
@@ -997,7 +1103,10 @@ export function Whiteboard(props: Props) {
     if (topicEl) {
       setPicker(null);
       select([]);
-      setTopicSel({ map: topicEl.dataset.map!, topic: topicEl.dataset.topic! });
+      const tm = topicEl.dataset.map!;
+      const tt = topicEl.dataset.topic!;
+      if (topicSelRef.current?.map === tm && topicManyRef.current.includes(tt)) setTopicPick(tm, topicManyRef.current, tt);
+      else setTopicSel({ map: tm, topic: tt });
       setMenu({ kind: "topic", map: topicEl.dataset.map!, topic: topicEl.dataset.topic!, x, y });
       return;
     }
@@ -1028,7 +1137,10 @@ export function Whiteboard(props: Props) {
     if (topicKey(e)) {
       // 心智圖的主題
     } else if (ctrl && !e.altKey && (k === "z" || k === "y")) undo(k === "y" || e.shiftKey);
-    else if (ctrl && k === "a") select([...boardRef.current.cards, ...boardRef.current.sections, ...boardRef.current.maps].map((x) => x.id));
+    else if (ctrl && e.shiftKey && !e.altKey && k === "c" && selRef.current.length) {
+      // 複製成圖片（和 Draw 一樣是 Ctrl＋Shift＋C）：一張卡片、一張心智圖，或群選的全部
+      copySelectionImage(selRef.current);
+    } else if (ctrl && k === "a") select([...boardRef.current.cards, ...boardRef.current.sections, ...boardRef.current.maps].map((x) => x.id));
     else if (ctrl && !e.altKey && k === "d" && selRef.current.length) {
       const clip = copyItems(boardRef.current, selRef.current, heightsRef.current);
       const res = pasteItems(boardRef.current, clip, 24, 24);
@@ -1518,7 +1630,7 @@ export function Whiteboard(props: Props) {
           <MindMapView
             key={m.id}
             map={m}
-            selected={topicSel?.map === m.id ? topicSel.topic : null}
+            selected={topicSel?.map === m.id ? topicMany : null}
             mapSelected={selectedSet.has(m.id)}
             editing={editing?.map === m.id ? editing : null}
             dragging={mmDrag?.map === m.id ? mmDrag.topic : null}
@@ -1710,9 +1822,9 @@ export function Whiteboard(props: Props) {
         {(selected.length > 0 || topicSel) && (
           <>
             <span className="bt-sep" />
-            {selected.length > 1 && (
-              <span className="bt-count" title={`${selected.length} selected`}>
-                {selected.length}
+            {(selected.length > 1 || topicMany.length > 1) && (
+              <span className="bt-count" title={`${selected.length || topicMany.length} selected`}>
+                {selected.length || topicMany.length}
               </span>
             )}
             {(topicSel || [...board.cards, ...board.maps].some((c) => selectedSet.has(c.id))) && (
@@ -1783,7 +1895,9 @@ export function Whiteboard(props: Props) {
           }}
           onTopic={(patch) => {
             const b = boardRef.current;
-            apply({ ...b, maps: setTopicLook(b.maps, topicSel.map, topicSel.topic, patch) });
+            let maps = b.maps;
+            for (const id of topicManyRef.current.length ? topicManyRef.current : [topicSel.topic]) maps = setTopicLook(maps, topicSel.map, id, patch);
+            apply({ ...b, maps });
           }}
         />
       )}
@@ -1835,6 +1949,7 @@ export function Whiteboard(props: Props) {
           menu={menu}
           board={board}
           count={selected.length}
+          topics={topicMany.length}
           canDeleteRef={!!props.onDeleteRef}
           onClose={() => setMenu(null)}
           act={(a) => {
@@ -1915,10 +2030,11 @@ export function Whiteboard(props: Props) {
               case "topic-send":
                 return setSend({ x: menu.x, y: menu.y });
               case "topic-image":
-                if (menu.kind === "topic") copyAsImage({ map: menu.map });
+                if (menu.kind === "topic") copyAsImage({ map: menu.map, topics: topicManyRef.current.length ? topicManyRef.current : [menu.topic] });
                 return focusCanvas();
               case "copy-image":
-                copyAsImage({ card: a.id });
+                // 右鍵在選取的東西上：整個選取；不然只有那一個
+                copySelectionImage(selRef.current.includes(a.id) ? selRef.current : [a.id]);
                 return focusCanvas();
               case "fit":
                 return fit();
@@ -2246,6 +2362,11 @@ const MediaCard = memo(function MediaCard(props: { card: Card; selected: boolean
   );
 });
 
+/** 可以複製成圖片的卡片：嵌入的影片（YouTube 等，iframe 拍不到）以外都可以 */
+function canCopyImage(c: Card): boolean {
+  return !(c.ref.kind === "media" && c.ref.type === "embed");
+}
+
 /* ─── 新增的種類（工具列 Insert ▾ 與右鍵選單共用；便利貼、頁面另外有自己的按鈕） ─── */
 
 type InsertKind = "section" | "map" | "media" | "code" | "draw" | "table";
@@ -2318,7 +2439,7 @@ const SheetCard = memo(function SheetCard(props: { card: Card; selected: boolean
         {tables.length ? (
           tables.map((t, i) => (
             <div className="bt-table" key={i}>
-              {t.showName && <div className="bt-name">{t.name}</div>}
+              {t.showName && <div className="bt-name" style={titleCss(t.titleS, false)}>{t.name}</div>}
               <table>
                 <colgroup>
                   {t.widths.map((w, c) => (
@@ -2442,7 +2563,7 @@ function SendMenu(props: {
     };
   });
   const icon = (k: DockKind) =>
-    k === "slides" ? <SlidesIcon /> : k === "word" ? <DocIcon /> : k === "sheet" ? <SheetIcon /> : k === "draw" ? <DrawIcon /> : <NoteIcon />;
+    k === "slides" ? <SlidesIcon /> : k === "word" ? <DocIcon /> : k === "sheet" ? <SheetIcon /> : k === "draw" ? <DrawIcon /> : k === "sketch" ? <SketchIcon /> : <NoteIcon />;
   return (
     <div className="popover block-menu board-menu send-menu" ref={ref} style={pos}>
       <button onClick={() => props.onPick({ tasks: true })} title="Each card becomes a task card in the first list">
@@ -2703,6 +2824,8 @@ function BoardMenu(props: {
   menu: Menu;
   board: Board;
   count: number;
+  /** 選了幾個主題 */
+  topics: number;
   /** 頁面／日記卡片可以「刪除頁面」 */
   canDeleteRef: boolean;
   onClose: () => void;
@@ -2775,12 +2898,13 @@ function BoardMenu(props: {
             <span className="label">{c.ref.kind === "sheet" ? "Edit table" : "Edit diagram"}</span>
           </button>
         )}
-        {!many && c.ref.kind === "draw" && (
+        {(many || canCopyImage(c)) && (
           <button onClick={() => act({ type: "copy-image", id: c.id })}>
             <span className="glyph">
               <ImageIcon />
             </span>
-            <span className="label">Copy as image</span>
+            <span className="label">{many ? `Copy ${props.count} items as image` : "Copy as image"}</span>
+            <span className="hint">Ctrl+Shift+C</span>
           </button>
         )}
         <button onClick={() => act({ type: "send", id: c.id })}>
@@ -2830,6 +2954,13 @@ function BoardMenu(props: {
           <span className="glyph">✎</span>
           <span className="label">Rename</span>
         </button>
+        <button onClick={() => act({ type: "copy-image", id: s.id })}>
+          <span className="glyph">
+            <ImageIcon />
+          </span>
+          <span className="label">{many ? `Copy ${props.count} items as image` : "Copy as image"}</span>
+          <span className="hint">Ctrl+Shift+C</span>
+        </button>
         {swatches(s.id, s.color)}
         <div className="popover-sep" />
         <button className="danger" onClick={() => act({ type: "remove", id: s.id })}>
@@ -2845,6 +2976,7 @@ function BoardMenu(props: {
     const f = m && findTopic(m, menu.topic);
     if (!f) return null;
     const isRoot = !f.parent;
+    const manyTopics = props.topics > 1;
     body = (
       <>
         <button onClick={() => act({ type: "topic-child" })}>
@@ -2883,14 +3015,14 @@ function BoardMenu(props: {
           <span className="glyph">
             <ImageIcon />
           </span>
-          <span className="label">Copy mind map as image</span>
+          <span className="label">{manyTopics ? `Copy ${props.topics} topics as image` : isRoot ? "Copy mind map as image" : "Copy topic as image"}</span>
         </button>
         <div className="popover-sep" />
         <button className="danger" onClick={() => act({ type: "topic-delete" })}>
           <span className="glyph">
             <TrashIcon />
           </span>
-          <span className="label">{isRoot ? "Delete mind map" : "Delete topic"}</span>
+          <span className="label">{manyTopics ? `Delete ${props.topics} topics` : isRoot ? "Delete mind map" : "Delete topic"}</span>
           <span className="hint">Delete</span>
         </button>
       </>

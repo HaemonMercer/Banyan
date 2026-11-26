@@ -8,8 +8,8 @@ import { layoutMap, lineHeight, type DropMode, type MindMap, type Topic, type To
  */
 export const MindMapView = memo(function MindMapView(props: {
   map: MindMap;
-  /** 選取的主題 */
-  selected: string | null;
+  /** 選取的主題（可以好幾個） */
+  selected: readonly string[] | null;
   /** 整張圖被框選 */
   mapSelected: boolean;
   /** 正在編輯的主題與還沒存的文字 */
@@ -57,7 +57,7 @@ export const MindMapView = memo(function MindMapView(props: {
         const drop = props.drop?.topic === id ? ` drop-${props.drop.mode}` : "";
         const cls =
           `mm-topic d${Math.min(n.depth, 2)} s-${n.shape} fill-${n.fill}` +
-          `${props.selected === id ? " selected" : ""}${props.dragging === id ? " ghosting" : ""}${drop}`;
+          `${props.selected?.includes(id) ? " selected" : ""}${props.dragging === id ? " ghosting" : ""}${drop}`;
         return (
           <div key={id} className={cls} data-topic={id} data-map={map.id} style={topicStyle(n)}>
             {editing?.topic === id ? (

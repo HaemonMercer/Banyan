@@ -4,8 +4,9 @@
  */
 
 /** SVG 字串 → PNG（scale 倍解析度） */
-export async function svgToPng(svg: string, w: number, h: number, scale = 2): Promise<Blob> {
-  const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+export async function svgToPng(svg: string, w: number, h: number, scale = 2, inline = false): Promise<Blob> {
+  // 有 foreignObject 的 SVG（卡片）要用 data URL：Chromium 從 blob 網址畫會弄髒畫布、匯不出 PNG
+  const url = inline ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}` : URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
   try {
     const img = new Image();
     await new Promise<void>((ok, bad) => {
@@ -13,6 +14,8 @@ export async function svgToPng(svg: string, w: number, h: number, scale = 2): Pr
       img.onerror = () => bad(new Error("Couldn't draw the image"));
       img.src = url;
     });
+    // 有 foreignObject 的 SVG 在 onload 時不一定畫好了，先等解碼完再畫，免得畫出空白
+    await img.decode().catch(() => {});
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(w * scale);
     canvas.height = Math.round(h * scale);

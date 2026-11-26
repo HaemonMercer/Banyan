@@ -76,34 +76,64 @@ function foldSvg(n: TopicNode, font: string): string {
   );
 }
 
-/** 整張心智圖的 SVG（白底、四周留 20px） */
-export function mapSvg(m: MindMap): { svg: string; w: number; h: number } {
+/** 主題外框（含收合數字）的範圍 */
+function boundsOf(ns: TopicNode[]): { x: number; y: number; w: number; h: number } {
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  for (const n of ns) {
+    x1 = Math.min(x1, n.x);
+    y1 = Math.min(y1, n.y);
+    x2 = Math.max(x2, n.x + n.w);
+    y2 = Math.max(y2, n.y + n.h);
+    if (n.hidden && n.depth > 0) {
+      x1 = Math.min(x1, n.fold.x - 12);
+      x2 = Math.max(x2, n.fold.x + 12);
+      y1 = Math.min(y1, n.fold.y - 8);
+      y2 = Math.max(y2, n.fold.y + 8);
+    }
+  }
+  return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+}
+
+/**
+ * 心智圖的 SVG（白底、四周留 20px）。給 `topics` 就只畫那些主題和它們底下的子主題（位置和整張圖裡一樣，
+ * 連線只畫兩端都在裡面的）；含中心主題或都找不到時是整張圖。
+ */
+export function mapSvg(m: MindMap, topics?: string | readonly string[] | null): { svg: string; w: number; h: number } {
+  const picked = new Set(typeof topics === "string" ? [topics] : (topics ?? []));
   const L = layoutMap(m);
   const texts = new Map<string, string>();
-  const walk = (t: MindMap["root"]) => {
+  /** 選的主題和它底下的主題 */
+  const part = new Set<string>();
+  const walk = (t: MindMap["root"], inside: boolean) => {
     texts.set(t.id, t.text);
-    t.children.forEach(walk);
+    const here = inside || picked.has(t.id);
+    if (here) part.add(t.id);
+    for (const c of t.children) walk(c, here);
   };
-  walk(m.root);
+  walk(m.root, false);
+  const keep = part.size && !picked.has(m.root.id) ? part : null;
+  const shown = (id: string) => !keep || keep.has(id);
+  const order = L.order.filter(shown);
+  const links = L.links.filter((l) => shown(l.from) && shown(l.to));
+  const b = keep ? boundsOf(order.map((id) => L.nodes.get(id)!)) : L.bounds;
   // 和量字寬（`measureText`）用同一個字型
   const font = (typeof document !== "undefined" && document.body && getComputedStyle(document.body).fontFamily) || FALLBACK_FONT;
-  const b = L.bounds;
   const x0 = Math.floor(b.x - PAD);
   const y0 = Math.floor(b.y - PAD);
   const w = Math.ceil(b.w + PAD * 2);
   const h = Math.ceil(b.h + PAD * 2);
   let body = "";
-  for (const l of L.links) {
+  for (const l of links) {
     body += `<path d="${l.d}" fill="none" stroke="${solidColor(l.color)}" stroke-width="${l.depth === 1 ? 2.6 : 1.6}" stroke-linecap="round"/>`;
   }
-  for (const id of L.order) {
+  for (const id of order) {
     const n = L.nodes.get(id)!;
     if (n.shape === "underline") {
       const y = n.y + n.h;
       body += `<path d="M ${n.x} ${y} L ${n.x + n.w} ${y}" fill="none" stroke="${solidColor(n.color)}" stroke-width="1.6" stroke-linecap="round"/>`;
     }
   }
-  for (const id of L.order) {
+  for (const id of order) {
     const n = L.nodes.get(id)!;
     // 子主題靠左（組織圖置中），和畫面上一樣
     body += topicSvg(n, texts.get(id) ?? "", n.depth >= 2 && L.structure !== "org", font);
