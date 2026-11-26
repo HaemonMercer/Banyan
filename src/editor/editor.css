@@ -1185,7 +1185,10 @@ kbd {
   white-space: pre-wrap;
   word-break: break-word;
   caret-color: var(--ed-accent);
+  /* 空的時候保持一行高：用它自己的行高（1lh），不要寫死 1.7em——標題（字大、行高 1.2）、
+     Word 的行距（1.15 倍）都比 1.7em 矮，游標一放進去那一列就變高，下面的東西被推下去（使用者：「當光標在Heading 1時 它會令到下方的物件往下移」） */
   min-height: 1.7em;
+  min-height: 1lh;
 }
 .rich[data-empty="1"]::before {
   content: attr(data-placeholder);
@@ -1254,78 +1257,398 @@ kbd {
 
 /* ─── 表格 ─── */
 
-.content table {
+/* 樣子照內建 Excel 表格的預設（`sheet.css` 的 `.xl-table`、`.sc`）：細格線、上色的標題列與標題欄、隔列底色。
+   嵌入的 Excel 表格自己有樣式（`.xl-table`），這裡不碰它。 */
+.content {
+  --tb-line: rgba(47, 46, 43, 0.14);
+  --tb-line-strong: rgba(47, 46, 43, 0.28);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .content {
+    --tb-line: rgba(255, 255, 255, 0.12);
+    --tb-line-strong: rgba(255, 255, 255, 0.26);
+  }
+}
+:root[data-theme="dark"] .content {
+  --tb-line: rgba(255, 255, 255, 0.12);
+  --tb-line-strong: rgba(255, 255, 255, 0.26);
+}
+/* 大小照 Excel 表格的格子（`.sc`：13px 字、列高 28px、左右 7px、欄寬 110px），外框比格線深一點 */
+/* 比文字框寬的表格左右捲動（display: block 讓 overflow 有作用；格子仍是表格排版） */
+.content table:not(.xl-table) {
+  --th: #2f7fd8;
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
   border-collapse: collapse;
   margin: 4px 0;
-  font-size: 0.95em;
-  max-width: 100%;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  background: var(--ed-bg);
+  /* 外框比格線深（outline 畫在格子底色上面，壓在最外圈的格線上） */
+  outline: 1px solid var(--tb-line-strong);
+  outline-offset: -1px;
 }
-.content th,
-.content td {
+/* 白板卡片很窄：欄寬下限小一點 */
+.bc-body .content table:not(.xl-table) :is(th, td) {
+  min-width: 48px;
+}
+.content table:not(.xl-table) th,
+.content table:not(.xl-table) td {
+  min-width: 96px;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 4px 7px;
+  border: 1px solid var(--tb-line);
+  font-weight: 400;
+  line-height: 19px;
+  text-align: left;
+  vertical-align: middle;
+  white-space: pre-wrap;
+}
+/* 空的格子也有一行的高度，整列都空的時候才不會塌成一條線 */
+.content table:not(.xl-table) th:empty::after,
+.content table:not(.xl-table) td:empty::after {
+  content: "\200b";
+}
+/* 標題列 */
+.content table:not(.xl-table) th {
+  background: color-mix(in srgb, var(--th) 16%, var(--ed-bg));
+  font-weight: 600;
+  border-bottom-color: color-mix(in srgb, var(--th) 40%, var(--ed-bg));
+}
+/* 標題欄（`<th scope="row">`） */
+.content table:not(.xl-table) th[scope="row"] {
+  background: color-mix(in srgb, var(--th) 7%, var(--ed-bg));
+  border-bottom-color: var(--tb-line);
+  border-right-color: color-mix(in srgb, var(--th) 30%, var(--ed-bg));
+}
+/* 隔列底色：從標題列下面的第二列開始（沒有標題列就是第二列） */
+.content table:not(.xl-table):not(:has(tr:first-child > th:not([scope="row"]))) tr:nth-child(even) > td,
+.content table:not(.xl-table):has(tr:first-child > th:not([scope="row"])) tr:nth-child(odd):not(:first-child) > td {
+  background: color-mix(in srgb, var(--th) 4%, var(--ed-bg));
+}
+/* 嵌入的 Excel 表格維持原本從這裡拿到的基本樣式（同樣的權重，`.xl-table` 的規則照樣蓋過） */
+.content :where(.xl-table) th,
+.content :where(.xl-table) td {
   min-width: 90px;
-  padding: 6px 10px;
-  border: 1px solid var(--ed-faint);
   text-align: left;
   vertical-align: top;
   white-space: pre-wrap;
 }
-.content th {
-  background: var(--ed-chrome);
-  font-weight: 700;
-}
+/* 表格編輯（`TableEditor.tsx`）：介面照 Excel 表格（`sheet.css` 的 `.st-*`）。
+   欄名列在表格上方真的留位置（不蓋住上一行）；列號欄、右邊與下面角落的圓用內距＋負的外距畫在表格外面 */
 .table-edit {
   position: relative;
   outline: none;
   overflow-x: auto;
+  padding: 26px 34px 34px 30px;
+  margin: 0 -34px -34px -30px;
+  user-select: none;
 }
-.table-edit .cell {
-  min-height: 1.5em;
-  outline: none;
-  white-space: pre-wrap;
-  word-break: break-word;
+/* 在會裁切的容器裡（白板卡片等）那一邊放不下、或表格是最後一個區塊：改成真的留位置（`TableEditor` 的 `fit`） */
+.table-edit.fit-r {
+  margin-right: 0;
 }
-.table-edit td:focus-within,
-.table-edit th:focus-within {
-  box-shadow: inset 0 0 0 2px var(--ed-accent-ring);
+.table-edit.fit-b {
+  margin-bottom: 0;
 }
-.table-tools {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-bottom: 6px;
-  font-size: 12.5px;
-  color: var(--ed-muted);
+.table-edit.fit-l {
+  margin-left: 0;
 }
-.table-tools button {
-  padding: 2px 8px;
-  border: 1px solid var(--ed-faint);
-  border-radius: 5px;
-  background: var(--ed-bg);
-  color: var(--ed-text-soft);
-  font: inherit;
-  cursor: pointer;
-}
-.table-tools button:hover:not(:disabled) {
-  background: var(--ed-hover);
-}
-.table-tools button:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-.table-tools button.on {
-  background: var(--ed-accent-soft);
-  color: var(--ed-accent);
-  border-color: var(--ed-accent-ring);
-}
-.table-hint {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 4px;
+.row:has(.table-edit) .gutter {
+  visibility: hidden;
 }
 .row.editing.raw.kind-html .content:has(.table-edit) {
   background: transparent;
   box-shadow: none;
+}
+.tb-body {
+  position: relative;
+  width: fit-content;
+}
+/* 編輯時表格不自己捲動（整個 .table-edit 一起捲，欄名列、選取框才對得上） */
+.tb-body table {
+  margin: 0 !important;
+  max-width: none;
+  overflow: visible;
+}
+.tb-body td,
+.tb-body th {
+  cursor: cell;
+}
+.tb-colbar,
+.tb-rowbar {
+  position: absolute;
+}
+.tb-colbar::before,
+.tb-rowbar::before {
+  content: "";
+  position: absolute;
+  border: 1px solid var(--tb-line-strong);
+  border-radius: 999px;
+  background: var(--ed-bg);
+  pointer-events: none;
+}
+.tb-colbar {
+  height: 16px;
+}
+.tb-colbar::before {
+  inset: 0 -8px;
+}
+.tb-rowbar {
+  width: 18px;
+}
+.tb-rowbar::before {
+  inset: -8px 0;
+}
+.tb-colh,
+.tb-rowh {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--ed-muted);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.tb-colh {
+  top: 1px;
+  height: 14px;
+  box-shadow: inset 1px 0 0 var(--tb-line-strong);
+}
+.tb-colh:first-child {
+  box-shadow: none;
+}
+.tb-rowh {
+  left: 1px;
+  width: 16px;
+  box-shadow: inset 0 1px 0 var(--tb-line-strong);
+}
+.tb-rowh:first-child {
+  box-shadow: none;
+}
+.tb-colh.on,
+.tb-rowh.on {
+  background: color-mix(in srgb, var(--ed-accent) 18%, var(--ed-bg));
+  color: var(--ed-accent);
+  font-weight: 600;
+}
+/* 標題列、標題欄的控點（拖曳切換） */
+.tb-headh {
+  position: absolute;
+  z-index: 3;
+  border-radius: 2px;
+  background: color-mix(in srgb, #2f7fd8 40%, var(--ed-bg));
+}
+.tb-headh.col {
+  top: 3px;
+  width: 4px;
+  height: 10px;
+  cursor: ew-resize;
+}
+.tb-headh.row {
+  left: 4px;
+  width: 10px;
+  height: 4px;
+  cursor: ns-resize;
+}
+.tb-headh:hover,
+.tb-headh.live {
+  background: var(--ed-accent);
+}
+.tb-sel {
+  position: absolute;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--ed-accent) 10%, transparent);
+  box-shadow: inset 0 0 0 1px var(--ed-accent);
+}
+.tb-cur {
+  position: absolute;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 2px var(--ed-accent);
+}
+/* 選取格上透明的輸入框：一直拿著焦點，打字時才看得到 */
+.tb-input {
+  position: absolute;
+  z-index: 3;
+  box-sizing: border-box;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  resize: none;
+  overflow: hidden;
+  background: transparent;
+  color: transparent;
+  caret-color: transparent;
+  font: inherit;
+  font-size: 13px;
+  line-height: 19px;
+  padding: 4px 7px;
+  font-variant-numeric: tabular-nums;
+  white-space: pre-wrap;
+  outline: none;
+  opacity: 0;
+  pointer-events: none;
+}
+.tb-input.editing {
+  field-sizing: content;
+  max-width: 480px;
+  opacity: 1;
+  color: var(--ed-text);
+  caret-color: auto;
+  background: var(--ed-bg);
+  box-shadow:
+    inset 0 0 0 2px var(--ed-accent),
+    0 2px 8px rgba(0, 0, 0, 0.12);
+  pointer-events: auto;
+}
+.tb-input.head {
+  font-weight: 600;
+}
+/* 四角的圓：左上選整個表格，右上 ‖ 增減欄、左下 = 增減列、右下兩個一起 */
+.tb-all,
+.tb-size {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--tb-line-strong);
+  border-radius: 50%;
+  background: var(--ed-bg);
+  color: var(--ed-muted);
+  z-index: 4;
+}
+.tb-all {
+  cursor: pointer;
+}
+.tb-all::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--tb-line-strong);
+  border-radius: 50%;
+  background: var(--ed-bg);
+}
+.tb-all:hover,
+.tb-all.on {
+  border-color: var(--ed-accent);
+}
+.tb-all.on::after {
+  border-color: var(--ed-accent);
+  background: var(--ed-accent);
+}
+.tb-size.col {
+  cursor: ew-resize;
+}
+.tb-size.row {
+  cursor: ns-resize;
+}
+.tb-size.both {
+  cursor: nwse-resize;
+}
+.tb-size:hover {
+  border-color: var(--ed-accent);
+  color: var(--ed-accent);
+}
+/* 填滿控點（同 `.st-fill`） */
+.tb-fill {
+  position: absolute;
+  z-index: 5;
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--ed-bg);
+  background: var(--ed-accent);
+  cursor: crosshair;
+}
+.tb-fillto {
+  position: absolute;
+  pointer-events: none;
+  border: 1.5px dashed var(--ed-accent);
+}
+.tb-ghost {
+  position: absolute;
+  pointer-events: none;
+  border: 2px dashed var(--ed-accent);
+  background: color-mix(in srgb, var(--ed-accent) 6%, transparent);
+  z-index: 3;
+}
+.tb-ghost span {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--ed-accent);
+  color: #fff;
+  font-size: 11px;
+}
+.tb-note {
+  position: absolute;
+  z-index: 4;
+  white-space: nowrap;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--ed-popover);
+  box-shadow: var(--ed-shadow);
+  color: var(--ed-text-soft);
+  font-size: 12px;
+}
+/* 右鍵選單（同 Excel 的 `.sv-pop`） */
+.tb-menu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 220px;
+  padding: 4px;
+  border-radius: 8px;
+  background: var(--ed-popover);
+  box-shadow: var(--ed-shadow);
+  font-family: var(--ed-font);
+  font-size: 13px;
+  color: var(--ed-text);
+}
+.tb-menu button {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  width: 100%;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.tb-menu button:hover:not(:disabled) {
+  background: var(--ed-hover);
+}
+.tb-menu button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.tb-menu button.danger {
+  color: var(--ed-danger);
+}
+.tb-menu .label {
+  flex: 1;
+}
+.tb-menu .hint {
+  font-size: 12px;
+  color: var(--ed-muted);
+}
+.tb-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--ed-faint);
 }
 
 /* ─── 對齊、大小 ─── */
@@ -2038,6 +2361,45 @@ li.task.t-cancelled .when-chip {
 }
 .page-embed li.pe-cancelled {
   text-decoration: line-through;
+}
+/* Word、簡報裡的嵌入（頁面、Dock 文件）：像貼上的內容一樣，沒有底色、框線、標題；
+   點一下選取（跟圖片一樣）時才在上方浮出來源列，不推動版面。Drawer 的備註（引用是內容的一部分）照舊。
+   Excel 的表格、圖表在 sheet.css 的 `.page-embed.sheet-embed` 已經是這樣 */
+:is(.paper-content, .slide-content) .page-embed:not(.remark-embed) {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: none;
+}
+:is(.paper-content, .slide-content) .page-embed:not(.remark-embed, .sheet-embed) > .pe-head {
+  display: none;
+  position: absolute;
+  z-index: 3;
+  left: 0;
+  bottom: calc(100% + 2px);
+  max-width: 100%;
+  margin: 0;
+  padding: 3px 8px;
+  border: 1px solid var(--ed-faint);
+  border-radius: 7px;
+  background: var(--ed-popover);
+  box-shadow: var(--ed-shadow);
+  font-size: 0.78em;
+  white-space: nowrap;
+}
+:is(.paper-content, .slide-content) .row.selected .page-embed:not(.remark-embed, .sheet-embed) > .pe-head {
+  display: block;
+}
+/* 巢狀的嵌入不另外浮來源列 */
+:is(.paper-content, .slide-content) .page-embed .page-embed > .pe-head {
+  display: none !important;
+}
+.row.selected .sheet-embed > .pe-body,
+:is(.paper-content, .slide-content) .row.selected .page-embed:not(.remark-embed) > .pe-body {
+  outline: 3px solid var(--ed-accent-ring);
+  outline-offset: 1px;
 }
 
 /* ─── 上標、下標 ─── */

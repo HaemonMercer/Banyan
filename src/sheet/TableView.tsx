@@ -1,16 +1,16 @@
 import { useMemo, useState } from "react";
-import { GripIcon, PlusIcon } from "../editor/icons";
+import { GripIcon } from "../editor/icons";
 import { isFormula, show, type Calc } from "./calc";
 import { LOOK_STYLE } from "./features";
+import { useSheetZoom } from "./zoom";
 import { colName, refsOf } from "./formula";
 import {
   COL_W,
-  insertCols,
-  insertRows,
   key,
   mergeAt,
   MIN_COL_W,
   MIN_ROW_H,
+  nameHeight,
   norm,
   patchTable,
   renameTable,
@@ -19,6 +19,7 @@ import {
   ROW_H,
   rowHeight,
   setRowHeights,
+  titleCss,
   type Look,
   type Rect,
   type Sheet,
@@ -38,9 +39,8 @@ export type Edit = { tid: string; r: number; c: number; text: string; from: "cel
 const REF_COLORS = ["#2f7fd8", "#e0584f", "#34a36d", "#8a63d2", "#f0a030", "#2bb3b8"];
 
 /** 表格上方：名稱（可以藏起來）＋欄名列的空間 */
-export const NAME_H = 26;
 export const BAR_H = 22;
-export const headH = (t: Table) => (t.showName ? NAME_H : 0) + BAR_H;
+export const headH = (t: Table) => nameHeight(t) + BAR_H;
 
 export const colXs = (t: Table, widths = t.colW) => {
   const xs = [0];
@@ -75,7 +75,7 @@ export function TableView(props: {
   edit: Edit | null;
   /** 任何地方正在編輯的公式（標出它參照到這個表格的格子） */
   refEdit: Edit | null;
-  inputRef: React.RefObject<HTMLInputElement | null> | null;
+  inputRef: React.RefObject<HTMLTextAreaElement | null> | null;
   onCellDown: (e: React.PointerEvent, t: Table, p: Pos) => void;
   onCellDouble: () => void;
   onMenu: (e: React.MouseEvent) => void;
@@ -94,7 +94,9 @@ export function TableView(props: {
   const { t, calc, cells, edit, hidden } = props;
   const [colW, setColW] = useState<number[] | null>(null);
   const [liveRows, setLiveRows] = useState<{ rows: number[]; h: number } | null>(null);
+  /** 拖標題列、標題欄、表尾控點時的數量 */
   const [ghost, setGhost] = useState<{ rows: number; cols: number } | null>(null);
+  const [liveHead, setLiveHead] = useState<{ k: HeadKind; n: number } | null>(null);
   const [fillTo, setFillTo] = useState<Rect | null>(null);
   const [naming, setNaming] = useState(false);
   // 藏起來的欄寬度 0
@@ -107,12 +109,31 @@ export function TableView(props: {
   const rh = (r: number) => ys[r + 1] - ys[r];
   const active = !!cells || props.objectSel;
   const rect = cells ? norm(cells.a, cells.b) : null;
+  // 名稱：照樣式畫、跟表格一樣寬（才能置中、靠右）；點一下直接改，拖曳搬動表格
+  const nameH = nameHeight(t);
+  const nameStyle = { ...titleCss(t.titleS), width: W, height: nameH - 2, lineHeight: `${nameH - 2}px` };
+  const nameDown = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    props.onMove(e);
+    const up = (ev: PointerEvent) => {
+      window.removeEventListener("pointerup", up);
+      // 選取表格會在下一個畫面把焦點交給畫布，排在它後面才打開輸入框
+      if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 4) requestAnimationFrame(() => setNaming(true));
+    };
+    window.addEventListener("pointerup", up);
+  };
+  /** 欄名列在名稱上面：從格子上緣往上的距離 */
+  const top = headH(t);
   const box = (r: Rect) => ({ left: xs[r.c0], top: ys[r.r0], width: xs[r.c1 + 1] - xs[r.c0], height: ys[r.r1 + 1] - ys[r.r0] });
   /** 一格（在合併範圍裡就是整個合併範圍） */
   const cellBox = (r: number, c: number) => box(mergeAt(t, r, c) ?? { r0: r, c0: c, r1: r, c1: c });
 
+  // 拖控點時格子的標題、表尾底色跟著變
+  const tv = liveHead ? { ...t, [liveHead.k]: liveHead.n } : t;
   const region = (r: number, c: number) =>
-    r < t.hr ? "h" : r >= t.rows - t.fr ? "f" : c < t.hc ? "hc" : t.banded && (r - t.hr) % 2 === 1 ? "band" : "";
+    r < tv.hr ? "h" : r >= t.rows - tv.fr ? "f" : c < tv.hc ? "hc" : t.banded && (r - tv.hr) % 2 === 1 ? "band" : "";
 
   const drag = (e: React.PointerEvent, move: (ev: PointerEvent) => void, up: (ev: PointerEvent) => void) => {
     e.preventDefault();
@@ -126,6 +147,9 @@ export function TableView(props: {
     window.addEventListener("pointerup", end);
   };
 
+  // 畫布縮放時：螢幕上移動的距離 ÷ zoom＝畫布座標
+  const zoom = useSheetZoom();
+
   const resizeCol = (e: React.PointerEvent, c: number) => {
     const x0 = e.clientX;
     const w0 = t.colW[c];
@@ -133,7 +157,7 @@ export function TableView(props: {
     drag(
       e,
       (ev) => {
-        out = t.colW.map((w, i) => (i === c ? Math.max(MIN_COL_W, Math.round(w0 + ev.clientX - x0)) : w));
+        out = t.colW.map((w, i) => (i === c ? Math.max(MIN_COL_W, Math.round(w0 + (ev.clientX - x0) / zoom)) : w));
         setColW(out);
       },
       () => {
@@ -152,7 +176,7 @@ export function TableView(props: {
     drag(
       e,
       (ev) => {
-        h = Math.max(MIN_ROW_H, Math.round(h0 + ev.clientY - y0));
+        h = Math.max(MIN_ROW_H, Math.round(h0 + (ev.clientY - y0) / zoom));
         setLiveRows({ rows, h });
       },
       () => {
@@ -176,29 +200,39 @@ export function TableView(props: {
     return c;
   };
 
-  const resizeTableDrag = (e: React.PointerEvent) => {
-    const grid = (e.currentTarget as HTMLElement).closest(".st")!.querySelector(".st-grid")!.getBoundingClientRect();
+  /**
+   * 表格角落的圓（參考 Numbers）：右上 ‖ 拖曳增減欄（右邊），左下 = 增減列（表尾上面），右下兩個一起；
+   * ‖、= 點一下加一欄／一列。中點在指標左邊（上面）的欄（列）都留著；
+   * 拿掉有內容的不跳確認視窗（WebView 裡可能被擋掉），提示可以復原。
+   */
+  const minRows = t.hr + t.fr + 1;
+  const sizeDrag = (e: React.PointerEvent, axis: "rows" | "cols" | "both") => {
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    let moved = false;
     let size = { rows: t.rows, cols: t.cols };
+    const count = (edges: number[], n: number, at: number) => Array.from({ length: n }, (_x, i) => (edges[i] + edges[i + 1]) / 2).filter((m) => m < at).length;
     drag(
       e,
       (ev) => {
-        const x = ev.clientX - grid.left;
-        const y = ev.clientY - grid.top;
-        // 中點在指標左邊（上面）的欄（列）都留著
-        const count = (edges: number[], n: number, at: number) => Math.max(1, Array.from({ length: n }, (_x, i) => (edges[i] + edges[i + 1]) / 2).filter((m) => m < at).length);
-        const cols = x > W ? t.cols + Math.max(0, Math.round((x - W) / COL_W)) : count(xs, t.cols, x);
-        const rows = y > H ? t.rows + Math.max(0, Math.round((y - H) / ROW_H)) : count(ys, t.rows, y);
-        size = { rows: Math.max(t.hr + t.fr + 1, rows), cols };
+        if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 4) return;
+        moved = true;
+        // 從按下的地方算起（圓在表格外面一點，不能直接用指標位置）
+        const x = (ev.clientX - x0) / zoom + W;
+        const y = (ev.clientY - y0) / zoom + H;
+        const cols = axis === "rows" ? t.cols : x > W ? t.cols + Math.max(0, Math.round((x - W) / COL_W)) : count(xs, t.cols, x);
+        const rows = axis === "cols" ? t.rows : y > H ? t.rows + Math.max(0, Math.round((y - H) / ROW_H)) : count(ys, t.rows, y);
+        size = { rows: Math.min(5000, Math.max(minRows, rows)), cols: Math.min(200, Math.max(1, cols)) };
         setGhost(size);
       },
       () => {
         setGhost(null);
+        if (!moved && axis !== "both") size = axis === "cols" ? { rows: t.rows, cols: Math.min(200, t.cols + 1) } : { rows: Math.min(5000, t.rows + 1), cols: t.cols };
         if (size.rows === t.rows && size.cols === t.cols) return;
-        const lost = Object.keys(t.cells).some((k) => {
+        const lost = Object.entries(t.cells).some(([k, v]) => {
           const [r, c] = k.split(",").map(Number);
-          return (r >= size.rows - t.fr && r < t.rows - t.fr) || c >= size.cols;
+          return v.v !== "" && ((r >= size.rows - t.fr && r < t.rows - t.fr) || c >= size.cols);
         });
-        // 不用確認視窗（WebView 裡可能被擋掉，拖了就沒反應）：直接改，提示可以復原
         props.run((w) => resizeTable(w, t.id, size.rows, size.cols));
         const dr = t.rows - size.rows;
         const dc = t.cols - size.cols;
@@ -208,6 +242,33 @@ export function TableView(props: {
     );
   };
 
+  /** 拖欄名列、列號欄兩端的控點：改標題欄、標題列、表尾列的數量（中點越過指標的欄／列算進去） */
+  const headDrag = (e: React.PointerEvent, k: HeadKind) => {
+    const grid = (e.currentTarget as HTMLElement).closest(".st")!.querySelector(".st-grid")!.getBoundingClientRect();
+    const mids = (edges: number[], n: number) => Array.from({ length: n }, (_x, i) => (edges[i] + edges[i + 1]) / 2);
+    let n = t[k];
+    drag(
+      e,
+      (ev) => {
+        const x = (ev.clientX - grid.left) / zoom;
+        const y = (ev.clientY - grid.top) / zoom;
+        n =
+          k === "hc"
+            ? Math.min(5, t.cols, mids(xs, t.cols).filter((m) => m < x).length)
+            : k === "hr"
+              ? Math.min(5, t.rows - t.fr, mids(ys, t.rows).filter((m) => m < y).length)
+              : Math.min(5, t.rows - t.hr, mids(ys, t.rows).filter((m) => m > y).length);
+        setLiveHead({ k, n });
+      },
+      () => {
+        setLiveHead(null);
+        if (n !== t[k]) props.run((w) => patchTable(w, t.id, { [k]: n }));
+      },
+    );
+  };
+  // 控點可以落在長條兩端的圓頭上（多出 8px）
+  const clamp = (v: number, max: number) => Math.max(-HANDLE - 1, Math.min(max + 1, v - HANDLE / 2));
+
   /** 填滿控點：往下或往右拖，放開時接著數列填 */
   const fillDrag = (e: React.PointerEvent) => {
     if (!rect) return;
@@ -216,8 +277,8 @@ export function TableView(props: {
     drag(
       e,
       (ev) => {
-        const r = Math.min(rowAt(ev.clientY - grid.top), t.rows - 1);
-        const c = Math.min(colAt(ev.clientX - grid.left), t.cols - 1);
+        const r = Math.min(rowAt((ev.clientY - grid.top) / zoom), t.rows - 1);
+        const c = Math.min(colAt((ev.clientX - grid.left) / zoom), t.cols - 1);
         const dr = r - rect.r1;
         const dc = c - rect.c1;
         to = dr <= 0 && dc <= 0 ? null : dr >= dc ? { ...rect, r1: r } : { ...rect, c1: c };
@@ -250,7 +311,8 @@ export function TableView(props: {
       .filter((b) => b.c0 < t.cols && b.r0 < t.rows && b.r1 >= b.r0);
   }, [props.refEdit, props.wb, t]);
 
-  const editW = edit ? Math.min(600, Math.max(widths[edit.c] ?? COL_W, edit.text.length * 7.5 + 20)) : 0;
+  // 編輯框的寬度照最長的那一行（格子裡可以換行）
+  const editW = edit ? Math.min(600, Math.max(widths[edit.c] ?? COL_W, Math.max(...edit.text.split("\n").map((l) => l.length)) * 7.5 + 20)) : 0;
   const visible = Array.from({ length: t.rows }, (_x, r) => r).filter((r) => !hidden.has(r));
   const rowIdx = new Map(visible.map((r, i) => [r, i]));
   // 合併：左上角那格跨過整個範圍，其他格子不畫
@@ -265,15 +327,19 @@ export function TableView(props: {
       data-tid={t.id}
     >
       <div className="st-head" style={{ width: W, height: headH(t) }}>
-        <button className="st-grip" title="Drag to move the table · click to select it" onPointerDown={props.onMove}>
-          <GripIcon />
-        </button>
+        {!active && (
+          <button className="st-grip" title="Drag to move the table · click to select it" onPointerDown={props.onMove}>
+            <GripIcon />
+          </button>
+        )}
         {t.showName &&
           (naming ? (
             <input
               className="st-name-edit"
+              style={nameStyle}
               autoFocus
               defaultValue={t.name}
+              onFocus={(e) => e.currentTarget.select()}
               onBlur={(e) => {
                 setNaming(false);
                 props.run((w) => renameTable(w, t.id, e.target.value));
@@ -285,7 +351,7 @@ export function TableView(props: {
               }}
             />
           ) : (
-            <span className="st-name" onPointerDown={props.onMove} onDoubleClick={() => setNaming(true)} title="Double-click to rename">
+            <span className="st-name" style={nameStyle} onPointerDown={nameDown} title="Click to edit · drag to move the table">
               {t.name}
               {filtered && (
                 <span className="st-filtered" title="Some rows are hidden by a filter (Format → Filter)">
@@ -304,7 +370,7 @@ export function TableView(props: {
       >
         {active && (
           <>
-            <div className="st-colbar" style={{ width: W }}>
+            <div className="st-colbar" style={{ width: W, top: -top }}>
               {Array.from({ length: t.cols }, (_x, c) => (
                 <div
                   key={c}
@@ -320,6 +386,12 @@ export function TableView(props: {
                   <span className="st-colrs" onPointerDown={(e) => resizeCol(e, c)} />
                 </div>
               ))}
+              <span
+                className={`st-headh col${liveHead?.k === "hc" ? " live" : ""}`}
+                style={{ left: clamp(xs[tv.hc], W) }}
+                title={`Header columns: ${tv.hc} · drag to change`}
+                onPointerDown={(e) => headDrag(e, "hc")}
+              />
             </div>
             <div className="st-rowbar" style={{ height: H }}>
               {visible.map((r) => (
@@ -336,7 +408,21 @@ export function TableView(props: {
                   <span className="st-rowrs" title="Drag to change the row height" onPointerDown={(e) => resizeRow(e, r)} />
                 </div>
               ))}
+              <span
+                className={`st-headh row${liveHead?.k === "hr" ? " live" : ""}`}
+                style={{ top: clamp(ys[tv.hr], H) }}
+                title={`Header rows: ${tv.hr} · drag to change`}
+                onPointerDown={(e) => headDrag(e, "hr")}
+              />
+              <span
+                className={`st-headh row${liveHead?.k === "fr" ? " live" : ""}`}
+                style={{ top: clamp(ys[t.rows - tv.fr], H) }}
+                title={`Footer rows: ${tv.fr} · drag to change`}
+                onPointerDown={(e) => headDrag(e, "fr")}
+              />
             </div>
+            <button className="st-all" style={{ top: -top - 1 }} title="Select the table · drag to move it" onPointerDown={props.onMove} />
+            {t.showName && <span className="st-rowcap" style={{ top: -nameH, height: nameH - 12 }} onPointerDown={props.onMove} />}
           </>
         )}
         <div
@@ -369,7 +455,9 @@ export function TableView(props: {
               const look = props.looks.get(k);
               const ls = look ? LOOK_STYLE[look] : null;
               const deco = [s?.u && "underline", s?.st && "line-through"].filter(Boolean).join(" ");
-              const flow = s?.wrap || (s?.va && s.va !== "middle");
+              // 格子裡有換行（Alt＋Enter）：照行排，跟自動換行一樣用 flex 垂直對齊
+              const multi = sh.text.includes("\n");
+              const flow = s?.wrap || multi || (s?.va && s.va !== "middle");
               const style: React.CSSProperties = {
                 gridRow: `${(rowIdx.get(r) ?? 0) + 1} / span ${Math.max(1, rowSpan)}`,
                 gridColumn: `${c + 1} / span ${m ? m.c1 - m.c0 + 1 : 1}`,
@@ -387,7 +475,7 @@ export function TableView(props: {
                       display: "flex",
                       flexDirection: "column",
                       justifyContent: s?.va === "top" ? "flex-start" : s?.va === "bottom" ? "flex-end" : "center",
-                      whiteSpace: s?.wrap ? "normal" : undefined,
+                      whiteSpace: s?.wrap ? (multi ? "pre-wrap" : "normal") : multi ? "pre" : undefined,
                       wordBreak: s?.wrap ? "break-word" : undefined,
                       paddingTop: 3,
                       paddingBottom: 3,
@@ -444,14 +532,16 @@ export function TableView(props: {
           />
         )}
         {cells && props.inputRef && (
-          <input
+          // textarea：編輯時 Alt＋Enter 在格子裡換行（SheetView 的 onKey）；高度跟著行數長
+          <textarea
             ref={props.inputRef}
             className={`st-input${edit ? " editing" : ""}`}
+            rows={1}
             style={{
               left: xs[(edit ?? { c: cells.a.c }).c],
               top: ys[(edit ?? { r: cells.a.r }).r],
               width: Math.max(edit ? editW : 0, cellBox((edit ?? cells.a).r, (edit ?? cells.a).c).width),
-              height: Math.max(ROW_H, cellBox((edit ?? cells.a).r, (edit ?? cells.a).c).height),
+              [edit ? "minHeight" : "height"]: Math.max(ROW_H, cellBox((edit ?? cells.a).r, (edit ?? cells.a).c).height),
               textAlign: edit ? "left" : undefined,
             }}
             value={edit ? edit.text : ""}
@@ -479,29 +569,32 @@ export function TableView(props: {
         )}
         {active && (
           <>
-            <button
-              className="st-add col"
-              style={{ left: W + 6, top: Math.max(0, H / 2 - 10) }}
-              title="Add a column"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={() => props.run((w) => insertCols(w, t.id, t.cols, 1))}
-            >
-              <PlusIcon />
+            <button className="st-size col" style={{ left: W + 12, top: -top - 1 }} title="Drag to add or remove columns · click to add one" onPointerDown={(e) => sizeDrag(e, "cols")}>
+              <HandleGlyph d="M4.5 2.5v7M7.5 2.5v7" />
             </button>
-            <button
-              className="st-add row"
-              style={{ top: H + 6, left: Math.max(0, W / 2 - 10) }}
-              title="Add a row"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={() => props.run((w) => insertRows(w, t.id, t.rows - t.fr, 1))}
-            >
-              <PlusIcon />
+            <button className="st-size row" style={{ top: H + 12 }} title="Drag to add or remove rows · click to add one" onPointerDown={(e) => sizeDrag(e, "rows")}>
+              <HandleGlyph d="M2.5 4.5h7M2.5 7.5h7" />
             </button>
-            <span className="st-corner" style={{ left: W + 2, top: H + 2 }} title="Drag to add or remove rows and columns" onPointerDown={resizeTableDrag} />
+            <button className="st-size both" style={{ left: W + 12, top: H + 12 }} title="Drag to add or remove rows and columns" onPointerDown={(e) => sizeDrag(e, "both")}>
+              <HandleGlyph d="M9 3v6H3" />
+            </button>
           </>
         )}
       </div>
     </div>
+  );
+}
+
+type HeadKind = "hr" | "hc" | "fr";
+/** 標題、表尾控點的粗細 */
+const HANDLE = 6;
+
+/** 角落圓裡的小圖（‖、=、右下角） */
+function HandleGlyph({ d }: { d: string }) {
+  return (
+    <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <path d={d} />
+    </svg>
   );
 }
 

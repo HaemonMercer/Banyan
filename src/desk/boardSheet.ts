@@ -5,7 +5,7 @@
  */
 import { Calc, show } from "../sheet/calc";
 import { gridToTable, parseCsv } from "../sheet/importer";
-import { newWorkbook, parseWorkbook, rowHeight, serializeWorkbook, type Workbook } from "../sheet/model";
+import { newWorkbook, parseWorkbook, rowHeight, serializeWorkbook, type TitleStyle, type Workbook } from "../sheet/model";
 import { tableHtml } from "../editor/table";
 
 /** 新的表格卡片：一張工作表、一個表格（grid 是格子的文字；沒有就是 3 欄 4 列、第一列是標題） */
@@ -32,6 +32,7 @@ export interface PreviewCell {
 export interface PreviewTable {
   name: string;
   showName: boolean;
+  titleS?: TitleStyle;
   /** 每一欄的寬度（px） */
   widths: number[];
   rows: PreviewCell[][];
@@ -63,7 +64,7 @@ export function sheetPreview(json: string): PreviewTable[] {
           return { text: shown.text, align: shown.align, head, ...(s?.b ? { b: true } : {}), ...(s?.i ? { i: true } : {}) };
         }),
       );
-      return { name: t.name, showName: t.showName, widths: cols.map((c) => t.colW[c] ?? 110), rows, more: rowIdx.length > MAX_ROWS || t.cols - hiddenC.size > MAX_COLS };
+      return { name: t.name, showName: t.showName, titleS: t.titleS, widths: cols.map((c) => t.colW[c] ?? 110), rows, more: rowIdx.length > MAX_ROWS || t.cols - hiddenC.size > MAX_COLS };
     });
 }
 

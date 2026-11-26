@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { parseDoc, renderMarkdown } from "./markdown";
 import { isMediaBlock, kindOf, mediaMarkdown } from "./media";
-import { addColumn, addRow, newTable, parseTable, removeColumn, removeRow, setCell, tableHtml } from "./table";
+import { insertCols, insertRows, newTable, parseTable, removeCols, removeRows, setCell, tableHtml } from "./table";
 
 describe("圖片、GIF、影片", () => {
   it("依檔名與類型判斷", () => {
@@ -58,11 +58,11 @@ describe("表格（HTML 區塊）", () => {
   it("新增、刪除列與欄", () => {
     let d = parseTable(newTable())!;
     d = setCell(d, 0, 0, "A");
-    d = addRow(d, 1);
+    d = insertRows(d, 1);
     expect(d.rows.length).toBe(4);
-    d = addColumn(d, 3);
+    d = insertCols(d, 3);
     expect(d.rows[0].length).toBe(4);
-    d = removeColumn(removeRow(d, 1), 0);
+    d = removeCols(removeRows(d, 1), 0);
     expect(d.rows.length).toBe(3);
     expect(d.rows[0]).toEqual(["", "", ""]);
   });

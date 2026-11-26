@@ -44,8 +44,10 @@ class Styles {
     const fill = s?.fill
       ? this.index(this.fills, `<fill><patternFill patternType="solid"><fgColor rgb="FF${s.fill.replace("#", "").toUpperCase()}"/><bgColor indexed="64"/></patternFill></fill>`)
       : 0;
-    const al = [s?.align && `horizontal="${s.align}"`, `vertical="${s?.va === "top" ? "top" : s?.va === "bottom" ? "bottom" : "center"}"`, s?.wrap && 'wrapText="1"'].filter(Boolean).join(" ");
-    const align = s?.align || s?.va || s?.wrap ? `<alignment ${al}/>` : "";
+    // 格子裡有換行（Alt＋Enter）也要 wrapText，Excel 才會顯示成好幾行
+    const wrap = s?.wrap || (v.t === "s" && v.s.includes("\n"));
+    const al = [s?.align && `horizontal="${s.align}"`, `vertical="${s?.va === "top" ? "top" : s?.va === "bottom" ? "bottom" : "center"}"`, wrap && 'wrapText="1"'].filter(Boolean).join(" ");
+    const align = s?.align || s?.va || wrap ? `<alignment ${al}/>` : "";
     const xml = `<xf numFmtId="${numFmt}" fontId="${font}" fillId="${fill}" borderId="${border}" xfId="0"${numFmt ? ' applyNumberFormat="1"' : ""}${font ? ' applyFont="1"' : ""}${fill ? ' applyFill="1"' : ""}${border ? ' applyBorder="1"' : ""}${align ? ' applyAlignment="1">' + align + "</xf>" : "/>"}`;
     const hit = this.ids.get(xml);
     if (hit !== undefined) return hit;

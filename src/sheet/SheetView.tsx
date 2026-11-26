@@ -18,8 +18,9 @@ import {
   TableIcon,
   TrashIcon,
 } from "../editor/icons";
-import { Field, Inspector, MenuItem, Popup, Section, Seg, SegBtn, TBtn, TMenu, Toolbar, usePanel } from "../desk/DocChrome";
+import { Field, Inspector, InspectorClose, MenuItem, Popup, Section, Seg, SegBtn, TBtn, TMenu, Toolbar, usePanel } from "../desk/DocChrome";
 import { ChartView } from "./ChartView";
+import { fitRows } from "./rowFit";
 import { Calc, isFormula, numberOf, show, sortKey } from "./calc";
 import { autofill, findAll, hiddenRows, replaceIn, ruleLooks, type Hit } from "./features";
 import { cellName, colName, generalNumber, refText, type Ref } from "./formula";
@@ -72,10 +73,15 @@ import {
   type Rect,
   type Style,
   type Table,
+  type TitleStyle,
+  TITLE_FS,
   type Workbook,
 } from "./model";
 import { alignBounds, measureBetween, snapMove, snapResizeGrid, type Guide, type Measure, type Rect as Box } from "../align/align";
 import { AlignOverlay } from "../align/AlignMarks";
+import { clampZoom, useWheelZoom } from "../desk/wheelZoom";
+import { SheetZoom } from "./zoom";
+import { parseTsv, quoteTsv } from "../editor/table";
 import "./sheet.css";
 
 /**
@@ -180,9 +186,13 @@ export function SheetView(props: {
   const [panel, setPanel] = usePanel<"format" | "organize">("sheet", "format");
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const hist = useRef<{ past: Workbook[]; future: Workbook[] }>({ past: [], future: [] });
-  const inputRef = useRef<HTMLInputElement>(null);
-  const barRef = useRef<HTMLInputElement>(null);
+  // 格子上的輸入框與公式列都是 textarea：格子裡可以 Alt＋Enter 換行，換行不會被 input 拿掉
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const barRef = useRef<HTMLTextAreaElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
+  /** 畫布的縮放（Ctrl＋滾輪；只改畫面）：sv-paper 用 transform 縮放，拖曳的距離要除以它 */
+  const [zoom, setZoom] = useState(1);
+  useWheelZoom(canvasRef, zoom, setZoom, () => canvasRef.current?.querySelector<HTMLElement>(".sv-paper") ?? null);
   const caret = useRef(0);
   /** 拖曳插入參照：插入的位置與原本的文字 */
   const refDrag = useRef<{ start: number; text: string; tid: string; a: Pos } | null>(null);
@@ -193,7 +203,9 @@ export function SheetView(props: {
   const modify = useCallback(
     (fn: (w: Workbook) => Workbook) =>
       onModifyRef.current((w) => {
-        const next = fn(w);
+        // 自動換行：內容、欄寬、字級改了，列高不夠就加高（同 Excel）
+        const changed = fn(w);
+        const next = changed === w ? w : fitRows(changed, w);
         if (next !== w) {
           hist.current.past.push(w);
           if (hist.current.past.length > 200) hist.current.past.shift();
@@ -246,7 +258,9 @@ export function SheetView(props: {
     const t = wbRef.current.sheets.flatMap((s) => s.tables).find((x) => x.id === e.tid);
     if (!t) return;
     const old = t.cells[key(e.r, e.c)]?.v ?? "";
-    if (e.text !== old) modify((w) => setCell(w, e.tid, e.r, e.c, e.text.trim() === "=" ? "" : e.text));
+    if (e.text === old) return;
+    // 有換行的內容列高不夠會在 modify 裡自動加高（rowFit.ts）
+    modify((w) => setCell(w, e.tid, e.r, e.c, e.text.trim() === "=" ? "" : e.text));
   }, [modify]);
   const wbRef = useRef(wb);
   wbRef.current = wb;
@@ -465,6 +479,13 @@ export function SheetView(props: {
           return;
         }
       }
+      // Alt＋Enter：格子裡換行（同 Excel；Numbers 是 Option＋Enter）
+      if (k === "Enter" && e.altKey && !ctrl) {
+        e.preventDefault();
+        e.stopPropagation();
+        document.execCommand("insertText", false, "\n");
+        return;
+      }
       if (k === "Enter" || k === "Tab") {
         e.preventDefault();
         commit();
@@ -578,7 +599,8 @@ export function SheetView(props: {
       for (let c = rect.c0; c <= rect.c1; c++) {
         const cell = selTable.cells[key(r, c)];
         row.push({ v: cell?.v ?? "", s: cell?.s });
-        txt.push(show(calc.value(selTable.id, r, c), cell?.s).text.replace(/[\t\n]/g, " "));
+        // 有 Tab、換行、引號的格子加引號（同 Excel），貼回來才是一格
+        txt.push(quoteTsv(show(calc.value(selTable.id, r, c), cell?.s).text));
       }
       grid.push(row);
       lines.push(txt.join("\t"));
@@ -595,13 +617,8 @@ export function SheetView(props: {
     const text = e.clipboardData.getData("text/plain");
     if (!text) return;
     const ours = clip && clip.tsv === text.replace(/\r\n/g, "\n") ? clip : null;
-    const grid = ours
-      ? ours.cells
-      : text
-          .replace(/\r\n?/g, "\n")
-          .replace(/\n$/, "")
-          .split("\n")
-          .map((l) => l.split("\t").map((v) => ({ v: v.trim() })));
+    // 引號裡的 Tab、換行是同一格的內容（Excel、Numbers 複製有換行的格子就是這樣）
+    const grid = ours ? ours.cells : parseTsv(text).map((l) => l.map((v) => ({ v: v.trim() })));
     run((w) => pasteGrid(w, cells.tid, rect.r0, rect.c0, grid, ours?.from));
     setSel({ ...cells, a: { r: rect.r0, c: rect.c0 }, b: { r: rect.r0 + grid.length - 1, c: rect.c0 + Math.max(...grid.map((g) => g.length)) - 1 } });
   };
@@ -706,8 +723,8 @@ export function SheetView(props: {
     const others = all.filter((o) => o.id !== id).map((o) => o.r);
     let last = { dx: 0, dy: 0 };
     const move = (ev: PointerEvent) => {
-      let dx = ev.clientX - x0;
-      let dy = ev.clientY - y0;
+      let dx = (ev.clientX - x0) / zoom;
+      let dy = (ev.clientY - y0) / zoom;
       if (!moved && Math.hypot(dx, dy) < 4) return;
       moved = true;
       // 吸到其他表格、圖表的邊、中線或等距，都沒有才對齊 8px 格線（Alt 暫時不吸附）
@@ -773,6 +790,9 @@ export function SheetView(props: {
         t.merges?.some((m) => m.r0 <= rect.r1 && rect.r0 <= m.r1 && m.c0 <= rect.c1 && rect.c0 <= m.c1)
           ? { label: "Unmerge Cells", onClick: () => run((w) => unmergeCells(w, t.id, rect)) }
           : { label: "Merge Cells", onClick: () => run((w) => mergeCells(w, t.id, rect)), disabled: nr === 1 && nc === 1 },
+        t.cells[key(cells.a.r, cells.a.c)]?.s?.wrap
+          ? { label: "Don't Wrap Text", onClick: () => run((w) => styleRange(w, t.id, rect, { wrap: false })) }
+          : { label: "Wrap Text", onClick: () => run((w) => styleRange(w, t.id, rect, { wrap: true })) },
         { label: `Hide ${rows}`, onClick: () => run((w) => setHidden(w, t.id, "row", range(rect.r0, rect.r1), true)), disabled: nr >= t.rows },
         { label: `Hide ${colsL}`, onClick: () => run((w) => setHidden(w, t.id, "col", range(rect.c0, rect.c1), true)), disabled: nc >= t.cols },
         ...(t.hideR?.length || t.hideC?.length ? [{ label: "Unhide All Rows and Columns", onClick: () => run((w) => patchTable(w, t.id, { hideR: undefined, hideC: undefined })) }] : []),
@@ -787,10 +807,11 @@ export function SheetView(props: {
     const xs = colXs(selTable);
     const ys = ysOf(selTable);
     const pad = 40;
-    const left = selTable.x + xs[cells.b.c] + pad;
-    const right = selTable.x + xs[cells.b.c + 1] + pad;
-    const top = selTable.y + headH(selTable) + ys[cells.b.r] + pad;
-    const bot = selTable.y + headH(selTable) + ys[cells.b.r + 1] + pad;
+    // 畫布座標 × zoom＝捲動區域裡的位置（sv-paper 外面的 40px 邊距不縮放）
+    const left = (selTable.x + xs[cells.b.c]) * zoom + pad;
+    const right = (selTable.x + xs[cells.b.c + 1]) * zoom + pad;
+    const top = (selTable.y + headH(selTable) + ys[cells.b.r]) * zoom + pad;
+    const bot = (selTable.y + headH(selTable) + ys[cells.b.r + 1]) * zoom + pad;
     if (left - 40 < el.scrollLeft) el.scrollLeft = Math.max(0, left - 40);
     else if (right + 20 > el.scrollLeft + el.clientWidth) el.scrollLeft = right + 20 - el.clientWidth;
     if (top - 40 < el.scrollTop) el.scrollTop = Math.max(0, top - 40);
@@ -802,7 +823,8 @@ export function SheetView(props: {
     const el = canvasRef.current;
     if (!el || !selChart) return;
     const pad = 40;
-    const { x, y, w, h } = selChart;
+    const { x: x0, y: y0, w: w0, h: h0 } = selChart;
+    const [x, y, w, h] = [x0 * zoom, y0 * zoom, w0 * zoom, h0 * zoom];
     if (x + pad < el.scrollLeft || x + w + pad > el.scrollLeft + el.clientWidth) el.scrollLeft = Math.max(0, x + pad - 40);
     if (y + pad < el.scrollTop || y + h + pad > el.scrollTop + el.clientHeight) el.scrollTop = Math.max(0, y + pad - 40);
   }, [selChart?.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1007,6 +1029,7 @@ export function SheetView(props: {
   };
 
   return (
+    <InspectorClose.Provider value={() => setPanel(null)}>
     <div className="sv">
       <Toolbar>
         <TMenu icon={<PlusIcon />} label="Insert" title="Add rows or columns next to the selected cells" disabled={!rect || !selTable}>
@@ -1181,9 +1204,10 @@ export function SheetView(props: {
       <div className="sv-formula">
         <span className="sv-cellname">{cells && selTable ? (rect && (rect.r0 !== rect.r1 || rect.c0 !== rect.c1) ? `${cellName(rect.r0, rect.c0)}:${cellName(rect.r1, rect.c1)}` : cellName(cells.a.r, cells.a.c)) : ""}</span>
         <span className="sv-fx">fx</span>
-        <input
+        <textarea
           ref={barRef}
           className="sv-bar"
+          rows={1}
           value={barValue}
           disabled={!cells}
           placeholder={cells ? "Type a value, or = to start a formula" : ""}
@@ -1225,23 +1249,25 @@ export function SheetView(props: {
           tabIndex={-1}
           onKeyDown={onKey}
           onPointerDown={(e) => {
-            if (e.target === e.currentTarget || (e.target as HTMLElement).classList.contains("sv-paper")) {
+            if (e.target === e.currentTarget || (e.target as HTMLElement).classList.contains("sv-paper") || (e.target as HTMLElement).classList.contains("sv-zoom")) {
               commit();
               setSel(null);
               focusCanvas();
             }
           }}
         >
+          <SheetZoom.Provider value={zoom}>
+          <div className="sv-zoom" style={{ width: canvasW * zoom, height: canvasH * zoom }}>
           <div
             className="sv-paper"
-            style={{ width: canvasW, height: canvasH }}
+            style={{ width: canvasW, height: canvasH, transform: zoom === 1 ? undefined : `scale(${zoom})` }}
             onPointerMove={(e) => {
               if (!altRef.current && !e.altKey) {
                 if (altAt) setAltAt(null);
                 return;
               }
               const r = e.currentTarget.getBoundingClientRect();
-              setAltAt({ x: e.clientX - r.left, y: e.clientY - r.top });
+              setAltAt({ x: (e.clientX - r.left) / zoom, y: (e.clientY - r.top) / zoom });
             }}
           >
             <AlignOverlay guides={guides} measures={[...measures, ...altMeasures]} zoom={1} />
@@ -1332,6 +1358,8 @@ export function SheetView(props: {
               </div>
             )}
           </div>
+          </div>
+          </SheetZoom.Provider>
         </div>
         {panel === "format" && (
           <SheetFormat
@@ -1408,6 +1436,16 @@ export function SheetView(props: {
         ) : (
           <span className="sv-tip">Select cells to see their sum. Type = to start a formula; click cells to add them.</span>
         )}
+        <span className="sv-zoom-gap" />
+        <button className="sv-zoom-btn" title="Zoom: Ctrl + scroll wheel. Click for 100%." onClick={() => setZoom(1)} disabled={zoom === 1}>
+          {Math.round(zoom * 100)}%
+        </button>
+        <button className="sv-zoom-btn" title="Zoom out" onClick={() => setZoom(clampZoom(zoom / 1.25))}>
+          −
+        </button>
+        <button className="sv-zoom-btn" title="Zoom in" onClick={() => setZoom(clampZoom(zoom * 1.25))}>
+          +
+        </button>
       </div>
       {menu && (
         <Pop at={new DOMRect(menu.x, menu.y, 0, 0)} below={false} onClose={() => setMenu(null)}>
@@ -1433,6 +1471,7 @@ export function SheetView(props: {
         </Pop>
       )}
     </div>
+    </InspectorClose.Provider>
   );
 }
 
@@ -1641,7 +1680,7 @@ function SheetFormat(props: {
               <input type="checkbox" checked={t.banded} onChange={(e) => run((w) => patchTable(w, t.id, { banded: e.target.checked }))} /> Alternating row color
             </label>
           </Section>
-          <Section title="Table Name">
+          <Section title="Title">
             <input
               className="dc-input"
               key={t.id + t.name}
@@ -1653,8 +1692,9 @@ function SheetFormat(props: {
               }}
             />
             <label className="dc-check">
-              <input type="checkbox" checked={t.showName} onChange={(e) => run((w) => patchTable(w, t.id, { showName: e.target.checked }))} /> Show name
+              <input type="checkbox" checked={t.showName} onChange={(e) => run((w) => patchTable(w, t.id, { showName: e.target.checked }))} /> Show title
             </label>
+            {t.showName && <TitleFormat t={t} run={run} />}
           </Section>
           <Section title="Table Size">
             <div className="sv-row">
@@ -1842,6 +1882,56 @@ function SheetFormat(props: {
     </Inspector>
   );
 }
+
+/** 表格名稱（標題）的樣式：粗斜體、底線、刪除線、字級、顏色、對齊 */
+function TitleFormat(props: { t: Table; run: (fn: (w: Workbook) => Workbook) => void }) {
+  const { t, run } = props;
+  const ts = t.titleS ?? {};
+  const set = (p: Partial<TitleStyle>) => run((w) => patchTable(w, t.id, { titleS: { ...t.titleS, ...p } }));
+  const bold = ts.b !== false;
+  return (
+    <>
+      <div className="dc-row" style={{ marginTop: 10 }}>
+        <Seg label="Character style">
+          <SegBtn title="Bold" on={bold} onClick={() => set({ b: bold ? false : undefined })}>
+            <b>B</b>
+          </SegBtn>
+          <SegBtn title="Italic" on={!!ts.i} onClick={() => set({ i: ts.i ? undefined : true })}>
+            <i style={{ fontFamily: "Georgia, serif" }}>I</i>
+          </SegBtn>
+          <SegBtn title="Underline" on={!!ts.u} onClick={() => set({ u: ts.u ? undefined : true })}>
+            <u>U</u>
+          </SegBtn>
+          <SegBtn title="Strikethrough" on={!!ts.st} onClick={() => set({ st: ts.st ? undefined : true })}>
+            <s>S</s>
+          </SegBtn>
+        </Seg>
+        <Seg label="Alignment">
+          <SegBtn title="Align left" on={!ts.align || ts.align === "left"} onClick={() => set({ align: undefined })}>
+            <AlignLeftIcon />
+          </SegBtn>
+          <SegBtn title="Center" on={ts.align === "center"} onClick={() => set({ align: "center" })}>
+            <AlignCenterIcon />
+          </SegBtn>
+          <SegBtn title="Align right" on={ts.align === "right"} onClick={() => set({ align: "right" })}>
+            <AlignRightIcon />
+          </SegBtn>
+        </Seg>
+      </div>
+      <Field label="Size">
+        <Popup
+          label="Title size"
+          value={ts.fs ?? TITLE_FS}
+          options={TITLE_SIZES.map((n) => ({ id: n, label: `${n} pt` }))}
+          onPick={(n) => set({ fs: n === TITLE_FS ? undefined : n })}
+        />
+      </Field>
+      <div className="dc-sublabel">Color</div>
+      <Swatches value={ts.color} colors={TEXT_COLORS} onPick={(c) => set({ color: c })} />
+    </>
+  );
+}
+const TITLE_SIZES = [11, 12, 13, 14, 15, 16, 18, 20, 24, 28, 32, 36, 48];
 
 /** Organize：排序（照選取格的欄）與篩選 */
 function SheetOrganize(props: {

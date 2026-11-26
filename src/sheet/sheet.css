@@ -160,8 +160,9 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 34px;
-  padding: 0 12px;
+  min-height: 34px;
+  padding: 4px 12px;
+  box-sizing: border-box;
   border-bottom: 1px solid var(--sv-line);
 }
 .sv-cellname {
@@ -176,20 +177,35 @@
   font-family: Georgia, serif;
   color: var(--ed-muted);
 }
+/* 公式列是 textarea（格子裡的換行才不會被拿掉）：平常一行高，編輯多行的內容時跟著長高 */
 .sv-bar {
   flex: 1;
+  box-sizing: border-box;
   height: 26px;
+  margin: 0;
   padding: 0 8px;
   border: 1px solid transparent;
   border-radius: 5px;
+  resize: none;
+  overflow: hidden;
   background: none;
   color: var(--ed-text);
   font: 13px var(--ed-mono);
+  /* 平常剛好一行高（第二行完全藏起來） */
+  line-height: 24px;
+  white-space: pre;
   outline: none;
 }
 .sv-bar:focus {
   border-color: var(--ed-accent-ring);
   background: var(--ed-bg);
+  field-sizing: content;
+  padding: 4px 8px;
+  line-height: 16px;
+  height: auto;
+  min-height: 26px;
+  max-height: 120px;
+  overflow-y: auto;
 }
 .sv-bar:disabled {
   opacity: 0.5;
@@ -225,6 +241,39 @@
   position: relative;
   margin: 40px;
 }
+/* Ctrl＋滾輪縮放：外框是縮放後的大小（撐出捲動範圍），裡面的 sv-paper 用 transform 縮放 */
+.sv-zoom {
+  margin: 40px;
+}
+.sv-zoom > .sv-paper {
+  margin: 0;
+  transform-origin: 0 0;
+}
+.sv-zoom-gap {
+  flex: 1;
+}
+.sv-status .sv-zoom-btn {
+  min-width: 22px;
+  height: 20px;
+  margin-left: -14px;
+  padding: 0 4px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--ed-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.sv-status .sv-zoom-btn:first-of-type {
+  margin-left: 0;
+}
+.sv-status .sv-zoom-btn:hover:not(:disabled) {
+  background: var(--ed-hover);
+  color: var(--ed-text);
+}
+.sv-status .sv-zoom-btn:disabled {
+  cursor: default;
+}
 .sv-empty {
   position: absolute;
   left: 40px;
@@ -258,28 +307,34 @@
 .st-head {
   position: relative;
 }
+/* 名稱貼著格子上緣，欄名列（選取時）在它上面 */
 .st-name,
 .st-name-edit {
   position: absolute;
   left: 0;
-  top: 0;
+  bottom: 2px;
   height: 24px;
   line-height: 24px;
   font-size: 15px;
   font-weight: 600;
   color: var(--ed-text);
   white-space: nowrap;
-  cursor: grab;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: text;
+}
+.st-name:hover {
+  box-shadow: inset 0 -1px 0 var(--sv-line-strong);
 }
 .st-name-edit {
-  width: 220px;
-  padding: 0 4px;
-  border: 1px solid var(--ed-accent-ring);
-  border-radius: 4px;
+  box-sizing: border-box;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: 0 0 0 1.5px var(--ed-accent-ring);
   background: var(--ed-bg);
-  font: 600 15px var(--ed-font);
+  font-family: var(--ed-font);
   outline: none;
-  cursor: text;
 }
 .st-grip {
   position: absolute;
@@ -314,11 +369,34 @@
   background: var(--ed-bg);
   box-shadow: 0 0 0 1px var(--sv-line-strong);
 }
-.st-colbar {
+/* 欄名列、列號欄（參考 Numbers）：圓角的長條、細框線，兩端各多出一截圓頭；選取的欄列淡綠色 */
+.st-colbar,
+.st-rowbar {
   position: absolute;
+}
+.st-colbar::before,
+.st-rowbar::before {
+  content: "";
+  position: absolute;
+  border: 1px solid var(--sv-line-strong);
+  border-radius: 999px;
+  background: var(--ed-bg);
+  pointer-events: none;
+}
+.st-colbar {
   left: 0;
-  top: -22px;
-  height: 20px;
+  height: 16px;
+}
+.st-colbar::before {
+  inset: 0 -8px;
+}
+.st-rowbar {
+  left: -28px;
+  top: 0;
+  width: 18px;
+}
+.st-rowbar::before {
+  inset: -8px 0;
 }
 .st-colh,
 .st-rowh {
@@ -326,36 +404,33 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
+  font-size: 10px;
   color: var(--ed-muted);
-  background: var(--sv-bar);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
 .st-colh {
-  top: 0;
-  height: 20px;
-  border-right: 1px solid var(--ed-bg);
+  top: 1px;
+  height: 14px;
+  box-shadow: inset 1px 0 0 var(--sv-line-strong);
 }
 .st-colh:first-child {
-  border-radius: 4px 0 0 0;
-}
-.st-rowbar {
-  position: absolute;
-  left: -30px;
-  top: 0;
-  width: 28px;
+  box-shadow: none;
 }
 .st-rowh {
-  left: 0;
-  width: 28px;
+  left: 1px;
+  width: 16px;
   height: 28px;
-  border-bottom: 1px solid var(--ed-bg);
+  box-shadow: inset 0 1px 0 var(--sv-line-strong);
+}
+.st-rowh:first-child {
+  box-shadow: none;
 }
 .st-colh.on,
 .st-rowh.on {
-  background: color-mix(in srgb, var(--ed-accent) 22%, var(--sv-bar));
-  color: var(--ed-text);
+  background: color-mix(in srgb, var(--ed-accent) 18%, var(--ed-bg));
+  color: var(--ed-accent);
+  font-weight: 600;
 }
 .st-colrs {
   position: absolute;
@@ -496,20 +571,29 @@
   pointer-events: none;
   border: 2px solid;
 }
+/* textarea（格子裡可以 Alt＋Enter 換行）：一行時文字垂直置中（5＋17＋5＝列高 27） */
 .st-input {
   position: absolute;
   z-index: 3;
-  padding: 0 7px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 5px 7px;
   border: none;
+  border-radius: 0;
+  resize: none;
+  overflow: hidden;
   background: transparent;
   color: transparent;
   caret-color: transparent;
   font: 13px var(--ed-font);
+  line-height: 17px;
+  white-space: pre;
   outline: none;
   opacity: 0;
   pointer-events: none;
 }
 .st-input.editing {
+  field-sizing: content;
   opacity: 1;
   color: var(--ed-text);
   caret-color: auto;
@@ -519,6 +603,91 @@
     0 2px 8px rgba(0, 0, 0, 0.12);
   pointer-events: auto;
 }
+/* 表格四角的圓：左上選整個表格（拖曳搬動），右上 ‖ 增減欄、左下 = 增減列、右下兩個一起 */
+.st-all,
+.st-size {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--sv-line-strong);
+  border-radius: 50%;
+  background: var(--ed-bg);
+  color: var(--ed-muted);
+  z-index: 4;
+}
+.st-all {
+  left: -28px;
+  cursor: grab;
+}
+.st-all::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--sv-line-strong);
+  border-radius: 50%;
+  background: var(--ed-bg);
+}
+.st-all:hover,
+.st.object .st-all {
+  border-color: var(--ed-accent);
+}
+.st.object .st-all::after {
+  border-color: var(--ed-accent);
+  background: var(--ed-accent);
+}
+.st-size.col {
+  cursor: ew-resize;
+}
+.st-size.row {
+  left: -28px;
+  cursor: ns-resize;
+}
+.st-size.both {
+  cursor: nwse-resize;
+}
+.st-size:hover {
+  border-color: var(--ed-accent);
+  color: var(--ed-accent);
+}
+/* 欄名列、列號欄上的標題欄／標題列／表尾控點（拖曳改數量） */
+.st-headh {
+  position: absolute;
+  z-index: 3;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--th) 40%, var(--ed-bg));
+}
+.st-headh.col {
+  top: 3px;
+  width: 4px;
+  height: 10px;
+  margin-left: 1px;
+  cursor: ew-resize;
+}
+.st-headh.row {
+  left: 4px;
+  width: 10px;
+  height: 4px;
+  margin-top: 1px;
+  cursor: ns-resize;
+}
+.st-headh:hover,
+.st-headh.live {
+  background: var(--ed-accent);
+}
+/* 名稱左邊、列號欄上面那一格 */
+.st-rowcap {
+  position: absolute;
+  left: -28px;
+  width: 18px;
+  border: 1px solid var(--sv-line-strong);
+  border-radius: 999px;
+  background: var(--ed-bg);
+  cursor: grab;
+}
 .st-ghost {
   position: absolute;
   left: 0;
@@ -526,6 +695,7 @@
   pointer-events: none;
   border: 2px dashed var(--ed-accent);
   background: color-mix(in srgb, var(--ed-accent) 6%, transparent);
+  z-index: 3;
 }
 .st-ghost span {
   position: absolute;
@@ -536,38 +706,6 @@
   background: var(--ed-accent);
   color: #fff;
   font-size: 11px;
-}
-.st-add {
-  position: absolute;
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--sv-line-strong);
-  border-radius: 50%;
-  background: var(--ed-bg);
-  color: var(--ed-muted);
-  cursor: pointer;
-}
-.st-add svg {
-  width: 12px;
-  height: 12px;
-}
-.st-add:hover {
-  border-color: var(--ed-accent);
-  color: var(--ed-accent);
-}
-.st-corner {
-  position: absolute;
-  width: 10px;
-  height: 10px;
-  border: 2px solid var(--ed-bg);
-  border-radius: 50%;
-  background: var(--ed-accent);
-  cursor: nwse-resize;
-  z-index: 4;
 }
 
 /* ─── 圖表 ─── */
@@ -1233,21 +1371,24 @@
 /* ─── 嵌入文件的表格、圖表 ![[檔案/標題#^id]]（`sheetEmbed.tsx`；Word、簡報、Note） ─── */
 
 .xl-embed,
-.xp-preview {
+.xp-preview,
+.xe-view {
   --sv-line: rgba(47, 46, 43, 0.14);
   --sv-line-strong: rgba(47, 46, 43, 0.28);
   --sv-chart-bg: #ffffff;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .xl-embed,
-  :root:not([data-theme="light"]) .xp-preview {
+  :root:not([data-theme="light"]) .xp-preview,
+  :root:not([data-theme="light"]) .xe-view {
     --sv-line: rgba(255, 255, 255, 0.12);
     --sv-line-strong: rgba(255, 255, 255, 0.26);
     --sv-chart-bg: #1e1e1e;
   }
 }
 :root[data-theme="dark"] .xl-embed,
-:root[data-theme="dark"] .xp-preview {
+:root[data-theme="dark"] .xp-preview,
+:root[data-theme="dark"] .xe-view {
   --sv-line: rgba(255, 255, 255, 0.12);
   --sv-line-strong: rgba(255, 255, 255, 0.26);
   --sv-chart-bg: #1e1e1e;
@@ -1299,14 +1440,20 @@
   border: 1px solid var(--sv-line);
   font-weight: 400;
   line-height: 1.4;
-  white-space: nowrap;
+  /* 格子裡的換行（Alt＋Enter）照樣換行，其他不自動換行 */
+  white-space: pre;
   overflow: hidden;
   text-overflow: ellipsis;
   vertical-align: middle;
 }
+/* 空的格子保持原狀：給它一行的高度，整列都空的時候才不會塌成一條線（使用者：「空的格子都要保持原狀」） */
+.xl-table td:empty::after,
+.xl-table th:empty::after {
+  content: "\200b";
+}
 .xl-table td.wrap,
 .xl-table th.wrap {
-  white-space: normal;
+  white-space: pre-wrap;
   word-break: break-word;
 }
 .xl-table tr.h > * {
@@ -1460,40 +1607,11 @@
 
 /* ─── 嵌入的表格：在文件裡改格子、這個位置的樣子（`embedEdit.tsx`） ─── */
 
-.sheet-table .pe-head .xe-hint {
-  margin-left: auto;
-  font-weight: 400;
-  color: var(--ed-muted);
-  white-space: nowrap;
-  opacity: 0;
-  transition: opacity 0.12s;
-}
-.sheet-table .xe-style {
-  flex: none;
-  padding: 1px 8px;
-  border: 1px solid var(--ed-faint);
-  border-radius: 6px;
-  background: var(--ed-bg);
-  color: var(--ed-text-soft);
-  font: inherit;
-  font-weight: 500;
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.12s;
-}
-.sheet-table:hover .xe-hint,
-.sheet-table:hover .xe-style,
-.sheet-table .xe-style:focus-visible {
-  opacity: 1;
-}
-.sheet-table .xe-style:hover {
-  color: var(--ed-accent);
-  border-color: var(--ed-accent);
-}
-.sheet-table .xl-table [data-r] {
+/* 平常看起來就是一般的表格；選取之後（點一下）格子才能點、才有提示 */
+.row.selected .sheet-table .xl-table [data-r] {
   cursor: cell;
 }
-.sheet-table .xl-table [data-r]:hover {
+.row.selected .sheet-table .xl-table [data-r]:hover {
   box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ed-accent) 60%, transparent);
 }
 .sheet-table .xl-table .xe-editing {
@@ -1539,16 +1657,267 @@
 .xl-table.size-large th {
   padding: 5px 9px;
 }
+/* 跟文件的文字框一樣寬；窄的時候字換行，不要被切掉 */
 .xl-table.full {
   width: 100%;
+}
+.xl-table.full td,
+.xl-table.full th {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* Style 選單 */
 .popover.xe-menu {
   position: fixed;
   z-index: 1000;
-  width: 240px;
+  width: 280px;
+  overflow-y: auto;
   padding: 10px 12px 12px;
+  font-size: 13px;
+}
+/* 資料檢視：欄、排序、篩選（Style 選單與插入對話框共用，`TableViewControls`） */
+.xe-cols {
+  display: flex;
+  flex-direction: column;
+  max-height: 168px;
+  margin-bottom: 8px;
+  overflow-y: auto;
+}
+.xe-view .xe-col {
+  margin: 0;
+  padding: 3px 0;
+  min-width: 0;
+}
+.xe-col span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.xe-sort {
+  margin-bottom: 10px;
+}
+.xe-sort select {
+  width: 100%;
+  height: 26px;
+  margin-bottom: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--sv-line-strong);
+  border-radius: 6px;
+  background: var(--ed-bg);
+  color: var(--ed-text);
+  font: inherit;
+  font-size: 12px;
+}
+.xe-view .xe-seg button {
+  display: block;
+  flex: 1;
+  padding: 4px 0;
+  border: none;
+  border-radius: 0;
+  background: none;
+  color: var(--ed-text);
+  font: inherit;
+  font-size: 12px;
+  text-align: center;
+  cursor: pointer;
+}
+.xe-view .xe-seg button + button {
+  border-left: 1px solid var(--ed-faint);
+}
+.xe-view .xe-seg button.on {
+  background: var(--ed-select);
+  color: var(--ed-accent);
+  font-weight: 600;
+}
+.xe-view .sv-rule {
+  margin-bottom: 8px;
+}
+/* 蓋過 .popover button（整列寬、靠左） */
+.xe-view .sv-rule-head .sv-x {
+  display: inline-flex;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  justify-content: center;
+}
+.xe-view .xe-add {
+  display: inline-flex;
+  width: auto;
+  margin-bottom: 6px;
+  padding: 0 8px;
+}
+/* 平均／最適／還原：一排三個按鈕 */
+.xe-btns {
+  display: flex;
+  margin-bottom: 8px;
+  border: 1px solid var(--ed-faint);
+  border-radius: 7px;
+  overflow: hidden;
+}
+:is(.xe-menu, .xe-panel) .xe-btns button {
+  display: block;
+  flex: 1;
+  width: auto;
+  padding: 4px 0;
+  border: none;
+  border-radius: 0;
+  background: none;
+  color: var(--ed-text);
+  font: inherit;
+  font-size: 12px;
+  text-align: center;
+  cursor: pointer;
+}
+:is(.xe-menu, .xe-panel) .xe-btns button + button {
+  border-left: 1px solid var(--ed-faint);
+}
+:is(.xe-menu, .xe-panel) .xe-btns button:hover:not(:disabled) {
+  background: var(--ed-hover);
+}
+:is(.xe-menu, .xe-panel) .xe-btns button.on {
+  background: var(--ed-select);
+  color: var(--ed-accent);
+  font-weight: 600;
+}
+:is(.xe-menu, .xe-panel) .xe-btns button:disabled {
+  color: var(--ed-muted);
+  cursor: default;
+}
+.xe-menu-title {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ed-text);
+}
+.xe-sec-column {
+  width: 230px;
+}
+.xe-rename {
+  box-sizing: border-box;
+  width: 100%;
+  height: 28px;
+  margin-bottom: 4px;
+  padding: 0 8px;
+  border: 1px solid var(--sv-line-strong);
+  border-radius: 6px;
+  background: var(--ed-bg);
+  color: var(--ed-text);
+  font: inherit;
+  outline: none;
+}
+.xe-rename:focus {
+  border-color: var(--ed-accent);
+}
+.xe-menu .xe-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+.xe-menu .xe-item:disabled {
+  color: var(--ed-muted);
+  cursor: default;
+}
+.xe-item-check {
+  color: var(--ed-accent);
+}
+.xe-props {
+  margin-bottom: 8px;
+}
+.xe-prop-head,
+.xe-prop {
+  display: grid;
+  grid-template-columns: 1fr 44px 44px;
+  align-items: center;
+  min-height: 26px;
+}
+.xe-prop-head {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ed-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.xe-prop-head span:not(:first-child),
+.xe-prop input {
+  justify-self: center;
+}
+.xe-prop-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.xe-prop.off .xe-prop-name {
+  color: var(--ed-muted);
+}
+.xe-tip {
+  margin: -2px 0 4px;
+  font-size: 11px;
+  color: var(--ed-muted);
+}
+
+/* 這個位置調過的列高（rowh、rh）：格子上下內距變小，高度由 tr 決定 */
+.xl-table tr.xe-h > td,
+.xl-table tr.xe-h > th {
+  padding-top: 1px;
+  padding-bottom: 1px;
+}
+/* 合併相同的值：一格跨好幾列，字放在上面 */
+.xl-table td.xe-merged {
+  vertical-align: top;
+}
+
+/* 拖格線改欄寬、列高：格子右緣、第一欄下緣的細條，選取表格之後才拿得到 */
+.xl-table td,
+.xl-table th {
+  position: relative;
+}
+.xe-colrs,
+.xe-rowrs {
+  position: absolute;
+  z-index: 2;
+  display: none;
+}
+/* 格子是 overflow: hidden，細條放在格子裡面靠邊 */
+.xe-colrs {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 5px;
+  cursor: col-resize;
+}
+.xe-rowrs {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 5px;
+  cursor: row-resize;
+}
+.row.selected .sheet-table .xe-colrs,
+.row.selected .sheet-table .xe-rowrs {
+  display: block;
+}
+.xe-colrs:hover,
+.xe-rowrs:hover {
+  background: color-mix(in srgb, var(--ed-accent) 45%, transparent);
+}
+body.xe-resizing-col,
+body.xe-resizing-col * {
+  cursor: col-resize !important;
+}
+body.xe-resizing-row,
+body.xe-resizing-row * {
+  cursor: row-resize !important;
+}
+
+/* 插入對話框：預覽下面選要插入的資訊 */
+.xp-view {
+  max-width: 300px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ed-faint);
   font-size: 13px;
 }
 .xe-label {
@@ -1566,7 +1935,7 @@
   gap: 6px;
   margin-bottom: 10px;
 }
-.xe-menu .xe-swatch {
+:is(.xe-menu, .xe-panel) .xe-swatch {
   display: block;
   flex: none;
   width: 20px;
@@ -1577,14 +1946,14 @@
   cursor: pointer;
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
 }
-.xe-menu .xe-swatch.plain {
+:is(.xe-menu, .xe-panel) .xe-swatch.plain {
   background: linear-gradient(135deg, transparent 45%, var(--ed-danger) 45% 55%, transparent 55%), var(--ed-bg);
 }
-.xe-menu .xe-swatch.on {
+:is(.xe-menu, .xe-panel) .xe-swatch.on {
   outline: 2px solid var(--ed-accent);
   outline-offset: 1px;
 }
-.xe-menu .xe-auto {
+:is(.xe-menu, .xe-panel) .xe-auto {
   display: block;
   width: auto;
   height: 22px;
@@ -1597,7 +1966,7 @@
   font-size: 12px;
   cursor: pointer;
 }
-.xe-menu .xe-auto.on {
+:is(.xe-menu, .xe-panel) .xe-auto.on {
   border-color: var(--ed-accent);
   color: var(--ed-accent);
 }
@@ -1615,7 +1984,7 @@
   border-radius: 7px;
   overflow: hidden;
 }
-.xe-menu .xe-seg button {
+:is(.xe-menu, .xe-panel) .xe-seg button {
   display: block;
   border-radius: 0;
   text-align: center;
@@ -1627,15 +1996,15 @@
   font: inherit;
   cursor: pointer;
 }
-.xe-menu .xe-seg button + button {
+:is(.xe-menu, .xe-panel) .xe-seg button + button {
   border-left: 1px solid var(--ed-faint);
 }
-.xe-menu .xe-seg button.on {
+:is(.xe-menu, .xe-panel) .xe-seg button.on {
   background: var(--ed-select);
   color: var(--ed-accent);
   font-weight: 600;
 }
-.xe-menu .xe-reset {
+:is(.xe-menu, .xe-panel) .xe-reset {
   display: block;
   width: 100%;
   padding: 5px 0;
@@ -1647,7 +2016,7 @@
   cursor: pointer;
   text-align: left;
 }
-.xe-menu .xe-reset:disabled {
+:is(.xe-menu, .xe-panel) .xe-reset:disabled {
   color: var(--ed-muted);
   cursor: default;
 }
@@ -1690,13 +2059,142 @@
   font-weight: 600;
   color: var(--ed-accent);
 }
-/* 選取時一直顯示（不用滑過） */
-.row.selected .sheet-table .xe-hint,
-.row.selected .sheet-table .xe-style {
-  opacity: 1;
+/* ─── 選取中的嵌入表格（參考 Notion 的 Linked database）：上方工具列＋篩選排序標籤，下方「＋ New」 ─── */
+.sheet-table .pe-head {
+  box-sizing: border-box;
+  right: 0;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  max-width: none;
+  padding: 3px 4px;
+  font-size: 12px;
 }
-.sheet-table .pe-head .xe-hint {
-  margin-left: 12px;
+/* Word 的紙張是整張 transform 縮放（--paper-zoom，PaperEditor）：工具列反過來縮放，畫面上一直是正常大小、跟表格一樣寬 */
+.paper-content .sheet-table .pe-head {
+  right: auto;
+  width: calc(100% * var(--paper-zoom, 1));
+  transform: scale(calc(1 / var(--paper-zoom, 1)));
+  transform-origin: 0 100%;
+}
+.xe-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+/* 窄的時候先縮來源連結，表格名稱留著 */
+.xe-title {
+  display: inline-flex;
+  flex: none;
+  max-width: 45%;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 0 6px 0 4px;
+  overflow: hidden;
+  font-weight: 600;
+  color: var(--ed-text);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.xe-title svg,
+.xe-tool svg {
+  flex: none;
+  color: var(--ed-muted);
+}
+.sheet-table .xe-bar .dock-ref {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ed-muted);
+  font-weight: 400;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-decoration: none;
+}
+.sheet-table .xe-bar .dock-ref:hover {
+  color: var(--ed-accent);
+}
+.xe-gap {
+  flex: 1;
+  min-width: 8px;
+}
+.xe-tool {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  color: var(--ed-text-soft);
+  font: inherit;
+  cursor: pointer;
+}
+.xe-tool:hover {
+  background: var(--ed-hover);
+  color: var(--ed-text);
+}
+.xe-tool.on,
+.xe-tool.on svg {
+  color: var(--ed-accent);
+}
+.xe-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 4px 2px;
+}
+.xe-chip {
+  height: 22px;
+  max-width: 100%;
+  padding: 0 9px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--ed-accent) 35%, transparent);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--ed-accent) 8%, var(--ed-bg));
+  color: var(--ed-accent);
+  font: inherit;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.xe-chip:hover {
+  background: color-mix(in srgb, var(--ed-accent) 15%, var(--ed-bg));
+}
+/* 「＋ New」：選取時表格下面一列，點了在 Excel 加一列 */
+.xe-newrow {
+  display: none;
+  width: 100%;
+  height: 26px;
+  margin-top: 2px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--ed-muted);
+  font: inherit;
+  font-size: 0.85em;
+  text-align: left;
+  cursor: pointer;
+}
+.xe-newrow:hover {
+  background: var(--ed-hover);
+  color: var(--ed-text);
+}
+.row.selected .sheet-table .xe-newrow {
+  display: block;
+}
+/* 選取中：欄標題點了是欄選單（像 Notion 點屬性名稱） */
+.row.selected .sheet-table tr.h > th[data-r] {
+  cursor: pointer;
+}
+.row.selected .sheet-table tr.h > th[data-r]:hover {
+  box-shadow: none;
+  filter: brightness(0.96);
 }
 .sheet-embed .pe-body {
   padding: 0;
@@ -1709,4 +2207,387 @@
 }
 .sheet-embed .xl-chart {
   margin: 0 auto 0 0;
+}
+
+/* Word、簡報：表格的樣子在右邊 Format 的 Style 分頁（`DocChrome.tsx` 的 `TableFormat`），浮動工具列不放 Style */
+:is(.paper-content, .slide-content) .sheet-table .xe-tool[data-sec="style"] {
+  display: none;
+}
+/* 檢閱器裡的表格樣子 */
+.xe-panel .xe-label:first-child {
+  margin-top: 0;
+}
+.dc-empty.dc-table-note {
+  margin: 10px 0 0;
+  text-align: left;
+}
+
+/* ─── 表格文字的樣子（Text 分頁：`TableTextControls`；畫法在 `tableElement`） ─── */
+.xl-table.xe-bold td,
+.xl-table.xe-bold th {
+  font-weight: 600;
+}
+.xl-table.xe-italic td,
+.xl-table.xe-italic th {
+  font-style: italic;
+}
+.xl-table.xe-underline td,
+.xl-table.xe-underline th {
+  text-decoration: underline;
+}
+.xl-table.full.xe-nowrap td,
+.xl-table.full.xe-nowrap th {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.xe-select {
+  box-sizing: border-box;
+  width: 100%;
+  height: 28px;
+  margin-bottom: 8px;
+  padding: 0 6px;
+  border: 1px solid var(--ed-faint);
+  border-radius: 7px;
+  background: var(--ed-bg);
+  color: var(--ed-text);
+  font: inherit;
+  font-size: 12px;
+}
+.xe-text-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.xe-text-row .xe-seg {
+  flex: 1;
+  margin-bottom: 0;
+}
+:is(.xe-menu, .xe-panel) .xe-color {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  position: relative;
+  height: 28px;
+  padding: 0 6px 0 8px;
+  border: 1px solid var(--ed-faint);
+  border-radius: 7px;
+  background: var(--ed-bg);
+  color: var(--ed-text);
+  font: inherit;
+  cursor: pointer;
+}
+.xe-color.open {
+  border-color: var(--ed-accent);
+}
+.xe-color-a {
+  font-weight: 600;
+}
+.xe-color i {
+  position: absolute;
+  left: 7px;
+  bottom: 4px;
+  width: 11px;
+  height: 3px;
+  border-radius: 1px;
+}
+.xe-caret {
+  color: var(--ed-muted);
+  font-size: 11px;
+}
+.xe-colors {
+  margin: -2px 0 10px;
+  padding: 6px;
+  border: 1px solid var(--ed-faint);
+  border-radius: 8px;
+  background: var(--ed-popover);
+}
+
+/* ─── 樞紐分析（Pivot 選單：`PivotControl`） ─── */
+.xe-pv-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.xe-pv-line select {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--sv-line-strong, var(--ed-faint));
+  border-radius: 6px;
+  background: var(--ed-bg);
+  color: var(--ed-text);
+  font: inherit;
+  font-size: 12px;
+}
+.xe-pv-line select + select {
+  flex: 0 0 92px;
+}
+.xe-view .xe-pv-line .sv-x {
+  display: inline-flex;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  justify-content: center;
+}
+.xe-pivot-ctl .xe-add,
+.xe-pivot-off .xe-add {
+  margin-bottom: 8px;
+}
+.xe-pivot-off .xe-tip {
+  margin: 0 0 8px;
+}
+
+/* ─── 樞紐分析：欄位清單（`PivotFields.tsx`，參考 Excel 的欄位窗格）與表格裡的小計、收合 ─── */
+.pv {
+  font-size: 12px;
+}
+.pv-search {
+  box-sizing: border-box;
+  width: 100%;
+  height: 28px;
+  margin-bottom: 6px;
+  padding: 0 8px;
+  border: 1px solid var(--ed-faint);
+  border-radius: 7px;
+  background: var(--ed-bg);
+  color: var(--ed-text);
+  font: inherit;
+  outline: none;
+}
+.pv-search:focus {
+  border-color: var(--ed-accent);
+}
+.pv-fields {
+  max-height: 168px;
+  margin-bottom: 8px;
+  overflow-y: auto;
+  border: 1px solid var(--ed-faint);
+  border-radius: 7px;
+}
+.pv-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  cursor: grab;
+  user-select: none;
+}
+.pv-field:hover {
+  background: var(--ed-hover);
+}
+.pv-field input {
+  margin: 0;
+}
+.pv-field-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pv-field.on .pv-field-name {
+  font-weight: 600;
+}
+.pv-field-kind {
+  flex: none;
+  font-size: 10px;
+  color: var(--ed-muted);
+}
+.pv-none,
+.pv-intro {
+  padding: 6px 8px;
+  color: var(--ed-muted);
+}
+.pv-intro {
+  margin-bottom: 8px;
+  padding: 0;
+  line-height: 1.5;
+}
+.pv-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ed-accent);
+  font: inherit;
+  cursor: pointer;
+}
+.pv-area {
+  margin-bottom: 6px;
+  padding: 6px;
+  border: 1px solid var(--ed-faint);
+  border-radius: 7px;
+  background: var(--ed-bg);
+}
+.pv-area.over {
+  border-color: var(--ed-accent);
+  background: color-mix(in srgb, var(--ed-accent) 6%, var(--ed-bg));
+}
+.pv-area-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ed-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.pv-drop {
+  padding: 6px;
+  border: 1px dashed var(--ed-faint);
+  border-radius: 5px;
+  color: var(--ed-muted);
+  text-align: center;
+}
+.pv-chip-wrap {
+  position: relative;
+}
+.pv-chip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 3px;
+  padding: 3px 4px 3px 8px;
+  border: 1px solid color-mix(in srgb, var(--ed-accent) 30%, var(--ed-faint));
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--ed-accent) 7%, var(--ed-bg));
+  cursor: grab;
+  user-select: none;
+}
+.pv-chip-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pv-chip-filtered {
+  color: var(--ed-accent);
+  font-size: 8px;
+}
+:is(.xe-menu, .xe-panel, .pv) .pv-chip-menu {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--ed-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.pv-chip-menu:hover {
+  background: var(--ed-hover);
+  color: var(--ed-text);
+}
+.pv-insert {
+  height: 2px;
+  margin: 1px 0 3px;
+  border-radius: 1px;
+  background: var(--ed-accent);
+}
+.pv-ghost {
+  position: fixed;
+  z-index: 2000;
+  padding: 3px 8px;
+  border: 1px solid var(--ed-accent);
+  border-radius: 5px;
+  background: var(--ed-popover);
+  box-shadow: var(--ed-shadow);
+  font-size: 12px;
+  pointer-events: none;
+}
+.pv-menu {
+  margin: 2px 0 6px;
+  padding: 8px;
+  border: 1px solid var(--ed-faint);
+  border-radius: 7px;
+  background: var(--ed-popover);
+  box-shadow: var(--ed-shadow);
+}
+.pv-opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+:is(.xe-menu, .xe-panel, .pv) .pv-opts button {
+  width: auto;
+  padding: 3px 8px;
+  border: 1px solid var(--ed-faint);
+  border-radius: 5px;
+  background: var(--ed-bg);
+  color: var(--ed-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+:is(.xe-menu, .xe-panel, .pv) .pv-opts button.on {
+  border-color: var(--ed-accent);
+  background: var(--ed-select);
+  color: var(--ed-accent);
+  font-weight: 600;
+}
+.pv-items {
+  max-height: 150px;
+  margin-bottom: 6px;
+  overflow-y: auto;
+}
+.pv-items .xe-check {
+  margin: 0;
+  padding: 2px 0;
+}
+.pv .pv-remove {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ed-danger);
+}
+.pv .pv-remove svg {
+  width: 11px;
+  height: 11px;
+}
+.pv .xe-reset {
+  display: block;
+  width: 100%;
+  padding: 5px 0;
+  border: none;
+  background: none;
+  color: var(--ed-accent);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+/* 表格裡：小計列粗體、收合按鈕 */
+.xl-table tr.xe-pv-sub > * {
+  font-weight: 600;
+  background: color-mix(in srgb, var(--th) 6%, var(--ed-bg));
+}
+.xe-pv-toggle {
+  display: inline-grid;
+  place-items: center;
+  width: 1.1em;
+  height: 1.1em;
+  margin-right: 4px;
+  padding: 0;
+  border: 1px solid var(--sv-line-strong);
+  border-radius: 3px;
+  background: var(--ed-bg);
+  color: var(--ed-text-soft);
+  font: inherit;
+  font-size: 0.85em;
+  line-height: 1;
+  vertical-align: 0.05em;
+  cursor: pointer;
+}
+.xe-pv-toggle:hover {
+  border-color: var(--ed-accent);
+  color: var(--ed-accent);
 }

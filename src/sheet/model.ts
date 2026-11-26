@@ -80,10 +80,41 @@ export interface Rule extends Cond, Rect {
   look: Look;
 }
 
+/** 表格名稱（標題）的樣式；沒有的用預設：15pt 粗體、靠左 */
+export interface TitleStyle {
+  fs?: number;
+  /** false＝不要粗體（預設是粗體） */
+  b?: boolean;
+  i?: boolean;
+  u?: boolean;
+  st?: boolean;
+  color?: string;
+  align?: Align;
+}
+
+export const TITLE_FS = 15;
+/** 名稱那一列的高度（跟著字級變高） */
+export const nameHeight = (t: Pick<Table, "showName" | "titleS">) => (t.showName ? Math.max(26, Math.round((t.titleS?.fs ?? TITLE_FS) * 1.4) + 6) : 0);
+
+/** 名稱樣式 → CSS（白板的表格卡片也用，那裡不照字級） */
+export function titleCss(ts: TitleStyle | undefined, size = true) {
+  const deco = [ts?.u && "underline", ts?.st && "line-through"].filter(Boolean).join(" ");
+  return {
+    fontSize: size ? ts?.fs ?? TITLE_FS : undefined,
+    fontWeight: ts?.b === false ? 400 : 600,
+    fontStyle: ts?.i ? "italic" : undefined,
+    textDecoration: deco || undefined,
+    color: ts?.color,
+    textAlign: ts?.align,
+  } as const;
+}
+
 export interface Table {
   id: string;
   name: string;
   showName: boolean;
+  /** 名稱的樣式 */
+  titleS?: TitleStyle;
   x: number;
   y: number;
   rows: number;
@@ -250,6 +281,19 @@ function parseStyle(raw: unknown): Style | undefined {
   return Object.keys(s).length ? s : undefined;
 }
 
+function parseTitleStyle(raw: unknown): TitleStyle | undefined {
+  const o = obj(raw);
+  const s: TitleStyle = {};
+  if (typeof o.fs === "number") s.fs = intIn(o.fs, TITLE_FS, 8, 72);
+  if (o.b === false) s.b = false;
+  if (o.i === true) s.i = true;
+  if (o.u === true) s.u = true;
+  if (o.st === true) s.st = true;
+  if (typeof o.color === "string" && o.color) s.color = o.color;
+  if (o.align === "left" || o.align === "center" || o.align === "right") s.align = o.align;
+  return Object.keys(s).length ? s : undefined;
+}
+
 function parseTable(raw: unknown, i: number): Table {
   const o = obj(raw);
   const rows = intIn(o.rows, 10, 1, 5000);
@@ -271,6 +315,7 @@ function parseTable(raw: unknown, i: number): Table {
     id: strOr(o.id, "") || newId(),
     name: strOr(o.name, "").trim() || `Table ${i + 1}`,
     showName: o.showName !== false,
+    ...(parseTitleStyle(o.titleS) ? { titleS: parseTitleStyle(o.titleS) } : {}),
     x: numOr(o.x, 40),
     y: numOr(o.y, 40),
     rows,
@@ -437,6 +482,11 @@ export const patchTable = (wb: Workbook, id: string, patch: Partial<Omit<Table, 
 
 /** 標題、表尾的數目不超過表格大小 */
 function fixTable(t: Table): Table {
+  // 樣式全部清掉就拿掉欄位
+  if (t.titleS && !Object.values(t.titleS).some((v) => v !== undefined)) {
+    const { titleS: _x, ...rest } = t;
+    t = rest;
+  }
   const hr = Math.max(0, Math.min(t.hr, t.rows, 5));
   return { ...t, hr, hc: Math.max(0, Math.min(t.hc, t.cols, 5)), fr: Math.max(0, Math.min(t.fr, t.rows - hr, 5)) };
 }
@@ -787,6 +837,18 @@ export function resizeTable(wb: Workbook, tid: string, rows: number, cols: numbe
   return out;
 }
 
+/** 排序鍵的比較：數字排在文字前、空的永遠排最後（不管升降冪）；一樣是 0 */
+export function compareKeys(x: number | string | null, y: number | string | null, desc: boolean): number {
+  if (x === null || x === "") return y === null || y === "" ? 0 : 1;
+  if (y === null || y === "") return -1;
+  let d: number;
+  if (typeof x === "number" && typeof y === "number") d = x - y;
+  else if (typeof x === "number") d = -1;
+  else if (typeof y === "number") d = 1;
+  else d = x.localeCompare(y, undefined, { numeric: true, sensitivity: "base" });
+  return desc ? -d : d;
+}
+
 /** 內文列（不含標題、表尾）排序；valueOf 是每一列算好的排序鍵（數字排在文字前、空的排最後） */
 export function sortBody(wb: Workbook, tid: string, desc: boolean, valueOf: (r: number) => number | string | null): Workbook {
   return updTable(wb, tid, (t) => {
@@ -794,18 +856,7 @@ export function sortBody(wb: Workbook, tid: string, desc: boolean, valueOf: (r: 
     const end = t.rows - t.fr;
     const idx = Array.from({ length: end - start }, (_x, i) => start + i);
     const keyOf = new Map(idx.map((r) => [r, valueOf(r)]));
-    idx.sort((a, b) => {
-      const x = keyOf.get(a)!;
-      const y = keyOf.get(b)!;
-      if (x === null || x === "") return y === null || y === "" ? a - b : 1;
-      if (y === null || y === "") return -1;
-      let d: number;
-      if (typeof x === "number" && typeof y === "number") d = x - y;
-      else if (typeof x === "number") d = -1;
-      else if (typeof y === "number") d = 1;
-      else d = x.localeCompare(y, undefined, { numeric: true, sensitivity: "base" });
-      return (desc ? -d : d) || a - b;
-    });
+    idx.sort((a, b) => compareKeys(keyOf.get(a)!, keyOf.get(b)!, desc) || a - b);
     const cells: Record<string, Cell> = {};
     for (const [k, cell] of Object.entries(t.cells)) {
       const [r] = unkey(k);
@@ -996,7 +1047,7 @@ export function duplicateTable(wb: Workbook, tid: string): { wb: Workbook; id: s
     ...structuredClone(t),
     id: newId(),
     name: uniqueName(allTableNames(wb), `${t.name} copy`),
-    y: t.y + (t.showName ? 26 : 0) + 22 + tableHeight(t) + 56,
+    y: t.y + nameHeight(t) + 22 + tableHeight(t) + 56,
     rules: t.rules.map((r) => ({ ...r, id: newId() })),
   };
   return { wb: updSheet(wb, hit.sheet.id, (s) => ({ ...s, tables: [...s.tables, copy] })), id: copy.id };

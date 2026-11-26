@@ -178,9 +178,13 @@
 .vh-live .sv-tabs,
 .vh-live .st-sel,
 .vh-live .st-fill,
-.vh-live .st-add,
+.vh-live .st-size,
+.vh-live .st-rowcap,
+.vh-live .st-ghost,
+.vh-live .st-all,
+.vh-live .st-headh,
 .vh-live .st-grip,
-.vh-live .st-corner {
+.vh-live .st-fillto {
   display: none !important;
 }
 /* Excel：選取中的欄列標題不要亮起來 */

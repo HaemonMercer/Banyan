@@ -74,7 +74,7 @@ export function printSheet(scope: HTMLElement) {
   if (!paper) return;
   const W = 1123 - 64;
   const copy = paper.cloneNode(true) as HTMLElement;
-  copy.querySelectorAll(".st-input, .st-sel, .st-cur, .st-fill, .st-add, .st-corner, .st-colbar, .st-rowbar").forEach((el) => el.remove());
+  copy.querySelectorAll(".st-input, .st-sel, .st-cur, .st-fill, .st-size, .st-all, .st-rowcap, .st-ghost, .st-colbar, .st-rowbar").forEach((el) => el.remove());
   const k = Math.min(1, W / paper.scrollWidth);
   const box = document.createElement("div");
   box.className = "sv print-sheet";

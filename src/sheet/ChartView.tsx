@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { Calc } from "./calc";
 import { CHART_COLORS, chartData, niceTicks, shortNumber, type ChartData } from "./chart";
 import type { Chart, Table } from "./model";
+import { useSheetZoom } from "./zoom";
 
 /** 畫布上的一張圖表（SVG）：拖曳搬動、右下角改大小；資料跟著表格即時更新。 */
 export function ChartView(props: {
@@ -20,6 +21,7 @@ export function ChartView(props: {
   const w = size?.w ?? ch.w;
   const h = size?.h ?? ch.h;
   const data = useMemo(() => (props.table ? chartData(ch, props.table, props.calc) : null), [ch, props.table, props.calc]);
+  const zoom = useSheetZoom();
 
   const resize = (e: React.PointerEvent) => {
     e.preventDefault();
@@ -28,7 +30,7 @@ export function ChartView(props: {
     const y0 = e.clientY;
     let out = { w: ch.w, h: ch.h };
     const move = (ev: PointerEvent) => {
-      out = { w: Math.max(200, Math.round(ch.w + ev.clientX - x0)), h: Math.max(150, Math.round(ch.h + ev.clientY - y0)) };
+      out = { w: Math.max(200, Math.round(ch.w + (ev.clientX - x0) / zoom)), h: Math.max(150, Math.round(ch.h + (ev.clientY - y0) / zoom)) };
       if (props.snapSize) {
         const sn = props.snapSize(out.w, out.h, ev.altKey);
         out = { w: Math.round(sn.w), h: Math.round(sn.h) };

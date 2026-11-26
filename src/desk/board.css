@@ -1073,7 +1073,7 @@
   padding: 0 7px;
   overflow: hidden;
   border: 1px solid var(--ed-faint);
-  white-space: nowrap;
+  white-space: pre;
   text-overflow: ellipsis;
 }
 .bt-table td.h {
