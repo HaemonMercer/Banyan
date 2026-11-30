@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { isTauri } from "@tauri-apps/api/core";
+import { useFileDrop } from "../shell/fileDrop";
 import { highlightCode, parseCodeBlock } from "../editor/codeHighlight";
 import { CodeTools } from "../editor/CodeTools";
 import { Editor } from "../editor/Editor";
@@ -34,7 +34,7 @@ import {
 } from "../editor/icons";
 import { citeItem, citeLabel, citeReference, citeRemark, citeStamp, remarkTitle, subscribeCites, suggestAnnotations, suggestCites } from "../drawer/citeRef";
 import { isAnnotation } from "../drawer/model";
-import { fetchMissingMedia, importMediaPath, kindOf, mediaUrl, saveMedia } from "../editor/media";
+import { fetchMissingMedia, kindOf, mediaUrl, saveMedia } from "../editor/media";
 import { parseDiagram } from "./draw";
 import { loadImages, pngBlob, toSvg } from "./drawExport";
 import { copyPng, svgToPng } from "./imageClip";
@@ -1668,44 +1668,22 @@ export function Whiteboard(props: Props) {
     input.onchange = () => void addFiles([...(input.files ?? [])], at);
     input.click();
   };
-  /** 從檔案總管拖進來的檔案（Tauri 攔截拖放，給的是路徑）；放在卡片的編輯器上的交給編輯器 */
-  const dropPaths = useRef<(paths: string[], x: number, y: number) => void>(() => {});
-  dropPaths.current = async (paths, x, y) => {
+  /** 從檔案總管拖進來的檔案（`useFileDrop`，桌面版、網頁版一樣）；放在卡片的編輯器上的交給編輯器 */
+  useFileDrop(async (files, x, y) => {
     const hit = document.elementFromPoint(x, y);
     if (!hit || !rootRef.current?.contains(hit) || hit.closest(".bc-body, .board-ui, .board-menu, .board-picker")) return;
     const items: { src: string; type: MediaType }[] = [];
-    for (const path of paths) {
-      const kind = kindOf(path);
+    for (const f of files) {
+      const kind = kindOf(f.name, f.type);
       if (!kind) continue;
       try {
-        items.push({ src: await importMediaPath(path), type: kind });
+        items.push({ src: await f.save(), type: kind });
       } catch (err) {
-        console.error("Couldn't import the file", path, err);
+        console.error("Couldn't import the file", f.name, err);
       }
     }
     await addMediaItems(items, screenToWorld(x, y));
-  };
-  useEffect(() => {
-    if (!isTauri()) return;
-    let off: (() => void) | undefined;
-    let alive = true;
-    void import("@tauri-apps/api/webview").then(({ getCurrentWebview }) =>
-      getCurrentWebview()
-        .onDragDropEvent((ev) => {
-          if (ev.payload.type !== "drop") return;
-          const r = window.devicePixelRatio;
-          dropPaths.current(ev.payload.paths, ev.payload.position.x / r, ev.payload.position.y / r);
-        })
-        .then((fn) => {
-          if (alive) off = fn;
-          else fn();
-        }),
-    );
-    return () => {
-      alive = false;
-      off?.();
-    };
-  }, []);
+  });
 
   /* ─── 送到 Dock ─── */
 

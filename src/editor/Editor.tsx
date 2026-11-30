@@ -57,10 +57,9 @@ import { RichBlock, SpellCheck, textareaSurface, type Shortcut, type Surface } f
 import { highlightBlocksHtml, parseCodeBlock, setCodeLang } from "./codeHighlight";
 import { CodeTools } from "./CodeTools";
 import { decompose, type FormatSpec } from "./wysiwyg";
-import { isTauri } from "@tauri-apps/api/core";
+import { useFileDrop } from "../shell/fileDrop";
 import {
   PURIFY,
-  importMediaPath,
   isMediaBlock,
   kindOf,
   mediaCaption,
@@ -1032,24 +1031,22 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
     input.click();
   };
 
-  /** 從檔案總管拖進來的檔案（Tauri 會攔截拖放，給的是檔案路徑）。 */
-  const dropPaths = useRef<(paths: string[], x: number, y: number) => void>(() => {});
-  dropPaths.current = async (paths, x, y) => {
+  /** 從檔案總管拖進來的檔案（桌面版、網頁版都是 `useFileDrop`）。 */
+  useFileDrop(async (files, x, y) => {
     // 白板上：放在畫布空白處由白板處理（媒體卡片），放在這個編輯器上才是這個編輯器的
     const hit = document.elementFromPoint(x, y);
     if (hit?.closest(".board") && !rootRef.current?.contains(hit)) return;
     // 好幾個編輯器時，由離放開位置最近的那個處理
     if (nearestEditor(y) !== rootRef.current) return;
     const parts: string[] = [];
-    for (const path of paths) {
-      const kind = kindOf(path);
+    for (const f of files) {
+      const kind = kindOf(f.name, f.type);
       if (!kind) continue;
       try {
-        const src = await importMediaPath(path);
-        const name = path.split(/[\\/]/).pop() ?? "";
-        parts.push(mediaMarkdown(src, kind, kind === "image" ? name.replace(/\.[^.]+$/, "") : ""));
+        const src = await f.save();
+        parts.push(mediaMarkdown(src, kind, kind === "image" ? f.name.replace(/\.[^.]+$/, "") : ""));
       } catch (err) {
-        console.error("Couldn't import the file", path, err);
+        console.error("Couldn't import the file", f.name, err);
       }
     }
     if (!parts.length) return;
@@ -1065,29 +1062,7 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
       }
     });
     placeMedia(parts.join("\n\n"), best);
-  };
-
-  useEffect(() => {
-    if (!isTauri()) return;
-    let off: (() => void) | undefined;
-    let alive = true;
-    void import("@tauri-apps/api/webview").then(({ getCurrentWebview }) =>
-      getCurrentWebview()
-        .onDragDropEvent((ev) => {
-          if (ev.payload.type !== "drop") return;
-          const r = window.devicePixelRatio;
-          dropPaths.current(ev.payload.paths, ev.payload.position.x / r, ev.payload.position.y / r);
-        })
-        .then((fn) => {
-          if (alive) off = fn;
-          else fn();
-        }),
-    );
-    return () => {
-      alive = false;
-      off?.();
-    };
-  }, []);
+  });
 
   const go = (unit: Unit | undefined, caret: number | "end") => {
     if (!unit) return false;

@@ -284,7 +284,7 @@ Desk 檔案的 Dock 裡的一種文件（取代原本參考 Notion 的資料庫�
 - **介面（簡化過）**：左上的工具列只有三個圖示（沒有文字，名稱與快捷鍵在滑過的提示裡）：便利貼、頁面與 **＋ Insert**（選單：Section、Mind map、Image or video、Code、Diagram、Table，提示在滑過時出現）；選了東西時後面接著選取數量的小圓標（兩個以上）、Send to Dock 與刪除的圖示。空白處的右鍵選單是 Add note here、Add page or journal here、一列六個圖示（滑過看名稱）與 Fit to screen。畫布上沒有操作提示（空白板有自己的說明），白板快捷鍵在快捷鍵一覽（Ctrl＋/）的 Whiteboard 一組。
 - **便利貼**：連按兩下空白處、按 N、工具列「Note」或右鍵「Add note here」新增一張並直接打字；在畫布上貼上文字也成一張（放在滑鼠最後的位置）。內容是 Markdown、存在檔案裡，用和頁面相同的編輯器；預設黃色，右鍵可以換九種顏色。
 - **媒體卡片**（`boardMedia.ts`）：圖片、GIF、影片放在白板上，和卡片一樣可以搬移、框選、連線、放進區段、刪除、復原、送到 Dock。
-  - 加入：在畫布上 Ctrl＋V 貼上圖片／影片檔（截圖、從檔案總管複製）；從檔案總管拖進來（Tauri 的 `onDragDropEvent`，放在便利貼或頁面卡片的編輯器上的照舊放進那份文件）；工具列「Media」或右鍵「Add image or video here…」選檔案。檔案和編輯器一樣存到 `media/`（`save_media`／`import_media`；瀏覽器預覽存成 data URL）。
+  - 加入：在畫布上 Ctrl＋V 貼上圖片／影片檔（截圖、從檔案總管複製）；從檔案總管拖進來（`useFileDrop`：桌面版、網頁版都可以，放在便利貼或頁面卡片的編輯器上的照舊放進那份文件）；工具列「Media」或右鍵「Add image or video here…」選檔案。檔案和編輯器一樣存到 `media/`（`save_media`／`import_media`；瀏覽器預覽存成 data URL）。
   - 網址：貼上 YouTube（watch、youtu.be、shorts、embed，帶 `t=` 的從那裡開始）或 Vimeo 網址是嵌入影片（iframe）；結尾是 .mp4／.webm／.mov 等的網址是影片，.png／.gif／.jpg 等是圖片；其他文字照舊變成便利貼。
   - 大小：照原始比例，長邊最多 480（小圖保持原大），嵌入影片 560×315；拖右下角改大小時保持比例（吸附其他東西的邊）。
   - 影片與嵌入影片沒選取時點下去是選取、拖曳；選取後才能播放，拖上方浮出的握把搬移。找不到檔案時顯示「Image not found／Video not found」。
@@ -456,7 +456,9 @@ Desk 檔案的 Dock 裡的一種文件（取代原本參考 Notion 的資料庫�
   - Drawer、Desk 首頁：1100px 以下右欄移到下面、760px 以下一欄；沒選東西時不顯示下面那塊（以前 Desk 首頁在窄視窗還是三欄，擠成一團）。
   - Dock 的 Word、簡報、Excel、Tasks：工具列與檢閱器看的是文件這一區的寬度（`DocChrome.tsx` 的 `useNarrowArea`，ResizeObserver），不是整個視窗——手機、平板直放、Dock 分割都對。窄於 640px 工具列只留圖示、放不下換行；窄於 760px 檢閱器蓋在文件右邊。手機上檢閱器一開始收起來、不記住開關（`usePanel`）；文件清單展開時蓋在文件上，選了文件就收起來。Word 的「符合寬度」最小到 30%。
   - 觸控：白板一指拖空白處是平移（框選用滑鼠或觸控筆）、兩指捏合縮放；Word、簡報、Excel、筆記兩指捏合縮放（`wheelZoom.ts`）。`index.html` 關掉整頁縮放（iOS 點輸入框不再自動放大，畫布自己縮放），Android 鍵盤出現時版面跟著縮。觸控螢幕沒有「滑過」：側邊欄的收合鈕、刪除鈕一直顯示，列高一點。
-  - 只有觸控的裝置（手機、沒接鍵盤滑鼠的平板，`predict.ts` 的 `touchOnly`）不開 Banyan 自己的倉頡／速成、不顯示右下角的輸入法標籤：螢幕鍵盤有自己的中文輸入法。
+  - 觸控長按＝右鍵：所有有右鍵選單的地方（編輯器、白板、Dock、Excel、Drawer…）按住半秒打開，放開時不會又點到選單（`shell/longPress.ts`）。滑過才出現的按鈕（清單的刪除、改名、版本的「⋯」、投影片縮圖的按鈕、程式碼的語言與複製…）觸控時一直顯示；區塊把手、Task 小組件的按鈕只在編輯中、選取的那一個顯示。
+  - 從檔案總管拖檔案進來（編輯器、白板、Drawer）在網頁版（Docker、Vault、Demo）也能用（`shell/fileDrop.ts`）；網頁版放在沒有人接的地方不會離開 App。
+  - 只有觸控的裝置（手機、沒接鍵盤滑鼠的平板，`platform.ts` 的 `touchOnly`）不開 Banyan 自己的倉頡／速成、不顯示右下角的輸入法標籤：螢幕鍵盤有自己的中文輸入法。
 - **收藏**：單日日記或頁面按星號或 Alt＋S 加入／取消，存在 localStorage（`banyan.favorites`）。
 - **設定**（`Settings.tsx`，側邊欄底部的 Settings、Alt＋,）：
   - Appearance：主題跟隨系統／淺色／深色，三張縮圖卡片（`banyan.theme`）。

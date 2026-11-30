@@ -93,6 +93,8 @@ import { notePage, parseLibrary, serializeLibrary, type Item, type Library } fro
 import { initVaultIndex, needsVaultGate, searchVault, startVaultSync, useDocSource, vaultDataChanged, vaultDocStore, vaultLazy, vaultScope } from "./drawer/vault";
 import { idbDocStore } from "./vault/idbDocs";
 import { SearchDialog } from "./shell/SearchDialog";
+import { installLongPress } from "./shell/longPress";
+import { installDropGuard } from "./shell/fileDrop";
 import type { SearchSources, SearchTarget } from "./shell/search";
 import { VaultGate } from "./drawer/VaultGate";
 import { storageInfo } from "./shell/storage";
@@ -443,6 +445,9 @@ function App() {
 
   // 字預測：文字框、輸入框（便利貼、格子、標題、搜尋…）也有預測
   useEffect(() => installFieldPrediction(), []);
+  // 觸控長按＝右鍵（所有 onContextMenu 的選單）；網頁版擋掉放在空白處的檔案（瀏覽器會離開 App 去打開它）
+  useEffect(() => installLongPress(), []);
+  useEffect(() => installDropGuard(), []);
   // 字預測：設定裡用使用者的資料夾訓練過的下一個字模型
   useEffect(() => void loadFolderNgram(), []);
   // 字預測：英文補完優先用使用者寫過的字（日記與頁面）
@@ -1230,11 +1235,13 @@ function App() {
               <button
                 className="icon-btn delete-btn"
                 onClick={() => {
-                  if (!target || !confirmDelete(target)) return;
+                  // Desk 檔案：Dock 開著文件時 target 是那份文件，但這個按鈕刪的是整個檔案
+                  const t: NavTarget | null = view.kind === "file" ? { kind: "file", name: view.name } : target;
+                  if (!t || !confirmDelete(t)) return;
                   // 先離開畫面再刪，以免刪完的空白頁又被記進最近
-                  if (target.kind === "page" || target.kind === "day") navigate({ kind: "bujo" });
+                  if (t.kind === "page" || t.kind === "day") navigate({ kind: "bujo" });
                   else navigate({ kind: "desk" });
-                  deleteDoc(target);
+                  deleteDoc(t);
                 }}
                 title={day !== null ? "Delete this journal" : view.kind === "file" ? "Delete this file" : "Delete this page"}
               >

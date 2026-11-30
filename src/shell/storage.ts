@@ -1,4 +1,5 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
+import { isDesktop } from "./platform";
 
 /**
  * 資料的儲存位置（設定畫面用）。
@@ -19,10 +20,10 @@ export interface StorageInfo {
   inInstallDir: boolean;
 }
 
-export const canChooseStorage = (): boolean => isTauri();
+export const canChooseStorage = (): boolean => isDesktop();
 
 export function storageInfo(): Promise<StorageInfo | null> {
-  return isTauri() ? invoke<StorageInfo>("storage_info") : Promise.resolve(null);
+  return isDesktop() ? invoke<StorageInfo>("storage_info") : Promise.resolve(null);
 }
 
 /** 換資料夾（null 是回到預設位置）；copy 時把目前的資料複製過去，不覆蓋新位置已有的檔案。 */

@@ -6,7 +6,7 @@ import { invoke, isTauri, type InvokeArgs, type InvokeOptions } from "@tauri-app
  * `save_media` 這類送原始位元組的照樣送，標頭也照傳）。
  *
  * 讀寫資料（日記、頁面、Desk、Drawer、版本歷史、樣式、字預測模型、媒體）一律用 `hasBackend`／`call`；
- * 只有桌面版才有的功能（原生檔案拖放、檔案總管、選本機資料夾、存到下載資料夾、更新）仍然看 `isTauri()`。
+ * 只有桌面版才有的功能（原生檔案拖放、檔案總管、選本機資料夾、存到下載資料夾、更新）看 `platform.ts` 的 `isDesktop()`。
  */
 
 export const WEB = import.meta.env.VITE_WEB === "1";

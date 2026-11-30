@@ -256,6 +256,38 @@ nav.sb-section {
   .sb-item {
     height: 38px;
   }
+
+  /*
+   * 其他區域滑過才出現的按鈕（重構盤點 3.2）：觸控時透明的按鈕還是點得到，等於看不見的按鈕。
+   * 每一列、每一張都有的（清單的刪除、改名）一直顯示；會蓋住內容的（區塊把手、Task 小組件的按鈕）
+   * 只在正在編輯、選取或焦點在裡面的那一個顯示。新的滑過才出現的按鈕加在這裡。
+   * 前面加 :root：各區的 CSS 可能比這個檔案晚載入（動態載入的畫面），同樣的權重會蓋掉這裡。
+   */
+  :root
+    :is(
+      .row.editing .gutter,
+      .row.selected .gutter,
+      .board-card.task.selected .tk-grip,
+      .tk-row:focus-within .tk-grip,
+      .tk-row:focus-within .tk-del,
+      .tl-pen,
+      .tl-archive,
+      .mm-fold,
+      .deck-thumb-tools,
+      .pr-bar,
+      .dh-del,
+      .dh-ren,
+      .dh-tpl,
+      .dr-creator .icon-btn,
+      .dr-ffolder .icon-btn,
+      .vh-more,
+      .pr-del,
+      .lib-del,
+      .dw-layers .dw-layer-btn,
+      .code-tools
+    ) {
+    opacity: 1;
+  }
 }
 
 /* 窄視窗：側邊欄變成蓋在內容上的抽屜 */

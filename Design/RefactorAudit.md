@@ -1,0 +1,95 @@
+# 重構盤點（2026-11-30）
+
+使用者：「重構整個桌面版的程式 重新理順流程 UI UX 確保每一個平台上的一致性」，選了「先盤點」；平台四個都要一致：Windows 桌面版（Tauri）、網頁版（Docker／Vault）、手機與平板寬度、網頁 Demo。盤點前的工作先提交成 `01d94ed`。
+
+前端約 75,000 行（Desk 約 29,000、Editor 13,600、Drawer 11,900、Sheet 10,600），`App.tsx` 1,383 行。下面依「流程」「共用介面」「平台一致性」整理，最後是建議的順序。數字都是用 grep 量的，行號是 `01d94ed` 的。
+
+## 1. 流程（App 外殼）
+
+### 1.1 錯誤：Dock 分頁的刪除按鈕沒有作用
+
+頂端列的刪除（`App.tsx:1229`）在 Desk 檔案時一律顯示（`deletable`），但 Dock 開著文件時 `target` 是 `{ kind: "doc" }`，`confirmDelete`（`App.tsx:716`）對 `doc` 直接回傳 false，按下去什麼都不會發生、也沒有提示。白板與 Tasks 分頁正常。
+
+### 1.2 「打開某個東西」有七條路
+
+把某種目標換成 `View` 的函式各寫一份，焦點也分成兩個狀態（`boardFocus`、`fileFocus`）：`openTarget`（側邊欄）、`openCardRef`（白板卡片）、`openGraphTarget`（關聯圖）、`openTaskWidget`（Tasks 視窗）、`openSearchHit`（搜尋）、`OPEN_PAGE_EVENT`（連結）、`CardLibrary` 的 `onOpenCard`。同一種目標在不同地方的行為不一樣，例如日記：`openDay` 會保留白板分頁，其他幾條不會。
+
+建議：`shell/nav.ts` 定義一個 `Location`（含要選取的卡片、Drawer 的備註等焦點），App 只有一個 `open(loc)`；焦點成為 `View` 的一部分，上一頁／下一頁也帶著它。
+
+### 1.3 刪除有三種做法
+
+- 側邊欄、白板卡片：`askDelete`，正開著才離開畫面。
+- 頂端列：一律先離開（日記、頁面回行事曆，檔案回 Desk 首頁）。
+- Desk 首頁群選：在 JSX 裡另寫一個 `window.confirm`。
+
+而且都寫「This can't be undone」，但 Card Library 的刪除有 Undo、版本歷史也還在。建議一個 `deleteTargets(targets)`：App 自己的確認框、刪完出現 Undo（內容還在記憶體裡）。
+
+### 1.4 App.tsx 做太多事
+
+同一個元件裡有：資料來源與 Vault 模式、同步、連結改寫、範本、版本歷史面板、快捷鍵、頂端列、所有畫面的路由。另外：
+
+- 「用不重複的名稱新增 Desk 檔案」寫了三次（`addDayCardsToDesk`、`addAnnotsToDesk`、`addPicksToDesk`）。
+- 讀存起來的畫面寫了兩次（`loadView`、`openDesk` 讀 `DESK_LAST_KEY`）。
+- 標題、圖示、`page-*` class、分頁切換（`DeskSwitch`／`DrawerSwitch`／`DaySwitch`）、能不能刪、有沒有版本歷史，各是一串三元運算。
+
+建議拆成：`useAppData`（stores、Vault 模式、同步）、`useLinkRewrite`、`TopBar`、`HistoryPanel`，畫面種類用一張表（標題、圖示、版面 class、分頁、能力）。
+
+## 2. 共用介面
+
+| 項目 | 現況 |
+|---|---|
+| 選單、挑選器元件 | 約 38 個各自寫（Editor 6 個、DrawView 4 個、Dock 4 個、Whiteboard 4 個…），只有 3 個檔案用 `drawer/ui.tsx` 的 `Menu` |
+| 選單容器的 CSS class | 30 種（`.block-menu`、`.board-menu`、`.dc-menu`、`.dr-menu`、`.sv-pop`、`.tasks-pop`…） |
+| 對話框外框 | 6 種（`.modal`、`.dr-dialog`、`.cards-dialog-backdrop`、`.search-dialog`、`.vh-scrim`、`.al-overlay`） |
+| 按鈕基本 class | 12 種（`.icon-btn`、`.dr-btn`、`.sv-btn`、`.dc-tbtn`、`.set-btn`、`.cl-btn`…） |
+| 原生 `confirm`／`alert`／`prompt` | 10 個檔案、23 處；樣子和 App 不一樣，桌面版是系統對話框 |
+| Esc 關閉 | 42 個檔案各自處理（CardsDialog 與 FilterChip 還要靠 `defaultPrevented` 協調） |
+| 字級 | 52 種值 |
+| 圓角 | 12 種以上（1–12px、999px） |
+| z-index | 1 到 9000 隨意取，1000 用了 13 次 |
+| 深色模式 | 12 個 CSS 檔沒有任何深色規則；多數用變數，但有寫死的（例如 `drawer.css:1079` 的 `background: #fff`） |
+
+建議做一組基本元件（放在 `src/ui/`）：`Popover`（portal、定位、點外面與 Esc 關閉、事件不往白板冒泡）、`Menu`／`MenuItem`、`Dialog`（照 `CardsDialog` 擋住所有事件）、`confirmDialog()`、`Toast`（含 Undo）、`Button`；再加設計變數：`--radius-*`、`--fs-*`、z-index 層級（畫布 < 浮動列 < 選單 < 對話框 < 提示）。之後一區一區把選單換過去。
+
+## 3. 平台一致性
+
+### 3.1 拖檔案進來只有桌面版能用
+
+編輯器（`Editor.tsx:1071`）、白板（`Whiteboard.tsx:1689`）、Drawer（`DrawerView.tsx:600`）只接 Tauri 的 `onDragDropEvent`，沒有 HTML5 `drop`。Docker 版、Vault 網頁版、Demo 拖檔案進來完全沒反應。
+
+建議：`useFileDrop(onFiles)`。桌面版給路徑（`import_media`），網頁版給 `File`（`save_media`），兩邊進同一個處理函式。
+
+### 3.2 觸控
+
+- 13 個檔案有右鍵選單，只有白板有長按。手機、平板打不開編輯器、Dock、Excel、Drawer 的右鍵選單。
+- 14 個 CSS 檔有「平常透明、滑過才出現」的按鈕，只有 3 個（側邊欄、日記、Card Library）有 `(hover: none)` 的規則。CLAUDE.md 寫觸控時一直顯示，實際上編輯器的區塊把手、白板、Desk、Excel 的這類按鈕在觸控裝置上看不到。
+
+建議：共用的 `useLongPress` → 和右鍵同一個選單；滑過才出現的按鈕統一用一個 class（例如 `.reveal`），由一條 `(hover: none)` 規則處理。
+
+### 3.3 斷點
+
+文件寫 760／560px，實際有 11 種（320、500、560、640、680、720、760、900、1100、1101、1440）。建議收成三個：手機 560、窄 760、寬 1100；Dock 文件照舊看文件區寬度（`useNarrowArea`）。
+
+### 3.4 平台判斷分散
+
+`isTauri()` 13 處、`WEB` 15 處、`hasBackend()` 15 處、`DEMO` 3 處，各畫面自己決定要不要顯示某個功能。建議 `shell/platform.ts` 一個能力物件（`fileDrop`、`nativeExport`、`chooseStorage`、`updates`、`revealInExplorer`…），介面只看能力；這樣也能在 Demo、測試裡切換平台。
+
+## 4. 建議順序
+
+1. **修 1.1**（一行）。
+2. **平台**：`platform.ts`、`useFileDrop`（網頁版可以拖檔案）、長按、`.reveal`。使用者最有感，範圍小。
+3. **基本元件**：`Popover`、`Menu`、`Dialog`、`confirmDialog`、`Toast`；先換掉 23 個原生對話框，刪除改成有 Undo（1.3）。
+4. **導覽**：`Location`＋`open()`（1.2）、拆 App.tsx（1.4）。
+5. **設計變數**：圓角、字級、z-index、斷點、深色模式寫死的顏色。
+6. **一區一區換選單**：Editor → Desk（Dock、Whiteboard、DrawView、SlideDeck）→ Sheet → Drawer。
+
+每一步獨立提交、跑 `npm test` 與 `tsc`，介面的改變用預覽（寬、760、375、深色）截圖確認；桌面版才有的部分（拖檔案、系統對話框）要在 `npm run tauri dev` 裡試。
+
+## 5. 進度
+
+- **2026-11-30 第 1、2 步**：
+  - 1.1 修好：Desk 檔案的刪除按鈕刪整個檔案（Dock 開著文件時也一樣）。
+  - 3.1 `shell/fileDrop.ts` 的 `useFileDrop`：編輯器、白板、Drawer 改用它，網頁版可以拖檔案進來；`installDropGuard` 擋掉放在空白處的檔案。
+  - 3.2 `shell/longPress.ts`（長按＝右鍵，4 個測試）；`shell.css` 一條 `(hover: none)` 規則涵蓋 20 種滑過才出現的按鈕。
+  - 3.4 `shell/platform.ts`：`isDesktop()`、`WEB`、`DEMO`、`touchOnly()`；原本的 `isTauri()` 都改用它（`backend.ts` 自己除外）。
+  - 還沒做：3.3 斷點（放到第 5 步設計變數一起做）。

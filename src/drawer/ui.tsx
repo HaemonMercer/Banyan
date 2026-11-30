@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode, type Ref } from "react";
-import { isTauri } from "@tauri-apps/api/core";
+import { isDesktop } from "../shell/platform";
 import { ClipIcon, CloseIcon, FolderIcon } from "../editor/icons";
 import { mediaFilePath } from "../editor/media";
 import { FilePreview } from "./FilePreview";
@@ -160,7 +160,7 @@ export function MenuRow(props: { icon?: ReactNode; label: string; hint?: string;
 
 export async function openLink(url: string) {
   if (!/^https?:\/\//i.test(url)) return;
-  if (isTauri()) {
+  if (isDesktop()) {
     const { openUrl } = await import("@tauri-apps/plugin-opener");
     await openUrl(url);
   } else window.open(url, "_blank", "noopener");

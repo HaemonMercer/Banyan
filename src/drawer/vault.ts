@@ -1,5 +1,6 @@
 import { useMemo, useRef } from "react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
+import { isDesktop } from "../shell/platform";
 import { call, hasBackend, WEB } from "../shell/backend";
 import { mediaUrl, setMediaFetcher } from "../editor/media";
 import type { Library } from "./model";
@@ -972,7 +973,7 @@ async function isVault(url: string, ms = 3000): Promise<boolean> {
 
 /** 找伺服器：所有候選一起試，照順序取第一個是 Vault 的；找不到是 null */
 export async function findVault(): Promise<string | null> {
-  const peers = isTauri() ? await invoke<string[]>("tailscale_peers").catch(() => []) : [];
+  const peers = isDesktop() ? await invoke<string[]>("tailscale_peers").catch(() => []) : [];
   const list = vaultCandidates({ saved: loadVaultConfig().url, origin: WEB ? location.origin + spacePrefix() : undefined, page: location, peers });
   const ok = await Promise.all(list.map((u) => isVault(u)));
   return list.find((_, i) => ok[i]) ?? null;

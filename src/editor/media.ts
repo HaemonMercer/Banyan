@@ -1,4 +1,5 @@
-import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { isDesktop } from "../shell/platform";
 import { call, hasBackend } from "../shell/backend";
 
 /**
@@ -21,7 +22,7 @@ let base: string | null = null;
 
 /** App 啟動時取得 media 資料夾位置（之後顯示圖片才能換成網址）。 */
 export async function initMedia(): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   try {
     base = await invoke<string>("media_dir");
   } catch {

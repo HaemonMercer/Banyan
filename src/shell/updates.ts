@@ -1,4 +1,4 @@
-import { isTauri } from "@tauri-apps/api/core";
+import { isDesktop } from "./platform";
 import type { Update } from "@tauri-apps/plugin-updater";
 
 /**
@@ -15,10 +15,10 @@ export type UpdateState =
   | { kind: "downloading"; version: string; done: number; total: number | null }
   | { kind: "error"; message: string };
 
-export const canUpdate = (): boolean => isTauri();
+export const canUpdate = (): boolean => isDesktop();
 
 export async function appVersion(): Promise<string | null> {
-  if (!isTauri()) return null;
+  if (!isDesktop()) return null;
   const { getVersion } = await import("@tauri-apps/api/app");
   return getVersion();
 }

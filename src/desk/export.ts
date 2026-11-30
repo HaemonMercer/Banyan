@@ -1,4 +1,5 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
+import { isDesktop } from "../shell/platform";
 import { fetchMedia } from "../editor/media";
 import { splitSlides } from "./file";
 import { DEFAULT_PAGE, docxPage, type PageSetup } from "./pageSetup";
@@ -430,7 +431,7 @@ export function withTransition(xml: string, t: Transition): string {
 
 /** 存到「下載」資料夾並在檔案總管裡選取它；回傳存好的路徑（瀏覽器下載時是 null）。 */
 export async function saveExport(fileName: string, bytes: Uint8Array): Promise<string | null> {
-  if (!isTauri()) {
+  if (!isDesktop()) {
     const url = URL.createObjectURL(new Blob([bytes as BlobPart]));
     const a = document.createElement("a");
     a.href = url;

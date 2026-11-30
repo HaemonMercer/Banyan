@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { isTauri } from "@tauri-apps/api/core";
+import { useFileDrop } from "../shell/fileDrop";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -22,7 +22,7 @@ import {
   TrashIcon,
   WandIcon,
 } from "../editor/icons";
-import { importMediaPath, mediaFilePath, saveMedia } from "../editor/media";
+import { mediaFilePath, saveMedia } from "../editor/media";
 import { findBacklinks, type Source } from "../pages/refIndex";
 import { dayTitle } from "../journal/journal";
 import { saveExport } from "../desk/export";
@@ -557,9 +557,8 @@ export function DrawerView(props: {
     }
   };
 
-  // 從檔案總管拖進來的檔案（Tauri 的原生拖放）：放在條目上就附加，否則每個檔案一個新條目
-  const dropRef = useRef<(paths: string[], x: number, y: number) => void>(() => {});
-  dropRef.current = (paths, x, y) => {
+  // 從檔案總管拖進來的檔案（`useFileDrop`，桌面版、網頁版一樣）：放在條目上就附加，否則每個檔案一個新條目
+  useFileDrop((dropped, x, y) => {
     const el = document.elementFromPoint(x, y);
     if (!el?.closest(".drawer")) return;
     const row = el.closest<HTMLElement>("[data-item]")?.dataset.item;
@@ -568,11 +567,11 @@ export function DrawerView(props: {
     const toFolder = coll?.startsWith("f:") ? coll.slice(2) || null : coll?.startsWith("f-") ? null : files && !el.closest(".dr-side") ? folder : undefined;
     void (async () => {
       const saved: { name: string; src: string }[] = [];
-      for (const p of paths) {
+      for (const d of dropped) {
         try {
-          saved.push({ name: baseName(p), src: await importMediaPath(p) });
+          saved.push({ name: d.name, src: await d.save() });
         } catch (err) {
-          setNotice(`Couldn't add ${baseName(p)}: ${String(err)}`);
+          setNotice(`Couldn't add ${d.name}: ${String(err)}`);
         }
       }
       if (!saved.length) return;
@@ -595,28 +594,7 @@ export function DrawerView(props: {
         addNew(items, coll?.startsWith("c:") ? coll.slice(2) : scopeCollection);
       });
     })();
-  };
-  useEffect(() => {
-    if (!isTauri()) return;
-    let off: (() => void) | undefined;
-    let alive = true;
-    void import("@tauri-apps/api/webview").then(({ getCurrentWebview }) =>
-      getCurrentWebview()
-        .onDragDropEvent((ev) => {
-          if (ev.payload.type !== "drop") return;
-          const r = window.devicePixelRatio;
-          dropRef.current(ev.payload.paths, ev.payload.position.x / r, ev.payload.position.y / r);
-        })
-        .then((fn) => {
-          if (alive) off = fn;
-          else fn();
-        }),
-    );
-    return () => {
-      alive = false;
-      off?.();
-    };
-  }, []);
+  });
 
   /* ─── 選取與拖曳（指標事件；拖到左欄的收藏） ─── */
 
