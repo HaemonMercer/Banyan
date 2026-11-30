@@ -98,3 +98,7 @@
   - 1.3 刪除：`deleteTargets` 取代 `confirmDelete`／`askDelete`／頂端列／Desk 首頁群選四種寫法；內容在記憶體裡就不問、給 Undo，否則用確認框。白板的 `onDeleteRef` 可以是非同步。
   - Card Library 自己的提示改用 `toast`（拿掉 `.jc-toast`）。
   - 還沒做：`Popover`／`Menu`（選單 38 個）放到第 6 步一區一區換時一起做，先做出來沒有人用。
+- **2026-11-30 第 4 步**：
+  - 1.2 導覽：`shell/views.ts`（`View`、`parseView`、`savedView`、`viewOf…` 七個入口換成畫面、`viewTitle`、`pageClass`…，10 個測試）。要選取的卡片放進畫面（`card`），拿掉 `boardFocus`／`fileFocus`；上一頁也會再選一次。Drawer 的 `drawerFocus` 留著（Drawer 自己的狀態，要 `stamp` 才能點同一個備註兩次）。
+  - 1.4 App.tsx 1,383 → 1,166 行：`useHistoryNav`／`useToday` 到 `shell/useHistoryNav.ts`，頂端列到 `shell/TopBar.tsx`，標題、圖示、版面 class 的三元運算換成 `views.ts`，三個「新增 Desk 檔案」合成 `putInDeskFile`，`openDesk` 用 `parseView`。
+  - 還沒做：`useAppData`（stores、Vault、同步）與 `useLinkRewrite` 還在 App 裡；它們和其他狀態綁很緊，拆開的風險比好處大，等第 6 步碰到再說。

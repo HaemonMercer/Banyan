@@ -1,0 +1,242 @@
+import type { WidgetOrigin } from "../bujo/allTasks";
+import type { CardRef } from "../desk/board";
+import type { DeskTab } from "../desk/DeskView";
+import type { DrawerTab } from "../drawer/DrawerView";
+import type { GraphTarget } from "../drawer/graph";
+import { dayTitle, isDateKey, weekday } from "../journal/journal";
+import type { NavTarget } from "./nav";
+import type { SearchTarget } from "./search";
+
+/**
+ * App 的畫面（重構盤點 1.2、1.4，`Design/RefactorAudit.md`）。純函式，不碰 React。
+ *
+ * 「打開某個東西」一律先換成 `View` 再交給 App 的 `navigate`：側邊欄（`viewOfTarget`）、白板卡片（`viewOfCardRef`）、
+ * 關聯圖（`viewOfGraph`）、Tasks 視窗（`viewOfWidget`）、搜尋（`viewOfSearch`）。白板上要選取、移到中間的卡片是
+ * `card`，跟著畫面走（上一頁／下一頁也帶著），不另外存狀態；存到 localStorage 時拿掉（`savedView`）。
+ */
+
+/** Desk 檔案與 Drawer 的分頁，存起來的值不對時用第一個 */
+const DESK_TABS: DeskTab[] = ["board", "dock", "tasks"];
+const DRAWER_TABS: DrawerTab[] = ["library", "files", "graph"];
+
+export type View =
+  /** tab：日記（沒有）、那天的白板；card：白板上要選取的卡片 */
+  | { kind: "day"; date: string; tab?: "board"; card?: string }
+  /** Card Library：所有日子白板上的卡片 */
+  | { kind: "cards" }
+  | { kind: "bujo" }
+  | { kind: "page"; name: string }
+  | { kind: "desk" }
+  /** tab：文獻庫、檔案庫或關聯圖 */
+  | { kind: "drawer"; tab: DrawerTab }
+  | { kind: "settings" }
+  /** doc：Dock 開著的文件（沒有就用上次在這個檔案開的，再沒有就是第一份）；card：白板上要選取的卡片 */
+  | { kind: "file"; name: string; tab: DeskTab; doc?: string; card?: string };
+
+export const VIEW_KEY = "banyan.view";
+
+const str = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
+
+/** 存起來的畫面（`VIEW_KEY`、Desk 上次的地方）讀回來；格式不對回傳 null。舊版的畫面換成新的。 */
+export function parseView(v: unknown): View | null {
+  const o = v as Record<string, unknown> | null;
+  if (!o || typeof o !== "object") return null;
+  switch (o.kind) {
+    case "bujo":
+    case "desk":
+    case "settings":
+    case "cards":
+      return { kind: o.kind };
+    // 舊的資料庫畫面已經併進 Desk
+    case "databases":
+    case "database":
+      return { kind: "desk" };
+    case "drawer":
+      return { kind: "drawer", tab: DRAWER_TABS.includes(o.tab as DrawerTab) ? (o.tab as DrawerTab) : "library" };
+    case "day":
+      if (typeof o.date !== "string" || !isDateKey(o.date)) return null;
+      // 舊的日記 All cards 分頁變成獨立的 Card Library
+      if (o.tab === "cards") return { kind: "cards" };
+      return o.tab === "board" ? { kind: "day", date: o.date, tab: "board" } : { kind: "day", date: o.date };
+    case "page":
+      return str(o.name) ? { kind: "page", name: o.name } : null;
+    case "file": {
+      if (!str(o.name)) return null;
+      const tab = DESK_TABS.includes(o.tab as DeskTab) ? (o.tab as DeskTab) : "board";
+      return tab === "dock" && str(o.doc) ? { kind: "file", name: o.name, tab, doc: o.doc } : { kind: "file", name: o.name, tab };
+    }
+  }
+  return null;
+}
+
+/** 存起來的樣子：要選取的卡片只在當下有意義，不存 */
+export function savedView(v: View): View {
+  if ((v.kind === "day" || v.kind === "file") && v.card) {
+    const { card: _, ...rest } = v;
+    return rest;
+  }
+  return v;
+}
+
+export function loadView(today: string): View {
+  try {
+    const v = parseView(JSON.parse(localStorage.getItem(VIEW_KEY) ?? "null"));
+    if (v) return v;
+  } catch {
+    /* 沒存過或格式不對就從今天的日記開始 */
+  }
+  return { kind: "day", date: today };
+}
+
+export const sameView = (a: View, b: View) => JSON.stringify(a) === JSON.stringify(b);
+
+/* ─── 各種「打開」換成畫面 ─── */
+
+/** 側邊欄的收藏、最近 */
+export function viewOfTarget(t: NavTarget): View {
+  switch (t.kind) {
+    case "day":
+      return { kind: "day", date: t.date };
+    case "page":
+      return { kind: "page", name: t.name };
+    case "file":
+      return { kind: "file", name: t.name, tab: "board" };
+    case "doc":
+      return { kind: "file", name: t.file, tab: "dock", doc: t.id };
+  }
+}
+
+/** 白板卡片的「打開」；Drawer 的標註（`annot`）不是畫面，回傳 null（App 交給連結處理） */
+export function viewOfCardRef(r: CardRef): View | null {
+  switch (r.kind) {
+    case "page":
+      return { kind: "page", name: r.name };
+    case "day":
+      return { kind: "day", date: r.date };
+    case "dayboard":
+      return { kind: "day", date: r.date, tab: "board" };
+    case "daycard":
+      return { kind: "day", date: r.date, tab: "board", card: r.card };
+    default:
+      return null;
+  }
+}
+
+/** 某天白板上的某張卡片（Card Library、Tasks 視窗、關聯圖） */
+export const viewOfDayCard = (date: string, card: string): View => ({ kind: "day", date, tab: "board", card });
+
+/** Desk 檔案白板上的某張卡片 */
+export const viewOfFileCard = (name: string, card: string): View => ({ kind: "file", name, tab: "board", card });
+
+/** Drawer 關聯圖上點的文件或卡片；條目在 Drawer 自己處理，回傳 null */
+export function viewOfGraph(t: GraphTarget): View | null {
+  switch (t.kind) {
+    case "page":
+      return { kind: "page", name: t.name };
+    case "day":
+      return { kind: "day", date: t.date };
+    case "doc":
+      return { kind: "file", name: t.file, tab: "dock", doc: t.doc };
+    case "card":
+      return t.board.kind === "day" ? viewOfDayCard(t.board.date, t.card) : viewOfFileCard(t.board.name, t.card);
+    default:
+      return null;
+  }
+}
+
+/** 頂端列 Tasks 視窗的 Task 小組件 */
+export const viewOfWidget = (o: WidgetOrigin): View =>
+  o.kind === "dayboard" ? viewOfDayCard(o.date, o.card) : viewOfFileCard(o.file, o.card);
+
+/** 搜尋結果 */
+export function viewOfSearch(t: SearchTarget): View {
+  switch (t.kind) {
+    case "page":
+      return { kind: "page", name: t.name };
+    case "day":
+      return { kind: "day", date: t.date };
+    case "dayboard":
+      return { kind: "day", date: t.date, tab: "board" };
+    case "file":
+      return { kind: "file", name: t.name, tab: "board" };
+    case "doc":
+      return { kind: "file", name: t.file, tab: "dock", doc: t.doc };
+  }
+}
+
+/** 換到某一天：正在看白板就停在白板（行事曆、月曆、Alt＋←／→、搜尋到的日記） */
+export const viewOfDay = (date: string, from: View): View =>
+  from.kind === "day" && from.tab === "board" ? { kind: "day", date, tab: "board" } : { kind: "day", date };
+
+/* ─── 畫面的資料 ─── */
+
+/** 側邊欄「主要畫面」：Desk 的檔案算在「Desk」；日記與頁面不屬於任何主要畫面 */
+export function mainOf(view: View): "bujo" | "desk" | "drawer" | "cards" | null {
+  if (view.kind === "file") return "desk";
+  return view.kind === "bujo" || view.kind === "desk" || view.kind === "drawer" || view.kind === "cards" ? view.kind : null;
+}
+
+/** 可以收藏、記進最近的目標（Dock 開著的文件由 App 另外算） */
+export function targetOf(view: View): NavTarget | null {
+  if (view.kind === "day") return { kind: "day", date: view.date };
+  if (view.kind === "page" || view.kind === "file") return { kind: view.kind, name: view.name };
+  return null;
+}
+
+/** 頂端列的標題 */
+export function viewTitle(view: View, now: string): string {
+  switch (view.kind) {
+    case "day":
+      return `${weekday(view.date)}, ${dayTitle(view.date, now)}`;
+    case "page":
+    case "file":
+      return view.name;
+    case "desk":
+      return "Desk";
+    case "drawer":
+      return "Drawer";
+    case "cards":
+      return "Card Library";
+    case "settings":
+      return "Settings";
+    case "bujo":
+      return "Calendar";
+  }
+}
+
+/** `<main class="page …">` 的版面 class */
+export function pageClass(view: View): string {
+  if (view.kind === "bujo") return "page-cal";
+  if (view.kind === "file" || (view.kind === "day" && view.tab === "board")) return "page-board";
+  if (view.kind === "cards") return "page-cards";
+  if (view.kind === "drawer" || view.kind === "desk") return "page-drawer";
+  return "";
+}
+
+/** 這個畫面在 Vault 上是哪一份文件（多人同時編輯時「誰也在這裡」用；和同步紀錄的「種類/id」一樣） */
+export function vaultDocOf(view: View): string {
+  switch (view.kind) {
+    case "day":
+      return view.tab === "board" ? `dayboards/${view.date}` : `journals/${view.date}`;
+    case "page":
+      return `pages/${view.name}`;
+    case "file":
+      return `desk/${view.name}`;
+    case "drawer":
+      return "drawer";
+    default:
+      return "";
+  }
+}
+
+/** `journals/2026-11-30` → 給人看的說明（「誰也在這裡」的提示） */
+export function describeVaultDoc(doc: string, now: string): string {
+  const i = doc.indexOf("/");
+  const [kind, id] = i < 0 ? [doc, ""] : [doc.slice(0, i), doc.slice(i + 1)];
+  if (kind === "journals" && isDateKey(id)) return `${dayTitle(id, now)} journal`;
+  if (kind === "dayboards" && isDateKey(id)) return `${dayTitle(id, now)} board`;
+  if (kind === "pages") return id;
+  if (kind === "desk") return `${id} (Desk)`;
+  if (kind === "drawer") return "Drawer";
+  return doc;
+}
