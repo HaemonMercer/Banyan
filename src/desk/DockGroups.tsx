@@ -7,7 +7,7 @@
  * 分割中間的分隔線可以拖。文件內容由 Dock 的 `renderDoc` 畫（`DocPane`）；文件自己的按鈕（匯出、外觀）
  * 用 portal 放進群組分頁列右邊的 `slot`，不另外佔一列。固定的分頁按兩下（或右鍵 Rename）改名。
  */
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CloseIcon, ReopenIcon, SplitIcon } from "../editor/icons";
 import {
@@ -28,6 +28,7 @@ import {
   type Side,
   type TabTarget,
 } from "./panes";
+import { useMenuPosition, usePopoverClose } from "../ui/popover";
 
 export interface TabInfo {
   title: string;
@@ -396,28 +397,8 @@ function PopMenu(props: {
 }) {
   const { onClose } = props;
   const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState({ left: props.x, top: props.y });
-  useLayoutEffect(() => {
-    const r = ref.current?.getBoundingClientRect();
-    if (!r) return;
-    setPos({ left: Math.max(8, Math.min(props.x, window.innerWidth - r.width - 8)), top: Math.max(8, Math.min(props.y, window.innerHeight - r.height - 8)) });
-  }, [props.x, props.y]);
-  useEffect(() => {
-    const down = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && onClose();
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.stopPropagation();
-      onClose();
-    };
-    window.addEventListener("pointerdown", down, true);
-    window.addEventListener("keydown", key, true);
-    window.addEventListener("blur", onClose);
-    return () => {
-      window.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("keydown", key, true);
-      window.removeEventListener("blur", onClose);
-    };
-  }, [onClose]);
+  const pos = useMenuPosition(ref, props.x, props.y);
+  usePopoverClose(ref, onClose, { blur: true });
   useEffect(() => ref.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus(), []);
   let n = 0;
   const item = (label: string, fn: () => void, opts: { hint?: string; disabled?: boolean; key?: string; icon?: React.ReactNode } = {}) => (

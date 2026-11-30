@@ -95,6 +95,7 @@ import {
   type Deck,
   type SlideAnim,
 } from "./slideAnim";
+import { useMenuPosition, usePopoverClose } from "../ui/popover";
 
 /**
  * 簡報的所見即所得編輯（參考 PowerPoint）：左邊是投影片縮圖（點了切換、拖曳排序），
@@ -1633,34 +1634,8 @@ function StripMenu(props: {
 }) {
   const { i, act, onClose } = props;
   const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState({ left: props.x, top: props.y });
-  useLayoutEffect(() => {
-    const r = ref.current?.getBoundingClientRect();
-    if (!r) return;
-    setPos({
-      left: Math.max(8, Math.min(props.x, window.innerWidth - r.width - 8)),
-      top: Math.max(8, Math.min(props.y, window.innerHeight - r.height - 8)),
-    });
-  }, [props.x, props.y]);
-  useEffect(() => {
-    const down = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && onClose();
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.stopPropagation();
-      onClose();
-    };
-    const scroll = (e: Event) => !ref.current?.contains(e.target as Node) && onClose();
-    window.addEventListener("pointerdown", down, true);
-    window.addEventListener("keydown", key, true);
-    window.addEventListener("scroll", scroll, true);
-    window.addEventListener("blur", onClose);
-    return () => {
-      window.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("keydown", key, true);
-      window.removeEventListener("scroll", scroll, true);
-      window.removeEventListener("blur", onClose);
-    };
-  }, [onClose]);
+  const pos = useMenuPosition(ref, props.x, props.y);
+  usePopoverClose(ref, onClose, { scroll: true, blur: true });
   useEffect(() => ref.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus(), []);
   const run = (fn: () => void) => () => {
     onClose();

@@ -21,6 +21,7 @@ import { columnNames, defaultPivotFor, pivotFields } from "./sheetEmbed";
 import { isPivot } from "./pivot";
 import { PivotFields } from "./PivotFields";
 import { columnLabels, hasStyle, hasTextStyle, parseLook, TABLE_ALIGNS, tableFont, MIN_EMBED_COL_W, MIN_EMBED_ROW_H, ROW_HEIGHTS, TEXT_SIZES, viewOnly, type TableLook } from "./sheetEmbed";
+import { usePopoverClose } from "../ui/popover";
 
 /**
  * 拖嵌入表格的格線改這個位置的欄寬、列高（使用者：「插入的表格可以調整它的樣式 例: 欄寬高」，跟 Word 的表格一樣）：
@@ -720,29 +721,12 @@ export function TableLookMenu(props: {
   const [section, setSection] = useState<LookSection>(props.section ?? "style");
   useEffect(() => setSection(props.section ?? "style"), [props.section, props.cell?.r, props.cell?.c]);
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    // 關掉之前先讓輸入框失去焦點：篩選的值、欄名在 blur 時才存
-    const close = () => {
-      const a = document.activeElement;
-      if (a instanceof HTMLElement && ref.current?.contains(a)) a.blur();
-      onClose();
-    };
-    const down = (e: PointerEvent) => {
-      if (!ref.current?.contains(e.target as Node)) close();
-    };
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        close();
-      }
-    };
-    document.addEventListener("pointerdown", down, true);
-    window.addEventListener("keydown", key, true);
-    return () => {
-      document.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("keydown", key, true);
-    };
-  }, [onClose]);
+  // 關掉之前先讓輸入框失去焦點：篩選的值、欄名在 blur 時才存
+  usePopoverClose(ref, () => {
+    const a = document.activeElement;
+    if (a instanceof HTMLElement && ref.current?.contains(a)) a.blur();
+    onClose();
+  });
   const json = sheetSource(props.doc);
   const labels = json === undefined ? null : columnLabels(json, props.id);
   const left = Math.max(8, Math.min(props.x, window.innerWidth - 288));

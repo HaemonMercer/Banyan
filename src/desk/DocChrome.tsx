@@ -32,6 +32,7 @@ import { TableStyleControls, type TablePart } from "../sheet/embedEdit";
 import { columnNames, defaultPivotFor, parseLook, pivotFields } from "../sheet/sheetEmbed";
 import { PivotFields } from "../sheet/PivotFields";
 import { sheetSource } from "../pages/embeds";
+import { usePopoverClose } from "../ui/popover";
 
 /**
  * Word 與簡報的外框（參考 Apple 的 Pages、Keynote）：
@@ -114,17 +115,7 @@ export function TMenu(props: { icon: ReactNode; label: string; title: string; di
 }
 
 function useOutside(ref: RefObject<HTMLElement | null>, open: boolean, close: () => void) {
-  useEffect(() => {
-    if (!open) return;
-    const down = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && close();
-    const key = (e: KeyboardEvent) => e.key === "Escape" && close();
-    window.addEventListener("pointerdown", down, true);
-    window.addEventListener("keydown", key);
-    return () => {
-      window.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("keydown", key);
-    };
-  });
+  usePopoverClose(ref, close, { open });
 }
 
 /** 選單裡的一項（打勾表示目前的） */
@@ -309,22 +300,7 @@ export function PaperColors(props: { value: PaperColor | undefined; onPick: (c: 
  */
 function useFloating(open: boolean, close: () => void, anchor: RefObject<HTMLElement | null>, menu: RefObject<HTMLElement | null>) {
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
-  useEffect(() => {
-    if (!open) return;
-    const down = (e: PointerEvent) => {
-      const t = e.target as Node;
-      if (!anchor.current?.contains(t) && !menu.current?.contains(t)) close();
-    };
-    const key = (e: KeyboardEvent) => e.key === "Escape" && close();
-    window.addEventListener("pointerdown", down, true);
-    window.addEventListener("keydown", key);
-    return () => {
-      window.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("keydown", key);
-    };
-    // close 每次 render 都是新的函式，只看 open
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  usePopoverClose(menu, close, { open, anchor });
   useLayoutEffect(() => {
     if (!open) return setPos(null);
     const el = menu.current;

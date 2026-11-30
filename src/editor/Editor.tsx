@@ -135,6 +135,7 @@ import {
 } from "./ops";
 import { embedPages } from "./embed";
 import "./editor.css";
+import { usePopoverClose } from "../ui/popover";
 
 // ─── 共用小工具 ────────────────────────────────────────────────
 
@@ -3165,19 +3166,8 @@ function WhenMenu(props: {
   const [pos, setPos] = useState({ left: props.x, top: props.y });
   const [start, setStart] = useState(props.time ? clock(props.time.start) : "");
   const [end, setEnd] = useState(props.time?.end !== undefined ? clock(props.time.end) : "");
-  const { onClose } = props;
-  useEffect(() => {
-    const down = (e: globalThis.MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) onClose();
-    };
-    const key = (e: globalThis.KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("mousedown", down);
-    window.addEventListener("keydown", key);
-    return () => {
-      window.removeEventListener("mousedown", down);
-      window.removeEventListener("keydown", key);
-    };
-  }, [onClose]);
+  // 點外面、Esc 關掉（`ui/popover.ts`；Esc 只關選單，不會連編輯一起結束）
+  usePopoverClose(ref, props.onClose, { mouse: true });
   useLayoutEffect(() => {
     const r = ref.current?.getBoundingClientRect();
     if (!r) return;
@@ -3270,19 +3260,8 @@ function TaskMenu(props: {
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: props.x, top: props.y });
-  const { onClose } = props;
-  useEffect(() => {
-    const down = (e: globalThis.MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) onClose();
-    };
-    const key = (e: globalThis.KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("mousedown", down);
-    window.addEventListener("keydown", key);
-    return () => {
-      window.removeEventListener("mousedown", down);
-      window.removeEventListener("keydown", key);
-    };
-  }, [onClose]);
+  // 點外面、Esc 關掉（`ui/popover.ts`；Esc 只關選單，不會連編輯一起結束）
+  usePopoverClose(ref, props.onClose, { mouse: true });
   useLayoutEffect(() => {
     const r = ref.current?.getBoundingClientRect();
     if (!r) return;
@@ -3405,19 +3384,8 @@ function BlockMenu(props: {
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: props.x, top: props.y });
-  const { onClose } = props;
-  useEffect(() => {
-    const down = (e: globalThis.MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) onClose();
-    };
-    const key = (e: globalThis.KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("mousedown", down);
-    window.addEventListener("keydown", key);
-    return () => {
-      window.removeEventListener("mousedown", down);
-      window.removeEventListener("keydown", key);
-    };
-  }, [onClose]);
+  // 點外面、Esc 關掉（`ui/popover.ts`；Esc 只關選單，不會連編輯一起結束）
+  usePopoverClose(ref, props.onClose, { mouse: true });
   // 靠近視窗底部或右邊時往內收
   useLayoutEffect(() => {
     const el = ref.current;

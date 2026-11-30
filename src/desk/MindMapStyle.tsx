@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import {
   SHAPES,
   STRUCTURES,
@@ -17,6 +17,7 @@ import {
 } from "./mindmap";
 import { CARD_FILLS, type CardFill, type CardLook } from "./board";
 import type { Color } from "../editor/inline";
+import { usePopoverClose } from "../ui/popover";
 
 /**
  * 心智圖的樣式列：選取心智圖的主題時固定在畫面下方中央。
@@ -261,24 +262,9 @@ function ShapeThumb({ id }: { id: Shape }) {
 /** 往上打開的小選單：點選單外面或按 Esc 關掉（Esc 不再傳給白板） */
 export function usePopup<T extends string>(): [T | null, (v: T | null) => void] {
   const [open, setOpen] = useState<T | null>(null);
-  useEffect(() => {
-    if (!open) return;
-    const down = (e: PointerEvent) => {
-      if (!(e.target as HTMLElement).closest?.(".mmb-pop, .mmb-open")) setOpen(null);
-    };
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        setOpen(null);
-      }
-    };
-    window.addEventListener("pointerdown", down, true);
-    window.addEventListener("keydown", key, true);
-    return () => {
-      window.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("keydown", key, true);
-    };
-  }, [open]);
+  // 樣式列的每個選單都是 .mmb-pop、打開它的按鈕是 .mmb-open：用 class 判斷裡面（`ui/popover.ts`）
+  const none = useRef<HTMLElement>(null);
+  usePopoverClose(none, () => setOpen(null), { open: !!open, ignore: ".mmb-pop, .mmb-open" });
   return [open, setOpen];
 }
 

@@ -35,6 +35,7 @@ import {
   type CellRect,
   type TableData,
 } from "./table";
+import { useMenuPosition, usePopoverClose } from "../ui/popover";
 
 interface Props {
   /** 表格的 HTML 區塊原始碼 */
@@ -833,30 +834,8 @@ function HandleGlyph({ d }: { d: string }) {
 /** 右鍵選單（樣子同 Excel 的 `.sv-pop`）；按下時不搶走輸入框的焦點 */
 function TableMenu(props: { x: number; y: number; items: Item[]; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState({ left: props.x, top: props.y });
-  useLayoutEffect(() => {
-    const r = ref.current?.getBoundingClientRect();
-    if (!r) return;
-    setPos({
-      left: Math.max(8, Math.min(props.x, window.innerWidth - r.width - 8)),
-      top: Math.max(8, Math.min(props.y, window.innerHeight - r.height - 8)),
-    });
-  }, [props.x, props.y]);
-  useEffect(() => {
-    const down = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && props.onClose();
-    const key = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      props.onClose();
-    };
-    window.addEventListener("pointerdown", down, true);
-    window.addEventListener("keydown", key, true);
-    return () => {
-      window.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("keydown", key, true);
-    };
-  });
+  const pos = useMenuPosition(ref, props.x, props.y);
+  usePopoverClose(ref, props.onClose);
   return createPortal(
     <div className="tb-menu editor-ui" ref={ref} style={pos} onMouseDown={(e) => e.preventDefault()} onContextMenu={(e) => e.preventDefault()}>
       {props.items.map((it, i) =>

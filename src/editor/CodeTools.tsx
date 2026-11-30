@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CODE_LANGUAGES, langLabel, normLang } from "./codeHighlight";
+import { usePopoverClose } from "../ui/popover";
 
 /**
  * 程式碼區塊右上角的工具：語言（點了打開語言選單）與複製。
@@ -76,18 +77,7 @@ function LangMenu(props: { at: { left: number; top: number }; lang: string; onPi
     setPos({ left, top });
     el.querySelector(".current")?.scrollIntoView({ block: "nearest" });
   }, [props.at.left, props.at.top]);
-  useEffect(() => {
-    const down = (e: PointerEvent) => {
-      if (!ref.current?.contains(e.target as Node)) props.onClose();
-    };
-    const key = (e: KeyboardEvent) => e.key === "Escape" && props.onClose();
-    window.addEventListener("pointerdown", down, true);
-    window.addEventListener("keydown", key, true);
-    return () => {
-      window.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("keydown", key, true);
-    };
-  });
+  usePopoverClose(ref, props.onClose);
   return createPortal(
     <div
       ref={ref}

@@ -18,6 +18,7 @@ import { annotationAt, clearAnnotations, paintAnnotations, selectionIn } from ".
 import { previewKind } from "./preview";
 import { ANNO_COLORS, notePage, remarkRef, type AnnoColor, type Annotation, type AnnotationInit, type Attachment, type Item } from "./model";
 import { AttachmentViewer } from "./ui";
+import { usePopoverClose } from "../ui/popover";
 
 /**
  * Drawer 的標註（參考 Zotero 的閱讀器）：附件檢視右邊的標註面板、選取文字後的劃記按鈕，
@@ -516,21 +517,10 @@ export function DeskPlaceMenu(props: {
       top: Math.max(8, Math.min(props.y, window.innerHeight - r.height - 8)),
     });
   }, [props.x, props.y, file]);
-  useEffect(() => {
-    const down = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && props.onClose();
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      if (file) setFile(null);
-      else props.onClose();
-    };
-    window.addEventListener("pointerdown", down, true);
-    window.addEventListener("keydown", key, true);
-    return () => {
-      window.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("keydown", key, true);
-    };
-  });
+  // Esc 先退回檔案清單，再按一次才關（`ui/popover.ts`：Esc 交給最上層、不往下傳）
+  usePopoverClose(ref, () => (fileRef.current ? setFile(null) : props.onClose()));
+  const fileRef = useRef(file);
+  fileRef.current = file;
   const q = query.trim().toLowerCase();
   const files = props.places.filter((f) => !q || f.name.toLowerCase().includes(q));
   const open = file !== null ? props.places.find((f) => f.name === file) : undefined;

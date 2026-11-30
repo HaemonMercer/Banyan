@@ -84,6 +84,7 @@ import { SheetZoom } from "./zoom";
 import { parseTsv, quoteTsv } from "../editor/table";
 import "./sheet.css";
 import { confirmDialog } from "../ui/dialogs";
+import { usePopoverClose } from "../ui/popover";
 
 /**
  * 試算表的畫面（參考 Numbers）：上方工具列與公式列、工作表分頁；中間畫布上自由擺放表格與圖表；
@@ -2241,16 +2242,7 @@ function Pop(props: { at: DOMRect; below?: boolean; onClose: () => void; childre
       top: Math.max(8, Math.min(p.top, window.innerHeight - r.height - 8)),
     }));
   }, []);
-  useEffect(() => {
-    const down = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && props.onClose();
-    const key = (e: KeyboardEvent) => e.key === "Escape" && props.onClose();
-    window.addEventListener("pointerdown", down, true);
-    window.addEventListener("keydown", key);
-    return () => {
-      window.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("keydown", key);
-    };
-  });
+  usePopoverClose(ref, props.onClose);
   return createPortal(
     <div className="sv-pop" ref={ref} style={pos} onContextMenu={(e) => e.preventDefault()}>
       {props.children}

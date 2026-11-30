@@ -37,6 +37,7 @@ import {
   type TaskCard,
 } from "./tasks";
 import "./tasks.css";
+import { usePopoverClose } from "../ui/popover";
 
 /**
  * Desk 檔案的 Tasks（參考 Trello；和 Whiteboard、Dock 並列的第三個分頁，看板存在 `DeskFile.tasks`）：Board 檢視是一欄一欄的清單與卡片，拖曳卡片換位置或換清單、
@@ -484,16 +485,7 @@ function ListTitle(props: { value: string; onDone: () => void; onChange: (v: str
 function ListMenu(props: { count: number; onAdd: () => void; onDelete: () => void; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [confirm, setConfirm] = useState(false);
-  useEffect(() => {
-    const down = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && !(e.target as HTMLElement).closest?.(".tk-menu-wrap") && props.onClose();
-    const key = (e: KeyboardEvent) => e.key === "Escape" && props.onClose();
-    window.addEventListener("pointerdown", down, true);
-    window.addEventListener("keydown", key);
-    return () => {
-      window.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("keydown", key);
-    };
-  });
+  usePopoverClose(ref, props.onClose, { ignore: ".tk-menu-wrap" });
   return (
     <div className="popover block-menu tk-menu" role="menu" ref={ref}>
       <button role="menuitem" onClick={props.onAdd}>

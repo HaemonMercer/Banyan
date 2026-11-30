@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode, type Ref } from "react";
+import { useEffect, useRef, useState, type HTMLAttributes, type ReactNode, type Ref } from "react";
 import { isDesktop } from "../shell/platform";
 import { ClipIcon, CloseIcon, FolderIcon } from "../editor/icons";
 import { mediaFilePath } from "../editor/media";
 import { FilePreview } from "./FilePreview";
+import { Menu as UiMenu, MenuRow } from "../ui/Menu";
 
 /** Drawer 文獻庫與檔案庫共用的小元件：浮動選單、改名輸入框、附件／檔案檢視。 */
 
@@ -114,49 +115,12 @@ export function boxSelect(
   window.addEventListener("keydown", esc, true);
 }
 
-/* ─── 浮動選單（沿用白板的 .popover.block-menu） ─── */
+/* ─── 浮動選單：共用的 `ui/Menu.tsx`，加上 Drawer 的 class ─── */
 
-export function Menu(props: { x: number; y: number; onClose: () => void; children: ReactNode; className?: string }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState({ left: props.x, top: props.y });
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    setPos({
-      left: Math.max(8, Math.min(props.x, window.innerWidth - r.width - 8)),
-      top: Math.max(8, Math.min(props.y, window.innerHeight - r.height - 8)),
-    });
-  }, [props.x, props.y]);
-  const { onClose } = props;
-  useEffect(() => {
-    const down = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && onClose();
-    // 檢視器裡的東西（例如電子書的面板）先處理 Esc 時會 preventDefault
-    const key = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && onClose();
-    window.addEventListener("pointerdown", down, true);
-    window.addEventListener("keydown", key);
-    return () => {
-      window.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("keydown", key);
-    };
-  }, [onClose]);
-  return (
-    <div className={`popover block-menu dr-menu ${props.className ?? ""}`} ref={ref} style={{ position: "fixed", ...pos }}>
-      {props.children}
-    </div>
-  );
+export function Menu(props: Parameters<typeof UiMenu>[0]) {
+  return <UiMenu {...props} className={`dr-menu ${props.className ?? ""}`.trim()} />;
 }
-
-export function MenuRow(props: { icon?: ReactNode; label: string; hint?: string; danger?: boolean; onClick: () => void }) {
-  return (
-    <button className={props.danger ? "danger" : undefined} onClick={props.onClick}>
-      <span className="glyph">{props.icon}</span>
-      <span className="label">{props.label}</span>
-      {props.hint && <span className="hint">{props.hint}</span>}
-    </button>
-  );
-}
-
+export { MenuRow };
 
 export async function openLink(url: string) {
   if (!/^https?:\/\//i.test(url)) return;
@@ -165,7 +129,6 @@ export async function openLink(url: string) {
     await openUrl(url);
   } else window.open(url, "_blank", "noopener");
 }
-
 
 export function RenameInput(props: { value: string; onDone: (v: string | null) => void }) {
   const [v, setV] = useState(props.value);

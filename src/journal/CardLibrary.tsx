@@ -24,6 +24,7 @@ import type { Card } from "../desk/board";
 import type { Docs } from "./useJournals";
 import "./cardLibrary.css";
 import { toast as showToast } from "../ui/dialogs";
+import { usePopoverClose } from "../ui/popover";
 
 /**
  * Card Library（側邊欄的獨立頁面，參考 Heptabase 的 Card Library）：所有日子白板上的卡片排成一格一格，
@@ -101,22 +102,8 @@ const Chevron = () => (
 function FilterChip(props: { icon: ReactNode; label: ReactNode; active: boolean; children: (close: () => void) => ReactNode; align?: "right" }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const down = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
-    // 捕捉階段先收：Esc 只關這個選單（標成已處理，對話框就不會跟著關）
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      setOpen(false);
-    };
-    window.addEventListener("pointerdown", down, true);
-    window.addEventListener("keydown", key, true);
-    return () => {
-      window.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("keydown", key, true);
-    };
-  }, [open]);
+  // Esc 只關這個選單（`ui/popover.ts` 會 preventDefault，Card Library 的對話框就不會跟著關）
+  usePopoverClose(ref, () => setOpen(false), { open });
   return (
     <div className="cl-chip-wrap" ref={ref}>
       <button className={`cl-chip${props.active ? " active" : ""}${open ? " open" : ""}`} onClick={() => setOpen((v) => !v)} aria-expanded={open}>

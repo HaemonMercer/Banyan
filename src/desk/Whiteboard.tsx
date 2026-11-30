@@ -148,6 +148,7 @@ import { dayCardOf, filterCards, gatherCards, pickFromDay, placeJournalCards, re
 import { CardsDialog } from "../journal/CardsDialog";
 import { DeskMenu } from "./DeskMenu";
 import "./board.css";
+import { useMenuPosition, usePopoverClose } from "../ui/popover";
 
 /**
  * Desk 檔案的白板（參考 Heptabase）：發想用，想到什麼就貼上去，不管順序。
@@ -1408,17 +1409,7 @@ export function Whiteboard(props: Props) {
   /** 工具列的 Insert ▾ 選單 */
   const [insertOpen, setInsertOpen] = useState(false);
   const insertRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!insertOpen) return;
-    const down = (e: PointerEvent) => !insertRef.current?.contains(e.target as Node) && setInsertOpen(false);
-    const key = (e: KeyboardEvent) => e.key === "Escape" && setInsertOpen(false);
-    window.addEventListener("pointerdown", down, true);
-    window.addEventListener("keydown", key);
-    return () => {
-      window.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("keydown", key);
-    };
-  }, [insertOpen]);
+  usePopoverClose(insertRef, () => setInsertOpen(false), { open: insertOpen });
   /** 在畫布座標 at 新增一種東西（工具列的 Insert 用畫面中央，右鍵選單用按的位置） */
   const insertAt = (kind: InsertKind, at: { x: number; y: number }) => {
     if (kind === "section") newSection({ x: at.x + 320, y: at.y + 200 });
@@ -3431,30 +3422,8 @@ function SendMenu(props: {
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState({ left: props.x, top: props.y });
-  useLayoutEffect(() => {
-    const el = ref.current;
-    const host = el?.parentElement;
-    if (!el || !host) return;
-    const r = el.getBoundingClientRect();
-    const h = host.getBoundingClientRect();
-    setPos({
-      left: Math.max(8, Math.min(props.x, h.width - r.width - 8)),
-      top: Math.max(8, Math.min(props.y, h.height - r.height - 8)),
-    });
-  }, [props.x, props.y]);
-  useEffect(() => {
-    const down = (e: PointerEvent) => {
-      if (!ref.current?.contains(e.target as Node) && !(e.target as HTMLElement).closest?.(".bt-send")) props.onClose();
-    };
-    const key = (e: KeyboardEvent) => e.key === "Escape" && props.onClose();
-    window.addEventListener("pointerdown", down, true);
-    window.addEventListener("keydown", key);
-    return () => {
-      window.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("keydown", key);
-    };
-  });
+  const pos = useMenuPosition(ref, props.x, props.y, { within: "parent" });
+  usePopoverClose(ref, props.onClose, { ignore: ".bt-send" });
   const icon = (k: DockKind) =>
     k === "slides" ? <SlidesIcon /> : k === "word" ? <DocIcon /> : k === "sheet" ? <SheetIcon /> : k === "draw" ? <DrawIcon /> : k === "sketch" ? <SketchIcon /> : <NoteIcon />;
   return (
@@ -3661,13 +3630,7 @@ function CardPicker(props: {
       top: Math.max(8, Math.min(props.y, host.height - h - 8)),
     });
   }, [props.x, props.y]);
-  useEffect(() => {
-    const down = (e: PointerEvent) => {
-      if (!ref.current?.contains(e.target as Node)) props.onClose();
-    };
-    window.addEventListener("pointerdown", down, true);
-    return () => window.removeEventListener("pointerdown", down, true);
-  });
+  usePopoverClose(ref, props.onClose, { esc: false });
 
   return (
     <div className="board-picker popover" ref={ref} style={pos}>
@@ -3802,13 +3765,7 @@ function CitePicker(props: {
       top: Math.max(8, Math.min(props.y, host.height - 380 - 8)),
     });
   }, [props.x, props.y]);
-  useEffect(() => {
-    const down = (e: PointerEvent) => {
-      if (!ref.current?.contains(e.target as Node)) props.onClose();
-    };
-    window.addEventListener("pointerdown", down, true);
-    return () => window.removeEventListener("pointerdown", down, true);
-  });
+  usePopoverClose(ref, props.onClose, { esc: false });
   return (
     <div className="board-picker cite-picker popover" ref={ref} style={pos} role="dialog" aria-label="Cite from Drawer">
       <input
@@ -3915,30 +3872,8 @@ function BoardMenu(props: {
 }) {
   const { menu, board, act } = props;
   const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState({ left: menu.x, top: menu.y });
-  useLayoutEffect(() => {
-    const el = ref.current;
-    const host = el?.parentElement;
-    if (!el || !host) return;
-    const r = el.getBoundingClientRect();
-    const h = host.getBoundingClientRect();
-    setPos({
-      left: Math.max(8, Math.min(menu.x, h.width - r.width - 8)),
-      top: Math.max(8, Math.min(menu.y, h.height - r.height - 8)),
-    });
-  }, [menu.x, menu.y]);
-  useEffect(() => {
-    const down = (e: PointerEvent) => {
-      if (!ref.current?.contains(e.target as Node)) props.onClose();
-    };
-    const key = (e: KeyboardEvent) => e.key === "Escape" && props.onClose();
-    window.addEventListener("pointerdown", down, true);
-    window.addEventListener("keydown", key);
-    return () => {
-      window.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("keydown", key);
-    };
-  });
+  const pos = useMenuPosition(ref, menu.x, menu.y, { within: "parent" });
+  usePopoverClose(ref, props.onClose);
 
   const many = props.count > 1;
   const swatches = (id: string, current: Color | null) => (

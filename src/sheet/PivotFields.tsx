@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { CloseIcon } from "../editor/icons";
 import {
@@ -16,6 +16,7 @@ import {
   type PivotSpec,
 } from "./pivot";
 import type { TableLook } from "./sheetEmbed";
+import { usePopoverClose } from "../ui/popover";
 
 /**
  * 樞紐分析的欄位清單（使用者：「參考其他Pivot Table 的UI和UX」，參考 Excel 的「樞紐分析表欄位」窗格、Google 試算表的樞紐分析表編輯器、Numbers 的樞紐分析選項）：
@@ -266,14 +267,7 @@ function AreaIcon(props: { area: PivotArea }) {
 function ChipMenu(props: { area: PivotArea; index: number; col: number; spec: PivotSpec; items: string[]; onSet: (s: PivotSpec) => void; onClose: () => void }) {
   const { area, index, col, spec, onSet, onClose } = props;
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const down = (e: PointerEvent) => {
-      const t = e.target as HTMLElement;
-      if (!ref.current?.contains(t) && !t.closest(".pv-chip-menu")) onClose();
-    };
-    document.addEventListener("pointerdown", down, true);
-    return () => document.removeEventListener("pointerdown", down, true);
-  }, [onClose]);
+  usePopoverClose(ref, onClose, { ignore: ".pv-chip-menu" });
   const hide = new Set(spec.hide?.[col] ?? []);
   const setHide = (next: Set<string>) => onSet({ ...spec, hide: { ...spec.hide, [col]: [...next] } });
   const moveTo = (to: PivotArea) => {

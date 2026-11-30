@@ -70,6 +70,7 @@ import { loadCollapsed, loadDockDoc, loadPanes, saveCollapsed, saveDockDoc, save
 import { newId } from "./board";
 import { useWheelZoom } from "./wheelZoom";
 import { confirmDialog } from "../ui/dialogs";
+import { useMenuPosition, usePopoverClose } from "../ui/popover";
 
 /** Dock 比這個窄時文件清單自動收起（1280px 視窗＋側邊欄約 1030px） */
 const DOCK_NARROW = 1100;
@@ -488,18 +489,7 @@ export function Dock(props: {
 
 function KindPicker(props: { onPick: (k: DockKind) => void; onFolder: () => void; onImport: () => void; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const down = (e: PointerEvent) => {
-      if (!ref.current?.contains(e.target as Node) && !(e.target as HTMLElement).closest?.(".ds-head")) props.onClose();
-    };
-    const key = (e: KeyboardEvent) => e.key === "Escape" && props.onClose();
-    window.addEventListener("pointerdown", down, true);
-    window.addEventListener("keydown", key);
-    return () => {
-      window.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("keydown", key);
-    };
-  });
+  usePopoverClose(ref, props.onClose, { ignore: ".ds-head" });
   return (
     <div className="ds-kinds" ref={ref}>
       {DOCK_KINDS.map((k) => (
@@ -898,34 +888,8 @@ function ListMenu(props: {
 }) {
   const { at, file, act, onClose } = props;
   const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState({ left: at.x, top: at.y });
-  useLayoutEffect(() => {
-    const r = ref.current?.getBoundingClientRect();
-    if (!r) return;
-    setPos({
-      left: Math.max(8, Math.min(at.x, window.innerWidth - r.width - 8)),
-      top: Math.max(8, Math.min(at.above ? at.y - r.height : at.y, window.innerHeight - r.height - 8)),
-    });
-  }, [at.x, at.y, at.above]);
-  useEffect(() => {
-    const down = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && onClose();
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.stopPropagation();
-      onClose();
-    };
-    const scroll = (e: Event) => !ref.current?.contains(e.target as Node) && onClose();
-    window.addEventListener("pointerdown", down, true);
-    window.addEventListener("keydown", key, true);
-    window.addEventListener("scroll", scroll, true);
-    window.addEventListener("blur", onClose);
-    return () => {
-      window.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("keydown", key, true);
-      window.removeEventListener("scroll", scroll, true);
-      window.removeEventListener("blur", onClose);
-    };
-  }, [onClose]);
+  const pos = useMenuPosition(ref, at.x, at.y, { above: at.above });
+  usePopoverClose(ref, onClose, { scroll: true, blur: true });
   useEffect(() => ref.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus(), []);
   const item = (label: string, icon: React.ReactNode, fn: () => void, opts: { hint?: string; disabled?: boolean; danger?: boolean; key?: string } = {}) => (
     <button
@@ -1223,17 +1187,7 @@ function ExportMenu(props: {
   onPick: (f: ExportFormat) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!props.open) return;
-    const down = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && props.onClose();
-    const key = (e: KeyboardEvent) => e.key === "Escape" && props.onClose();
-    window.addEventListener("pointerdown", down, true);
-    window.addEventListener("keydown", key);
-    return () => {
-      window.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("keydown", key);
-    };
-  });
+  usePopoverClose(ref, props.onClose, { open: props.open });
   return (
     <div className="dp-export" ref={ref}>
       <button className={`dp-btn${props.open ? " on" : ""}`} onClick={props.onToggle} disabled={props.busy} title="Export or print">
@@ -1257,17 +1211,7 @@ function ExportMenu(props: {
 function LookMenu(props: { look: NoteLook | undefined; onLook: (l: NoteLook) => void }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const down = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
-    const key = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    window.addEventListener("pointerdown", down, true);
-    window.addEventListener("keydown", key);
-    return () => {
-      window.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("keydown", key);
-    };
-  }, [open]);
+  usePopoverClose(ref, () => setOpen(false), { open });
   const look = props.look ?? {};
   const size = look.size ?? NOTE_SIZE;
   const set = (patch: Partial<NoteLook>) => {

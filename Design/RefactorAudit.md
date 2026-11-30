@@ -107,3 +107,9 @@
   - 圖層：portal 到 body 的選單有的在 30–61（低於對話框外框 50、窄視窗的側邊欄 40），全部改成 `--z-popover`；對話框外框改成 `--z-modal`（500），比選單低、比側邊欄高，對話框裡打開的選單才在上面。拖曳的影子（原本 20–2000）與框選框（15–50，Card Library 的對話框裡會被蓋住）一律 `--z-drag`。
   - 斷點：720、720、640 併到 760；900、1100、1440 是刻意的版面階段，留著並寫進 tokens.css；shell/library.css 的是 container query，不算。
   - 深色模式：寫死的淺色背景都是刻意的（投影片、紙張、範本縮圖、Draw 卡片與匯出一樣是淺色、取色器的漸層、主題縮圖），Excel 尋找的醒目提示本來就有深色規則，沒有要改的。
+- **2026-11-30 第 6 步**：
+  - 盤點時以為 38 個選單各長各的，細看是外觀早就共用 editor.css 的 `.popover`；不一樣的是行為：每個都自己寫「量大小、推回視窗」與「點外面、Esc 關掉」，Esc 有的往下傳（同時關掉對話框、結束編輯）、有的不傳，只有幾個在捲動、失去焦點時關，子選單各自用 class 判斷。
+  - `src/ui/popover.ts`：`usePopoverClose`（一疊開著的選單：子選單裡按下不關母選單、Esc 只關最上層而且不往下傳、確認框開著時不搶 Esc）與 `useMenuPosition`（7 個測試）；`src/ui/Menu.tsx` 的 `Menu`／`MenuRow`，Drawer 的選單改成它。
+  - 換掉 25 處自己寫的關選單：Editor（區塊、任務、日期選單，表格右鍵選單、程式碼語言）、Desk（Format 的下拉與浮動色盤、Dock 的新增、清單右鍵、匯出、外觀、分頁右鍵、投影片縮圖右鍵、Tasks 清單、Add to Desk、白板的 Insert、送到 Dock、兩個挑選器、右鍵選單、樣式列）、Card Library 的篩選、Drawer 標註的 Add to Desk、Excel（浮動選單、嵌入表格的設定、樞紐分析欄位）。行為的改變：Editor 的選單按 Esc 不會再連編輯一起結束；樞紐分析的欄位選單、白板的 Insert 也能按 Esc 關。
+  - 沒換的：Editor 的斜線選單與連結選單（跟著游標、由編輯器的按鍵控制）、Draw 的圖層面板（是面板）、字預測列、Excel 點外面存檔（不是選單）。
+  - 1.4 剩下的 `useAppData`／`useLinkRewrite` 仍在 App.tsx（見第 4 步）。
