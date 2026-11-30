@@ -40,6 +40,45 @@
       "port": 4173
     },
     {
+      "name": "vite-web",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "vite",
+        "--mode",
+        "web",
+        "--port",
+        "1432",
+        "--strictPort"
+      ],
+      "port": 1432
+    },
+    {
+      "name": "vault-web-dev",
+      "runtimeExecutable": "powershell",
+      "runtimeArgs": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "../banyan-vault/scripts/dev-web.ps1"
+      ],
+      "port": 9301
+    },
+    {
+      "name": "vault-dev-9600",
+      "runtimeExecutable": "powershell",
+      "runtimeArgs": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "../banyan-vault/scripts/dev-web.ps1",
+        "-Port",
+        "9600"
+      ],
+      "port": 9600
+    },
+    {
       "name": "vite-alt",
       "runtimeExecutable": "npx",
       "runtimeArgs": [

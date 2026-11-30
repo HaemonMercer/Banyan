@@ -81,6 +81,8 @@ export function TableView(props: {
   onMenu: (e: React.MouseEvent) => void;
   onSelect: (s: Sel) => void;
   onMove: (e: React.PointerEvent) => void;
+  /** 白板上：點名稱是選取（像其他卡片），連按兩下才改名 */
+  renameOnDouble?: boolean;
   onInput: (text: string, caret: number) => void;
   onCaret: (caret: number) => void;
   onCopy: (e: React.ClipboardEvent) => void;
@@ -120,7 +122,7 @@ export function TableView(props: {
     const up = (ev: PointerEvent) => {
       window.removeEventListener("pointerup", up);
       // 選取表格會在下一個畫面把焦點交給畫布，排在它後面才打開輸入框
-      if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 4) requestAnimationFrame(() => setNaming(true));
+      if (!props.renameOnDouble && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 4) requestAnimationFrame(() => setNaming(true));
     };
     window.addEventListener("pointerup", up);
   };
@@ -351,7 +353,13 @@ export function TableView(props: {
               }}
             />
           ) : (
-            <span className="st-name" style={nameStyle} onPointerDown={nameDown} title="Click to edit · drag to move the table">
+            <span
+              className="st-name"
+              style={nameStyle}
+              onPointerDown={nameDown}
+              onDoubleClick={props.renameOnDouble ? () => setNaming(true) : undefined}
+              title={props.renameOnDouble ? "Drag to move the table · double-click to rename" : "Click to edit · drag to move the table"}
+            >
               {t.name}
               {filtered && (
                 <span className="st-filtered" title="Some rows are hidden by a filter (Format → Filter)">

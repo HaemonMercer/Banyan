@@ -122,7 +122,7 @@ export function DeskView(props: {
   const activity = useMemo<Record<string, FileActivity>>(loadActivity, [props.files.dates]);
 
   const names = useMemo(() => [...(props.files.dates ?? [])], [props.files.dates]);
-  const contents = props.files.contents;
+  const contents = props.files.view;
   const entries = useMemo(() => names.map((name) => ({ name, file: parseFile(contents[name] ?? "") })), [names, contents]);
   const userTemplates = useMemo(
     () => [...(templates.dates ?? [])].filter((n) => templates.contents[n]?.trim()).sort((a, b) => a.localeCompare(b)),

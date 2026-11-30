@@ -19,6 +19,11 @@ export default defineConfig(({ mode }) => ({
     port: 1420,
     strictPort: true,
     host: host || false,
+    // Docker 版開發（npm run dev:web）：資料指令與媒體檔交給另外跑的 server/（cargo run，port 8080）
+    proxy:
+      mode === "web"
+        ? { "/api": "http://localhost:8080", "/media": "http://localhost:8080" }
+        : undefined,
     hmr: host
       ? {
           protocol: "ws",

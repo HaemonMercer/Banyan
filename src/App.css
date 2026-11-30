@@ -183,6 +183,27 @@ body {
   }
 }
 
+/* 手機：頂端列擠不下，拿掉「下一頁」與標題圖示（標題本身會縮到看不見，頁面上有大標題），間距縮小 */
+@media (max-width: 560px) {
+  .topbar {
+    gap: 6px;
+    padding: 0 6px;
+  }
+  .crumbs {
+    gap: 2px;
+  }
+  .crumbs .doc-icon,
+  .history-btns .icon-btn + .icon-btn {
+    display: none;
+  }
+  .actions {
+    gap: 0;
+  }
+  .page {
+    padding: 24px 14px 0 60px;
+  }
+}
+
 /* 行事曆填滿整個內容區（不留白、自己處理捲動） */
 .page.page-cal {
   display: flex;

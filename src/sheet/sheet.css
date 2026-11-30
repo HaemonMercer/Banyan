@@ -2594,3 +2594,23 @@ body.xe-resizing-row * {
   border-color: var(--ed-accent);
   color: var(--ed-accent);
 }
+
+/* ─── 白板上的表格（SheetView 的 board）：只有畫布，大小剛好包住內容，背景透明 ─── */
+.sv.sv-board {
+  height: auto;
+  background: transparent;
+}
+.sv-board .sv-main {
+  display: block;
+}
+.sv-board .sv-canvas {
+  overflow: visible;
+  background: transparent;
+}
+.sv-board .sv-zoom {
+  /* 和 BOARD_SHEET_PAD 一樣 */
+  margin: 4px;
+}
+.sv-board .sv-status {
+  display: none;
+}

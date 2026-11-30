@@ -1,0 +1,20 @@
+# Banyan 的 Docker 版：docker compose up -d --build，打開 http://localhost:8080
+services:
+  banyan:
+    build: .
+    image: banyan:latest
+    container_name: banyan
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      # 設了密碼就要登入（帳號 BANYAN_USER，預設 banyan）；放到網路上一定要設，並且放在 HTTPS 反向代理後面
+      BANYAN_PASSWORD: ${BANYAN_PASSWORD:-}
+      BANYAN_USER: ${BANYAN_USER:-banyan}
+      BANYAN_MAX_UPLOAD_MB: ${BANYAN_MAX_UPLOAD_MB:-512}
+    volumes:
+      # 資料夾結構和桌面版一樣；想直接在主機上看檔案，可以改成 ./banyan-data:/data
+      - banyan-data:/data
+
+volumes:
+  banyan-data:

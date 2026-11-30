@@ -365,6 +365,9 @@ export function Dock(props: {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  // 窄的時候清單蓋在文件上（手機）：選了文件就收起來
+  const docId = doc?.id;
+  useEffect(() => setPeek(false), [docId]);
   const listHidden = side === "off" || (narrow && !peek);
   const gallery = useMemo(
     () =>

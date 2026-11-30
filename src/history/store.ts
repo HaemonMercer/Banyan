@@ -1,4 +1,4 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { call, hasBackend } from "../shell/backend";
 import { nameVersion, parseIndex, recordVersion, serializeIndex, type Version, type VersionIndex } from "./versions";
 
 /**
@@ -31,13 +31,13 @@ export function localHistoryFiles(storage: Storage): HistoryFiles {
 
 function tauriHistoryFiles(): HistoryFiles {
   return {
-    read: (kind, key, file) => invoke<string>("history_read", { kind, key, file }),
-    write: (kind, key, file, content) => invoke<void>("history_write", { kind, key, file, content }),
+    read: (kind, key, file) => call<string>("history_read", { kind, key, file }),
+    write: (kind, key, file, content) => call<void>("history_write", { kind, key, file, content }),
   };
 }
 
 export function defaultHistoryFiles(): HistoryFiles {
-  return isTauri() ? tauriHistoryFiles() : localHistoryFiles(window.localStorage);
+  return hasBackend() ? tauriHistoryFiles() : localHistoryFiles(window.localStorage);
 }
 
 /**

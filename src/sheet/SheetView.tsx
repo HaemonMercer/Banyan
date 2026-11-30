@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { CellStyleBar, type BarMenu, type BoardPanel } from "../desk/TableStyleBar";
 import {
   AlignCenterIcon,
   AlignLeftIcon,
@@ -110,6 +111,14 @@ const FORMATS: { fmt: Fmt; label: string }[] = [
   { fmt: "popup", label: "Pop-Up Menu" },
 ];
 const CURRENCIES = ["$", "NT$", "€", "£", "¥", "HK$"];
+/** 白板上浮動的檢閱器：滾輪只捲它自己，不傳給白板（白板用原生的 wheel 監聽平移、縮放） */
+const stopWheel = (el: HTMLDivElement | null) => {
+  if (el && !el.dataset.wheel) {
+    el.dataset.wheel = "1";
+    el.addEventListener("wheel", (e) => e.stopPropagation(), { passive: true });
+  }
+};
+
 /** 工具列 Formula 的常用函式 */
 const QUICK_FNS = [
   ["SUM", "Sum"],
@@ -146,12 +155,35 @@ const clampPos = (t: Table, p: Pos): Pos => ({ r: Math.max(0, Math.min(t.rows - 
 /** 公式編輯中，游標前面是運算子、括號、逗號（可以插入參照） */
 const refSpot = (text: string, caret: number) => text.startsWith("=") && /[=(+\-*/^&,:<>;]\s*$/.test(text.slice(0, caret));
 
+/**
+ * 白板上的表格（`SheetView` 的 `board`）：只有畫布（沒有工具列、工作表分頁、公式列、檢閱器、狀態列），
+ * 大小剛好包住表格與圖表，跟著白板縮放。
+ */
+export interface SheetBoard {
+  /** 白板的縮放（外面的 transform）：拖曳的距離要再除以它 */
+  scale: number;
+  /** 改成新的值（不是 0）就選取第一格並拿到焦點（新增的表格、選取卡片時按 Enter） */
+  focus?: number;
+  /** 畫布的大小（含邊距）改變：白板照它調整卡片大小 */
+  onSize?: (w: number, h: number) => void;
+  /** 沒有在編輯時按 Esc：離開表格（回到白板） */
+  onExit?: () => void;
+  /** 拖表格的名稱、握把：搬的是白板上的卡片（表格在畫布裡的位置不動） */
+  onGrab?: (e: React.PointerEvent) => void;
+}
+
+/** 白板上的表格畫布四周的邊距：很小，像一張圖片；欄名列、列號欄與增減列欄的控點畫在外面（overflow 看得到） */
+export const BOARD_SHEET_PAD = 4;
+
 export function SheetView(props: {
   json: string;
   onModify: (fn: (wb: Workbook) => Workbook) => void;
   /** 選取的列變成白板上的便利貼 */
   onSendNotes?: (texts: string[]) => void;
+  /** 放在白板上（只有畫布） */
+  board?: SheetBoard;
 }) {
+  const board = props.board;
   const wb = useMemo(() => parseWorkbook(props.json), [props.json]);
   const calc = useMemo(() => new Calc(wb), [wb]);
   const [sheetId, setSheetId] = useState(wb.sheets[0].id);
@@ -174,6 +206,8 @@ export function SheetView(props: {
   const tableH = (t: Table) => ysOf(t)[t.rows];
   const [sel, setSel] = useState<Sel>(() => {
     const t = wb.sheets[0].tables[0];
+    // 白板上的表格一開始不選（不然每張表格都出現欄名列；要選由 focus 決定）
+    if (board) return null;
     return t ? { k: "cells", tid: t.id, a: { r: 0, c: 0 }, b: { r: 0, c: 0 } } : null;
   });
   const [edit, setEditState] = useState<Edit | null>(null);
@@ -183,6 +217,8 @@ export function SheetView(props: {
     setEditState(e);
   };
   const [panel, setPanel] = usePanel<"format" | "organize">("sheet", "format");
+  /** 白板上：浮在白板右邊的 Excel 檢閱器（不記在 localStorage，每張表格一開始都關著） */
+  const [boardPanel, setBoardPanel] = useState<BoardPanel | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const hist = useRef<{ past: Workbook[]; future: Workbook[] }>({ past: [], future: [] });
   // 格子上的輸入框與公式列都是 textarea：格子裡可以 Alt＋Enter 換行，換行不會被 input 拿掉
@@ -191,7 +227,10 @@ export function SheetView(props: {
   const canvasRef = useRef<HTMLDivElement>(null);
   /** 畫布的縮放（Ctrl＋滾輪；只改畫面）：sv-paper 用 transform 縮放，拖曳的距離要除以它 */
   const [zoom, setZoom] = useState(1);
-  useWheelZoom(canvasRef, zoom, setZoom, () => canvasRef.current?.querySelector<HTMLElement>(".sv-paper") ?? null);
+  // 白板上：Ctrl＋滾輪縮放的是白板
+  useWheelZoom(canvasRef, zoom, setZoom, () => canvasRef.current?.querySelector<HTMLElement>(".sv-paper") ?? null, !board);
+  /** 螢幕上的距離換成畫布座標要除以的值（自己的縮放 × 白板的縮放） */
+  const pz = zoom * (board?.scale ?? 1);
   const caret = useRef(0);
   /** 拖曳插入參照：插入的位置與原本的文字 */
   const refDrag = useRef<{ start: number; text: string; tid: string; a: Pos } | null>(null);
@@ -284,11 +323,32 @@ export function SheetView(props: {
   useEffect(() => {
     const down = (e: PointerEvent) => {
       const root = canvasRef.current?.closest(".sv");
-      if (root && !root.contains(e.target as Node) && !(e.target as HTMLElement).closest?.(".sv-pop")) commit();
+      // 白板上的格子樣式列（portal 到白板）也算在表格裡
+      if (root && !root.contains(e.target as Node) && !(e.target as HTMLElement).closest?.(".sv-pop, .sv-cellbar, .sv-boardpanel")) {
+        commit();
+        // 白板上：點到表格外面就取消選取（欄名列、列號欄收起來）
+        if (boardRef.current) setSel(null);
+      }
     };
     window.addEventListener("pointerdown", down, true);
     return () => window.removeEventListener("pointerdown", down, true);
   }, [commit]);
+  const boardRef = useRef(board);
+  boardRef.current = board;
+  // 白板上：選了格子之後輸入框一定拿到焦點（白板會搶焦點，focusInput 的那一幀輸入框可能還沒畫出來）
+  useEffect(() => {
+    if (!board || sel?.k !== "cells") return;
+    const el = inputRef.current;
+    if (el && document.activeElement !== el) el.focus({ preventScroll: true });
+  }, [sel, board]);
+  // 白板上新增的表格、按 Enter：選取第一格，直接可以打字
+  const focusSig = board?.focus ?? 0;
+  useEffect(() => {
+    const t = focusSig ? wbRef.current.sheets.find((x) => x.id === sheetId)?.tables[0] : undefined;
+    if (!t) return;
+    setSel({ k: "cells", tid: t.id, a: { r: 0, c: 0 }, b: { r: 0, c: 0 } });
+    focusInput();
+  }, [focusSig]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const select = (s: Sel) => {
     setSel(s);
@@ -542,7 +602,11 @@ export function SheetView(props: {
       e.preventDefault();
       run((w) => clearRange(w, cells.tid, rect));
     } else if (k === "Escape") {
-      setSel({ ...cells, b: cells.a });
+      // 白板上只選一格時按 Esc：離開表格
+      if (board && cells.a.r === cells.b.r && cells.a.c === cells.b.c) {
+        setSel(null);
+        board.onExit?.();
+      } else setSel({ ...cells, b: cells.a });
     } else if (ctrl && lower === "a") {
       e.preventDefault();
       setSel({ ...cells, a: { r: 0, c: 0 }, b: { r: selTable.rows - 1, c: selTable.cols - 1 } });
@@ -722,8 +786,8 @@ export function SheetView(props: {
     const others = all.filter((o) => o.id !== id).map((o) => o.r);
     let last = { dx: 0, dy: 0 };
     const move = (ev: PointerEvent) => {
-      let dx = (ev.clientX - x0) / zoom;
-      let dy = (ev.clientY - y0) / zoom;
+      let dx = (ev.clientX - x0) / pz;
+      let dy = (ev.clientY - y0) / pz;
       if (!moved && Math.hypot(dx, dy) < 4) return;
       moved = true;
       // 吸到其他表格、圖表的邊、中線或等距，都沒有才對齊 8px 格線（Alt 暫時不吸附）
@@ -799,10 +863,10 @@ export function SheetView(props: {
     });
   };
 
-  // 選取的格子捲進畫面
+  // 選取的格子捲進畫面（白板上的畫布不捲動）
   useLayoutEffect(() => {
     const el = canvasRef.current;
-    if (!el || !cells || !selTable) return;
+    if (!el || !cells || !selTable || board) return;
     const xs = colXs(selTable);
     const ys = ysOf(selTable);
     const pad = 40;
@@ -820,7 +884,7 @@ export function SheetView(props: {
   // 選取的圖表捲進畫面
   useLayoutEffect(() => {
     const el = canvasRef.current;
-    if (!el || !selChart) return;
+    if (!el || !selChart || board) return;
     const pad = 40;
     const { x: x0, y: y0, w: w0, h: h0 } = selChart;
     const [x, y, w, h] = [x0 * zoom, y0 * zoom, w0 * zoom, h0 * zoom];
@@ -884,8 +948,15 @@ export function SheetView(props: {
     );
     return hit ? measureBetween(box, hit.r) : [];
   })();
-  const canvasW = Math.max(1400, ...sheet.tables.map((t) => t.x + tableW(t) + 400), ...sheet.charts.map((c) => c.x + c.w + 400));
-  const canvasH = Math.max(900, bottom + 400);
+  // 白板上剛好包住表格與圖表；Excel 裡多留空白可以放新的東西
+  const canvasW = board
+    ? Math.max(120, ...sheet.tables.map((t) => t.x + tableW(t)), ...sheet.charts.map((c) => c.x + c.w))
+    : Math.max(1400, ...sheet.tables.map((t) => t.x + tableW(t) + 400), ...sheet.charts.map((c) => c.x + c.w + 400));
+  const canvasH = board ? Math.max(60, bottom) : Math.max(900, bottom + 400);
+  const onSize = board?.onSize;
+  useEffect(() => {
+    onSize?.(Math.ceil(canvasW) + BOARD_SHEET_PAD * 2, Math.ceil(canvasH) + BOARD_SHEET_PAD * 2);
+  }, [canvasW, canvasH, onSize]);
 
 
   /* ─── 函式自動完成 ─── */
@@ -1027,9 +1098,173 @@ export function SheetView(props: {
     }
   };
 
+  /** Format、Organize 檢閱器（Excel 的右邊、白板上浮動的面板共用） */
+  const inspector = (which: BoardPanel) =>
+    which === "format" ? (
+    <SheetFormat
+      wb={wb}
+      table={selTable}
+      chart={selChart}
+      rect={rect}
+      anchor={cells?.a ?? null}
+      run={run}
+      onDeleteTable={deleteTable}
+      onDuplicateTable={(id) => {
+        let nid = "";
+        run((w) => {
+          const r = duplicateTable(w, id);
+          nid = r.id;
+          return r.wb;
+        });
+        if (nid) select({ k: "table", tid: nid });
+      }}
+      onDeleteChart={(id) => {
+        run((w) => removeChart(w, id));
+        setSel(null);
+      }}
+    />
+    ) : (
+    <SheetOrganize
+      table={selTable}
+      anchor={cells?.a ?? null}
+      rect={rect}
+      hidden={selTable ? (hiddenOf.get(selTable.id)?.size ?? 0) : 0}
+      run={run}
+      onSort={sortBy}
+      onDedupe={(cols) => {
+        if (!selTable) return;
+        let removed = 0;
+        run((w) => {
+          const r = removeDuplicates(w, selTable.id, cols, (row, c) => show(calc.value(selTable.id, row, c), selTable.cells[key(row, c)]?.s).text);
+          removed = r.removed;
+          return r.wb;
+        });
+        flash(removed ? `Removed ${removed} duplicate ${removed === 1 ? "row" : "rows"}` : "No duplicate rows found");
+      }}
+    />
+    );
+
+  /* ─── 白板上的 Excel 樣式列（取代 Excel 的工具列）：選了格子或圖表時 portal 到白板 ─── */
+  const boardEl = board ? (canvasRef.current?.closest(".board") as HTMLElement | null) : null;
+  const boardBar = (() => {
+    if (!board || !boardEl || !(cells || selChart)) return null;
+    const keep = (fn: () => void) => () => {
+      fn();
+      if (cells) focusInput();
+    };
+    const menus: BarMenu[] = [];
+    const formats: BarMenu[] = [];
+    let style: Style | undefined;
+    let merge: "merge" | "unmerge" | null = null;
+    let onMerge = () => {};
+    let onStyle: (patch: Partial<Record<keyof Style, unknown>>) => void = () => {};
+    if (cells && rect && selTable) {
+      const t = selTable;
+      const r = rect;
+      const nr = r.r1 - r.r0 + 1;
+      const nc = r.c1 - r.c0 + 1;
+      style = t.cells[key(cells.a.r, cells.a.c)]?.s ?? {};
+      const st = style;
+      onStyle = (patch) => run((w) => styleRange(w, t.id, r, patch));
+      const merged = !!t.merges?.some((m) => m.r0 <= r.r1 && r.r0 <= m.r1 && m.c0 <= r.c1 && r.c0 <= m.c1);
+      merge = merged ? "unmerge" : nr === 1 && nc === 1 ? null : "merge";
+      onMerge = () => run((w) => (merged ? unmergeCells(w, t.id, r) : mergeCells(w, t.id, r)));
+      menus.push(
+        {
+          id: "rows",
+          icon: <PlusIcon />,
+          title: "Rows & columns",
+          items: [
+            { label: nr === 1 ? "Row Above" : `${nr} Rows Above`, onClick: keep(() => run((w) => insertRows(w, t.id, r.r0, nr))) },
+            { label: nr === 1 ? "Row Below" : `${nr} Rows Below`, onClick: keep(() => run((w) => insertRows(w, t.id, r.r1 + 1, nr))) },
+            { label: nc === 1 ? "Column Before" : `${nc} Columns Before`, onClick: keep(() => run((w) => insertCols(w, t.id, r.c0, nc))) },
+            { label: nc === 1 ? "Column After" : `${nc} Columns After`, onClick: keep(() => run((w) => insertCols(w, t.id, r.c1 + 1, nc))) },
+            null,
+            { label: nr === 1 ? `Delete Row ${r.r0 + 1}` : `Delete Rows ${r.r0 + 1}–${r.r1 + 1}`, hint: nr >= t.rows ? "Keeps one row" : undefined, onClick: keep(() => removeRows(t, r.r0, nr)) },
+            { label: nc === 1 ? `Delete Column ${colName(r.c0)}` : `Delete Columns ${colName(r.c0)}–${colName(r.c1)}`, hint: nc >= t.cols ? "Keeps one column" : undefined, onClick: keep(() => removeCols(t, r.c0, nc)) },
+          ],
+        },
+        {
+          id: "formula",
+          icon: <FormulaIcon />,
+          title: "Formula",
+          items: [
+            ...QUICK_FNS.map(([fn, label]) => ({ label, hint: `=${fn}()`, onClick: () => startEdit(`=${fn}(`) })),
+            null,
+            { label: "New Formula", hint: "=", onClick: () => startEdit("=") },
+          ],
+        },
+        {
+          id: "chart",
+          icon: <ChartGlyph />,
+          title: "Chart",
+          items: CHART_TYPES.map((ty) => ({ label: CHART_LABEL[ty], onClick: () => newChart(ty) })),
+        },
+      );
+      const fmt = st.fmt ?? "auto";
+      formats.push(
+        {
+          id: "fmt",
+          icon: <span className="mmb-text">123</span>,
+          title: "Data format",
+          items: FORMATS.map((f) => ({ label: f.label, on: fmt === f.fmt, onClick: keep(() => onStyle({ fmt: f.fmt, dec: undefined })) })),
+        },
+        {
+          id: "borders",
+          icon: <BorderGlyph mode="all" />,
+          title: "Borders",
+          items: BORDERS.map((b) => ({ label: BORDER_LABEL[b], onClick: keep(() => run((w) => setBorders(w, t.id, r, b))) })),
+        },
+        {
+          id: "fs",
+          icon: <span className="mmb-text">{st.fs ?? 13} pt</span>,
+          title: "Font size",
+          items: FONT_SIZES.map((n) => ({ label: `${n} pt`, on: (st.fs ?? 13) === n, onClick: keep(() => onStyle({ fs: n === 13 ? undefined : n })) })),
+        },
+      );
+    } else if (selChart) {
+      const ch = selChart;
+      menus.push({
+        id: "chart",
+        icon: <ChartGlyph />,
+        title: "Chart type",
+        items: [
+          ...CHART_TYPES.map((ty) => ({ label: CHART_LABEL[ty], on: ch.type === ty, onClick: () => run((w) => patchChart(w, ch.id, { type: ty })) })),
+          null,
+          {
+            label: "Delete Chart",
+            onClick: () => {
+              run((w) => removeChart(w, ch.id));
+              setSel(null);
+            },
+          },
+        ],
+      });
+    }
+    return (
+      <>
+        {createPortal(
+          <CellStyleBar style={style} onStyle={onStyle} merge={merge} onMerge={onMerge} menus={menus} formats={formats} panel={boardPanel} onPanel={setBoardPanel} />,
+          boardEl,
+        )}
+        {boardPanel &&
+          createPortal(
+            <InspectorClose.Provider value={() => setBoardPanel(null)}>
+              <div className="sv-boardpanel board-ui" ref={stopWheel}>
+                {inspector(boardPanel)}
+              </div>
+            </InspectorClose.Provider>,
+            boardEl,
+          )}
+      </>
+    );
+  })();
+
   return (
     <InspectorClose.Provider value={() => setPanel(null)}>
-    <div className="sv">
+    <div className={board ? "sv sv-board" : "sv"}>
+      {!board && (
+      <>
       <Toolbar>
         <TMenu icon={<PlusIcon />} label="Insert" title="Add rows or columns next to the selected cells" disabled={!rect || !selTable}>
           {(close) => {
@@ -1226,7 +1461,9 @@ export function SheetView(props: {
         />
         {edit && !ac && <FormulaHint text={edit.text} />}
       </div>
-      {find && (
+      </>
+      )}
+      {find && !board && (
         <FindBar
           state={find}
           count={hits.length}
@@ -1255,7 +1492,7 @@ export function SheetView(props: {
             }
           }}
         >
-          <SheetZoom.Provider value={zoom}>
+          <SheetZoom.Provider value={pz}>
           <div className="sv-zoom" style={{ width: canvasW * zoom, height: canvasH * zoom }}>
           <div
             className="sv-paper"
@@ -1266,7 +1503,7 @@ export function SheetView(props: {
                 return;
               }
               const r = e.currentTarget.getBoundingClientRect();
-              setAltAt({ x: (e.clientX - r.left) / zoom, y: (e.clientY - r.top) / zoom });
+              setAltAt({ x: (e.clientX - r.left) / pz, y: (e.clientY - r.top) / pz });
             }}
           >
             <AlignOverlay guides={guides} measures={[...measures, ...altMeasures]} zoom={1} />
@@ -1275,6 +1512,7 @@ export function SheetView(props: {
               return (
                 <TableView
                   key={t.id}
+                  renameOnDouble={!!board}
                   t={t}
                   sheet={sheet}
                   wb={wb}
@@ -1302,7 +1540,13 @@ export function SheetView(props: {
                     commit();
                     select(s);
                   }}
-                  onMove={(e) => startMove(e, t.id, t, () => select({ k: "table", tid: t.id }))}
+                  onMove={(e) => {
+                    if (!board?.onGrab) return startMove(e, t.id, t, () => select({ k: "table", tid: t.id }));
+                    // 白板上拖名稱、握把＝選取卡片：離開格子（格子的樣式列收起來，下方換成表格的樣式列）
+                    commit();
+                    setSel(null);
+                    board.onGrab(e);
+                  }}
                   onInput={(text, pos) => {
                     caret.current = pos;
                     const ed = editRef.current;
@@ -1360,50 +1604,8 @@ export function SheetView(props: {
           </div>
           </SheetZoom.Provider>
         </div>
-        {panel === "format" && (
-          <SheetFormat
-            wb={wb}
-            table={selTable}
-            chart={selChart}
-            rect={rect}
-            anchor={cells?.a ?? null}
-            run={run}
-            onDeleteTable={deleteTable}
-            onDuplicateTable={(id) => {
-              let nid = "";
-              run((w) => {
-                const r = duplicateTable(w, id);
-                nid = r.id;
-                return r.wb;
-              });
-              if (nid) select({ k: "table", tid: nid });
-            }}
-            onDeleteChart={(id) => {
-              run((w) => removeChart(w, id));
-              setSel(null);
-            }}
-          />
-        )}
-        {panel === "organize" && (
-          <SheetOrganize
-            table={selTable}
-            anchor={cells?.a ?? null}
-            rect={rect}
-            hidden={selTable ? (hiddenOf.get(selTable.id)?.size ?? 0) : 0}
-            run={run}
-            onSort={sortBy}
-            onDedupe={(cols) => {
-              if (!selTable) return;
-              let removed = 0;
-              run((w) => {
-                const r = removeDuplicates(w, selTable.id, cols, (row, c) => show(calc.value(selTable.id, row, c), selTable.cells[key(row, c)]?.s).text);
-                removed = r.removed;
-                return r.wb;
-              });
-              flash(removed ? `Removed ${removed} duplicate ${removed === 1 ? "row" : "rows"}` : "No duplicate rows found");
-            }}
-          />
-        )}
+        {panel === "format" && !board && inspector("format")}
+        {panel === "organize" && !board && inspector("organize")}
       </div>
       <div className="sv-status">
         {msg ? (
@@ -1469,6 +1671,8 @@ export function SheetView(props: {
           )}
         </Pop>
       )}
+      {/* 白板上選了格子或圖表：下方是 Excel 的樣式列，Format／Organize 浮在白板右邊 */}
+      {boardBar}
     </div>
     </InspectorClose.Provider>
   );

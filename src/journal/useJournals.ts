@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isBlank } from "./journal";
 
 /** 一組 Markdown 文件的儲存（日記：鍵是日期；頁面：鍵是頁面名稱）。 */
@@ -11,13 +11,30 @@ export interface DocStore {
   write(key: string, content: string): Promise<void>;
   /** 改名（有的話 `Docs.rename` 用它；沒有就寫新的、刪舊的） */
   rename?(from: string, to: string): Promise<void>;
+  /**
+   * 用到才下載（登入 Vault 的 Notion 模式，`drawer/vault.ts` 的 `vaultDocStore`）：啟動時只拿清單，不讀全部內容；
+   * `digests` 是 Vault 索引裡每一份的摘要（還沒拿到索引是 null），改變時呼叫 `subscribe` 的函式。
+   * 這種來源的 `read` 拿不到（離線、Vault 沒回應）要丟出錯誤，不能回傳空字串（空白＝刪掉）。
+   */
+  lazy?: {
+    digests(): Record<string, string> | null;
+    subscribe(cb: () => void): () => void;
+    /** Vault 的索引說這份已經刪掉了（清單更新時拿掉；索引裡完全沒有的才是這台新增、還沒送上去的） */
+    deleted(key: string): boolean;
+  };
 }
 
 export interface Docs {
   /** 有內容的文件（還沒讀完清單時是 null） */
   dates: Set<string> | null;
-  /** 已讀進來的內容 */
+  /** 已讀進來的內容（完整的；編輯、改寫一律用它或 `modify`） */
   contents: Record<string, string>;
+  /**
+   * 看全部文件的功能用的內容（反向連結清單、行事曆、Card Library、Tasks、關聯圖…，唯讀）：
+   * 讀進來的是完整內容，還沒下載的是 Vault 索引裡的摘要（`vault/docMeta.ts`）。本機模式就是 `contents`。
+   * 不要把它的內容寫回去（摘要不完整）；要改就用 `modify`（會先下載完整的）。
+   */
+  view: Record<string, string>;
   /** 清單裡的文件都讀進來了（反向連結、任務總覽要等它） */
   ready: boolean;
   /** 讀一份（已經讀過就不再讀） */
@@ -30,6 +47,11 @@ export interface Docs {
   rename: (from: string, to: string) => Promise<void>;
   /** 還有沒寫入的修改 */
   saving: boolean;
+  /**
+   * 這份是不是被改成空白的（刪除、改名、清空）；讀進來就是空白的不算。
+   * 用到才下載的同步只把「被改成空白」的當成刪除，讀的時候出了什麼差錯都不會刪掉 Vault 上的。
+   */
+  cleared: (key: string) => boolean;
 }
 
 /** 舊名稱：日記用的就是一般的文件組 */
@@ -41,6 +63,9 @@ const SAVE_DELAY = 400;
  * 文件的讀寫：啟動時讀清單並把全部內容讀進記憶體（反向連結、任務總覽要看全部），
  * 修改後延遲一下才寫入（連續打字只寫一次）。
  */
+/** 讀不到的文件，修改隔多久再試（毫秒） */
+const MODIFY_RETRY = 5_000;
+
 export function useDocs(store: DocStore, onSaved?: (key: string, content: string, prev: string | undefined) => void): Docs {
   const [dates, setDates] = useState<Set<string> | null>(null);
   const [contents, setContents] = useState<Record<string, string>>({});
@@ -57,25 +82,41 @@ export function useDocs(store: DocStore, onSaved?: (key: string, content: string
   /** 磁碟上的內容（讀進來的或最後寫入的；版本歷史要知道存檔前的樣子） */
   const onDisk = useRef(new Map<string, string>());
 
+  const lazy = store.lazy;
+  /** 用到才下載：Vault 索引的摘要（`view` 用） */
+  const [digests, setDigests] = useState<Record<string, string>>(() => lazy?.digests() ?? {});
+
   const read = useCallback((key: string): Promise<string> => {
     let p = loading.current.get(key);
     if (!p) {
-      p = storeRef.current.read(key).catch((err) => {
+      const failed = Symbol();
+      const raw = storeRef.current.read(key).catch((err) => {
         console.error("Couldn't read the document", key, err);
-        return "";
+        return failed;
       });
+      // 用到才下載的來源讀不到（離線）：不能當成空白（空白會被當成刪除），reject、留著沒讀，之後再試
+      if (storeRef.current.lazy) {
+        p = raw.then((s) => (s === failed ? Promise.reject(new Error(`Couldn't read ${key}`)) : (s as string)));
+        const mine = p;
+        mine.catch(() => loading.current.get(key) === mine && loading.current.delete(key));
+      } else p = raw.then((s) => (s === failed ? "" : (s as string)));
       loading.current.set(key, p);
-      void p.then((s) => {
-        if (!onDisk.current.has(key)) onDisk.current.set(key, s);
-      });
+      void p.then(
+        (s) => {
+          if (!onDisk.current.has(key)) onDisk.current.set(key, s);
+        },
+        () => {},
+      );
       // 讀的時候已經改過（例如還沒讀完就開始打字）就以改過的為準
-      void p.then((s) =>
-        setContents((c) => {
-          if (key in c) return c;
-          const next = { ...c, [key]: s };
-          contentsRef.current = next;
-          return next;
-        }),
+      void p.then(
+        (s) =>
+          setContents((c) => {
+            if (key in c) return c;
+            const next = { ...c, [key]: s };
+            contentsRef.current = next;
+            return next;
+          }),
+        () => {},
       );
     }
     return p;
@@ -91,13 +132,36 @@ export function useDocs(store: DocStore, onSaved?: (key: string, content: string
       })
       .then(async (keys) => {
         if (!alive) return;
-        await Promise.all(keys.map(read));
+        // 用到才下載：只要清單，內容等打開（`load`）才讀
+        if (!storeRef.current.lazy) await Promise.all(keys.map(read));
         if (alive) setDates((ds) => new Set([...keys, ...(ds ?? [])]));
       });
     return () => {
       alive = false;
     };
   }, [read]);
+
+  // 用到才下載：Vault 的索引變了（別台新增、刪除、修改）→ 摘要與清單跟著變（讀進來的以內容為準）
+  useEffect(() => {
+    if (!lazy) return;
+    const refresh = () => {
+      const d = lazy.digests();
+      if (!d) return;
+      setDigests(d);
+      setDates((ds) => {
+        const out = new Set(Object.keys(d));
+        // 這台新增、還沒送上去的
+        for (const k of ds ?? []) if (!(k in d) && !lazy.deleted(k) && !(k in contentsRef.current)) out.add(k);
+        for (const [k, c] of Object.entries(contentsRef.current)) {
+          if (isBlank(c)) out.delete(k);
+          else out.add(k);
+        }
+        return out;
+      });
+    };
+    refresh();
+    return lazy.subscribe(refresh);
+  }, [lazy]);
 
   const load = useCallback((key: string) => void read(key), [read]);
 
@@ -135,7 +199,11 @@ export function useDocs(store: DocStore, onSaved?: (key: string, content: string
         await store.write(from, "");
       }
       const next = { ...contentsRef.current, [to]: content };
-      delete next[from];
+      // 用到才下載：舊名稱留一個空白（＝刪掉），同步才會把 Vault 上的舊名稱刪掉（沒讀進來的不會被送出）
+      if (storeRef.current.lazy) {
+        next[from] = "";
+        clearedKeys.current.add(from);
+      } else delete next[from];
       contentsRef.current = next;
       setContents(next);
       setDates((ds) => {
@@ -153,8 +221,12 @@ export function useDocs(store: DocStore, onSaved?: (key: string, content: string
     [flush, read],
   );
 
+  /** 被改成空白的文件（`cleared`） */
+  const clearedKeys = useRef(new Set<string>());
   const update = useCallback(
     (key: string, content: string) => {
+      if (isBlank(content)) clearedKeys.current.add(key);
+      else clearedKeys.current.delete(key);
       if (!loading.current.has(key)) loading.current.set(key, Promise.resolve(content));
       const next = { ...contentsRef.current, [key]: content };
       contentsRef.current = next;
@@ -178,8 +250,12 @@ export function useDocs(store: DocStore, onSaved?: (key: string, content: string
 
   const modify = useCallback(
     (key: string, fn: (content: string) => string) => {
-      if (key in contentsRef.current) update(key, fn(contentsRef.current[key]));
-      else void read(key).then(() => update(key, fn(contentsRef.current[key] ?? "")));
+      const attempt = () => {
+        if (key in contentsRef.current) update(key, fn(contentsRef.current[key]));
+        // 讀不到（用到才下載、離線）：修改先留著，過一會兒再讀再改，不會不見
+        else read(key).then(() => update(key, fn(contentsRef.current[key] ?? "")), () => setTimeout(attempt, MODIFY_RETRY));
+      };
+      attempt();
     },
     [read, update],
   );
@@ -193,7 +269,11 @@ export function useDocs(store: DocStore, onSaved?: (key: string, content: string
     };
   }, [flush]);
 
-  return { dates, contents, ready: dates !== null, load, update, modify, rename, saving };
+  const view = useMemo(() => (lazy ? { ...digests, ...contents } : contents), [lazy, digests, contents]);
+
+  const cleared = useCallback((key: string) => clearedKeys.current.has(key), []);
+
+  return { dates, contents, view, ready: dates !== null, load, update, modify, rename, saving, cleared };
 }
 
 /** 舊名稱 */

@@ -1,4 +1,4 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { call, hasBackend } from "../shell/backend";
 import { useEffect, useSyncExternalStore } from "react";
 import { charStyleSheet, cleanStyles, freeStyleName, type SavedStyle } from "../editor/blockStyle";
 import { restyleBoxes, type BoxValue } from "../editor/layout";
@@ -19,6 +19,8 @@ const LOCAL_KEY = "banyan.blockStyles";
 let styles: SavedStyle[] = [];
 let chars: SavedStyle[] = [];
 let loading: Promise<void> | null = null;
+/** 檔案讀完了（Vault 同步要等它，才不會把還沒讀的空清單當成內容送出） */
+let loaded = false;
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((f) => f());
 
@@ -59,7 +61,7 @@ export function serializeStyleFile(list: SavedStyle[], charList: SavedStyle[] = 
 }
 
 async function read(): Promise<string> {
-  if (isTauri()) return invoke<string>("styles_read");
+  if (hasBackend()) return call<string>("styles_read");
   try {
     return localStorage.getItem(LOCAL_KEY) ?? "";
   } catch {
@@ -68,7 +70,7 @@ async function read(): Promise<string> {
 }
 
 async function write(text: string): Promise<void> {
-  if (isTauri()) return invoke<void>("styles_write", { content: text });
+  if (hasBackend()) return call<void>("styles_write", { content: text });
   try {
     if (text) localStorage.setItem(LOCAL_KEY, text);
     else localStorage.removeItem(LOCAL_KEY);
@@ -98,6 +100,7 @@ export function loadStyles(): Promise<void> {
       // 讀完之前已經有改動（併進來的舊樣式）：檔案裡的在前面
       styles = mergeInto(data.styles, styles);
       chars = mergeInto(data.chars, chars);
+      loaded = true;
       syncSheet();
       notify();
     })
@@ -164,6 +167,26 @@ const subscribe = (f: () => void) => {
   listeners.add(f);
   return () => listeners.delete(f);
 };
+
+/* ─── Vault 同步（`drawer/vault.ts`）：整個樣式檔當一份文件 ─── */
+
+/** 讀完檔之後的樣式檔內容（沒有樣式是空字串）；還沒讀完是 null（App 啟動時就 `loadStyles`） */
+export function stylesText(): string | null {
+  return loaded ? serializeStyleFile(styles, chars) : null;
+}
+
+/** 換成同步來的樣式檔（樣子馬上換、寫回檔案）；文件裡的區塊不改寫 */
+export function setStylesText(text: string) {
+  const data = parseStyleData(text);
+  styles = data.styles;
+  chars = data.chars;
+  syncSheet();
+  notify();
+  save();
+}
+
+/** 樣式改了就通知（Vault 排程同步用） */
+export const subscribeStyles = subscribe;
 
 /** 共用的段落樣式清單（第一次用到時讀檔） */
 export function useSavedStyles(): SavedStyle[] {

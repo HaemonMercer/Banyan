@@ -25,7 +25,7 @@ function haystack(e: FileEntry): string {
   return [
     e.name,
     ...e.file.docs.map((d) => d.title),
-    ...b.cards.map((c) => (c.ref.kind === "note" || c.ref.kind === "code" ? c.text : c.ref.kind === "page" ? c.ref.name : c.ref.kind === "day" ? c.ref.date : "")),
+    ...b.cards.map((c) => (c.ref.kind === "note" || c.ref.kind === "code" || c.ref.kind === "task" ? c.text : c.ref.kind === "page" ? c.ref.name : c.ref.kind === "day" ? c.ref.date : "")),
     ...b.sections.map((s) => s.title),
     ...b.maps.map((m) => m.root.text),
   ]

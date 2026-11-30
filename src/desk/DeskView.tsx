@@ -166,6 +166,7 @@ export function FileView(props: {
   const cardSource = (c: Card): { title: string; content: string } => {
     if (c.ref.kind === "note") return { title: "", content: c.text };
     if (c.ref.kind === "code") return { title: "Code", content: codeFence(c.text, c.ref.lang) };
+    if (c.ref.kind === "task") return { title: "Tasks", content: c.text };
     if (c.ref.kind === "media") return { title: c.ref.type === "image" ? "Image" : "Video", content: mediaCardMarkdown(c.ref) };
     // 圖表卡片送到 Draw 是整張圖表（`cardsDiagram`）；送到 Markdown 文件時寫出圖上的文字
     if (c.ref.kind === "draw") return { title: "Diagram", content: diagramText(c.text) };
@@ -194,7 +195,8 @@ export function FileView(props: {
       const s = source(c);
       return c.ref.kind === "note" ? markdownCard(s.content, "Note") : { title: s.title || "Untitled" };
     });
-  const onSend = (cards: Card[], to: SendTarget): string => {
+  const onSend = (picked: Card[], to: SendTarget): string => {
+    const cards = picked;
     if ("tasks" in to) {
       const items = taskItems(cards);
       onModify((f) => ({ ...f, tasks: appendTaskCards(f.tasks ?? starterTasks(), items) }));

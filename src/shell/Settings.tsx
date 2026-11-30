@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { WEB } from "./backend";
 import { FolderIcon, MonitorIcon, MoonIcon, SunIcon } from "../editor/icons";
 import { forgetFolder, learnFromFolder, learnInfo, type LearnInfo } from "../editor/predictLearn";
 import { setTypingPref, typingPrefs, type TypingPrefs } from "../editor/typing";
@@ -22,6 +23,7 @@ import {
   updateError,
   type UpdateState,
 } from "./updates";
+import { VaultSection } from "../drawer/VaultSettings";
 import "./settings.css";
 
 const THEMES: { pref: ThemePref; label: string; hint: string; icon: ReactNode }[] = [
@@ -76,6 +78,7 @@ export function SettingsView(props: { theme: ThemePref; onTheme: (t: ThemePref) 
 
       <TypingSection />
       <StorageSection saving={props.saving} />
+      <VaultSection />
       <UpdateSection saving={props.saving} />
     </div>
   );
@@ -363,7 +366,9 @@ function StorageSection(props: { saving: boolean }) {
       </div>
 
       {!available ? (
-        <p className="set-note">This preview runs in a browser, so notes are kept in the browser's local storage.</p>
+        <p className="set-note">
+          {WEB ? "This is the web version, so notes are kept on the server this page comes from." : "This preview runs in a browser, so notes are kept in the browser's local storage."}
+        </p>
       ) : (
         <>
           <div className="storage-path">

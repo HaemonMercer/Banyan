@@ -119,6 +119,7 @@ import {
   EMPTY_BLOCK,
   activate,
   applyText,
+  remapRegion,
   backspaceAtStart,
   deactivate,
   insertEmptyAfter,
@@ -386,6 +387,14 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
   const [drag, setDrag] = useState<Drag | null>(null);
   const [resize, setResize] = useState<Record<number, number> | null>(null);
   const stateRef = useRef(state);
+  /** 編輯區的 React key：外部修改讓編輯區的行號移動時沿用原本的 key（不重建、焦點與輸入法不斷） */
+  const editKeyRef = useRef<{ start: number; key: number } | null>(null);
+  const editSeq = useRef(0);
+  // 編輯區換到別的行（不是 remapRegion 搬過去的）就換一個新的 key，不會和之前的編輯區撞名而沿用舊的 contenteditable
+  const editKeyOf = (start: number) => {
+    if (editKeyRef.current?.start !== start) editKeyRef.current = { start, key: ++editSeq.current };
+    return editKeyRef.current.key;
+  };
   stateRef.current = state;
   const history = useRef<History>({ past: [], future: [], last: 0 });
   /** 編輯中區塊的編輯面（所見即所得或原始碼文字框） */
@@ -425,10 +434,14 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
 
   const doc = useMemo(() => parseDoc(state.source), [state.source]);
 
-  // 外部改了 value（例如原始碼面板）就採用
+  // 外部改了 value（原始碼面板、多人同時編輯時同步進來的別人的修改）就採用；
+  // 編輯中的那幾行沒被改到就繼續編輯，游標不動（`remapRegion`），編輯區的 key 也不變，輸入法才不會斷
   useEffect(() => {
-    if (value !== stateRef.current.source) {
-      const next = { source: value, region: null, caret: 0 };
+    const cur = stateRef.current;
+    if (value !== cur.source) {
+      const region = cur.region && remapRegion(cur.source, value, cur.region);
+      if (region && cur.region) editKeyRef.current = { start: region.start, key: editKeyOf(cur.region.start) };
+      const next = { source: value, region, caret: region ? cur.caret : 0 };
       stateRef.current = next;
       setStateRaw(next);
     }
@@ -2064,7 +2077,7 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
   const editorRow = region ? (
     <div
       className={`row editing ${shape ? "wysiwyg" : "raw"} kind-${editUnit?.kind ?? "paragraph"}${editUnit && isTitle(editUnit, doc) ? " is-title" : ""}`}
-      key={`edit:${region.start}`}
+      key={`edit:${editKeyOf(region.start)}`}
     >
       {/* 編輯中的區塊也有把手（拖曳、區塊選單）：按下去不會先結束編輯，拖動或放開時才由 onHandlePointerDown 結束 */}
       <div className="gutter">

@@ -83,9 +83,18 @@ export const inputSnapshot = () => inputVersion;
 const IME_KEY = "banyan.imeChinese";
 let imeChinese: boolean | null = null;
 
-/** 現在是中文輸入（Shift 切換）；設定的中文輸入是 Off 時一律不是 */
+/**
+ * 只有觸控、沒有滑鼠或觸控板的裝置（手機、沒接鍵盤的平板）：螢幕鍵盤有自己的中文輸入法，
+ * Banyan 的倉頡／速成（用英文鍵盤打字母碼）用不到，一律不開，右下角的標籤也不顯示。
+ */
+export function touchOnly(): boolean {
+  if (typeof window === "undefined" || !window.matchMedia) return false;
+  return window.matchMedia("(pointer: coarse)").matches && !window.matchMedia("(any-pointer: fine)").matches;
+}
+
+/** 現在是中文輸入（Shift 切換）；設定的中文輸入是 Off、或只有觸控的裝置時一律不是 */
 export function imeOn(): boolean {
-  if (predictPrefs().chinese === "off") return false;
+  if (predictPrefs().chinese === "off" || touchOnly()) return false;
   if (imeChinese === null) {
     try {
       imeChinese = localStorage.getItem(IME_KEY) !== "en";

@@ -30,8 +30,14 @@ export type CardRef =
   | { kind: "code"; lang: string }
   /** 圖表卡片（Draw）：圖表存在卡片的 text（`draw.ts` 的 `serializeDiagram`），白板上顯示圖，連按兩下在白板上編輯 */
   | { kind: "draw" }
-  /** 表格卡片：一份小活頁簿存在卡片的 text（`sheet/model.ts` 的 JSON，公式照算），白板上顯示表格，連按兩下用 Excel 編輯（`boardSheet.ts`） */
-  | { kind: "sheet" }
+  /**
+   * 表格卡片：白板上顯示表格，連按兩下用 Excel 編輯（`boardSheet.ts`）。Desk 檔案的白板上，表格就是同一個檔案 Dock 裡的
+   * Excel 文件（doc 是那份文件的 id，內容不存在卡片裡）；日記的白板沒有 Dock，一份小活頁簿存在卡片的 text（`sheet/model.ts` 的 JSON）。
+   */
+  | { kind: "sheet"; doc?: string }
+  /** Task 小組件：一份待辦清單，內容是卡片的 text（Markdown 的 `- [ ] 內容`，`taskCard.ts`）；頂端列的 Tasks 視窗也列出它 */
+  /** Task 小組件；archived：封存了（白板上照常顯示、變淡，頂端列的 Tasks 視窗不列） */
+  | { kind: "task"; archived?: boolean }
   /** 某天的白板（日記的 Whiteboard，`journal/dayBoards.ts`）：只是參照，顯示那張白板的縮圖，連按兩下打開那天的白板 */
   | { kind: "dayboard"; date: string }
   /**
@@ -46,7 +52,7 @@ export type CardRef =
   | { kind: "annot"; name: string };
 
 /** 內容存在卡片自己的 text 裡（便利貼、程式碼、圖表、表格） */
-export const ownsText = (r: CardRef) => r.kind === "note" || r.kind === "code" || r.kind === "draw" || r.kind === "sheet";
+export const ownsText = (r: CardRef) => r.kind === "note" || r.kind === "code" || r.kind === "draw" || (r.kind === "sheet" && !r.doc) || r.kind === "task";
 
 /** 大小固定的卡片（媒體、圖表、表格）：高度不跟著內容，可以縮得比一般卡片小 */
 export const fixedSize = (r: CardRef) => r.kind === "media" || r.kind === "draw" || r.kind === "sheet" || r.kind === "dayboard";
@@ -207,6 +213,9 @@ export function newId(): string {
 
 const num = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? v : d);
 const str = (v: unknown, d = "") => (typeof v === "string" ? v : d);
+/** Task 小組件的 ref（沒封存就不寫 archived） */
+export const taskRef = (archived: boolean): CardRef => (archived ? { kind: "task", archived: true } : { kind: "task" });
+
 const color = (v: unknown): Color | null => (COLORS as readonly string[]).includes(v as string) ? (v as Color) : null;
 
 function parseRef(v: unknown): CardRef | null {
@@ -215,7 +224,8 @@ function parseRef(v: unknown): CardRef | null {
   if (o.kind === "note") return { kind: "note" };
   if (o.kind === "code") return { kind: "code", lang: typeof o.lang === "string" ? o.lang.trim() : "" };
   if (o.kind === "draw") return { kind: "draw" };
-  if (o.kind === "sheet") return { kind: "sheet" };
+  if (o.kind === "sheet") return typeof o.doc === "string" && o.doc ? { kind: "sheet", doc: o.doc } : { kind: "sheet" };
+  if (o.kind === "task") return taskRef(o.archived === true);
   if (o.kind === "media" && typeof o.src === "string" && o.src.trim() && MEDIA_TYPES.includes(o.type as MediaType)) {
     return { kind: "media", src: o.src, type: o.type as MediaType };
   }
@@ -308,7 +318,9 @@ export function boardData(b: Board) {
                 : c.ref.kind === "draw"
                   ? { kind: "draw" }
                   : c.ref.kind === "sheet"
-                    ? { kind: "sheet" }
+                    ? c.ref.doc ? { kind: "sheet", doc: c.ref.doc } : { kind: "sheet" }
+                    : c.ref.kind === "task"
+                    ? taskRef(!!c.ref.archived)
                     : c.ref.kind === "dayboard"
                       ? { kind: "dayboard", date: c.ref.date }
                       : c.ref.kind === "daycard"
@@ -360,6 +372,7 @@ export function refLabel(r: CardRef): string {
   if (r.kind === "code") return "Code";
   if (r.kind === "draw") return "Diagram";
   if (r.kind === "sheet") return "Table";
+  if (r.kind === "task") return "Tasks";
   if (r.kind === "dayboard") return `${r.date} whiteboard`;
   if (r.kind === "daycard") return `${r.date} card`;
   if (r.kind === "annot") return "Annotation";
@@ -409,6 +422,15 @@ export function addNote(b: Board, x: number, y: number, text = "", color: Color 
   return { board: { ...b, cards: [...b.cards, card] }, id: card.id };
 }
 
+/** Task 小組件的預設寬度 */
+export const TASK_W = 280;
+
+/** 在 (x, y)（左上角）放一張 Task 小組件；text 是待辦清單（`- [ ] 內容` 每項一行）。 */
+export function addTaskCard(b: Board, x: number, y: number, text = ""): { board: Board; id: string } {
+  const card: Card = { id: newId(), ref: { kind: "task" }, x: round(x), y: round(y), w: TASK_W, h: null, color: null, text };
+  return { board: { ...b, cards: [...b.cards, card] }, id: card.id };
+}
+
 /** 程式碼卡片的預設寬度 */
 export const CODE_W = 440;
 
@@ -428,7 +450,9 @@ export function addDraw(b: Board, x: number, y: number, json = "", w = DRAW_W, h
   return { board: { ...b, cards: [...b.cards, card] }, id: card.id };
 }
 
-/** 在 (x, y)（左上角）放一張表格卡片；json 是活頁簿，大小由呼叫的人照表格算好（`boardSheet.ts` 的 `sheetCardSize`）。 */
+/**
+ * 在 (x, y)（左上角）放一張表格卡片；json 是活頁簿，大小由呼叫的人照表格算好（`boardSheet.ts` 的 `sheetCardSize`）。
+ */
 export function addTableCard(b: Board, x: number, y: number, json: string, w = DRAW_W, h = 200): { board: Board; id: string } {
   const card: Card = { id: newId(), ref: { kind: "sheet" }, x: round(x), y: round(y), w: Math.max(MEDIA_MIN, round(w)), h: Math.max(MEDIA_MIN, round(h)), color: null, text: json };
   return { board: { ...b, cards: [...b.cards, card] }, id: card.id };

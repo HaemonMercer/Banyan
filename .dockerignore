@@ -1,0 +1,15 @@
+.git
+.github
+.claude
+node_modules
+dist
+dist-demo
+dist-web
+src-tauri/target
+src-tauri/gen
+server/target
+ime
+Design
+Design Document
+工作紀錄
+*.log

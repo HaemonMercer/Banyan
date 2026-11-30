@@ -2,6 +2,7 @@
 // Rust 列出資料夾裡的文字檔（`corpus_files`）、逐一讀進來（`corpus_read`），在這裡用 `NgramTrainer` 訓練，
 // 結果存在資料夾的 `.banyan/predict/`（`predict_model_write`），啟動時 `loadFolderNgram` 讀回來交給 `setFolderNgram`。
 import { invoke } from "@tauri-apps/api/core";
+import { call } from "../shell/backend";
 import { NgramTrainer, formatNgram, type NgramLang } from "./ngram";
 import { loadPredictData, setFolderNgram } from "./predict";
 
@@ -31,7 +32,7 @@ export async function loadFolderNgram(): Promise<void> {
   let any = false;
   for (const lang of LANGS) {
     try {
-      const text = await invoke<string>("predict_model_read", { lang });
+      const text = await call<string>("predict_model_read", { lang });
       read = true;
       if (text.trim()) any = true;
       setFolderNgram(lang, text);
@@ -89,7 +90,7 @@ export async function learnFromFolder(dir: string, onProgress: (done: number, to
   for (const t of trainers) {
     // 使用者的文本不多：出現兩次就留下
     const text = formatNgram(t.model({ minTotal: 2, minCount: 2, top: 8 }));
-    await invoke("predict_model_write", { lang: t.lang, content: text });
+    await call("predict_model_write", { lang: t.lang, content: text });
     setFolderNgram(t.lang, text);
   }
   const info: LearnInfo = { dir, files: files.length, chars: trainers[0].chars, at: new Date().toISOString() };
@@ -104,7 +105,7 @@ export async function learnFromFolder(dir: string, onProgress: (done: number, to
 /** 刪掉訓練好的模型 */
 export async function forgetFolder(): Promise<void> {
   for (const lang of LANGS) {
-    await invoke("predict_model_write", { lang, content: "" });
+    await call("predict_model_write", { lang, content: "" });
     setFolderNgram(lang, "");
   }
   try {

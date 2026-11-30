@@ -1,4 +1,4 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { call, hasBackend } from "../shell/backend";
 
 /**
  * 日記（參考 Logseq 的 Journals）：每天一頁 Markdown。
@@ -131,12 +131,12 @@ export function localStore(storage: Storage): JournalStore {
 /** 存在 App 資料夾的 journals/（Rust 指令）。 */
 function tauriStore(): JournalStore {
   return {
-    list: () => invoke<string[]>("journal_list"),
-    read: (date) => invoke<string>("journal_read", { date }),
-    write: (date, content) => invoke<void>("journal_write", { date, content: isBlank(content) ? "" : content }),
+    list: () => call<string[]>("journal_list"),
+    read: (date) => call<string>("journal_read", { date }),
+    write: (date, content) => call<void>("journal_write", { date, content: isBlank(content) ? "" : content }),
   };
 }
 
 export function defaultStore(): JournalStore {
-  return isTauri() ? tauriStore() : localStore(window.localStorage);
+  return hasBackend() ? tauriStore() : localStore(window.localStorage);
 }

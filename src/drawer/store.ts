@@ -1,4 +1,4 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { call, hasBackend } from "../shell/backend";
 import type { DocStore } from "../journal/useJournals";
 
 /**
@@ -26,14 +26,14 @@ export function localDrawerStore(storage: Storage): DocStore {
 
 function tauriDrawerStore(): DocStore {
   return {
-    list: async () => ((await invoke<string>("drawer_read")).trim() ? [LIBRARY] : []),
-    read: () => invoke<string>("drawer_read"),
-    write: (_key, content) => invoke<void>("drawer_write", { content }),
+    list: async () => ((await call<string>("drawer_read")).trim() ? [LIBRARY] : []),
+    read: () => call<string>("drawer_read"),
+    write: (_key, content) => call<void>("drawer_write", { content }),
   };
 }
 
 export function defaultDrawerStore(): DocStore {
-  return isTauri() ? tauriDrawerStore() : localDrawerStore(window.localStorage);
+  return hasBackend() ? tauriDrawerStore() : localDrawerStore(window.localStorage);
 }
 
 /* ─── 個人瀏覽狀態（不寫進檔案） ─── */

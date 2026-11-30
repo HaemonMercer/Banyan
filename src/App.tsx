@@ -1,4 +1,4 @@
-import { loadStyles, setRewriteDocs } from "./desk/styleLibrary";
+import { loadStyles, setRewriteDocs, setStylesText, stylesText, subscribeStyles } from "./desk/styleLibrary";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { countWords } from "./editor/words";
 import {
@@ -16,6 +16,8 @@ import {
   TrashIcon,
 } from "./editor/icons";
 import { CalendarButton, JournalDay } from "./journal/Journals";
+import { TasksButton } from "./bujo/TasksButton";
+import type { WidgetOrigin } from "./bujo/allTasks";
 import { DayBoardView, DaySwitch, nextDayTab, type DayTab } from "./journal/DayBoard";
 import { CardLibrary, type CardPicks } from "./journal/CardLibrary";
 import { defaultDayBoardStore, pickFromDay, placeDayCards, placeJournalCards } from "./journal/dayBoards";
@@ -68,7 +70,7 @@ import { loadFolderNgram } from "./editor/predictLearn";
 import { installFieldPrediction } from "./editor/fieldPredict";
 import { collectDocLinks, docLinkOf, objectRef, docRenames, linkKey, renameDocInLinks, renameFileInLinks, setDocLinks, type DocLink } from "./desk/docLinks";
 import { loadDockDoc, renameFileState, saveDockDoc } from "./desk/store";
-import { isTauri } from "@tauri-apps/api/core";
+import { hasBackend, WEB } from "./shell/backend";
 import { defaultHistoryFiles, VersionLog } from "./history/store";
 import { VersionHistory } from "./history/VersionHistory";
 import { copyName } from "./history/versions";
@@ -88,6 +90,13 @@ import { type GraphTarget } from "./drawer/graph";
 import { defaultDrawerStore, LIBRARY, loadUi as loadDrawerUi } from "./drawer/store";
 import { citeItem, citeRemark, setCiteLibrary, setCiteStyle } from "./drawer/citeRef";
 import { notePage, parseLibrary, serializeLibrary, type Item, type Library } from "./drawer/model";
+import { initVaultIndex, needsVaultGate, searchVault, startVaultSync, useDocSource, vaultDataChanged, vaultDocStore, vaultLazy, vaultScope } from "./drawer/vault";
+import { idbDocStore } from "./vault/idbDocs";
+import { SearchDialog } from "./shell/SearchDialog";
+import type { SearchSources, SearchTarget } from "./shell/search";
+import { VaultGate } from "./drawer/VaultGate";
+import { storageInfo } from "./shell/storage";
+import { VaultPeople } from "./drawer/VaultPeople";
 import { noteTemplate } from "./drawer/cite";
 import "./App.css";
 import "./shell/shell.css";
@@ -107,6 +116,34 @@ type View =
   | { kind: "file"; name: string; tab: DeskTab; doc?: string };
 
 const VIEW_KEY = "banyan.view";
+
+/** 這個畫面在 Vault 上是哪一份文件（多人同時編輯時「誰也在這裡」用；和同步紀錄的「種類/id」一樣） */
+function vaultDocOf(view: View): string {
+  switch (view.kind) {
+    case "day":
+      return view.tab === "board" ? `dayboards/${view.date}` : `journals/${view.date}`;
+    case "page":
+      return `pages/${view.name}`;
+    case "file":
+      return `desk/${view.name}`;
+    case "drawer":
+      return "drawer";
+    default:
+      return "";
+  }
+}
+
+/** `journals/2026-11-30` → 給人看的說明（「誰也在這裡」的提示） */
+function describeVaultDoc(doc: string, now: string): string {
+  const i = doc.indexOf("/");
+  const [kind, id] = i < 0 ? [doc, ""] : [doc.slice(0, i), doc.slice(i + 1)];
+  if (kind === "journals" && isDateKey(id)) return `${dayTitle(id, now)} journal`;
+  if (kind === "dayboards" && isDateKey(id)) return `${dayTitle(id, now)} board`;
+  if (kind === "pages") return id;
+  if (kind === "desk") return `${id} (Desk)`;
+  if (kind === "drawer") return "Drawer";
+  return doc;
+}
 
 function loadView(): View {
   try {
@@ -211,8 +248,31 @@ function App() {
   const [recents, setRecents] = useState(() => loadTargets(RECENTS_KEY));
   const [theme, setTheme] = useState<ThemePref>(loadTheme);
   const [help, setHelp] = useState(false);
-  const journalStore = useMemo(defaultStore, []);
-  const pageStore = useMemo(defaultPageStore, []);
+  const [search, setSearch] = useState(false);
+  // 啟動時先登入 Vault（`drawer/VaultGate.tsx`）；App 照常在下面讀本機資料
+  const [gate, setGate] = useState(needsVaultGate);
+  const closeGate = useCallback(() => setGate(false), []);
+  // 登入 Vault：日記、頁面、每天的白板、Desk 檔案用到才下載（Notion 模式，`drawer/vault.ts` 的 `vaultDocStore`）；
+  // 本機的資料夾是快取（Vault 提供的網頁版是瀏覽器的 IndexedDB，不再寫伺服器上的工作資料夾）。
+  // 沒登入就是本機模式，照舊整個讀進來。登入、登出會重新載入（換模式）。
+  const [lazy] = useState(vaultLazy);
+  const localStores = useMemo(() => {
+    if (lazy && WEB) {
+      const scope = vaultScope();
+      return {
+        journals: idbDocStore("journals", scope),
+        pages: idbDocStore("pages", scope),
+        desk: idbDocStore("desk", scope),
+        dayboards: idbDocStore("dayboards", scope),
+      };
+    }
+    return { journals: defaultStore(), pages: defaultPageStore(), desk: defaultDeskStore(), dayboards: defaultDayBoardStore() };
+  }, [lazy]);
+  useEffect(() => {
+    if (lazy) void storageInfo().then((s) => initVaultIndex(s?.dir ?? ""), () => initVaultIndex(""));
+  }, [lazy]);
+  const journalStore = useMemo(() => (lazy ? vaultDocStore("journals", localStores.journals) : localStores.journals), [lazy, localStores]);
+  const pageStore = useMemo(() => (lazy ? vaultDocStore("pages", localStores.pages) : localStores.pages), [lazy, localStores]);
   // 版本歷史：每次存檔後記錄（同一段編輯合併成一個版本）
   const logs = useMemo(() => {
     const f = defaultHistoryFiles();
@@ -221,10 +281,10 @@ function App() {
   const [history, setHistory] = useState(false);
   const journals = useDocs(journalStore, (k, c, p) => void logs.journals.record(k, c, p));
   const pages = useDocs(pageStore, (k, c, p) => void logs.pages.record(k, c, p));
-  const deskStore = useMemo(defaultDeskStore, []);
+  const deskStore = useMemo(() => (lazy ? vaultDocStore("desk", localStores.desk) : localStores.desk), [lazy, localStores]);
   const files = useDocs(deskStore, (k, c, p) => void logs.desk.record(k, c, p));
   // 日記每一天的白板（journals/boards/，鍵是日期）
-  const dayBoardStore = useMemo(defaultDayBoardStore, []);
+  const dayBoardStore = useMemo(() => (lazy ? vaultDocStore("dayboards", localStores.dayboards) : localStores.dayboards), [lazy, localStores]);
   const dayBoards = useDocs(dayBoardStore);
   /** Cards 分頁點了某張卡片：打開那天的白板時要選取的卡片 */
   const [boardFocus, setBoardFocus] = useState<{ date: string; id: string } | null>(null);
@@ -271,10 +331,10 @@ function App() {
   // 所有可以互相連結的文件（反向連結、頁面清單用）
   const sources = useMemo<Source[]>(
     () => [
-      ...Object.entries(journals.contents).map(([key, content]) => ({ kind: "day" as const, key, content })),
-      ...Object.entries(pages.contents).map(([key, content]) => ({ kind: "page" as const, key, content })),
+      ...Object.entries(journals.view).map(([key, content]) => ({ kind: "day" as const, key, content })),
+      ...Object.entries(pages.view).map(([key, content]) => ({ kind: "page" as const, key, content })),
     ],
-    [journals.contents, pages.contents],
+    [journals.view, pages.view],
   );
   const ready = journals.ready && pages.ready;
 
@@ -301,9 +361,14 @@ function App() {
     (fn: (lib: Library) => Library) => modifyDrawer(LIBRARY, (j) => serializeLibrary(fn(parseLibrary(j)))),
     [modifyDrawer],
   );
+  // Banyan Vault 同步用（下面 fileTemplates 之後開始）：同步過程中連續改好幾次，下一次讀要拿到剛改的，
+  // 所以 modify 時同步更新 libraryRef（不等重新 render）
+  const libraryRef = useRef(library);
+  libraryRef.current = library;
+  const libraryLoaded = libraryJson !== undefined;
 
   // Dock 文件的連結 [[檔案/標題]]：和既有頁面同名的不算（頁面優先）
-  const allDocs = useMemo(() => collectDocLinks(files.dates ?? [], files.contents), [files.dates, files.contents]);
+  const allDocs = useMemo(() => collectDocLinks(files.dates ?? [], files.view), [files.dates, files.view]);
   const docLinks = useMemo(() => {
     const have = new Set([...(pages.dates ?? [])].map(linkKey));
     return allDocs.filter((l) => !have.has(linkKey(l.name)));
@@ -315,9 +380,9 @@ function App() {
       const d = docById.get(`${file}\u0000${id}`);
       if (d) return { title: d.title, kind: d.kind };
       // 檔案還沒讀完時先不要藏起來；讀完了還找不到就是刪掉了
-      return files.ready && files.contents[file] !== undefined ? null : { title: "Untitled", kind: "note" };
+      return files.ready && files.view[file] !== undefined ? null : { title: "Untitled", kind: "note" };
     },
-    [docById, files.ready, files.contents],
+    [docById, files.ready, files.view],
   );
   // 清單變了會通知編輯器重畫（和 Drawer 的引用一樣）
   useEffect(() => setDocLinks(docLinks), [docLinks]);
@@ -386,6 +451,11 @@ function App() {
     [journals.contents, pages.contents],
   );
 
+  // 用到才下載時，範本頁面（很少、很小）一開始就下載：斜線選單、今天的日記範本要內容
+  const { load: loadPage } = pages;
+  useEffect(() => {
+    for (const n of pages.dates ?? []) if (/^template\//i.test(n)) loadPage(n);
+  }, [pages.dates, loadPage]);
   // 頁面範本（名稱 `Template/…` 的頁面）：給編輯器的斜線選單
   const templates = useMemo(() => collectTemplates(pages.contents), [pages.contents]);
   useEffect(() => setTemplates(templates), [templates]);
@@ -505,6 +575,47 @@ function App() {
   // 使用者存的 Desk 檔案範本（desk/templates/）
   const deskTemplateStore = useMemo(defaultDeskTemplateStore, []);
   const fileTemplates = useDocs(deskTemplateStore);
+  // 和 Banyan Vault 同步所有資料（`drawer/vault.ts`，設定畫面登入後才會動）：每一種都讀完、樣式檔也讀完才開始
+  const journalSource = useDocSource(journals);
+  const pageSource = useDocSource(pages);
+  const dayBoardSource = useDocSource(dayBoards);
+  const deskSource = useDocSource(files);
+  const templateSource = useDocSource(fileTemplates);
+  const allLoaded = libraryLoaded && journals.ready && pages.ready && dayBoards.ready && files.ready && fileTemplates.ready;
+  useEffect(() => {
+    if (!allLoaded) return;
+    let stop: (() => void) | null = null;
+    let alive = true;
+    void Promise.all([loadStyles(), storageInfo().catch(() => null)]).then(([, storage]) => {
+      if (!alive) return;
+      stop = startVaultSync({
+        folder: storage?.dir,
+        lazy: lazy ? localStores : undefined,
+        getLibrary: () => libraryRef.current,
+        modify: (fn) => onModifyLibrary((lib) => (libraryRef.current = fn(lib))),
+        docs: {
+          journals: journalSource,
+          pages: pageSource,
+          dayboards: dayBoardSource,
+          desk: deskSource,
+          templates: templateSource,
+          styles: { get: () => (stylesText() === null ? null : { main: stylesText()! }), set: (_key, text) => setStylesText(text) },
+        },
+      });
+    });
+    return () => {
+      alive = false;
+      stop?.();
+    };
+  }, [allLoaded, onModifyLibrary, journalSource, pageSource, dayBoardSource, deskSource, templateSource, lazy, localStores]);
+  // 資料改了：幾秒後同步
+  useEffect(() => {
+    if (allLoaded) vaultDataChanged();
+  }, [allLoaded, libraryJson, journals.contents, pages.contents, dayBoards.contents, files.contents, fileTemplates.contents]);
+  useEffect(() => {
+    const off = subscribeStyles(vaultDataChanged);
+    return () => void off();
+  }, []);
   const modifyFile = files.modify;
   const changeFile = useCallback(
     (name: string, fn: (f: DeskFile) => DeskFile) => modifyFile(name, (j) => serializeFile(fn(parseFile(j)))),
@@ -529,7 +640,8 @@ function App() {
   // 改所有 Desk 檔案裡的 Word、簡報（hint：內容裡沒有這串字的檔案跳過）
   const rewriteDocsRef = useRef<(rewrite: (src: string) => string, hint: string) => void>(() => {});
   rewriteDocsRef.current = (rewrite, hint) => {
-    for (const [k, c] of Object.entries(files.contents)) {
+    // 還沒下載的檔案看索引（摘要）判斷要不要改；改的時候 changeFile 會先下載完整的
+    for (const [k, c] of Object.entries(files.view)) {
       if (!c.includes(hint)) continue;
       changeFile(k, (f) => {
         let changed = false;
@@ -663,6 +775,26 @@ function App() {
     navigate(view.kind === "day" && view.tab === "board" ? { kind: "day", date, tab: "board" } : { kind: "day", date });
   const dayTabOf = (v: View): DayTab => (v.kind === "day" && v.tab ? v.tab : "journal");
   const setDayTab = (date: string, t: DayTab) => navigate(t === "journal" ? { kind: "day", date } : { kind: "day", date, tab: t });
+  // 搜尋（Alt＋F，`shell/SearchDialog.tsx`）：讀得到的內容（用到才下載時是讀進來的＋索引的摘要），登入 Vault 時另外問 Vault
+  const searchSources = useMemo<SearchSources>(
+    () => ({
+      journals: journals.view,
+      pages: pages.view,
+      files: files.view,
+      pageNames: pages.dates ?? [],
+      dayNames: [...(journals.dates ?? [])].sort().reverse(),
+      fileNames: files.dates ?? [],
+      dayTitle: (d) => dayTitle(d, now),
+    }),
+    [journals.view, pages.view, files.view, pages.dates, journals.dates, files.dates, now],
+  );
+  const openSearchHit = (t: SearchTarget) => {
+    if (t.kind === "page") navigate({ kind: "page", name: t.name });
+    else if (t.kind === "day") openDay(t.date);
+    else if (t.kind === "dayboard") setDayTab(t.date, "board");
+    else if (t.kind === "file") openFile(t.name);
+    else navigate({ kind: "file", name: t.file, tab: "dock", doc: t.doc });
+  };
   /** 白板卡片的「打開」：頁面、日記、某天的白板 */
   const openCardRef = (r: CardRef) => {
     if (r.kind === "page") navigate({ kind: "page", name: r.name });
@@ -674,6 +806,16 @@ function App() {
     }
     // Drawer 的標註：和點 [[@引用鍵#a1]] 一樣，在 Drawer 打開它
     else if (r.kind === "annot") openPage(r.name);
+  };
+  /** 頂端列 Tasks 視窗：打開 Task 小組件所在的白板，選取它、移到中間 */
+  const openTaskWidget = (o: WidgetOrigin) => {
+    if (o.kind === "dayboard") {
+      setBoardFocus({ date: o.date, id: o.card });
+      navigate({ kind: "day", date: o.date, tab: "board" });
+    } else {
+      setFileFocus({ name: o.file, id: o.card });
+      openFile(o.file, "board");
+    }
   };
   const deleteCardRef = (r: CardRef) =>
     r.kind === "page" ? askDelete({ kind: "page", name: r.name }) : r.kind === "day" ? askDelete({ kind: "day", date: r.date }) : false;
@@ -891,6 +1033,8 @@ function App() {
         return navigate({ kind: "settings" });
       case "help":
         return setHelp((v) => !v);
+      case "search":
+        return setSearch((v) => !v);
       case "input-scheme":
         return switchInputScheme();
       case "history":
@@ -916,11 +1060,12 @@ function App() {
    */
   const rewriteLinks = (rewrite: (src: string) => string, fileName: (k: string) => string = (k) => k) => {
     for (const docs of [journals, pages]) {
-      for (const [k, c] of Object.entries(docs.contents)) {
+      // 索引（摘要）保留所有 [[連結]] 的行，用它判斷；改的時候 modify 會先下載完整的
+      for (const [k, c] of Object.entries(docs.view)) {
         if (rewrite(c) !== c) docs.modify(k, rewrite);
       }
     }
-    for (const [k, c] of Object.entries(files.contents)) {
+    for (const [k, c] of Object.entries(files.view)) {
       if (!c.includes("[[")) continue;
       changeFile(fileName(k), (f) => {
         let changed = false;
@@ -954,7 +1099,7 @@ function App() {
       return `Couldn't rename “${from}”: ${err instanceof Error ? err.message : String(err)}`;
     }
     // 只差大小寫時 App 裡是同一個資料夾，不用搬
-    await logs.desk.move(from, to, !isTauri()).catch((err) => console.error("Couldn't move the version history", err));
+    await logs.desk.move(from, to, !hasBackend()).catch((err) => console.error("Couldn't move the version history", err));
     renameFileState(from, to);
     setFavorites((f) => renameFileTargets(f, from, to));
     setRecents((r) => renameFileTargets(r, from, to));
@@ -1068,7 +1213,9 @@ function App() {
               title={isSaved ? "Saved" : "Saving…"}
             />
             {current !== null && <span className="stat">{countWords(current).toLocaleString()} words</span>}
+            <VaultPeople doc={vaultDocOf(view)} describe={(d) => describeVaultDoc(d, now)} />
             <CalendarButton dates={calendarDates} now={now} selected={day} onPick={openDay} />
+            <TasksButton desks={files} dayBoards={dayBoards} now={now} onOpen={openTaskWidget} />
             {hasHistory && (
               <button
                 className={`icon-btn${history ? " on" : ""}`}
@@ -1187,8 +1334,8 @@ function App() {
                 focus={drawerFocus}
                 tab={view.tab}
                 onTab={(tab) => navigate({ kind: "drawer", tab })}
-                deskFiles={files.contents}
-                dayBoards={dayBoards.contents}
+                deskFiles={files.view}
+                dayBoards={dayBoards.view}
                 onOpenGraph={openGraphTarget}
                 deskPlaces={deskPlaces}
                 onAddToDesk={addAnnotsToDesk}
@@ -1221,11 +1368,13 @@ function App() {
         </div>
       </div>
       {help && <ShortcutHelp onClose={() => setHelp(false)} />}
+      {search && <SearchDialog sources={searchSources} vault={lazy ? searchVault : undefined} onOpen={openSearchHit} onClose={() => setSearch(false)} />}
       {imagePick && (
         <ImagePicker lib={library} tab={imagePick.opts.tab} multiple={imagePick.opts.multiple} onDone={(list) => (setImagePick(null), imagePick.done(list))} />
       )}
       {sheetPick && <SheetPicker books={sheetBooks} onDone={(md) => (setSheetPick(null), sheetPick.done(md))} />}
       <PredictBar />
+      {gate && <VaultGate onDone={closeGate} />}
       <InputModeBadge />
     </div>
   );

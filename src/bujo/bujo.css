@@ -944,6 +944,13 @@
     flex: 1;
     padding: 8px 12px;
   }
+  .cal-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .cal-tools {
     border-left: 0;
     padding: 8px 12px;
@@ -966,6 +973,17 @@
   }
   .cal-panel {
     overflow: visible;
+  }
+}
+/* 手機：標題與上一頁／下一頁一列、檢視切換另一列（放在上面那段後面才蓋得過） */
+@media (max-width: 560px) {
+  .cal-bar .cal-nav {
+    flex: 1 1 100%;
+    padding-bottom: 0;
+  }
+  .cal-tools {
+    flex: 1;
+    justify-content: space-between;
   }
 }
 
@@ -1224,4 +1242,397 @@ body.cal-dragging * {
 .cal-src svg {
   width: 11px;
   height: 11px;
+}
+
+/* ─── 頂端列的所有任務（TasksButton） ─── */
+
+.tasks-wrap {
+  position: relative;
+}
+.tasks-pop {
+  position: absolute;
+  top: 34px;
+  right: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  width: min(400px, calc(100vw - 32px));
+  max-height: min(560px, calc(100vh - 80px));
+  padding: 10px 10px 6px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: var(--ed-popover);
+  box-shadow: var(--ed-shadow);
+  color: var(--ed-text);
+  font-size: 14px;
+  line-height: 1.4;
+  animation: pop-in 0.12s ease-out;
+}
+.tl-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 2px 8px;
+}
+.tl-title {
+  flex: 1;
+  font-weight: 600;
+}
+.tl-seg {
+  display: flex;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--ed-chrome);
+}
+.tl-seg button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--ed-text-soft);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.tl-seg button.on {
+  background: var(--ed-bg);
+  box-shadow: 0 0 0 1px var(--ed-faint);
+  color: var(--ed-text);
+}
+.tl-n {
+  min-width: 16px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 8px;
+  background: var(--ed-accent);
+  color: #fff;
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+.tl-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0 -4px;
+  padding: 0 4px 4px;
+}
+.tl-empty {
+  margin: 14px 6px;
+  color: var(--ed-muted);
+  font-size: 13px;
+  text-align: center;
+}
+.tl-src {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 4px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--ed-text-soft);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.tl-src:hover {
+  color: var(--ed-accent);
+}
+.tl-src svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+.tl-src-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tl-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 1px 4px;
+  border-radius: 6px;
+}
+.tl-row:hover {
+  background: var(--ed-hover);
+}
+.tl-row .task-glyph,
+.tl-row .task-box {
+  position: static;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 22px;
+  font-size: 15px;
+}
+.tl-text {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+  cursor: pointer;
+}
+.tl-text p {
+  display: inline;
+  margin: 0;
+}
+.tl-row.t-done .tl-text {
+  color: var(--ed-muted);
+}
+.tl-row.t-cancelled .tl-text {
+  color: var(--ed-muted);
+  text-decoration: line-through;
+}
+.tl-row .date-chip {
+  flex: none;
+  margin-left: 0;
+}
+
+/* 一個 Task 小組件一組：名稱（點了改名）、所在的白板、項目、加一項 */
+.tl-ghead {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 26px;
+}
+.tl-name {
+  min-width: 0;
+  overflow: hidden;
+  padding: 1px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--ed-text);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: text;
+}
+.tl-name:hover {
+  background: var(--ed-hover);
+}
+.tl-name.untitled {
+  color: var(--ed-text-soft);
+}
+.tl-pen {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--ed-muted);
+  cursor: pointer;
+  opacity: 0;
+}
+.tl-pen svg {
+  width: 13px;
+  height: 13px;
+}
+.tl-ghead:hover .tl-pen,
+.tl-pen:focus-visible {
+  opacity: 1;
+}
+.tl-pen:hover {
+  background: var(--ed-hover);
+  color: var(--ed-accent);
+}
+.tl-rename {
+  flex: 1;
+  min-width: 0;
+  padding: 1px 4px;
+  border: 0;
+  border-radius: 4px;
+  outline: none;
+  background: var(--ed-bg);
+  box-shadow: 0 0 0 1px var(--ed-accent);
+  color: var(--ed-text);
+  font: inherit;
+  font-weight: 600;
+}
+.tl-gcount {
+  margin-left: auto;
+  padding-left: 8px;
+  color: var(--ed-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+/* 群組的封存按鈕：滑過那一組才出現 */
+.tl-archive {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-left: auto;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--ed-muted);
+  cursor: pointer;
+  opacity: 0;
+}
+.tl-gcount + .tl-archive {
+  margin-left: 4px;
+}
+.tl-archive svg {
+  width: 14px;
+  height: 14px;
+}
+.tl-group:hover .tl-archive,
+.tl-archive:focus-visible {
+  opacity: 1;
+}
+.tl-archive:hover {
+  background: var(--ed-hover);
+  color: var(--ed-accent);
+}
+/* 最下面的 Archived：收合的清單 */
+.tl-archived {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ed-faint);
+}
+.tl-archived-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ed-muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.tl-archived-toggle:hover {
+  background: var(--ed-hover);
+  color: var(--ed-text);
+}
+.tl-archived-toggle svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.tl-archived-toggle > svg:first-child {
+  transition: transform 0.15s;
+}
+.tl-archived.open .tl-archived-toggle > svg:first-child {
+  transform: rotate(90deg);
+}
+.tl-arch-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 4px 2px 25px;
+  border-radius: 6px;
+}
+.tl-arch-row:hover {
+  background: var(--ed-hover);
+}
+.tl-arch-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 3px 0;
+  border: 0;
+  background: none;
+  color: var(--ed-text-soft);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.tl-arch-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tl-arch-where {
+  flex: none;
+  color: var(--ed-muted);
+  font-size: 12px;
+}
+.tl-unarchive {
+  flex: none;
+  padding: 2px 7px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--ed-accent);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.tl-unarchive:hover {
+  background: var(--ed-accent-soft);
+}
+.tl-group .tl-src {
+  width: auto;
+  max-width: 100%;
+  margin: -2px 0 2px;
+  padding: 0 4px;
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--ed-muted);
+}
+.tl-group .tl-src svg {
+  width: 12px;
+  height: 12px;
+}
+.tl-group + .tl-group {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ed-faint);
+}
+.tl-plus {
+  display: flex;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  color: var(--ed-muted);
+}
+.tl-plus svg {
+  width: 13px;
+  height: 13px;
+}
+.tl-new:hover {
+  background: none;
+}
+.tl-add {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ed-text);
+  font: inherit;
+}
+.tl-add::placeholder {
+  color: var(--ed-muted);
 }

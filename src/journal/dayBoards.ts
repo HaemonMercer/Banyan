@@ -1,4 +1,4 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { call, hasBackend } from "../shell/backend";
 import { localDeskStore } from "../desk/store";
 import {
   addCard,
@@ -20,6 +20,7 @@ import {
 import type { DocStore } from "./useJournals";
 import { citeRemark } from "../drawer/citeRef";
 import { isAnnotation } from "../drawer/model";
+import { taskRows, taskTitle } from "../desk/taskCard";
 
 /**
  * 日記每一天的白板（Journal 的 Whiteboard 分頁）。
@@ -32,11 +33,11 @@ import { isAnnotation } from "../drawer/model";
  */
 
 export function defaultDayBoardStore(): DocStore {
-  return isTauri()
+  return hasBackend()
     ? {
-        list: () => invoke<string[]>("day_board_list"),
-        read: (date) => invoke<string>("day_board_read", { date }),
-        write: (date, content) => invoke<void>("day_board_write", { date, content }),
+        list: () => call<string[]>("day_board_list"),
+        read: (date) => call<string>("day_board_read", { date }),
+        write: (date, content) => call<void>("day_board_write", { date, content }),
       }
     : localDeskStore(window.localStorage, "banyan.dayBoard.");
 }
@@ -106,6 +107,11 @@ export function describeCard(card: Card, src: CardSources): { title: string; sni
       const lines = card.text.split("\n").filter((l) => l.trim());
       return { title: r.lang ? `Code · ${r.lang}` : "Code", snippet: clip(lines.slice(0, 3).join(" ").trim()) };
     }
+    case "task": {
+      const rows = taskRows(card.text);
+      const left = rows.filter((x) => x.state === "open" || x.state === "scheduled").length;
+      return { title: `${taskTitle(card.text) || "Tasks"} · ${left} open`, snippet: clip(rows.map((x) => plainLines(x.text).join(" ")).filter(Boolean).join(" · ")) };
+    }
     case "page":
       return { title: r.name, snippet: clip(plainLines(src.page(r.name) ?? "").filter((l) => l !== r.name).join(" ")) };
     case "day":
@@ -147,7 +153,7 @@ export function gatherCards(contents: Record<string, string>, src: CardSources):
 }
 
 /** 卡片挑選器可以單獨引用的卡片種類（頁面、日記本來就能直接放；參照的卡片不再參照） */
-export const referable = (k: CardRef["kind"]) => k === "note" || k === "code" || k === "media" || k === "draw" || k === "sheet";
+export const referable = (k: CardRef["kind"]) => k === "note" || k === "code" || k === "task" || k === "media" || k === "draw" || k === "sheet";
 
 /** 某天白板上的一張卡片（找不到就是 undefined） */
 export function dayCardOf(contents: Record<string, string>, date: string, id: string): Card | undefined {
@@ -205,6 +211,7 @@ export const CARD_TYPES: { id: string; label: string; kinds: CardRef["kind"][] }
   { id: "day", label: "Journals", kinds: ["day"] },
   { id: "media", label: "Images & video", kinds: ["media"] },
   { id: "code", label: "Code", kinds: ["code"] },
+  { id: "task", label: "Tasks", kinds: ["task"] },
   { id: "draw", label: "Diagrams", kinds: ["draw"] },
   { id: "sheet", label: "Tables", kinds: ["sheet"] },
   { id: "board", label: "Whiteboards", kinds: ["dayboard"] },

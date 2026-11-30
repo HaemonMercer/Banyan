@@ -94,3 +94,25 @@ describe("表格卡片送到 Dock", () => {
     expect(cardsMarkdown(b.cards, () => ({ title: "Table", content: md }), "word")).toBe(md);
   });
 });
+
+describe("白板上的表格只存在白板上", () => {
+  it("連到 Dock 的表格卡片：讀檔時內容搬回卡片，Dock 拿掉那份文件；其他文件不動", async () => {
+    const { parseFile, serializeFile, emptyFile } = await import("./file");
+    const json = withFormula();
+    const card = { ...addTableCard(emptyBoard(), 0, 0, "", 300, 150).board.cards[0], ref: { kind: "sheet" as const, doc: "linked" } };
+    const raw = serializeFile({
+      ...emptyFile(),
+      board: { ...emptyBoard(), cards: [card] },
+      docs: [
+        { id: "linked", title: "Spreadsheet", kind: "sheet", content: json },
+        { id: "other", title: "Budget", kind: "sheet", content: json },
+      ],
+    });
+    const f = parseFile(raw);
+    expect(f.docs.map((d) => d.id)).toEqual(["other"]);
+    expect(f.board.cards[0].ref).toEqual({ kind: "sheet" });
+    expect(parseWorkbook(f.board.cards[0].text)).toEqual(parseWorkbook(json));
+    // 再讀一次不變
+    expect(parseFile(serializeFile(f))).toEqual(f);
+  });
+});

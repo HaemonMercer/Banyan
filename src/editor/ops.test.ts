@@ -3,6 +3,7 @@ import { parseDoc, renderMarkdown } from "./markdown";
 import {
   activate,
   applyText,
+  remapRegion,
   backspaceAtStart,
   deactivate,
   deleteUnit,
@@ -169,5 +170,29 @@ describe("區塊操作", () => {
     expect(moveUnit(src, u[4], u[2])).toBe("# t\n\npara\n\n- c\n- a\n- b\n");
     expect(moveUnit(src, u[0], null)).toBe("para\n\n- a\n- b\n- c\n\n# t\n");
     expect(moveUnit(src, u[1], u[0])).toBe("para\n\n# t\n\n- a\n- b\n- c\n");
+  });
+});
+
+describe("remapRegion（多人同時編輯：別人的修改進來時編輯區跟著走）", () => {
+  const src = ["# Title", "", "first", "", "editing here", "", "last"].join("\n");
+  const r = { start: 4, end: 5 };
+  it("changes below keep the region", () => {
+    expect(remapRegion(src, src + "\n\nnew at end", r)).toEqual(r);
+  });
+  it("changes above move the region", () => {
+    const next = ["# Title", "", "inserted", "", "first", "", "editing here", "", "last"].join("\n");
+    expect(remapRegion(src, next, r)).toEqual({ start: 6, end: 7 });
+  });
+  it("changes above and below find the same lines", () => {
+    const next = ["# Title!", "", "first", "", "editing here", "", "last!"].join("\n");
+    expect(remapRegion(src, next, r)).toEqual(r);
+  });
+  it("leaves editing when the edited lines changed", () => {
+    const next = src.replace("editing here", "someone else changed this");
+    expect(remapRegion(src, next, r)).toBeNull();
+  });
+  it("can't follow an empty line by its content", () => {
+    const s = ["a", "", "b"].join("\n");
+    expect(remapRegion(s, ["x", "", "b!"].join("\n"), { start: 1, end: 2 })).toBeNull();
   });
 });

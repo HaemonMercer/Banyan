@@ -296,7 +296,7 @@ export function CalendarView(props: {
   // 所有日記裡的任務與事件
   const tasks = useMemo(() => {
     const out: CalItem[] = [];
-    for (const [date, content] of Object.entries(journals.contents)) {
+    for (const [date, content] of Object.entries(journals.view)) {
       if (!content.includes("{") && !content.includes("[")) continue;
       for (const t of collectTasks(content)) {
         // 沒有寫排到哪天的 `{<}`不知道該放哪天，不顯示
@@ -306,7 +306,7 @@ export function CalendarView(props: {
       }
     }
     // Tasks 看板上有截止日的卡片：排在截止日，有截止時間就在時間表上
-    for (const [file, content] of Object.entries(desks?.contents ?? {})) {
+    for (const [file, content] of Object.entries(desks?.view ?? {})) {
       if (!content.includes('"due"')) continue;
       const board = parseFile(content).tasks;
       if (!board) continue;
@@ -331,7 +331,7 @@ export function CalendarView(props: {
         a.date.localeCompare(b.date) ||
         a.line - b.line,
     );
-  }, [journals.contents, desks?.contents]);
+  }, [journals.view, desks?.view]);
 
   const byDay = useMemo(() => {
     const map = new Map<string, CalItem[]>();

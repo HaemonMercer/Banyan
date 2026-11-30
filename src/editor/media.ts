@@ -1,4 +1,5 @@
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
+import { call, hasBackend } from "../shell/backend";
 
 /**
  * 媒體檔案（圖片、GIF、影片）。
@@ -59,9 +60,9 @@ function dataUrl(file: File): Promise<string> {
 
 /** 存一個檔案（貼上、選擇檔案），回傳 Markdown 裡要寫的位置。 */
 export async function saveMedia(file: File): Promise<string> {
-  if (!isTauri()) return dataUrl(file);
+  if (!hasBackend()) return dataUrl(file);
   const buf = await file.arrayBuffer();
-  return invoke<string>("save_media", buf, { headers: { "x-ext": extOf(file) } });
+  return call<string>("save_media", buf, { headers: { "x-ext": extOf(file) } });
 }
 
 /** 複製磁碟上的檔案（從檔案總管拖進來的），回傳 Markdown 裡要寫的位置。 */
@@ -160,4 +161,84 @@ export function setMediaCaption(text: string, caption: string): string {
     });
   }
   return text;
+}
+
+/* ─── 用到才下載：本機沒有的媒體檔向 Vault 拿（`drawer/vault.ts` 用 `setMediaFetcher` 登記） ─── */
+
+/** 下載一個媒體檔存進本機 media/（檔名不含 `media/`）；成功是 true */
+type MediaFetcher = (name: string) => Promise<boolean>;
+let fetcher: MediaFetcher | null = null;
+/** 同一個檔案只下載一次（失敗的記住，下次重新整理畫面或重新登入再試） */
+const fetching = new Map<string, Promise<boolean>>();
+
+export function setMediaFetcher(f: MediaFetcher | null) {
+  fetcher = f;
+  fetching.clear();
+}
+
+const nameOf = (src: string) => /^media\/([\w.-]+)$/.exec(src)?.[1] ?? null;
+
+/** 本機沒有 `media/檔名`：請 Vault 給一份。不是媒體檔、沒登入 Vault、Vault 也沒有都是 false */
+export function fetchMissingMedia(src: string): Promise<boolean> {
+  const name = nameOf(src);
+  if (!name || !fetcher) return Promise.resolve(false);
+  let p = fetching.get(name);
+  if (!p) {
+    p = fetcher(name).catch((e) => {
+      console.error(`Couldn't download media/${name}`, e);
+      return false;
+    });
+    fetching.set(name, p);
+    // 失敗的不永遠記住：之後（例如重新登入後）再用到時再試
+    void p.then((ok) => !ok && setTimeout(() => fetching.delete(name), 30_000));
+  }
+  return p;
+}
+
+/** 讀一個媒體檔（匯出、預覽用）；本機沒有就先下載 */
+export async function fetchMedia(src: string): Promise<Response> {
+  const res = await fetch(mediaUrl(src)).catch(() => null);
+  if (res?.ok || !nameOf(src)) return res ?? fetch(mediaUrl(src));
+  return (await fetchMissingMedia(src)) ? fetch(mediaUrl(src)) : (res ?? fetch(mediaUrl(src)));
+}
+
+/** 確定本機有這個媒體檔（直接給網址顯示的預覽用：PDF、網頁）；沒有就下載，拿不到是 false */
+export async function ensureMedia(src: string): Promise<boolean> {
+  if (!nameOf(src)) return true;
+  const res = await fetch(mediaUrl(src), { method: "HEAD" }).catch(() => null);
+  return res?.ok ? true : fetchMissingMedia(src);
+}
+
+/** 畫面上的 `<img>`／`<video>` 網址指向的媒體檔名 */
+function mediaNameOfUrl(url: string): string | null {
+  let s = url;
+  try {
+    s = decodeURIComponent(url);
+  } catch {
+    /* 照原樣比對 */
+  }
+  return /[\\/]media[\\/]([\w.-]+)(?:[?#].*)?$/.exec(s)?.[1] ?? null;
+}
+
+/**
+ * 整個畫面的媒體檔載入失敗（本機還沒下載）：下載好再載入一次。圖片、影片在哪裡畫都一樣（編輯器、白板、Drawer…），
+ * 不用每個元件自己處理。`error` 不會冒泡，所以在捕捉階段聽。
+ */
+export function installMediaFallback(): () => void {
+  const onError = (e: Event) => {
+    const el = e.target;
+    if (!(el instanceof HTMLImageElement || el instanceof HTMLVideoElement || el instanceof HTMLSourceElement)) return;
+    const url = el.getAttribute("src") ?? "";
+    const name = mediaNameOfUrl(url);
+    if (!name) return;
+    void fetchMissingMedia(`media/${name}`).then((ok) => {
+      if (!ok || el.getAttribute("src") !== url) return;
+      // 圖片重設 src 就會重新載入；影片要 load()
+      if (el instanceof HTMLImageElement) el.src = url;
+      const video = el instanceof HTMLSourceElement ? el.parentElement : el;
+      if (video instanceof HTMLVideoElement) video.load();
+    });
+  };
+  document.addEventListener("error", onError, true);
+  return () => document.removeEventListener("error", onError, true);
 }

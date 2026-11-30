@@ -19,6 +19,7 @@
 | 版本歷史（參考 Google Docs） | 🟡 開發中（日記、頁面、Desk 檔案自動記錄版本、預覽與標出差異、還原、命名、做副本） |
 | 介面（側邊欄、設定、快捷鍵） | 🟡 開發中（側邊欄、收藏與最近、上一頁／下一頁、設定（主題、儲存位置、檢查更新）、快捷鍵） |
 | Banyan 輸入法（Windows） | 🟡 開發中（倉頡／速成、聯想、英文補完與下一個字、輔助打字做成系統輸入法，所有程式都能用；已安裝，在 RichEdit 與 EDIT 文字框實際打字測過，還沒在 Word、瀏覽器裡試） |
+| Docker 版（`server/`） | 🟡 開發中（同一份前端＋Rust 網頁伺服器，資料夾和桌面版相同，可設密碼登入；用 Kiri（相容 Docker 的引擎）建置、執行過） |
 | 檔案開啟／儲存 | ⬜ 未開始（文件存在 localStorage；日記已存成檔案） |
 
 狀態：✅ 完成　🟡 開發中　⬜ 未開始
@@ -198,6 +199,7 @@
 - **日期與時間標籤**（2026-11-18 依使用者畫的樣子）：只有一行的子彈筆記任務，行首的時間與行尾的排程日期不顯示在文字裡，改在內容後面顯示外框標籤「2026/11/18 23:00」（只有日期「2026/11/18」、只有時間「09:00 – 10:30」）。未完成或已排程、日期已過的是紅色，今天是藍色，完成、取消的變淡。編輯時也一樣（時間藏在前綴、日期藏在結尾，打字、按 Enter 都不會動到它們，Enter 出來的新任務沒有日期時間）。點標籤開「Date & time」選單：改日期就是排程（標成 `{<}`）、「Clear」取消排程、開始／結束時間（改開始時結束跟著移）、「All day」拿掉時間。反向連結也顯示標籤（唯讀）。待辦清單與多行的任務照常顯示原文。
 - **沒有手動附加日期的操作**：日期只由排程寫入（右鍵選單「排程到」、行事曆的「Schedule」、詳細視窗、拖到別天、該做的事的「Schedule／Reschedule」）。
 - **Tasks 看板的卡片**（使用者：「Tasks的看板任務給予時間會出現在行事曆上」）：Desk 檔案 Tasks 分頁上有截止日的卡片也出現在行事曆（`CalendarView` 的 `desks`、`desk/tasks.ts` 的 `dueCards`）：排在截止日，有截止時間就放在週／日的時間表上，沒有就在全天列；標題前面有小看板圖示，滑過顯示「Tasks · 檔名 · 清單」。拖到別天改截止日，拖到時間表改截止時間；點符號切換完成；詳細視窗是 Not done／Done、Due date（改截止日）與 Open Tasks（打開那個檔案的 Tasks 分頁）。過了截止日沒完成的出現在 Overdue（可以改截止日，沒有 Cancel）。改的都是 Desk 檔案裡的看板，不寫進日記。
+- **所有任務**（`TasksButton.tsx`、`allTasks.ts`；使用者：「在小日曆的圖標旁增加按鈕 就會出現視窗顯示所有任務」，後來改成「在Task的視窗只會出現Whiteboard的Task組件的任務 並能為其改名」）：頂端列月曆旁的核取方塊按鈕打開一個視窗，只列出白板（Desk 檔案的白板與每天的白板）上的 Task 小組件——日記、頁面、Tasks 看板的任務不列。一個小組件一組：名稱（沒取名顯示「Tasks」，點名稱或旁邊的鉛筆就地改名，Enter 確定、Esc 取消）、完成／全部、所在的白板（「Nov 27 · Whiteboard」或 Desk 檔名，點了打開那張白板並選取、移到那個小組件）、項目、「Add a task」（加在那個小組件最後）。上方 Open（顯示未完成數）／Done／All；點方框打勾，寫回那張白板；`[[頁面]]` 照連結顯示、點了打開頁面，點其他地方打開那張白板。每天的白板新的在前，Desk 檔案照名稱，同一張白板照閱讀順序。封存（使用者：「增加一個Archive的功能 Archive不會顯示在 Tasks中」）：每組名稱旁滑過出現封存按鈕，封存的小組件不列在上面、Open 的數字也不算；最下面的「Archived（數量）」點開列出封存的小組件（名稱、所在的白板，點了打開那張白板），旁邊 Unarchive 取消封存。Esc、點視窗外面關掉。
 - 任務裡可以寫 `[[頁面]]`，專案或主題頁面的反向連結就會列出所有相關的任務。
 - 行事曆、日記上方的「該做的事」與 Overdue 裡的任務文字是唯讀顯示（`wysiwyg.ts` 的 `viewHtml`、`bujo/useViewHtml.ts`）：頁面連結不顯示 `[[ ]]`，引用顯示成文中引用「(Ahrens, 2017)」，文獻庫載入或改變時跟著重畫。
 
@@ -290,8 +292,9 @@ Desk 檔案的 Dock 裡的一種文件（取代原本參考 Notion 的資料庫�
   - 存在白板 JSON 的 `cards`：`ref: { kind: "media", type: "image" | "video" | "embed", src }`，`h` 一定有值；格式不對的略過。
 - **複製、貼上**：選取後 Ctrl＋C／Ctrl＋X 複製、剪下（卡片、區段連同裡面的東西、心智圖，以及兩端都有複製到的連線），Ctrl＋V 貼在滑鼠位置（全部換新 id，頁面／日記卡片白板上已經有的不再加、連線接到原本那張），Ctrl＋D 原地複製一份。剪貼簿裡是 JSON 文字（`copyItems`、`clipText`、`parseClip`、`pasteItems`）。
 - **圖表卡片（Draw）**：工具列 Insert ▾ 的「Diagram」、右鍵選單的圖示列放一張空白的圖表卡片，直接在白板上方打開完整的 Draw 編輯器（圖形、連線、文字、畫板、圖片、樣式列，和 Dock 的 Draw 同一套 `DrawView`）；改了就存回卡片，Done 回到白板。卡片上顯示圖表的圖（和匯出的 SVG 同一套，白底），連按兩下、卡片右上角的 Edit 或右鍵「Edit diagram」再打開；大小固定、可以拉大縮小、可以和其他卡片連線。編輯器上方的 Send to Dock 把這張圖表變成 Dock 裡的 Draw 文件；在白板上選取卡片送到 Draw 文件時，圖表卡片整張貼過去（其他卡片各變成一個圖形），送到 Word／簡報時寫出圖上的文字（一個圖形一個清單項目）。圖表存在卡片的 `text`（`board.ts` 的 `{ kind: "draw" }`、`addDraw`、`fixedSize`；`draw.ts` 的 `appendDiagram`、`diagramText`）。
-- **表格卡片**：工具列 Insert ▾ 的「Table」、右鍵選單的圖示列放一張表格卡片（3 欄 4 列、第一列是標題），直接在白板上方打開完整的 Excel（和 Dock 的 Excel 同一套 `SheetView`：公式、格式、多個表格、圖表）；改了就存回卡片，Done 時卡片照表格調整大小。白板上直接畫出表格（算好的值、標題列與表尾列上色、跟著淺色／深色），連按兩下、Enter、卡片的 Edit 或右鍵「Edit table」再打開。從 Excel、Google 試算表、Numbers 複製格子貼到白板（每列有 Tab、欄數一樣）就變成表格卡片。送到 Dock：送到 Excel 文件是整份接上（新的工作表，撞名改名、換新 id），送到 Word／簡報是表格區塊（顯示的值）；編輯器上方的 Send to Dock 變成新的 Excel 文件。活頁簿存在卡片的 `text`（`board.ts` 的 `{ kind: "sheet" }`、`addTableCard`、`editsInPlace`；`boardSheet.ts`；`bridge.ts` 的 `cardsIntoWorkbook`；`importer.ts` 的 `appendWorkbook`）。
+- **表格卡片**：工具列 Insert ▾ 的「Table」、右鍵選單的圖示列放一張表格卡片（3 欄 4 列、第一列是標題），直接在白板上方打開完整的 Excel（和 Dock 的 Excel 同一套 `SheetView`：公式、格式、多個表格、圖表）；改了就存回卡片，Done 時卡片照表格調整大小。白板上直接畫出表格（算好的值、標題列與表尾列上色、跟著淺色／深色），連按兩下、Enter、卡片的 Edit 或右鍵「Edit table」再打開。從 Excel、Google 試算表、Numbers 複製格子貼到白板（每列有 Tab、欄數一樣）就變成表格卡片。送到 Dock：送到 Excel 文件是整份接上（新的工作表，撞名改名、換新 id），送到 Word／簡報是表格區塊（顯示的值）；編輯器上方的 Send to Dock 變成新的 Excel 文件。**表格只存在白板上**（使用者：「Whiteboard的表板只會獨立存在於Whiteboard中」）：每張表格自己存在卡片裡，不會出現在 Dock；複製貼上、Ctrl＋D 是另一張獨立的表格；之前連到 Dock 的表格（Dock 裡的「Spreadsheet」）打開檔案時內容搬回卡片，Dock 裡那份文件拿掉；**表格直接在白板上、有 Excel 的操作**（使用者：「我要直接能編輯 而不是點進Excel的編輯」「表格直接在白板上」「它的感覺會像圖片般 沒有其他外物 但保留基礎的操作」）：白板上就是 Excel 的表格本身（和 Dock 的 Excel 同一套畫布），沒有卡片的底色、外框與按鈕，像一張圖片；點格子選取、直接打字、公式、方向鍵／Tab／Enter、拖曳選範圍、欄名列與列號、拖欄寬列高、四角的控點增減列欄、填滿控點、右鍵的 Excel 選單、Ctrl＋Z；跟著白板縮放，卡片大小跟著表格；拖表格的名稱（或沒選取時左上角的握把）搬動，名稱上按右鍵是白板的選單（Edit table 打開完整的 Excel：工具列、格式、圖表；Copy as image、Send to Dock、Remove）；新增的表格與選取時按 Enter 直接打第一格，只選一格時按 Esc 回到白板；**樣式列**（使用者：「增加表格的編輯樣式的功能 和其他組件一樣的操作方式」，和卡片、心智圖一樣在畫面下方中央）：選取表格時改整張表格（配色主題 Gray／Blue／Green／Orange／Red／Purple、標題列、標題欄、表尾列、交錯列底色、顯示名稱；選好幾張一起改），在表格裡選了格子時改選取的格子（粗體、斜體、底線、刪除線、靠左／置中／靠右、文字顏色、填色、自動換行、合併格子（使用者：「增加格子合併」：選了好幾格是 Merge，選到合併的格子是 Unmerge，只選一格時停用））；**白板上做大部分 Excel 的工作**（使用者：「我希望Whiteboard的表格可以做到絕大部分在Excel的工作」）：格子的樣式列前面是 Rows & columns（插入、刪除列欄）、Formula（Sum、Average… 與 New Formula）、Chart（Column、Bar、Line、Area、Pie，圖表放在表格下面，卡片跟著變大），後面是資料格式（Automatic、Number、Currency…）、框線、字級，最後是 Format 與 Organize：Excel 的檢閱器浮在白板右邊（Table／Cell／Text 分頁、小數位數與貨幣、條件式醒目提示、附註、標題樣式、表格大小；排序、篩選、移除重複）；選了圖表時樣式列是圖表類型、Delete Chart 與 Format（圖表選項）；白板上的表格點名稱是選取、連按兩下名稱才改名；要變成 Dock 的 Excel 文件就用 Send to Dock（複製一份過去，之後兩邊各自改）。活頁簿存在卡片的 `text`（`board.ts` 的 `{ kind: "sheet" }`、`addTableCard`、`editsInPlace`；`boardSheet.ts`；`bridge.ts` 的 `cardsIntoWorkbook`；`importer.ts` 的 `appendWorkbook`）。
 - **程式碼卡片**：工具列「Code」、右鍵「Add code block here」，或在畫布上貼上一整段 ``` 區塊（認得語言）。和便利貼一樣直接在卡片裡打字（Tab 兩個空白、Shift＋Tab 減少、Esc 回到畫布），語法上色、上方的語言選單與 Copy 和編輯器的程式碼區塊共用；高度跟著內容，可以改寬高、連線、放進區段、複製貼上。存在白板 JSON：`ref: { kind: "code", lang }`，程式碼在 `text`。送到 Dock 是一個 ``` 區塊。
+- **Task 小組件**（`TaskCard`、`taskCard.ts`；使用者：「增加一個 Whiteboard 的小組件 Task 用戶增加任務」）：Insert ▾ → Tasks（右鍵選單也有），放一張待辦清單卡片，游標直接在「Add a task」。標題列的名稱（預設「Tasks」）點了就能改名，Enter 確定並跳到「Add a task」、Esc 取消：打字按 Enter 加一項（焦點留在原地，可以一直加）。每項一個輸入框，點方框打勾（劃掉、變淡）；在項目裡按 Enter 在下面加一項（游標後面的字搬過去）、空的項目按 Backspace 刪掉、↑↓ 換項目、Esc 回到畫布，滑過出現 × 刪除。子任務（使用者：「Task 支持 Sub Task」）：在項目裡按 Tab 變成上一項的子任務（往右縮一層，最多比上一項深一層，可以好幾層），Shift＋Tab 提回上一層，空的子任務按 Backspace 先提回上一層；在有子任務的項目後面按 Enter 加的是它的第一個子任務。也可以拖曳（使用者：「增加可以拖曳的方式增加子任務」）：滑過一列，左邊出現握把，拖著上下搬（連子任務一起），往右拖就是放到上一項底下當子任務、往左拖提回上一層；綠色插入線的位置與左端顯示會放在哪裡、第幾層。父項目打勾時還沒做的子任務一起打勾（取消打勾不動子任務），刪掉父項目或 Clear done 時子任務留著、往上提一層。標題列顯示「完成／全部」（子任務也算）與進度條，有完成的項目時出現 Clear done；標題列右邊滑過出現封存按鈕，封存了卡片變淡、一直顯示「Archived」（點了取消封存），封存的小組件照常可以編輯，只是不列在所有任務視窗裡。可以改寬高、顏色、連線、放進區段、複製貼上；日記的白板也有，Desk 白板引用某天白板上的 Task 小組件時在這裡打勾就是改那張。存在白板 JSON：`ref: { kind: "task" }`（封存了是 `{ kind: "task", archived: true }`），內容在 `text`，就是 Markdown 的待辦清單 `- [ ] 內容`／`- [x] 內容`（子任務每層縮排兩個空白，就是巢狀清單），名稱是第一項前面的標題行 `## 名稱`（貼進來不是任務的行留著、不顯示）；送到 Dock 也是這份清單。頂端列的所有任務視窗列出它的項目；Card Library 的種類多一個 Tasks。
 - **心智圖範本**：白板只剩心智圖一種範本：工具列「Mind map」、空白白板的「Start a mind map」或右鍵「Add mind map here」放一張（`templates.ts`）；從工具列或空白白板加的放在畫面中央，白板已有內容時排在右邊；右鍵加的以按的位置為左上角。放好後選取它並讓畫面對準它。
 - **心智圖**（參考 XMind，`mindmap.ts`、`MindMapView.tsx`）：白板上的一種物件，存在白板 JSON 的 `maps`（主題樹：id、文字、子主題、收合）。新的一張是 XMind 的預設：「Central Topic」＋四個「Main Topic」。
   - 自動排版：主要主題左右平均分配（前一半在右邊由上往下、其餘在左邊，順時針），子主題往外長、父主題在子主題群的垂直中央；主題大小用 canvas 量字寬，打字時跟著長。
@@ -413,6 +416,7 @@ Desk 檔案的 Dock 裡的一種文件（取代原本參考 Notion 的資料庫�
 - **匯出**：Export 把畫面上的條目（或選取的）存成 BibTeX `.bib`（下載資料夾），或複製參考文獻。
 
 - **關聯圖**（`graph.ts`、`RelationGraph.tsx`；使用者：「Drawer中新增加一個關聯圖 顯示卡片文件和文獻的關聯」）：Drawer 的 Graph 頁，把文獻和引用它們的東西畫成一張圖。節點有五種、各一個顏色：文獻（條目）、Dock 文件（Note、Word、簡報裡的 `[[@…]]`）、頁面、日記、卡片（Desk 檔案白板與每天白板上，`cites` 或便利貼內容引用了文獻的卡片；引用別天卡片的參照不另外算）。實線是引用，虛線是這些文件、卡片之間的 `[[連結]]`（卡片指向的頁面、日記也算）；只畫和文獻有關的東西，不會把整個知識庫拉進來。條目的筆記頁 `@引用鍵` 算是條目本身，筆記裡引用別的文獻就是兩筆文獻之間的線。左欄是種類（圖例，點了藏起來／顯示，旁邊是數量）與 Show uncited literature；中間是圖：拖背景平移、滾輪縮放、拖節點搬動（Re-layout 放回去）、Fit 整張放進畫面、搜尋把找到的節點標出來；滑過或點一下節點時只亮它和相連的節點，連線數越多節點越大，文獻一律顯示名稱、其他放大或強調時才顯示。右欄是選取的節點：種類、名稱、作者年份或所在的檔案、文獻的參考文獻，Open（文件、卡片；卡片打開它所在的白板並移到那張）或 Show in Library（選取那筆條目），下面是所有相連的節點（點了選取、連按兩下打開）。圖上連按兩下也是打開。版面是力導向排版（`layoutGraph`，起始位置由 id 決定，同樣的圖每次排出一樣的結果；離很遠的不互相排斥，不相連的節點不會被推到老遠），只在圖的結構改變時重排。藏起來的種類與 Show uncited literature 記在 localStorage `banyan.drawerGraph`。
+- **和 Banyan Vault 同步所有資料**（`vault.ts`、`vaultSync.ts`、`vaultDocs.ts`、`VaultSettings.tsx`；使用者：「希望把它變成一個個人資料庫還是在Drawer 並成主客兩端」「我希望只做一個資料伺服器」「我要一個類似Notion的體驗 但只是資料儲存的地方變成用戶手上 把Banyan現有的功能都要做出來」，伺服器是另一個 repo `banyan-vault` 的 banyan-api，一個容器）：像 Notion 一樣每台裝置看到同一份，但資料在自己的伺服器上。同步的是日記、頁面、每天的白板、Desk 檔案與範本、共用的樣式、Drawer 與它們用到的媒體檔（圖片、影片、Drawer 的檔案）；版本歷史與字預測模型留在各自的裝置。設定畫面的 Vault 區塊只填帳號與密碼（使用者：「不讓用戶自己輸入網址 變成軟件登入(用戶名+密碼)」）按 Sign in：Banyan 自己找伺服器（上次的、這台電腦、網頁版所在的主機、Tailscale 網路裡上線的機器），找不到才出現網址欄位（也可以按 Use a different server 指定），換到這台裝置專用的 token（不存密碼）；連上後顯示「Signed in as admin」、上次同步的時間與這一輪送出、收到、上傳、下載幾筆，Sync now、Sign out（撤銷 token，同步狀態留著）。伺服器換了密碼，各裝置會被登出、提示重新登入。本機的資料夾照舊是本體（離線照常用），每分鐘、視窗拿回焦點、任何資料改了 3 秒後同步一輪：先拉別台裝置的修改，再推本機的修改（新的、改的、刪的；第一次整個資料夾分批送），最後處理媒體檔（`media/` 的檔名本來就是內容雜湊，伺服器用同一個名稱：本機有、伺服器沒有的上傳）。先登入、資料用到再下載（使用者：「幫我重新流程 先登入 資料用到再下載」）：桌面版啟動時還沒登入 Vault 就先出現「Sign in to Banyan」登入畫面（同一個帳號密碼表單，自動找伺服器），登入後等第一輪同步拿到日記、頁面、Desk、Drawer 這些文字資料才進去（也可以 Continue in the background）；下方的「Use Banyan without a Vault」只用這台，之後不再問（設定裡隨時可以登入）。圖片、影片、附件不再整批下載：畫面要顯示、Drawer 要預覽、匯出時本機沒有才向 Vault 下載那一個；設定的「Keep every file on this device」打開才全部下載（離線也能看）。網頁版照舊由 Vault 的登入頁登入、直接用 Vault 的檔案。之後改成 Notion 的模式（使用者：「按Notion的設計」，選「Full Notion model」、保留本機模式）：桌面版登入 Vault 後 Vault 是本體，日記、頁面、每天的白板、Desk 檔案也是打開才下載，下載過的留在這台（資料夾是快取，離線照樣能看能改，連上後送出）；行事曆、每天的「該做的事」、反向連結、Card Library、Tasks、關聯圖、`[[` 選單不用下載內容也完整（Vault 上存著每份文件的索引）；Alt＋F 是新的搜尋（頁面、日記、Desk 檔案與文件的名稱和內容，登入時連沒下載的也搜得到，中文也可以）；設定的「Make everything available offline」全部下載、「Clear downloaded copies」清掉下載過的（不碰 Vault、沒送出的修改留著）。只有在這台按刪除（或把文件清空）才會刪掉 Vault 上的，快取不見、換資料夾、讀不到都不會。家裡網路可以用 `http://banyan.local` 打開 Vault（使用者：「Yes, add banyan.local」；banyan-vault 的 `scripts/lan-install.ps1` 安裝，Banyan 自己找伺服器時也會試它）。Vault 提供的網頁版也一樣（使用者：「Yes, do the web version」）：登入後只拿索引，打開才下載，下載過的存在瀏覽器裡，重新整理不用再下載。兩台都改了同一份文件：日記、頁面照行合併（各改各的段落都留下，相鄰兩行各改各的也合併；真的改到同一處兩個版本都留，不丟字），白板、Desk 檔案、樣式照最上層的欄位合併；Drawer 照欄位合併，同一個欄位後送的贏。第一次連上的裝置：只有本機有的上傳；Drawer 兩邊都有的用 Vault 的版本；日記、頁面、Desk 檔案兩邊內容不同時留本機的，Vault 的版本列在「Changed on two devices」可以 Restore。被蓋掉的值都列在這裡，每一筆可以 Keep（留現在的）或 Restore（改回被蓋掉的，下一輪送出）；刪掉別台剛改過的也列在這裡，Restore 救回整筆。Banyan 不認得的欄位不會被同步刪掉。大檔案分段上傳（每段 8 MB），一個檔案失敗不擋住其他資料，設定畫面列出幾個檔案沒同步與原因；下載下來的檔案和名稱對不上就當成失敗，不改參照。Vault 也提供 Banyan 網頁版（使用者：「做一個Banyan的網頁版」）：用瀏覽器打開 Vault 的網址（`http://localhost:9300/`，手機用 Tailscale 的網址），在登入頁填帳號密碼，就是完整的 Banyan（日記、頁面、Desk、Drawer…），資料存在 Vault 上、和其他裝置同步，圖片與檔案直接用 Vault 的；設定畫面按 Sign out 回到登入頁。`/admin` 是 Vault 的主控台（使用者：「增加一個主控台的功能 管理用戶權限 資訊安全」）：新增帳號（Admin／Member／Viewer，每個帳號的資料互相看不到）、改角色、重設密碼、停用、刪除，每台登入的裝置可以單獨登出，稽核紀錄列出誰在何時從哪裡登入或做了什麼，安全設定有登入失敗鎖定與裝置多久沒用自動登出，Overview 做安全檢查；Banyan 登入時可以填任何一個帳號。多人同時編輯（使用者：「增加同步多工功能」）：主控台的 Spaces 建立共用空間、加成員，成員用瀏覽器打開 `/s/<空間>/` 用自己的帳號登入；別人的修改大約一秒內出現（Vault 即時通知，不用等每分鐘一次），自己正在編輯的那一段不會被打斷，同一行各改各的地方會合成一行；頂端列的圓圈是同一份資料裡其他在線上的人（實心＝也在這一頁，提示列出誰在哪一頁）。`/status` 是驗證同步的網頁（使用者：「做一個網頁來驗證同步」）：每台裝置（桌面版、網頁版＋作業系統）同步到哪、落後幾筆、最近的變更與內容、媒體檔有沒有缺。
 
 ### 已知限制
 
@@ -421,7 +425,8 @@ Desk 檔案的 Dock 裡的一種文件（取代原本參考 Notion 的資料庫�
 - 網址新增不會讀網頁的標題與作者（瀏覽器的跨網域限制），只填網址與網站名稱。
 - PDF 沒有標註、螢光筆或全文搜尋，也不會從 PDF 讀出書目資料。
 - 沒有復原；刪除先進垃圾桶。移除附件不會刪掉 `media/` 裡的檔案。
-- 沒有瀏覽器外掛（Zotero Connector）、雲端同步或群組文獻庫；同步靠把儲存位置設在同步資料夾。
+- 沒有瀏覽器外掛（Zotero Connector）或群組文獻庫。
+- Vault 同步：登入的 token 與同步狀態存在這台的 localStorage（資料很多時同步狀態可能放不下）；Drawer 的陣列欄位（標籤、附件、備註）整個當一個值比，兩台各加一個標籤算衝突；沒有網路時不會提示，恢復連線後下一輪補上；瀏覽器預覽（沒有後端）不同步媒體檔；沒開「Keep every file on this device」時，沒打開過的媒體檔離線時看不到；同步狀態依資料夾分開，換到空的資料夾會從頭把 Vault 的資料拉下來（本機每一筆都刪光時也會被當成新資料夾、拉回來）；Desk 檔案改名在別台是刪掉舊的、新增新的（版本歷史不跟著搬）；網頁版要開著才會同步。
 
 ## 版本歷史（`src/history/`，參考 Google Docs 的 Version history）
 
@@ -446,6 +451,12 @@ Desk 檔案的 Dock 裡的一種文件（取代原本參考 Notion 的資料庫�
 
 - **左側邊欄**：Today、Calendar、Desk、Drawer；下方是「收藏」與「最近」（最近開過的 8 個日記或頁面，已收藏的不重複列出）。可收合（Ctrl＋），狀態記在 localStorage；視窗窄於 760px 時變成蓋在內容上的抽屜，切換畫面後自動收起。
 - **頂端列**：上一頁／下一頁（App 內的瀏覽紀錄，最多 50 筆）、目前畫面的圖示與標題、收藏星號（單日日記、頁面、Desk 的檔案）；右邊只有圖示：儲存狀態圓點（綠色已儲存、灰色閃爍儲存中，文字在滑過提示）、字數（文件、日記、頁面）、日曆、版本歷史、刪除，說明都在滑過提示裡。
+- **手機與平板**（使用者：「幫我優化網頁版的UI 適應不同的設備」）：
+  - 手機（560px 以下）：頂端列拿掉「下一頁」與標題圖示、間距縮小；頁面邊距變小；行事曆的標題自己一列、檢視切換在下一列；設定的主題卡片照樣三張一列。
+  - Drawer、Desk 首頁：1100px 以下右欄移到下面、760px 以下一欄；沒選東西時不顯示下面那塊（以前 Desk 首頁在窄視窗還是三欄，擠成一團）。
+  - Dock 的 Word、簡報、Excel、Tasks：工具列與檢閱器看的是文件這一區的寬度（`DocChrome.tsx` 的 `useNarrowArea`，ResizeObserver），不是整個視窗——手機、平板直放、Dock 分割都對。窄於 640px 工具列只留圖示、放不下換行；窄於 760px 檢閱器蓋在文件右邊。手機上檢閱器一開始收起來、不記住開關（`usePanel`）；文件清單展開時蓋在文件上，選了文件就收起來。Word 的「符合寬度」最小到 30%。
+  - 觸控：白板一指拖空白處是平移（框選用滑鼠或觸控筆）、兩指捏合縮放；Word、簡報、Excel、筆記兩指捏合縮放（`wheelZoom.ts`）。`index.html` 關掉整頁縮放（iOS 點輸入框不再自動放大，畫布自己縮放），Android 鍵盤出現時版面跟著縮。觸控螢幕沒有「滑過」：側邊欄的收合鈕、刪除鈕一直顯示，列高一點。
+  - 只有觸控的裝置（手機、沒接鍵盤滑鼠的平板，`predict.ts` 的 `touchOnly`）不開 Banyan 自己的倉頡／速成、不顯示右下角的輸入法標籤：螢幕鍵盤有自己的中文輸入法。
 - **收藏**：單日日記或頁面按星號或 Alt＋S 加入／取消，存在 localStorage（`banyan.favorites`）。
 - **設定**（`Settings.tsx`，側邊欄底部的 Settings、Alt＋,）：
   - Appearance：主題跟隨系統／淺色／深色，三張縮圖卡片（`banyan.theme`）。
@@ -460,6 +471,7 @@ Desk 檔案的 Dock 裡的一種文件（取代原本參考 Notion 的資料庫�
 
 - 收藏與最近存在 localStorage，不跟著日記檔案走；頁面改名或刪除後，收藏裡的舊名稱不會自動更新。
 - 還沒有全文搜尋或指令面板。
+- 手機上的行事曆月檢視格子很小，任務只看得到開頭幾個字；Draw、Sketch、心智圖還沒有觸控的捏合縮放；觸控模擬只在瀏覽器預覽（合成的觸控事件）測過，還沒在真的手機上試。
 
 ## Banyan 輸入法（`ime/`，Windows 的 TSF 輸入法）
 
@@ -501,10 +513,28 @@ Desk 檔案的 Dock 裡的一種文件（取代原本參考 Notion 的資料庫�
 - 需要 Rust 的功能不能用：換資料夾、檢查更新、匯出存到下載資料夾以外的 Rust 指令、用資料夾訓練字預測。
 - 字預測的 n-gram 資料很大（中英各約 2 MB gzip），第一次打字時才下載。
 
+## Docker 版（`server/`）
+
+使用者：「創建一個新的專案 做一個可以 Docker 中運行的版本」。在瀏覽器裡用完整的 Banyan，資料存在伺服器（Docker volume）上，不是 localStorage。
+
+- **新專案 `server/`**（Rust，axum）：提供前端檔案、`POST /api/<指令名>`（和 Tauri 的指令同名、同樣的 camelCase JSON 參數；`save_media` 送原始位元組＋`x-ext` 標頭）、`/media/…`（媒體檔）、`/healthz`。讀寫規則和桌面版共用 `src-tauri/src/data.rs`（`#[path]` 引入），檔名編碼、媒體檔名的雜湊都一樣，所以資料夾可以拿給桌面版直接打開，反過來也可以。
+- **前端**：`npm run build:web`（Vite 的 `web` 模式，`.env.web` 設 `VITE_WEB=1`）輸出 `dist-web/`。資料指令經過 `src/shell/backend.ts`（`hasBackend`、`call`：桌面版是 `invoke`，網頁版是 fetch），日記、頁面、每天的白板、Desk 檔案與範本、Drawer、版本歷史、已存樣式、字預測模型、媒體都存到伺服器；媒體在 Markdown 裡照樣寫 `media/檔名`，網頁直接用相對網址顯示。
+- **Docker**：`Dockerfile`（三段：Node 24 建前端（`npm install`，不用 `npm ci`：Windows 產生的 lock 檔少了 Linux 才用的 `@emnapi/*`） → Rust 建伺服器 → debian-slim 執行，非 root 使用者、`/data` volume、`HEALTHCHECK` 用 `banyan-server healthcheck`）＋`docker-compose.yml`（`docker compose up -d --build`，http://localhost:8080）。
+- **設定**（環境變數）：`BANYAN_DATA`（預設 `/data`）、`BANYAN_WEB`、`PORT`（8080）、`BANYAN_PASSWORD`（設了就要 HTTP Basic 登入，帳號 `BANYAN_USER`，預設 banyan）、`BANYAN_MAX_UPLOAD_MB`（512）。
+- **開發**：`server/` 底下 `cargo run`（設 `BANYAN_DATA`、`BANYAN_WEB=../dist-web`），或 `npm run dev:web`（Vite 把 `/api`、`/media` 轉給 port 8080 的伺服器）。
+
+### 已知限制
+
+- 只有桌面版才有的功能在網頁版不能用：換資料夾（設定裡不出現）、檢查更新、原生檔案拖放（改用瀏覽器的拖放）、在檔案總管顯示、用資料夾訓練字預測（會顯示錯誤）；匯出 Word／簡報改成瀏覽器下載。
+- 沒有多人同時編輯：兩個分頁或兩個人改同一份文件，後存的蓋掉先存的。
+- 登入只有 HTTP Basic，放到網路上要放在 HTTPS 反向代理後面。
+- 開發機（Windows 11 家用版）沒開 CPU 虛擬化，裝不了 Docker Desktop；改用 Kiri（`kiri compose up -d --build`，指令和 docker 一樣）建置、執行過。
+
 ## 更新紀錄
 
 | 日期 | 內容 |
 |---|---|
+| 2026-11-29 | Docker 版（使用者：「做一個可以 Docker 中運行的版本」）：新專案 `server/`（Rust 網頁伺服器，和桌面版共用 `src-tauri/src/data.rs` 的讀寫規則）、`npm run build:web`（前端資料指令經 `src/shell/backend.ts` 改用 HTTP）、`Dockerfile`、`docker-compose.yml`，可設密碼登入 |
 | 2026-11-27 | Desk 也都可以群選（使用者：「Desk」）：Desk 首頁的檔案與範本（Ctrl／Shift＋點、Shift＋方向鍵、Ctrl＋A、拖曳框選，好幾個一起刪只問一次）、Tasks 看板與月曆的卡片（Ctrl／Shift＋點、框選、Ctrl＋A、Delete，整組拖曳，`BulkInspector` 一起搬、完成、截止日、標籤、刪除）；白板、Dock 文件清單、心智圖原本就可以群選 |
 | 2026-11-27 | Drawer 都可以群選（使用者：「Drawer 中都支持群取」）：Library 條目清單與 Files（大圖示、詳細資料）在空白處拖曳框選（Ctrl／Shift 加選、自動捲動、Esc 取消；`ui.tsx` 的 `boxSelect`）；Graph 可以選好幾個節點（Ctrl／Shift＋點、Shift＋拖框選、Ctrl＋A、Esc），整組搬動，右欄列出選取的節點 |
 | 2026-11-27 | Card Library 可以選取和群選（使用者：「Card Library 中可以選取和群選」）：圓圈、Ctrl／Shift＋點一下、拖曳框選、Ctrl＋A、Esc；選取列 Add to Desk（好幾天一次放）、Delete（可以 Undo） |
@@ -714,4 +744,8 @@ Desk 檔案的 Dock 裡的一種文件（取代原本參考 Notion 的資料庫�
 | 2026-11-25 | Draw 的向量繪圖（使用者：「Draw中增加向量圖編輯創作工具」）：工具列 Pen 選單的鋼筆（P：點尖角、拖曲線、點第一個點封閉）與鉛筆（Shift＋P：手繪變平滑曲線）；連按兩下路徑編輯節點與把手（加節點、刪節點、尖角／平滑、Alt 拆開把手）；右鍵 Convert to path、Close／Open path、Flip；外框的端點與轉角；SVG、PNG、網頁、draw.io 匯出。新的 `vector.ts`（比例座標，改大小不用另外處理）。 |
 | 2026-11-25 | Draw 的布林運算（使用者：「加上布林運算」）：選兩個以上的圖形或路徑，Union／Subtract／Intersect／Exclude（樣式列 Boolean 選單、右鍵、Ctrl＋Alt＋U／S／I／X），結果是保留曲線的新路徑，連線改接。新的 `boolean.ts`，交點交給動態載入的 paper.js 0.12.18。 |
 | 2026-11-25 | 摺疊左右欄（使用者：「Dock 的左欄可以摺疊 在文件中的左右欄都能摺疊」）：Dock 的文件清單、Word 的大綱、簡報的縮圖（View ▸ Slide Only）與 Word／簡報／Excel 的檢閱器都有摺疊按鈕，狀態會記住（`DocChrome.tsx` 的 `CollapseBtn`、`InspectorClose`） |
+| 2026-11-27 | 白板的 Task 小組件與所有任務視窗（使用者：「增加一個Task的功能 在小日曆的圖標旁增加按鈕 就會出現視窗顯示所有任務 增加一個 Whiteboard 的小組件 Task 用戶增加任務」）：白板 Insert ▾ → Tasks 放一張待辦清單卡片（存成 `- [ ]` 清單）；頂端列月曆旁的按鈕只列出白板上的 Task 小組件（一個一組），可以打勾、改名、加項目、打開那張白板（使用者後來說：「在Task的視窗只會出現Whiteboard的Task組件的任務 並能為其改名」；`taskCard.ts`、`allTasks.ts`，7 個測試） |
+| 2026-11-27 | Task 小組件的子任務（使用者：「Task 支持 Sub Task」）：Tab／Shift＋Tab 縮排、凸排，存成巢狀的待辦清單；父項目打勾連子任務一起，刪掉父項目時子任務往上提；所有任務視窗也照層數縮排 |
+| 2026-11-27 | Task 小組件拖曳排序與子任務（使用者：「增加可以拖曳的方式增加子任務」）：每列左邊的握把拖著搬動，水平位置決定層數，插入線顯示放置位置 |
+| 2026-11-28 | Task 小組件可以封存（使用者：「增加一個Archive的功能 Archive不會顯示在 Tasks中」）：小組件標題列或所有任務視窗的封存按鈕，封存的不列在 Tasks 視窗，最下面的 Archived 可以取消封存 |
 | 2026-11-27 | Drawer 的標註（Annotations，參考 Zotero）：附件預覽裡選字劃記（七色、評論、頁碼自動填），劃記畫在預覽上、和面板互相跳轉，PDF 等手動加；條目的 Annotations 分頁；`[[@引用鍵#a1]]` 引用、`![[@引用鍵#a1]]` 嵌入；Add to Desk 放進 Dock 的筆記／Word／簡報（嵌入）或白板（標註卡片 `annot`），白板 Insert ▸ Annotation（新增 `annotations.test.ts` 12 個測試） |

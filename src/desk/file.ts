@@ -128,7 +128,7 @@ export function parseFile(json: string): DeskFile {
   }
   const f: DeskFile = { board: parseBoard(raw.board ?? {}), docs, folders };
   if (tasksRaw) f.tasks = tasksFrom(tasksRaw);
-  return cleanFolders(f);
+  return cleanFolders(inlineBoardSheets(f));
 }
 
 /** 去掉指向不存在資料夾的 `folder`；沒有資料夾就不留 `folders`。 */
@@ -462,7 +462,7 @@ export function cardsMarkdown(cards: Card[], source: CardSource, kind: DockKind)
     .map((c) => {
       const { title, content } = source(c);
       const body = content.trim();
-      if (c.ref.kind === "note" || c.ref.kind === "media" || c.ref.kind === "code" || c.ref.kind === "sheet" || c.ref.kind === "annot") return body;
+      if (c.ref.kind === "note" || c.ref.kind === "media" || c.ref.kind === "code" || c.ref.kind === "task" || c.ref.kind === "sheet" || c.ref.kind === "annot") return body;
       return body ? `## ${title}\n\n${body}` : `## ${title}`;
     })
     .filter(Boolean);
@@ -498,3 +498,22 @@ export function fileStats(json: string): { cards: number; docs: number } {
   const f = parseFile(json);
   return { cards: f.board.cards.length + f.board.maps.length, docs: f.docs.length };
 }
+
+/**
+ * 白板上的表格只存在白板上（使用者：「Whiteboard的表板只會獨立存在於Whiteboard中」）。
+ * 有一陣子白板的表格是 Dock 的 Excel 文件（卡片 `{ kind: "sheet", doc }`）：讀檔時把那份文件的內容搬回卡片，
+ * 並從 Dock 拿掉那份文件（內容一樣，已經在卡片裡）。沒有這樣的卡片就回傳原本的檔案。
+ */
+export function inlineBoardSheets(f: DeskFile): DeskFile {
+  const linked = f.board.cards.filter((c) => c.ref.kind === "sheet" && c.ref.doc);
+  if (!linked.length) return f;
+  const used = new Set<string>();
+  const cards = f.board.cards.map((c) => {
+    if (c.ref.kind !== "sheet" || !c.ref.doc) return c;
+    const d = f.docs.find((x) => x.id === (c.ref as { doc: string }).doc && x.kind === "sheet");
+    if (d) used.add(d.id);
+    return { ...c, ref: { kind: "sheet" as const }, text: d?.content ?? (c.text || newCardJson()) };
+  });
+  return { ...f, docs: f.docs.filter((d) => !used.has(d.id)), board: { ...f.board, cards } };
+}
+const newCardJson = () => serializeWorkbook(newWorkbook());

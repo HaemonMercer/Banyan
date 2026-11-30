@@ -239,9 +239,24 @@
   margin-top: 6px;
 }
 
+/* 手機：三張主題卡片照樣排一列（縮小），設定頁不用留編輯器左邊的握把空間 */
 @media (max-width: 560px) {
   .theme-cards {
-    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .theme-card {
+    padding: 6px 6px 8px;
+  }
+  .theme-card small {
+    display: none;
+  }
+  .page:has(> .settings) {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .set-label {
+    flex: 1;
+    min-width: 0;
   }
 }
 
@@ -310,5 +325,144 @@
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
+  font-size: 13px;
+}
+
+/* Vault（`drawer/VaultSettings.tsx`） */
+.vault-form {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 12px;
+  align-items: center;
+  max-width: 480px;
+}
+.vault-form label {
+  display: contents;
+}
+/* 說明文字裡的連結樣式按鈕（Vault 的 Use a different server） */
+.set-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--ed-accent);
+  cursor: pointer;
+}
+.set-link:hover {
+  text-decoration: underline;
+}
+.vault-form label > span {
+  font-size: 13px;
+  color: var(--ed-muted);
+}
+.set-input {
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--ed-faint);
+  border-radius: 6px;
+  background: var(--ed-bg);
+  color: var(--ed-text);
+  font: inherit;
+  font-size: 13px;
+}
+.set-input:focus-visible {
+  outline: 2px solid var(--ed-accent-ring);
+  outline-offset: -1px;
+}
+.vault-who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.vault-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ed-accent);
+}
+.vault-dot.syncing {
+  background: var(--ed-muted);
+}
+.vault-dot.error {
+  background: var(--ed-danger);
+}
+.vault-conflict {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--ed-faint);
+}
+.vault-conflict-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.vault-conflict-text small {
+  color: var(--ed-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.vault-conflict .set-actions {
+  flex: none;
+  margin-top: 0;
+}
+
+/* 啟動時的登入畫面（`drawer/VaultGate.tsx`）：蓋在整個 App 上 */
+.vault-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: var(--ed-bg);
+  overflow: auto;
+}
+.vault-gate-card {
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.vault-gate-mark {
+  border-radius: 9px;
+}
+.vault-gate h1 {
+  margin: 4px 0 0;
+  font-size: 22px;
+  font-weight: 600;
+}
+.vault-gate .set-note {
+  margin: 0;
+}
+.vault-gate .vault-form {
+  grid-template-columns: 1fr;
+  gap: 4px;
+}
+.vault-gate .vault-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.vault-gate .set-input {
+  height: 36px;
+}
+.vault-gate .set-actions .set-btn.primary {
+  width: 100%;
+  height: 36px;
+}
+.vault-gate-skip {
+  align-self: center;
+  margin-top: 8px;
   font-size: 13px;
 }

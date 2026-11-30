@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DeskMenu } from "../desk/DeskMenu";
-import { mediaUrl } from "../editor/media";
+import { fetchMissingMedia, mediaUrl } from "../editor/media";
 import { CalendarIcon, CloseIcon, DeskIcon, HashIcon, LayersIcon, PlusIcon, SearchIcon, SortIcon, TrashIcon } from "../editor/icons";
 import {
   applyLibraryFilter,
@@ -172,14 +172,14 @@ export function CardLibrary(props: {
   const setFilter = (f: Partial<LibraryFilter>) => setUi((u) => ({ ...u, filter: { ...u.filter, ...f } }));
 
   const src = useMemo<CardSources>(
-    () => ({ page: (n) => pages.contents[n], day: (d) => journals.contents[d], dayTitle: (d) => dayTitle(d, now) }),
-    [pages.contents, journals.contents, now],
+    () => ({ page: (n) => pages.view[n], day: (d) => journals.view[d], dayTitle: (d) => dayTitle(d, now) }),
+    [pages.view, journals.view, now],
   );
   const contents = useMemo(() => {
     const out: Record<string, string> = {};
-    for (const d of boards.dates ?? []) if (d !== exclude && boards.contents[d]) out[d] = boards.contents[d];
+    for (const d of boards.dates ?? []) if (d !== exclude && boards.view[d]) out[d] = boards.view[d];
     return out;
-  }, [boards.dates, boards.contents, exclude]);
+  }, [boards.dates, boards.view, exclude]);
   // 參照別張的卡片（daycard）不列：原本那張已經在裡面
   const all = useMemo(() => gatherCards(contents, src).filter((g) => g.kind !== "daycard"), [contents, src]);
   const searched = useMemo(() => filterCards(all, query, src), [all, query, src]);
@@ -596,7 +596,7 @@ function LibraryCard(props: {
         <span className="cl-title">{title}</span>
         {sub && g.kind !== "code" && <span className="cl-sub">{sub}</span>}
         {g.kind === "code" && <pre className="cl-code">{g.card.text.split("\n").slice(0, 8).join("\n")}</pre>}
-        {g.image && !broken && <img className="cl-img" src={mediaUrl(g.image)} alt="" draggable={false} loading="lazy" onError={() => setBroken(true)} />}
+        {g.image && !broken && <img className="cl-img" src={mediaUrl(g.image)} alt="" draggable={false} loading="lazy" onError={() => void fetchMissingMedia(g.image!).then((ok) => !ok && setBroken(true))} />}
       </button>
       {pick ? (
         pick.on ? (

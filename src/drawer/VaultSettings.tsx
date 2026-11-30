@@ -1,0 +1,327 @@
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  connectVault,
+  disconnectVault,
+  listConflicts,
+  loadVaultConfig,
+  clearVaultCache,
+  resolveConflict,
+  setVaultOffline,
+  subscribeVault,
+  syncVaultNow,
+  vaultScope,
+  vaultStatus,
+  type VaultConflict,
+  type VaultStatus,
+  VaultNotFound,
+} from "./vault";
+import { WEB } from "../shell/backend";
+import { idbDocStore } from "../vault/idbDocs";
+import { defaultStore } from "../journal/journal";
+import { defaultPageStore } from "../pages/pages";
+import { defaultDeskStore } from "../desk/store";
+import { defaultDayBoardStore } from "../journal/dayBoards";
+import { storageInfo } from "../shell/storage";
+
+/** 設定畫面的 Vault 區塊：登入（伺服器網址＋密碼）、同步狀態、衝突 */
+export function VaultSection() {
+  const status = useSyncExternalStore(subscribeVault, vaultStatus);
+  const [tick, rerender] = useState(0);
+  // 同步途中可能被登出（伺服器換了密碼），狀態一變就重新讀設定
+  const cfg = useMemo(loadVaultConfig, [status, tick]);
+  // Vault 提供的網頁版：登出 Vault 就是登出這個網站，重新載入回到登入頁
+  // 桌面版：登出就回到本機模式（資料夾裡是下載過的文件），重新載入換模式
+  const signedOut = () => (!WEB || cfg.url === location.origin ? location.reload() : rerender((n) => n + 1));
+
+  const shownError = status.phase === "error" || !cfg.on ? status.error : "";
+
+  return (
+    <section className="set-section">
+      <h2>Vault</h2>
+      <div className="set-row">
+        <div className="set-label">
+          <span>Sync with Banyan Vault</span>
+          <small>Keep journals, pages, Desk files, Drawer and media on your own server and use them on every device</small>
+        </div>
+      </div>
+
+      {cfg.on ? (
+        <>
+          <div className="vault-who">
+            <span className={`vault-dot ${status.phase}`} aria-hidden />
+            <span>
+              Signed in as <b>{cfg.user || "you"}</b> · <code>{cfg.url}</code>
+            </span>
+          </div>
+          <p className="set-note" role="status">
+            {statusText(status)}
+          </p>
+          <div className="set-actions">
+            <button className="set-btn primary" disabled={status.phase === "syncing"} onClick={syncVaultNow}>
+              Sync now
+            </button>
+            <button className="set-btn" onClick={() => void disconnectVault().then(signedOut)}>
+              Sign out
+            </button>
+          </div>
+          {!WEB && (
+            <>
+              <label className="set-row set-toggle">
+                <div className="set-label">
+                  <span>Make everything available offline</span>
+                  <small>
+                    Off: journals, pages, Desk files, images and attachments download the first time you open them, and stay on this device. On:
+                    download everything, to use it all without a connection.
+                  </small>
+                </div>
+                <input type="checkbox" role="switch" checked={!!cfg.offline} onChange={(e) => setVaultOffline(e.target.checked)} />
+              </label>
+              <ClearCopies />
+            </>
+          )}
+          {status.conflicts > 0 && <Conflicts count={status.conflicts} />}
+        </>
+      ) : (
+        <>
+          <VaultSignIn onSignedIn={() => rerender((n) => n + 1)} />
+          <p className="set-note">
+            When this device first connects, everything only on this device is uploaded. Drawer items the Vault already has take the Vault's
+            version; a journal, page or Desk file that differs on both sides keeps this device's version, and the Vault's is listed below to restore.
+          </p>
+        </>
+      )}
+      {shownError && (
+        <p className="set-error" role="alert">
+          {shownError}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** 登入表單（帳號、密碼，找不到伺服器才要網址）：設定畫面和啟動時的登入畫面（`VaultGate.tsx`）共用 */
+export function VaultSignIn(props: { onSignedIn: () => void; autoFocus?: boolean }) {
+  const cfg = useMemo(loadVaultConfig, []);
+  const [user, setUser] = useState(cfg.user || "admin");
+  const [password, setPassword] = useState("");
+  // 網址平常不用填（自動找），找不到或使用者要指定別的伺服器才出現
+  const [manual, setManual] = useState(false);
+  const [url, setUrl] = useState(cfg.url);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const connect = async () => {
+    if (busy || !password) return;
+    setBusy(true);
+    setError("");
+    try {
+      await connectVault(user, password, manual && url.trim() ? url : undefined);
+      setPassword("");
+      // 登入就換成用到才下載（Notion 模式），重新載入換模式
+      location.reload();
+      props.onSignedIn();
+    } catch (e) {
+      if (e instanceof VaultNotFound) setManual(true);
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const enter = (e: { key: string }) => e.key === "Enter" && void connect();
+
+  return (
+    <>
+      <div className="vault-form">
+        <label>
+          <span>Username</span>
+          <input
+            className="set-input"
+            value={user}
+            autoComplete="username"
+            autoFocus={props.autoFocus}
+            data-no-predict
+            data-no-assist
+            spellCheck={false}
+            onChange={(e) => setUser(e.target.value)}
+            onKeyDown={enter}
+          />
+        </label>
+        <label>
+          <span>Password</span>
+          <input
+            className="set-input"
+            type="password"
+            value={password}
+            data-no-predict
+            data-no-assist
+            autoComplete="current-password"
+            onChange={(e) => setPassword(e.target.value)}
+            onKeyDown={enter}
+          />
+        </label>
+        {manual && (
+          <label>
+            <span>Server</span>
+            <input
+              className="set-input"
+              value={url}
+              placeholder="https://vault.example.ts.net"
+              data-no-predict
+              data-no-assist
+              spellCheck={false}
+              onChange={(e) => setUrl(e.target.value)}
+              onKeyDown={enter}
+            />
+          </label>
+        )}
+      </div>
+      <p className="set-note">
+        Banyan finds your Vault on this computer, on the server this page comes from, or on your Tailscale network. This device keeps only a sign-in
+        token, not the password.{" "}
+        {!manual && (
+          <button className="set-link" onClick={() => setManual(true)}>
+            Use a different server
+          </button>
+        )}
+      </p>
+      <div className="set-actions">
+        <button className="set-btn primary" disabled={busy || !password} onClick={connect}>
+          {busy ? (manual && url.trim() ? "Signing in…" : "Looking for your Vault…") : "Sign in"}
+        </button>
+      </div>
+      {error && (
+        <p className="set-error" role="alert">
+          {error}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** 清掉下載過的文件（只清和 Vault 一樣的；還沒送上去的修改留著），清完重新載入 */
+function ClearCopies() {
+  const [busy, setBusy] = useState(false);
+  const clear = async () => {
+    if (!window.confirm("Remove the notes downloaded to this device? They stay in your Vault and download again when you open them. Changes not yet synced are kept.")) return;
+    setBusy(true);
+    try {
+      const dir = (await storageInfo().catch(() => null))?.dir ?? "";
+      // 和 App 用的快取一樣：網頁版是瀏覽器的 IndexedDB，桌面版是資料夾
+      const scope = vaultScope();
+      const locals = WEB
+        ? { journals: idbDocStore("journals", scope), pages: idbDocStore("pages", scope), desk: idbDocStore("desk", scope), dayboards: idbDocStore("dayboards", scope) }
+        : { journals: defaultStore(), pages: defaultPageStore(), desk: defaultDeskStore(), dayboards: defaultDayBoardStore() };
+      await clearVaultCache(locals, dir);
+      location.reload();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="set-row">
+      <div className="set-label">
+        <span>Downloaded notes</span>
+        <small>Free up space on this device. Nothing is removed from your Vault.</small>
+      </div>
+      <button className="set-btn" disabled={busy} onClick={() => void clear()}>
+        {busy ? "Clearing…" : "Clear downloaded copies"}
+      </button>
+    </div>
+  );
+}
+
+function ago(t: number): string {
+  const s = Math.round((Date.now() - t) / 1000);
+  if (s < 60) return "just now";
+  const m = Math.round(s / 60);
+  return m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`;
+}
+
+function statusText(s: VaultStatus): string {
+  if (s.phase === "syncing") return "Syncing…";
+  if (!s.last) return s.phase === "error" ? "Couldn't sync." : "Waiting to sync…";
+  const parts = [`Synced ${ago(s.last)}`];
+  const moved = [
+    s.pushed && `${s.pushed} sent`,
+    s.pulled && `${s.pulled} received`,
+    s.uploaded && `${s.uploaded} file${s.uploaded > 1 ? "s" : ""} uploaded`,
+    s.downloaded && `${s.downloaded} file${s.downloaded > 1 ? "s" : ""} downloaded`,
+  ].filter(Boolean);
+  if (moved.length) parts.push(moved.join(", "));
+  const failed = s.mediaFailed?.length ?? 0;
+  if (failed) parts.push(`${failed} file${failed > 1 ? "s" : ""} couldn't be synced, trying again next time (${s.mediaFailed![0].error})`);
+  return parts.join(" · ");
+}
+
+function show(v: unknown): string {
+  if (v === null || v === undefined || v === "") return "(empty)";
+  const s = typeof v === "string" ? v : JSON.stringify(v);
+  return s.length > 80 ? `${s.slice(0, 80)}…` : s;
+}
+
+/** 被別台裝置蓋掉的值：留現在的（Keep）或改回被蓋掉的（Restore） */
+function Conflicts(props: { count: number }) {
+  const [list, setList] = useState<VaultConflict[] | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    listConflicts()
+      .then(setList)
+      .catch((e) => setError(String(e?.message ?? e)));
+  }, [props.count]);
+
+  const resolve = async (c: VaultConflict, restore: boolean) => {
+    try {
+      await resolveConflict(c, restore);
+      setList((l) => l?.filter((x) => x.cid !== c.cid) ?? null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  return (
+    <div className="vault-conflicts">
+      <h3 className="set-sub">Changed on two devices</h3>
+      <p className="set-note">The later change was kept. Restore puts back the value it replaced.</p>
+      {list?.map((c) => (
+        <div className="vault-conflict" key={c.cid}>
+          <div className="vault-conflict-text">
+            <span>
+              {kindLabel(c.kind)} {c.kind !== "styles" && c.id} · {c.field === "*" ? "deleted after an edit" : c.field === "text" ? "content" : c.field}
+            </span>
+            <small>
+              Replaced:{" "}
+              {c.field === "*"
+                ? show((c.lost as Record<string, unknown> | null)?.title ?? (c.lost as Record<string, unknown> | null)?.name ?? (c.lost as Record<string, unknown> | null)?.text)
+                : show(c.lost)}
+            </small>
+          </div>
+          <div className="set-actions">
+            <button className="set-btn" onClick={() => resolve(c, false)}>
+              Keep
+            </button>
+            <button className="set-btn" onClick={() => resolve(c, true)}>
+              Restore
+            </button>
+          </div>
+        </div>
+      ))}
+      {error && <p className="set-error">{error}</p>}
+    </div>
+  );
+}
+
+const kindLabel = (k: string) =>
+  (
+    ({
+      items: "Item",
+      collections: "Collection",
+      folders: "Folder",
+      files: "File",
+      journals: "Journal",
+      pages: "Page",
+      dayboards: "Day board",
+      desk: "Desk file",
+      templates: "Desk template",
+      styles: "Styles",
+    }) as Record<string, string>
+  )[k] ?? k;

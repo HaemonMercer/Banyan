@@ -20,6 +20,7 @@ export type ShortcutAction =
   | "settings"
   | "history"
   | "input-scheme"
+  | "search"
   | "help";
 
 type KeyLike = Pick<KeyboardEvent, "code" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey"> & { key?: string };
@@ -42,6 +43,7 @@ const ALT: Record<string, ShortcutAction> = {
   KeyS: "favorite",
   KeyD: "desk-switch",
   KeyH: "history",
+  KeyF: "search",
   Backquote: "input-scheme",
   Comma: "settings",
 };
@@ -87,6 +89,7 @@ export const SHORTCUT_GROUPS: { title: string; items: [keys: string[], label: st
   {
     title: "Interface",
     items: [
+      [["Alt", "F"], "Search pages, journals and Desk"],
       [["Ctrl", "\\"], "Show/hide sidebar"],
       [["Alt", "S"], "Favorite / unfavorite this page"],
       [["Alt", "D"], "Cycle Whiteboard / Dock / Tasks (Desk file) or Library / Files / Graph (Drawer)"],

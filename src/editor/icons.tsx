@@ -33,6 +33,13 @@ export const GripIcon = (p: IconProps) => (
   </svg>
 );
 
+export const ArchiveIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <rect x="2.5" y="3" width="11" height="3" rx="0.8" />
+    <path d="M3.5 6v6.2a.8.8 0 0 0 .8.8h7.4a.8.8 0 0 0 .8-.8V6M6.5 8.5h3" />
+  </svg>
+);
+
 export const TrashIcon = (p: IconProps) => (
   <svg {...base(p)}>
     <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.2a1 1 0 0 0 1 .8h3.8a1 1 0 0 0 1-.8l.6-8.2" />

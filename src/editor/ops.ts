@@ -115,6 +115,38 @@ export function deactivate(state: EditorState): { state: EditorState; map: LineM
   return { state: { source: buf.source, region: null, caret: 0 }, map: (l) => buf.map(l) };
 }
 
+/**
+ * 文件被外部改了（多人同時編輯時同步進來的別人的修改）：把編輯區對到新內容的同一段。
+ * 編輯中的那幾行在新內容裡原封不動就繼續編輯（行號可能因為上面多了、少了行而移動）；
+ * 被改到或找不到就是 null（離開編輯）。
+ */
+export function remapRegion(oldSource: string, newSource: string, region: Region): Region | null {
+  const a = oldSource.split("\n");
+  const b = newSource.split("\n");
+  if (region.start < 0 || region.end > a.length || region.end <= region.start) return null;
+  let p = 0;
+  while (p < a.length && p < b.length && a[p] === b[p]) p++;
+  let s = 0;
+  while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
+  // 變動都在編輯區下面
+  if (region.end <= p) return region;
+  // 變動都在編輯區上面
+  if (region.start >= a.length - s) {
+    const d = b.length - a.length;
+    return { start: region.start + d, end: region.end + d };
+  }
+  // 上下都有變動：在新內容裡找同樣的幾行，好幾處就取離原位置最近的
+  const want = a.slice(region.start, region.end);
+  const len = want.length;
+  // 只有空行的編輯區（剛按 Enter）到處都對得上，不能靠內容找
+  if (want.every((l) => !l.trim())) return null;
+  const found: number[] = [];
+  for (let i = 0; i + len <= b.length && found.length < 2; i++) if (want.every((l, k) => b[i + k] === l)) found.push(i);
+  // 同樣的幾行有好幾處（重複的待辦、分隔線…）分不出是哪一個：離開編輯，不要跑到別的區塊打字
+  if (found.length !== 1) return null;
+  return { start: found[0], end: found[0] + len };
+}
+
 /** 開始編輯 target（以目前的行號表示）；會先關閉舊的編輯區。 */
 export function activate(state: EditorState, target: Region, caret: number | "end"): EditorState {
   const { state: s, map } = deactivate(state);

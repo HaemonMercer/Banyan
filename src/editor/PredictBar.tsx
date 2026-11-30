@@ -10,6 +10,7 @@ import {
   imeTemp,
   inputSnapshot,
   predictPrefs,
+  touchOnly,
   schemeSwitches,
   setImeOn,
   setImeTemp,
@@ -252,7 +253,7 @@ const SCHEME_LABEL = { cangjie: "Cangjie", quick: "Quick" } as const;
 export function InputModeBadge() {
   useSyncExternalStore(subscribeInput, inputSnapshot);
   const scheme = predictPrefs().chinese;
-  if (scheme === "off") return null;
+  if (scheme === "off" || touchOnly()) return null;
   // 中文模式裡打了大寫字母暫時打英文：標籤也顯示英，旁邊註明 temporarily
   const temp = imeTemp();
   const zh = imeOn() && !temp;

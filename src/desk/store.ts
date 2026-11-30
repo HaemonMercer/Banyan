@@ -1,4 +1,4 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { call, hasBackend } from "../shell/backend";
 import type { DocStore } from "../journal/useJournals";
 import type { Camera } from "./board";
 import type { FileActivity } from "./home";
@@ -39,25 +39,25 @@ export function localDeskStore(storage: Storage, prefix = "banyan.desk."): DocSt
 
 function tauriDeskStore(): DocStore {
   return {
-    list: () => invoke<string[]>("desk_list"),
-    read: (name) => invoke<string>("desk_read", { name }),
-    write: (name, content) => invoke<void>("desk_write", { name, content }),
+    list: () => call<string[]>("desk_list"),
+    read: (name) => call<string>("desk_read", { name }),
+    write: (name, content) => call<void>("desk_write", { name, content }),
     // Rust 端連版本歷史的資料夾一起搬
-    rename: (from, to) => invoke<void>("desk_rename", { from, to }),
+    rename: (from, to) => call<void>("desk_rename", { from, to }),
   };
 }
 
 export function defaultDeskStore(): DocStore {
-  return isTauri() ? tauriDeskStore() : localDeskStore(window.localStorage);
+  return hasBackend() ? tauriDeskStore() : localDeskStore(window.localStorage);
 }
 
 /** 使用者存的 Desk 檔案範本（`desk/templates/名稱.json`，`deskTemplates.ts`） */
 export function defaultDeskTemplateStore(): DocStore {
-  return isTauri()
+  return hasBackend()
     ? {
-        list: () => invoke<string[]>("desk_template_list"),
-        read: (name) => invoke<string>("desk_template_read", { name }),
-        write: (name, content) => invoke<void>("desk_template_write", { name, content }),
+        list: () => call<string[]>("desk_template_list"),
+        read: (name) => call<string>("desk_template_read", { name }),
+        write: (name, content) => call<void>("desk_template_write", { name, content }),
       }
     : localDeskStore(window.localStorage, "banyan.deskTemplate.");
 }

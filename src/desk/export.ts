@@ -1,5 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { mediaUrl } from "../editor/media";
+import { fetchMedia } from "../editor/media";
 import { splitSlides } from "./file";
 import { DEFAULT_PAGE, docxPage, type PageSetup } from "./pageSetup";
 import { animAt, type SlideAnim, type Transition } from "./slideAnim";
@@ -29,7 +29,7 @@ interface Img {
 
 async function loadImage(src: string): Promise<Img | null> {
   try {
-    const res = await fetch(mediaUrl(src));
+    const res = await fetchMedia(src);
     if (!res.ok) return null;
     const blob = await res.blob();
     const ext = (blob.type.split("/")[1] ?? src.split(".").pop() ?? "").toLowerCase();

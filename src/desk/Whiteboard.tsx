@@ -28,10 +28,13 @@ import {
   DeskIcon,
   QuoteIcon,
   BrushIcon,
+  ArchiveIcon,
+  CheckboxIcon,
+  GripIcon,
 } from "../editor/icons";
 import { citeItem, citeLabel, citeReference, citeRemark, citeStamp, remarkTitle, subscribeCites, suggestAnnotations, suggestCites } from "../drawer/citeRef";
 import { isAnnotation } from "../drawer/model";
-import { importMediaPath, kindOf, mediaUrl, saveMedia } from "../editor/media";
+import { fetchMissingMedia, importMediaPath, kindOf, mediaUrl, saveMedia } from "../editor/media";
 import { parseDiagram } from "./draw";
 import { loadImages, pngBlob, toSvg } from "./drawExport";
 import { copyPng, svgToPng } from "./imageClip";
@@ -40,7 +43,7 @@ import { snapCard, snapItems, snapPng } from "./cardImage";
 import { DrawView } from "./DrawView";
 import { newCardWorkbook, sheetCardSize, sheetPreview, tabularClip } from "./boardSheet";
 import { SheetView } from "../sheet/SheetView";
-import { parseWorkbook, serializeWorkbook, titleCss, type Workbook } from "../sheet/model";
+import { parseWorkbook, patchTable, serializeWorkbook, titleCss, type Workbook } from "../sheet/model";
 import { COLORS, COLOR_LABELS, type Color } from "../editor/inline";
 import { dayTitle, isDateKey, weekday } from "../journal/journal";
 import type { Docs } from "../journal/useJournals";
@@ -51,6 +54,8 @@ import {
   addCode,
   addDraw,
   addTableCard,
+  addTaskCard,
+  TASK_W,
   editsInPlace,
   DRAW_H,
   DRAW_W,
@@ -106,12 +111,16 @@ import {
   type Section,
   withCite,
   withoutCite,
+  taskRef,
 } from "./board";
+import { TaskGlyph } from "../bujo/TaskGlyph";
+import { addTaskRow, clearDoneRows, dropDepths, indentTaskRow, moveTaskRow, removeTaskRow, setTaskRowText, setTaskTitle, taskProgress, taskRows, taskTitle, toggleTaskRow } from "./taskCard";
 import { embedUrl, fitMediaSize, mediaFromUrl, resizeKeepRatio } from "./boardMedia";
 import { DOCK_KINDS, kindLabel, type DockKind } from "./file";
 import { loadCamera, saveCamera } from "./store";
 import { MindMapView } from "./MindMapView";
 import { CardStyleBar, MindMapStyleBar } from "./MindMapStyle";
+import { TableStyleBar, type TablePatch } from "./TableStyleBar";
 import {
   addChild,
   addSibling,
@@ -324,7 +333,6 @@ export function Whiteboard(props: Props) {
   // 第一次開（沒有記住的畫面位置）：把全部內容放進畫面
   useLayoutEffect(() => {
     if (!loadCamera(name)) fit();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const zoomBy = (factor: number) => {
     const v = viewport();
@@ -370,6 +378,51 @@ export function Whiteboard(props: Props) {
     };
     el.addEventListener("wheel", wheel, { passive: false });
     return () => el.removeEventListener("wheel", wheel);
+  }, [setCam]);
+
+  // 觸控：兩指捏合縮放＋平移（`.board` 是 touch-action: none，瀏覽器不會自己縮放捲動）；
+  // 第二指放下時取消正在進行的拖曳（搬卡片、框選、一指平移），放開後不會跳
+  const trackCancel = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    let start: { d: number; mx: number; my: number; cam: Camera } | null = null;
+    const pair = (e: TouchEvent) => {
+      const v = el.getBoundingClientRect();
+      const [a, b] = [e.touches[0], e.touches[1]];
+      return {
+        d: Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)),
+        mx: (a.clientX + b.clientX) / 2 - v.left,
+        my: (a.clientY + b.clientY) / 2 - v.top,
+      };
+    };
+    const down = (e: TouchEvent) => {
+      if (e.touches.length !== 2) return;
+      const t = e.target as HTMLElement;
+      if (t.closest?.(".board-ui, .board-menu, .board-picker")) return;
+      trackCancel.current?.();
+      start = { ...pair(e), cam: camRef.current };
+    };
+    const move = (e: TouchEvent) => {
+      if (!start || e.touches.length !== 2) return;
+      e.preventDefault();
+      const p = pair(e);
+      const c = zoomAt(start.cam, start.cam.zoom * (p.d / start.d), start.mx, start.my);
+      setCam({ ...c, x: c.x + p.mx - start.mx, y: c.y + p.my - start.my });
+    };
+    const up = (e: TouchEvent) => {
+      if (e.touches.length < 2) start = null;
+    };
+    el.addEventListener("touchstart", down, { passive: true });
+    el.addEventListener("touchmove", move, { passive: false });
+    el.addEventListener("touchend", up);
+    el.addEventListener("touchcancel", up);
+    return () => {
+      el.removeEventListener("touchstart", down);
+      el.removeEventListener("touchmove", move);
+      el.removeEventListener("touchend", up);
+      el.removeEventListener("touchcancel", up);
+    };
   }, [setCam]);
 
   // 按住空白鍵拖曳平移（在編輯器、輸入框裡打空白不算）
@@ -633,6 +686,17 @@ export function Whiteboard(props: Props) {
   };
 
   const focusCanvas = () => rootRef.current?.focus({ preventScroll: true });
+  /** 白板上的表格：拖它的名稱、握把就是拖這張卡片（像拖一張圖片） */
+  const forceGrab = useRef(false);
+  const pointerDownRef = useRef<(e: React.PointerEvent) => void>(() => {});
+  const grabCard = useCallback((e: React.PointerEvent) => {
+    forceGrab.current = true;
+    try {
+      pointerDownRef.current(e);
+    } finally {
+      forceGrab.current = false;
+    }
+  }, []);
   /** 上次拖曳（搬移、拉大小、連線）的時間：剛拖完的兩下點擊不算連按兩下 */
   const draggedAt = useRef(0);
 
@@ -642,8 +706,8 @@ export function Whiteboard(props: Props) {
   const onPointerDown = (e: React.PointerEvent) => {
     const t = e.target as HTMLElement;
     lastDown.current = { x: e.clientX, y: e.clientY };
-    // 卡片內容交給編輯器；浮動的工具列、選單自己處理
-    if (t.closest(".bc-body, .bm-live, .board-ui, .board-menu, .board-picker, input, textarea")) return;
+    // 卡片內容交給編輯器；浮動的工具列、選單自己處理（表格的名稱、握把由 grabCard 交過來，照拖卡片處理）
+    if (!forceGrab.current && t.closest(".bc-body, .bm-live, .board-ui, .board-menu, .board-picker, input, textarea")) return;
     setMenu(null);
     setPicker(null);
     setSend(null);
@@ -891,6 +955,28 @@ export function Whiteboard(props: Props) {
       return;
     }
 
+    // 觸控在空白處：一指拖曳是平移（框選要用滑鼠或觸控筆），點一下取消選取
+    if (e.pointerType === "touch" && !additive) {
+      const c0 = camRef.current;
+      let moved = false;
+      track(
+        (ev) => {
+          if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 4) return;
+          if (!moved) setPanning(true);
+          moved = true;
+          setCam({ ...c0, x: c0.x + ev.clientX - x0, y: c0.y + ev.clientY - y0 });
+        },
+        () => {
+          setPanning(false);
+          if (!moved) {
+            select([]);
+            if (topicSelRef.current) setTopicSel(null);
+          }
+        },
+      );
+      return;
+    }
+
     // 空白處：框選（沒拖曳就是取消選取）
     const keep = additive ? selRef.current : [];
     const ts0 = topicSelRef.current;
@@ -959,11 +1045,17 @@ export function Whiteboard(props: Props) {
       }
     };
     const cleanup = () => {
+      if (trackCancel.current === cancel) trackCancel.current = null;
       window.removeEventListener("pointermove", mv);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
       window.removeEventListener("keydown", key);
     };
+    const cancel = () => {
+      cleanup();
+      end(null);
+    };
+    trackCancel.current = cancel;
     window.addEventListener("pointermove", mv);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", up);
@@ -1115,6 +1207,8 @@ export function Whiteboard(props: Props) {
     return true;
   };
 
+  pointerDownRef.current = onPointerDown;
+
   const onDoubleClick = (e: React.MouseEvent) => {
     const t = e.target as HTMLElement;
     const topicEl = t.closest<HTMLElement>("[data-topic]");
@@ -1124,13 +1218,13 @@ export function Whiteboard(props: Props) {
     }
     if (t.closest("[data-fold]")) return;
     if (Date.now() - draggedAt.current < 500) return;
-    if (t.closest(".bc-body, .board-ui, .board-menu, .board-picker, input")) return;
+    if (t.closest(".bc-body, .bm-live, .board-ui, .board-menu, .board-picker, input, textarea")) return;
     const cardEl = t.closest<HTMLElement>(".board-card");
     if (cardEl) {
       const c = boardRef.current.cards.find((x) => x.id === cardEl.dataset.id);
       if (c && t.closest("[data-resize]")) {
         if (!fixedSize(c.ref)) apply(updateCard(boardRef.current, c.id, { h: null }));
-      } else if (c?.ref.kind === "note" || c?.ref.kind === "code") focusCardEditor(c.id);
+      } else if (c?.ref.kind === "note" || c?.ref.kind === "code" || c?.ref.kind === "task") focusCardEditor(c.id);
       else if (c && editsInPlace(c.ref) && !t.closest("[data-connect]")) setCardEdit(c.id);
       else if (c && isLinkRef(c.ref) && !t.closest("[data-connect]")) props.onOpen(c.ref);
       return;
@@ -1147,6 +1241,8 @@ export function Whiteboard(props: Props) {
   const onContextMenu = (e: React.MouseEvent) => {
     const t = e.target as HTMLElement;
     if (t.closest(".bc-body, .board-ui, .board-menu, .board-picker, input")) return;
+    // 白板上的表格：格子的右鍵是 Excel 的選單；名稱、握把上是白板的選單（Edit table…）
+    if (t.closest(".bm-live") && !t.closest(".st-name, .st-rowcap, .st-grip, .st-all")) return;
     e.preventDefault();
     setSend(null);
     const v = viewport();
@@ -1220,7 +1316,8 @@ export function Whiteboard(props: Props) {
       openJournalCards();
     } else if (e.key === "Enter" && selRef.current.length === 1) {
       const c = boardRef.current.cards.find((x) => x.id === selRef.current[0]);
-      if (c && editsInPlace(c.ref)) setCardEdit(c.id);
+      if (c?.ref.kind === "sheet") setTableFocus({ id: c.id, n: Date.now() });
+      else if (c && editsInPlace(c.ref)) setCardEdit(c.id);
       else if (c) focusCardEditor(c.id);
       else handled = false;
     } else if (e.key.startsWith("Arrow") && selRef.current.length) {
@@ -1239,6 +1336,12 @@ export function Whiteboard(props: Props) {
   const focusCardEditor = (id: string) => {
     const go = () => {
       const card = rootRef.current?.querySelector<HTMLElement>(`.board-card[data-id="${id}"]`);
+      // Task 小組件：「Add a task」那一格
+      const add = card?.querySelector<HTMLInputElement>("input.tk-add");
+      if (add) {
+        add.focus({ preventScroll: true });
+        return;
+      }
       // 程式碼卡片：游標放到最後
       const ta = card?.querySelector<HTMLTextAreaElement>("textarea.code-input");
       if (ta) {
@@ -1278,7 +1381,6 @@ export function Whiteboard(props: Props) {
       centerOn(rectOf(c));
     }, 60);
     return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusId]);
 
   const place = (ref: CardRef, wx: number, wy: number) => {
@@ -1290,7 +1392,7 @@ export function Whiteboard(props: Props) {
     }
     let res = addCard(boardRef.current, ref, wx - (ref.kind === "dayboard" ? DAYBOARD_W : ref.kind === "annot" ? ANNOT_W : CARD_W) / 2, wy - 20);
     if (ref.kind === "daycard") {
-      const src = dayCardOf(props.dayBoards?.contents ?? {}, ref.date, ref.card);
+      const src = dayCardOf(props.dayBoards?.view ?? {}, ref.date, ref.card);
       if (src) res = { ...res, board: updateCard(res.board, res.id, { w: src.w, h: src.h, x: Math.round(wx - src.w / 2) }) };
     }
     apply(res.board);
@@ -1323,6 +1425,7 @@ export function Whiteboard(props: Props) {
     else if (kind === "map") addMindMap({ x: at.x, y: at.y });
     else if (kind === "media") pickMedia(at);
     else if (kind === "code") newCode(at.x, at.y);
+    else if (kind === "task") newTask(at.x, at.y);
     else if (kind === "draw") newDraw(at.x, at.y);
     else if (kind === "annot") {
       const cam = camRef.current;
@@ -1332,6 +1435,27 @@ export function Whiteboard(props: Props) {
   };
   /** 正在白板上方編輯的卡片（圖表用 Draw、表格用 Excel） */
   const [cardEdit, setCardEdit] = useState<string | null>(null);
+
+  /** 白板上的表格（`LiveSheetCard`）：活頁簿存在卡片裡，改了寫回卡片（記復原） */
+  const onSheetModify = useCallback((id: string, fn: (wb: Workbook) => Workbook) => {
+    const x = boardRef.current.cards.find((y) => y.id === id);
+    if (x?.ref.kind !== "sheet") return;
+    const json = serializeWorkbook(fn(parseWorkbook(x.text)));
+    if (json !== x.text) apply(updateCard(boardRef.current, id, { text: json }));
+  }, []);
+  /** 卡片大小跟著表格（加了列、欄、改了欄寬）；不記復原 */
+  const onSheetSize = useCallback((id: string, w: number, h: number) => {
+    const x = boardRef.current.cards.find((y) => y.id === id);
+    if (!x || (Math.abs(x.w - w) < 1 && Math.abs((x.h ?? 0) - h) < 1)) return;
+    apply(updateCard(boardRef.current, id, { w, h }), false);
+  }, []);
+  /** 在表格裡按 Esc：回到白板、選取這張卡片 */
+  const onSheetExit = useCallback((id: string) => {
+    select([id]);
+    focusCanvas();
+  }, []);
+  /** 這張表格卡片選取第一格並拿到焦點（新增的表格、選取時按 Enter）；n 每次都換新的 */
+  const [tableFocus, setTableFocus] = useState<{ id: string; n: number } | null>(null);
   /** 在 (wx, wy) 放一張空白的圖表卡片（以那一點為中心），直接打開編輯器。 */
   const newDraw = (wx: number, wy: number) => {
     const res = addDraw(boardRef.current, wx - DRAW_W / 2, wy - DRAW_H / 2);
@@ -1345,10 +1469,12 @@ export function Whiteboard(props: Props) {
   const newTable = (wx: number, wy: number, grid?: string[][], edit = true) => {
     const json = newCardWorkbook(grid);
     const size = sheetCardSize(json);
+    // 表格只存在白板上（活頁簿存在卡片裡），不放進 Dock
     const res = addTableCard(boardRef.current, wx - size.w / 2, wy - size.h / 2, json, size.w, size.h);
     apply(res.board);
     select([res.id]);
-    if (edit) setCardEdit(res.id);
+    // 新的表格直接在白板上打第一格（完整的 Excel 用卡片上的 Excel）
+    if (edit) setTableFocus({ id: res.id, n: Date.now() });
     return res.id;
   };
 
@@ -1367,6 +1493,15 @@ export function Whiteboard(props: Props) {
     },
     [apply],
   );
+
+  /** 在 (wx, wy) 放一張 Task 小組件（以那一點為中心），然後開始打第一項。 */
+  const newTask = (wx: number, wy: number) => {
+    const res = addTaskCard(boardRef.current, wx - TASK_W / 2, wy - 24);
+    apply(res.board);
+    select([res.id]);
+    focusCardEditor(res.id);
+    return res.id;
+  };
 
   const newNote = (wx: number, wy: number, text = "", edit = true) => {
     const res = addNote(boardRef.current, wx - NOTE_W / 2, wy - 24, text);
@@ -1406,9 +1541,21 @@ export function Whiteboard(props: Props) {
   /** 畫面上這張卡片的引用（`daycard` 是那天白板上那張的） */
   const citesOf = (c: Card): string[] => {
     if (c.ref.kind !== "daycard") return c.cites ?? [];
-    return dayCardOf(props.dayBoards?.contents ?? {}, c.ref.date, c.ref.card)?.cites ?? [];
+    return dayCardOf(props.dayBoards?.view ?? {}, c.ref.date, c.ref.card)?.cites ?? [];
   };
   const onDayText = useCallback((id: string, text: string) => editDayCard(id, (c) => (c.text === text ? null : { text })), [editDayCard]);
+  /** 封存／取消封存 Task 小組件（`daycard` 改的是那天白板上的那張） */
+  const onDayArchive = useCallback(
+    (id: string, archived: boolean) => editDayCard(id, (c) => (c.ref.kind === "task" && !!c.ref.archived !== archived ? { ref: taskRef(archived) } : null)),
+    [editDayCard],
+  );
+  const onTaskArchive = useCallback(
+    (id: string, archived: boolean) => {
+      const c = boardRef.current.cards.find((x) => x.id === id);
+      if (c?.ref.kind === "task" && !!c.ref.archived !== archived) apply(updateCard(boardRef.current, id, { ref: taskRef(archived) }));
+    },
+    [apply],
+  );
   const onDayLang = useCallback(
     (id: string, lang: string) => editDayCard(id, (c) => (c.ref.kind === "code" && c.ref.lang !== lang ? { ref: { kind: "code", lang } } : null)),
     [editDayCard],
@@ -1621,8 +1768,8 @@ export function Whiteboard(props: Props) {
 
   /* ─── 畫面 ─── */
 
-  // 卡片裡的編輯器有焦點時，下方是編輯器自己的格式列：卡片樣式列先藏起來
-  const [cardFocus, setCardFocus] = useState(false);
+  // 卡片裡的編輯器有焦點時，下方是編輯器自己的格式列：卡片樣式列先藏起來（"live"＝白板上的表格，下方是格子的樣式列）
+  const [cardFocus, setCardFocus] = useState<"body" | "live" | null>(null);
   const empty = !board.cards.length && !board.sections.length && !board.maps.length;
   /** 選取的卡片與區段（下方的樣式列用） */
   const selectedCardList = useMemo(
@@ -1631,7 +1778,24 @@ export function Whiteboard(props: Props) {
   );
   const selectedSectionList = useMemo(() => board.sections.filter((s) => selectedSet.has(s.id)), [board.sections, selectedSet]);
   const styledList = useMemo(() => [...selectedCardList, ...selectedSectionList], [selectedCardList, selectedSectionList]);
-  const styleBar = !!topicSel || (styledList.length > 0 && !cardFocus);
+  /** 選取的表格卡片（下方的表格樣式列用） */
+  const selectedTables = useMemo(
+    () => board.cards.filter((c) => selectedSet.has(c.id) && c.ref.kind === "sheet"),
+    [board.cards, selectedSet],
+  );
+  /** 第一張表格卡片的第一個表格：樣式列顯示它目前的樣式 */
+  const firstTable = useMemo(() => {
+    const c = selectedTables[0];
+    if (c?.ref.kind !== "sheet") return null;
+    return parseWorkbook(c.text).sheets[0]?.tables[0] ?? null;
+  }, [selectedTables]);
+  /** 表格樣式列：改所有選取的表格卡片裡的每一個表格 */
+  const onTablePatch = (patch: TablePatch) => {
+    for (const c of selectedTables)
+      onSheetModify(c.id, (wb) => wb.sheets.flatMap((x) => x.tables).reduce((w, t) => patchTable(w, t.id, patch), wb));
+  };
+  const tableBar = !topicSel && !styledList.length && !!firstTable && !cardFocus;
+  const styleBar = !!topicSel || (styledList.length > 0 && !cardFocus) || tableBar || cardFocus === "live";
   const world = `translate(${cam.x}px, ${cam.y}px) scale(${cam.zoom})`;
   const altMeasures = (() => {
     if (!altAt || dragging || !selected.length) return [];
@@ -1671,9 +1835,12 @@ export function Whiteboard(props: Props) {
       onPaste={own(onPaste)}
       onCopy={own((e: React.ClipboardEvent) => onCopy(e, false))}
       onCut={own((e: React.ClipboardEvent) => onCopy(e, true))}
-      onFocus={own((e: React.FocusEvent) => setCardFocus(!!(e.target as HTMLElement).closest?.(".bc-body")))}
+      onFocus={own((e: React.FocusEvent) => {
+        const t = e.target as HTMLElement;
+        setCardFocus(t.closest?.(".bc-body") ? "body" : t.closest?.(".bm-live, .sv-cellbar, .sv-boardpanel") ? "live" : null);
+      })}
       onBlur={own((e: React.FocusEvent) => {
-        if (!(e.relatedTarget as HTMLElement | null)?.closest?.(".bc-body")) setCardFocus(false);
+        if (!(e.relatedTarget as HTMLElement | null)?.closest?.(".bc-body, .bm-live, .sv-cellbar, .sv-boardpanel")) setCardFocus(null);
       })}
       // 畫布是 overflow: hidden，聚焦到主題的文字框時瀏覽器會把它捲過去；一律捲回來（畫面位置只由 cam 決定）
       onScroll={(e) => {
@@ -1803,7 +1970,7 @@ export function Whiteboard(props: Props) {
                   <DayBoardCard
                     key={c.id}
                     card={c}
-                    json={props.dayBoards?.contents[d]}
+                    json={props.dayBoards?.view[d]}
                     exists={!!props.dayBoards?.dates?.has(d)}
                     docs={props.dayBoards}
                     now={now}
@@ -1813,10 +1980,40 @@ export function Whiteboard(props: Props) {
                 );
               }
               if (c.ref.kind === "sheet") {
-                return <SheetCard key={c.id} card={c} selected={selectedSet.has(c.id)} linkTarget={link?.over === c.id} onEdit={live ? onDayOpen : setCardEdit} />;
+                // 某天白板上的卡片：唯讀的預覽
+                if (live) return <SheetCard key={c.id} card={c} selected={selectedSet.has(c.id)} linkTarget={link?.over === c.id} onEdit={onDayOpen} />;
+                return (
+                  <LiveSheetCard
+                    key={c.id}
+                    card={c}
+                    json={c.text}
+                    scale={cam.zoom}
+                    selected={selectedSet.has(c.id)}
+                    linkTarget={link?.over === c.id}
+                    focus={tableFocus?.id === c.id ? tableFocus.n : 0}
+                    onModify={onSheetModify}
+                    onSize={onSheetSize}
+                    onExit={onSheetExit}
+                    onGrab={grabCard}
+                  />
+                );
               }
               if (c.ref.kind === "annot") {
                 return <AnnotCard key={c.id} card={c} selected={selectedSet.has(c.id)} linkTarget={link?.over === c.id} onHeight={onHeight} />;
+              }
+              if (c.ref.kind === "task") {
+                return (
+                  <TaskCard
+                    key={c.id}
+                    card={c}
+                    selected={selectedSet.has(c.id)}
+                    linkTarget={link?.over === c.id}
+                    onHeight={onHeight}
+                    onText={live ? onDayText : onNoteText}
+                    onArchive={live ? onDayArchive : onTaskArchive}
+                    onExit={focusCanvas}
+                  />
+                );
               }
               if (c.ref.kind === "note") {
                 return (
@@ -1866,7 +2063,7 @@ export function Whiteboard(props: Props) {
             if (c.ref.kind !== "daycard") return [renderCard(c, false), chips(c, c.cites)];
             // 某天白板上的一張卡片：照那張卡片畫（位置、大小是這張的），左上角標出是哪一天的
             const r = c.ref;
-            const src = dayCardOf(props.dayBoards?.contents ?? {}, r.date, r.card);
+            const src = dayCardOf(props.dayBoards?.view ?? {}, r.date, r.card);
             const badge = (
               <button
                 key={`${c.id}:badge`}
@@ -1897,8 +2094,9 @@ export function Whiteboard(props: Props) {
 
       {box && <div className="board-box" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />}
       {(() => {
-        const c = cardEdit ? board.cards.find((x) => x.id === cardEdit && editsInPlace(x.ref)) : undefined;
-        if (!c) return null;
+        const found = cardEdit ? board.cards.find((x) => x.id === cardEdit && editsInPlace(x.ref)) : undefined;
+        if (!found) return null;
+        const c = found;
         const cur = () => boardRef.current.cards.find((x) => x.id === c.id);
         return (
           <CardEditor
@@ -2100,6 +2298,7 @@ export function Whiteboard(props: Props) {
           }}
         />
       )}
+      {tableBar && !dragging && <TableStyleBar table={firstTable!} count={selectedTables.length} onPatch={onTablePatch} />}
       {topicSel && board.maps.some((m) => m.id === topicSel.map) && (
         <MindMapStyleBar
           key={topicSel.map}
@@ -2157,7 +2356,7 @@ export function Whiteboard(props: Props) {
             focusCanvas();
           }}
           onAdd={(picks) => {
-            const contents = props.dayBoards?.contents ?? {};
+            const contents = props.dayBoards?.view ?? {};
             // 新的日子在上面；放在畫面左上方一點
             const days = [...picks.keys()].sort().reverse().map((d) => pickFromDay(contents, d, picks.get(d)!));
             const v = viewport();
@@ -2221,7 +2420,7 @@ export function Whiteboard(props: Props) {
           pageNames={props.pageNames}
           journalDates={journals.dates}
           boardDates={props.dayBoards?.dates ?? null}
-          boardContents={props.dayBoards?.contents}
+          boardContents={props.dayBoards?.view}
           self={name}
           now={now}
           onBoard={onBoard}
@@ -2586,6 +2785,277 @@ const CodeCard = memo(function CodeCard(props: {
   );
 });
 
+/* ─── Task 小組件 ─── */
+
+/** 子任務每一層往右縮多少（px） */
+const TASK_INDENT = 22;
+/** 拖曳時一起移動的列（那一項與它的子任務） */
+const subtreeOf = (line: number, rows: { line: number; depth: number }[]) => {
+  const i = rows.findIndex((r) => r.line === line);
+  if (i < 0) return [];
+  const out = [line];
+  for (let k = i + 1; k < rows.length && rows[k].depth > rows[i].depth; k++) out.push(rows[k].line);
+  return out;
+};
+const lines = (text: string) => (text ? text.replace(/\n+$/, "").split("\n") : []);
+
+/**
+ * Task 小組件：一份待辦清單（內容是卡片的 text，`taskCard.ts`）。每一項一個輸入框，
+ * Enter 在下面加一項（游標後面的字搬過去）、空的項目按 Backspace 刪掉、↑↓ 換項目、Esc 回到畫布；
+ * Tab／Shift＋Tab 變成上一項的子任務／提回上一層（空的子任務按 Backspace 也是先提回上一層）；
+ * 拖左邊的握把可以搬動（連子任務），往右拖就是子任務（`TaskDrag`，放置的層數由指標的水平位置決定）；
+ * 最下面的「Add a task」加在最後。頂端列的 Tasks 視窗也列出這裡的項目（`bujo/allTasks.ts`）。
+ */
+const TaskCard = memo(function TaskCard(props: {
+  card: Card;
+  selected: boolean;
+  linkTarget: boolean;
+  onHeight: (id: string, h: number) => void;
+  onText: (id: string, text: string) => void;
+  onArchive: (id: string, archived: boolean) => void;
+  onExit: () => void;
+}) {
+  const { card, onHeight, onText } = props;
+  const archived = card.ref.kind === "task" && card.ref.archived === true;
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const report = () => onHeight(card.id, el.offsetHeight);
+    report();
+    const ro = new ResizeObserver(report);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [card.id, onHeight]);
+  const rows = useMemo(() => taskRows(card.text), [card.text]);
+  const { done, total } = taskProgress(card.text);
+  const [draft, setDraft] = useState("");
+  // 名稱打字時先放在這裡，離開或按 Enter 才寫回（每打一個字就改行號，項目的焦點會亂）
+  const saved = useMemo(() => taskTitle(card.text), [card.text]);
+  const [title, setTitle] = useState(saved);
+  useEffect(() => setTitle(saved), [saved]);
+  const input = (line: number) => ref.current?.querySelector<HTMLInputElement>(line < 0 ? "input.tk-add" : `input[data-line="${line}"]`);
+  const focusAt = (el: HTMLInputElement | null | undefined, at: "start" | "end" | number) => {
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    const n = at === "start" ? 0 : at === "end" ? el.value.length : Math.min(at, el.value.length);
+    el.setSelectionRange(n, n);
+  };
+  /** 改完內容後要把焦點放到哪一項（行號；-1 是「Add a task」） */
+  const focusNext = useRef<{ line: number; at: "start" | "end" | number } | null>(null);
+  useLayoutEffect(() => {
+    const f = focusNext.current;
+    if (!f) return;
+    focusNext.current = null;
+    focusAt(input(f.line), f.at);
+  });
+  const set = (text: string, focus?: { line: number; at: "start" | "end" | number }) => {
+    if (focus) focusNext.current = focus;
+    onText(card.id, text);
+  };
+  /** 拖曳中：搬哪一行、放到哪一行前面、第幾層，與畫插入線的位置（卡片內的座標） */
+  const [drag, setDrag] = useState<{ line: number; slot: number; depth: number; top: number } | null>(null);
+  const startDrag = (e: React.PointerEvent<HTMLElement>, r: (typeof rows)[number]) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const body = ref.current?.querySelector<HTMLElement>(".tk-body");
+    if (!body) return;
+    const grip = e.currentTarget;
+    grip.setPointerCapture(e.pointerId);
+    (document.activeElement as HTMLElement | null)?.blur();
+    const text = card.text;
+    const x0 = e.clientX;
+    let cur: typeof drag = null;
+    const move = (ev: PointerEvent) => {
+      const rect = body.getBoundingClientRect();
+      const scale = rect.width / body.offsetWidth || 1;
+      const y = (ev.clientY - rect.top) / scale + body.scrollTop;
+      const els = [...body.querySelectorAll<HTMLElement>(".tk-row[data-row]")];
+      // 指標在哪一列的上半／下半：放在那一列前面／後面（後面＝下一列前面，最後是全部的最後）
+      let slot = lines(text).length;
+      let top = els.length ? els[els.length - 1].offsetTop + els[els.length - 1].offsetHeight : 0;
+      for (let k = 0; k < els.length; k++) {
+        const el = els[k];
+        if (y < el.offsetTop + el.offsetHeight / 2) {
+          slot = Number(el.dataset.row);
+          top = el.offsetTop;
+          break;
+        }
+      }
+      const { min, max } = dropDepths(text, r.line, slot);
+      const depth = Math.min(max, Math.max(min, r.depth + Math.round((ev.clientX - x0) / scale / TASK_INDENT)));
+      cur = { line: r.line, slot, depth, top };
+      setDrag(cur);
+    };
+    const up = () => {
+      grip.removeEventListener("pointermove", move);
+      grip.removeEventListener("pointerup", up);
+      grip.removeEventListener("pointercancel", up);
+      setDrag(null);
+      if (!cur) return;
+      const next = moveTaskRow(card.text, cur.line, cur.slot, cur.depth);
+      if (next !== card.text) onText(card.id, next);
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", up);
+    grip.addEventListener("pointercancel", up);
+  };
+  /** 第 i 項（超過最後一項是「Add a task」） */
+  const go = (i: number) => focusAt(input(i >= rows.length ? -1 : rows[Math.max(0, i)].line), "end");
+  const exit = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    e.preventDefault();
+    e.currentTarget.blur();
+    props.onExit();
+  };
+  const rowKey = (e: React.KeyboardEvent<HTMLInputElement>, i: number) => {
+    e.stopPropagation();
+    if (e.nativeEvent.isComposing) return;
+    const r = rows[i];
+    const el = e.currentTarget;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const a = el.selectionStart ?? el.value.length;
+      const res = addTaskRow(setTaskRowText(card.text, r.line, el.value.slice(0, a)), el.value.slice(a), r.line);
+      set(res.text, { line: res.line, at: "start" });
+    } else if (e.key === "Tab") {
+      e.preventDefault();
+      const next = indentTaskRow(card.text, r.line, e.shiftKey ? -1 : 1);
+      if (next !== card.text) set(next, { line: r.line, at: el.selectionStart ?? "end" });
+    } else if (e.key === "Backspace" && !el.value && r.depth > 0) {
+      e.preventDefault();
+      set(indentTaskRow(card.text, r.line, -1), { line: r.line, at: "end" });
+    } else if (e.key === "Backspace" && !el.value) {
+      e.preventDefault();
+      const prev = rows[i - 1];
+      set(removeTaskRow(card.text, r.line), { line: prev ? prev.line : -1, at: "end" });
+    } else if (e.key === "ArrowUp" && i > 0) {
+      e.preventDefault();
+      go(i - 1);
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      go(i + 1);
+    } else if (e.key === "Escape") exit(e);
+  };
+  return (
+    <div
+      ref={ref}
+      className={`board-card task${archived ? " archived" : ""}${props.selected ? " selected" : ""}${props.linkTarget ? " link-target" : ""}${card.color ? ` c-${card.color}` : ""}${lookClass(card)}`}
+      data-id={card.id}
+      style={cardStyle(card)}
+    >
+      <div className="bc-head tk-head" title="Drag to move">
+        <span className="bc-icon">
+          <CheckboxIcon />
+        </span>
+        <input
+          className="tk-title"
+          value={title}
+          placeholder="Tasks"
+          aria-label="Task list name"
+          title="Click to rename"
+          onChange={(e) => setTitle(e.target.value)}
+          onBlur={() => title !== saved && set(setTaskTitle(card.text, title))}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === "Enter") {
+              e.preventDefault();
+              if (title !== saved) set(setTaskTitle(card.text, title));
+              go(rows.length);
+            } else if (e.key === "Escape") {
+              setTitle(saved);
+              exit(e);
+            }
+          }}
+        />
+        {total > 0 && (
+          <span className="tk-count">
+            {done}/{total}
+          </span>
+        )}
+        {done > 0 && (
+          <button className="tk-clear board-ui" title="Remove the completed tasks" onPointerDown={(e) => e.stopPropagation()} onClick={() => set(clearDoneRows(card.text))}>
+            Clear done
+          </button>
+        )}
+        <button
+          className={`tk-archive board-ui${archived ? " on" : ""}`}
+          title={archived ? "Unarchive: show it in Tasks again" : "Archive: hide it from Tasks"}
+          aria-label={archived ? "Unarchive" : "Archive"}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => props.onArchive(card.id, !archived)}
+        >
+          <ArchiveIcon />
+          {archived && <span>Archived</span>}
+        </button>
+      </div>
+      {total > 0 && (
+        <div className="tk-bar">
+          <span style={{ width: `${(done / total) * 100}%` }} />
+        </div>
+      )}
+      <div className="bc-body tk-body" style={card.h === null ? { maxHeight: CARD_AUTO_MAX_H } : undefined}>
+        {rows.map((r, i) => (
+          <div
+            key={r.line}
+            data-row={r.line}
+            className={`tk-row t-${r.state}${r.depth ? " sub" : ""}${drag && subtreeOf(drag.line, rows).includes(r.line) ? " dragging" : ""}`}
+            style={r.depth ? { paddingLeft: 4 + r.depth * TASK_INDENT } : undefined}
+          >
+            <span className="tk-grip" title="Drag to move · drag right to make it a sub-task" onPointerDown={(e) => startDrag(e, r)}>
+              <GripIcon />
+            </span>
+            <TaskGlyph state={r.state} box={r.state === "open" || r.state === "done"} onClick={() => set(toggleTaskRow(card.text, r.line))} />
+            <input
+              className="tk-input"
+              data-line={r.line}
+              value={r.text}
+              placeholder={r.depth ? "Sub-task" : "Task"}
+              title="Tab: make it a sub-task · Shift+Tab: move it out"
+              onChange={(e) => set(setTaskRowText(card.text, r.line, e.target.value))}
+              onKeyDown={(e) => rowKey(e, i)}
+            />
+            <button className="tk-del" title="Delete this task" tabIndex={-1} onClick={() => set(removeTaskRow(card.text, r.line))}>
+              <CloseIcon />
+            </button>
+          </div>
+        ))}
+        {drag && <div className="tk-drop" style={{ top: drag.top, left: 26 + drag.depth * TASK_INDENT }} />}
+        <div className="tk-row tk-new">
+          <span className="tk-plus">
+            <PlusIcon />
+          </span>
+          <input
+            className="tk-input tk-add"
+            value={draft}
+            placeholder="Add a task"
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === "Enter") {
+                e.preventDefault();
+                if (!draft.trim()) return;
+                set(addTaskRow(card.text, draft).text, { line: -1, at: "end" });
+                setDraft("");
+              } else if ((e.key === "ArrowUp" || (e.key === "Backspace" && !draft)) && rows.length) {
+                e.preventDefault();
+                go(rows.length - 1);
+              } else if (e.key === "Escape") exit(e);
+            }}
+          />
+        </div>
+      </div>
+      {(["top", "right", "bottom", "left"] as const).map((side) => (
+        <span key={side} className={`bc-dot ${side}`} data-connect={card.id} title="Drag to another card to connect" />
+      ))}
+      <span className="bc-resize width" data-resize={card.id} data-mode="width" />
+      <span className="bc-resize both" data-resize={card.id} data-mode="both" title="Drag to resize · double-click for automatic height" />
+    </div>
+  );
+});
+
 /* ─── 便利貼 ─── */
 
 const NoteCard = memo(function NoteCard(props: {
@@ -2676,7 +3146,7 @@ const MediaCard = memo(function MediaCard(props: { card: Card; selected: boolean
       </div>
     );
   } else if (ref.type === "image") {
-    body = <img className="bm-img" src={mediaUrl(ref.src)} alt="" draggable={false} onError={() => setBroken(true)} />;
+    body = <img className="bm-img" src={mediaUrl(ref.src)} alt="" draggable={false} onError={() => void fetchMissingMedia(ref.src).then((ok) => !ok && setBroken(true))} />;
   } else if (ref.type === "video") {
     body = (
       <video
@@ -2685,7 +3155,7 @@ const MediaCard = memo(function MediaCard(props: { card: Card; selected: boolean
         controls={selected}
         preload="metadata"
         playsInline
-        onError={() => setBroken(true)}
+        onError={() => void fetchMissingMedia(ref.src).then((ok) => !ok && setBroken(true))}
       />
     );
   } else {
@@ -2771,12 +3241,13 @@ function canCopyImage(c: Card): boolean {
 
 /* ─── 新增的種類（工具列 Insert ▾ 與右鍵選單共用；便利貼、頁面另外有自己的按鈕） ─── */
 
-type InsertKind = "section" | "map" | "media" | "code" | "draw" | "table" | "annot";
+type InsertKind = "section" | "map" | "media" | "code" | "task" | "draw" | "table" | "annot";
 const INSERTS: { id: InsertKind; icon: React.ReactNode; label: string; hint: string }[] = [
   { id: "section", icon: <SectionIcon />, label: "Section", hint: "Group cards" },
   { id: "map", icon: <MindMapIcon />, label: "Mind map", hint: "Tab / Enter to grow" },
   { id: "media", icon: <ImageIcon />, label: "Image or video", hint: "Or paste one" },
   { id: "code", icon: <span className="bt-code">{"</>"}</span>, label: "Code", hint: "Or paste a ``` block" },
+  { id: "task", icon: <CheckboxIcon />, label: "Tasks", hint: "A to-do list" },
   { id: "draw", icon: <DrawIcon />, label: "Diagram", hint: "Shapes and arrows" },
   { id: "table", icon: <SheetIcon />, label: "Table", hint: "Or paste cells" },
   { id: "annot", icon: <BrushIcon />, label: "Annotation", hint: "From your Drawer" },
@@ -2830,8 +3301,8 @@ const DrawCard = memo(function DrawCard(props: { card: Card; selected: boolean; 
 });
 
 /**
- * 表格卡片：白板上直接顯示表格（照格式算好的值，標題列、標題欄、表尾列另外上色）；
- * 連按兩下、Edit 或右鍵「Edit table」用完整的 Excel 編輯。
+ * 表格卡片的唯讀預覽（照格式算好的值，標題列、標題欄、表尾列另外上色）：某天白板上的卡片（`daycard`）用，
+ * 連按兩下打開那天的白板。可以直接操作的是 `LiveSheetCard`。
  */
 const SheetCard = memo(function SheetCard(props: { card: Card; selected: boolean; linkTarget: boolean; onEdit: (id: string) => void }) {
   const { card, selected } = props;
@@ -2852,9 +3323,9 @@ const SheetCard = memo(function SheetCard(props: { card: Card; selected: boolean
                 <tbody>
                   {t.rows.map((r, ri) => (
                     <tr key={ri}>
-                      {r.map((cell, ci) => (
-                        <td key={ci} className={`${cell.head ? "h" : ""}${cell.b ? " b" : ""}${cell.i ? " i" : ""}`} style={{ textAlign: cell.align }}>
-                          {cell.text}
+                      {r.map((x, ci) => (
+                        <td key={ci} className={`${x.head ? "h" : ""}${x.b ? " b" : ""}${x.i ? " i" : ""}`} style={{ textAlign: x.align }}>
+                          {x.text}
                         </td>
                       ))}
                     </tr>
@@ -2867,17 +3338,53 @@ const SheetCard = memo(function SheetCard(props: { card: Card; selected: boolean
         ) : (
           <div className="bm-broken">
             <SheetIcon />
-            <span>Empty table · double-click to edit</span>
+            <span>Empty table</span>
           </div>
         )}
       </div>
-      <button className="bd-edit board-ui" title="Edit this table (or double-click it)" onPointerDown={(e) => e.stopPropagation()} onClick={() => props.onEdit(card.id)}>
-        <PencilIcon /> Edit
-      </button>
       {(["top", "right", "bottom", "left"] as const).map((side) => (
         <span key={side} className={`bc-dot ${side}`} data-connect={card.id} title="Drag to another card to connect" />
       ))}
       <span className="bc-resize both" data-resize={card.id} data-mode="both" title="Drag to resize" />
+    </div>
+  );
+});
+
+/**
+ * 白板上直接操作的表格（使用者：「表格直接在白板上」「它的感覺會像圖片般 沒有其他外物 但保留基礎的操作」）：
+ * 沒有卡片的底色、外框與按鈕，只有表格本身；裡面是 Excel 的畫布（`SheetView` 的 `board`：選取、打字、公式、
+ * 拖曳增減列欄與改欄寬、欄名列與列號、右鍵選單、復原），跟著白板縮放，卡片大小跟著表格（`onSize`）。
+ * 拖表格的名稱或握把搬動卡片（`onGrab`）；完整的 Excel 用名稱上的右鍵「Edit table」。
+ */
+const LiveSheetCard = memo(function LiveSheetCard(props: {
+  card: Card;
+  /** 活頁簿 JSON（Dock 的 Excel 文件或卡片自己的） */
+  json: string;
+  /** 白板的縮放 */
+  scale: number;
+  selected: boolean;
+  linkTarget: boolean;
+  /** 改了就換成新的值：選取第一格並拿到焦點 */
+  focus: number;
+  onModify: (id: string, fn: (wb: Workbook) => Workbook) => void;
+  onSize: (id: string, w: number, h: number) => void;
+  onExit: (id: string) => void;
+  onGrab: (e: React.PointerEvent) => void;
+}) {
+  const { card, onModify, onSize, onExit, onGrab } = props;
+  const id = card.id;
+  const modify = useCallback((fn: (wb: Workbook) => Workbook) => onModify(id, fn), [id, onModify]);
+  const size = useCallback((w: number, h: number) => onSize(id, w, h), [id, onSize]);
+  const exit = useCallback(() => onExit(id), [id, onExit]);
+  const board = useMemo(() => ({ scale: props.scale, focus: props.focus, onSize: size, onExit: exit, onGrab }), [props.scale, props.focus, size, exit, onGrab]);
+  return (
+    <div className={`board-card media sheet live${props.selected ? " selected" : ""}${props.linkTarget ? " link-target" : ""}`} data-id={id} style={cardStyle(card)}>
+      <div className="bm-live bt-live">
+        <SheetView json={props.json} onModify={modify} board={board} />
+      </div>
+      {(["top", "right", "bottom", "left"] as const).map((side) => (
+        <span key={side} className={`bc-dot ${side}`} data-connect={id} title="Drag to another card to connect" />
+      ))}
     </div>
   );
 });

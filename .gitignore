@@ -25,3 +25,7 @@ dist-ssr
 
 # 網頁 Demo 的輸出（npm run build:demo）
 dist-demo
+
+# Docker 版的前端（npm run build:web）與伺服器的編譯結果
+dist-web
+server/target

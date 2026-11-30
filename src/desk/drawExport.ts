@@ -1,5 +1,5 @@
 import type { Color } from "../editor/inline";
-import { mediaUrl } from "../editor/media";
+import { fetchMedia } from "../editor/media";
 import {
   arrowHead,
   contentBounds,
@@ -100,7 +100,7 @@ export async function loadImages(d: Diagram): Promise<Record<string, string>> {
       continue;
     }
     try {
-      const res = await fetch(mediaUrl(s.src));
+      const res = await fetchMedia(s.src);
       if (!res.ok) continue;
       const blob = await res.blob();
       out[s.src] = await new Promise<string>((ok, bad) => {

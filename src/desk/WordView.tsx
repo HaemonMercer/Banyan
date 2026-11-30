@@ -157,7 +157,7 @@ export function WordView(props: { value: string; onChange: (md: string) => void;
 
   const fitWidth = () => {
     const el = scroller.current;
-    if (el) setZoom(Math.round(Math.max(0.5, Math.min(2, (el.clientWidth - 48) / paper.w)) * 100) / 100);
+    if (el) setZoom(Math.round(Math.max(0.3, Math.min(2, (el.clientWidth - 48) / paper.w)) * 100) / 100);
   };
   // 打開時視窗比一頁窄：縮小到整頁寬度看得到（跟 Pages 的「符合寬度」一樣）
   useEffect(() => {

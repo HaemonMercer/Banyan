@@ -1,4 +1,4 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { call, hasBackend } from "../shell/backend";
 import { isBlank, isDateKey } from "../journal/journal";
 import type { DocStore } from "../journal/useJournals";
 import { cleanName, pageKey } from "./pageRef";
@@ -32,14 +32,14 @@ export function localPageStore(storage: Storage): DocStore {
 
 function tauriPageStore(): DocStore {
   return {
-    list: () => invoke<string[]>("page_list"),
-    read: (name) => invoke<string>("page_read", { name }),
-    write: (name, content) => invoke<void>("page_write", { name, content: isBlank(content) ? "" : content }),
+    list: () => call<string[]>("page_list"),
+    read: (name) => call<string>("page_read", { name }),
+    write: (name, content) => call<void>("page_write", { name, content: isBlank(content) ? "" : content }),
   };
 }
 
 export function defaultPageStore(): DocStore {
-  return isTauri() ? tauriPageStore() : localPageStore(window.localStorage);
+  return hasBackend() ? tauriPageStore() : localPageStore(window.localStorage);
 }
 
 /** 連結的目標：日記的某一天，或某個頁面。 */

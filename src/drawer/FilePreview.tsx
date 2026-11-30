@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import DOMPurify from "dompurify";
 import { highlightCode } from "../editor/codeHighlight";
 import { renderEmbedded } from "../editor/embed";
-import { mediaUrl, PURIFY } from "../editor/media";
+import { ensureMedia, fetchMedia, mediaUrl, PURIFY } from "../editor/media";
 import { addImported, baseName, unzip } from "../sheet/importer";
 import { importTables, readSpreadsheet } from "../sheet/formats";
 import { newWorkbook, serializeWorkbook } from "../sheet/model";
@@ -53,7 +53,7 @@ const clean = (html: string) => DOMPurify.sanitize(html, PURIFY) as string;
 
 async function load(name: string, src: string, urls: string[]): Promise<Loaded> {
   const kind = previewKind(name, src);
-  const res = await fetch(mediaUrl(src));
+  const res = await fetchMedia(src);
   if (!res.ok) throw new Error(`Couldn't read the file (${res.status})`);
   const bytes = new Uint8Array(await res.arrayBuffer());
   const save = blobber(urls);
@@ -188,9 +188,7 @@ export function FilePreview(props: {
 
   if (kind === "image") return <img src={url} alt={name} />;
   if (kind === "video") return <video src={url} controls />;
-  if (kind === "audio") return <audio src={url} controls />;
-  // HTML 不讓它跑程式（sandbox）
-  if (kind === "pdf" || kind === "html") return <iframe src={url} title={name} sandbox={kind === "html" ? "" : undefined} />;
+  if (kind === "audio" || kind === "pdf" || kind === "html") return <DirectFile kind={kind} name={name} src={src} url={url} />;
 
   switch (loaded.kind) {
     case "loading":
@@ -274,4 +272,32 @@ export function FilePreview(props: {
         </div>
       );
   }
+}
+
+/**
+ * 直接給網址顯示的檔案（音訊、PDF、網頁）：本機還沒有（另一台裝置加的，Vault 上有）就先下載。
+ * 圖片、影片不用：`installMediaFallback` 在載入失敗時下載。
+ */
+function DirectFile(props: { kind: "audio" | "pdf" | "html"; name: string; src: string; url: string }) {
+  const { kind, name, src, url } = props;
+  const [ready, setReady] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    setReady(null);
+    void ensureMedia(src).then((ok) => live && setReady(ok));
+    return () => {
+      live = false;
+    };
+  }, [src]);
+  if (ready === null) return <div className="dr-empty">Opening…</div>;
+  if (!ready)
+    return (
+      <div className="dr-empty">
+        <strong>Can't open this file</strong>
+        It isn't on this device or your Vault.
+      </div>
+    );
+  if (kind === "audio") return <audio src={url} controls />;
+  // HTML 不讓它跑程式（sandbox）
+  return <iframe src={url} title={name} sandbox={kind === "html" ? "" : undefined} />;
 }

@@ -16,7 +16,7 @@ import "./bujo.css";
  */
 export function DayAgenda(props: { date: string; now: string; journals: Docs; pages: Docs }) {
   const { date, now, journals, pages } = props;
-  const all = useMemo(() => collectAll(journals.contents, pages.contents), [journals.contents, pages.contents]);
+  const all = useMemo(() => collectAll(journals.view, pages.view), [journals.view, pages.view]);
   const { scheduled, overdue } = useMemo(() => agendaFor(all, date, now), [all, date, now]);
   if (!scheduled.length && !overdue.length) return null;
 

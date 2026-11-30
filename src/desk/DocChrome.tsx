@@ -47,9 +47,29 @@ const keepFocus = (e: React.MouseEvent) => {
   if (!(e.target as HTMLElement).closest("input, select, textarea")) e.preventDefault();
 };
 
+/**
+ * 元素（或它的外層）比 max 窄：手機、平板直放、Dock 分割成好幾欄、視窗很小的時候。
+ * 量的是文件這一區的寬度，不是整個視窗，所以分割視窗也對。工具列只留圖示、檢閱器蓋在文件上（desk.css）。
+ */
+function useNarrowArea(ref: RefObject<HTMLElement | null>, max: number, parent = false): boolean {
+  const [narrow, setNarrow] = useState(false);
+  useLayoutEffect(() => {
+    const el = parent ? ref.current?.parentElement : ref.current;
+    if (!el) return;
+    const measure = () => setNarrow(el.clientWidth > 0 && el.clientWidth < max);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref, max, parent]);
+  return narrow;
+}
+
 export function Toolbar(props: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const compact = useNarrowArea(ref, 640);
   return (
-    <div className="dc-toolbar editor-ui no-box" role="toolbar" onMouseDown={keepFocus}>
+    <div ref={ref} className={`dc-toolbar editor-ui no-box${compact ? " compact" : ""}`} role="toolbar" onMouseDown={keepFocus}>
       {props.children}
     </div>
   );
@@ -152,8 +172,11 @@ export const InspectorClose = createContext<(() => void) | null>(null);
 export function Inspector(props: { title: string; children: ReactNode; tabs?: { id: string; label: string }[]; tab?: string; onTab?: (id: string) => void }) {
   const close = useContext(InspectorClose);
   const fold = close && <CollapseBtn side="right" title="Hide the inspector" onClick={close} />;
+  // 文件這一區不夠放檢閱器＋一頁紙：檢閱器蓋在文件右邊
+  const ref = useRef<HTMLElement>(null);
+  const overlay = useNarrowArea(ref, 760, true);
   return (
-    <aside className="dc-insp editor-ui no-box" onMouseDown={keepFocus} aria-label={props.title}>
+    <aside ref={ref} className={`dc-insp editor-ui no-box${overlay ? " overlay" : ""}`} onMouseDown={keepFocus} aria-label={props.title}>
       {props.tabs ? (
         <div className="dc-insp-tabs" role="tablist">
           {props.tabs.map((t) => (
@@ -1283,9 +1306,13 @@ function SidesField(props: { label: string; value: Sides | undefined; onSet: (v:
 
 const LINE_SPACINGS = [1, 1.15, 1.5, 2, 2.5, 3];
 
-/** 檢閱器（或側欄）開著哪一個（記住，下次打開一樣） */
+/** 手機大小的視窗：檢閱器蓋在文件上（desk.css），一開始收起來、也不記住開關 */
+const narrowScreen = () => typeof window !== "undefined" && window.innerWidth < 760;
+
+/** 檢閱器（或側欄）開著哪一個（記住，下次打開一樣；手機大小的視窗不記） */
 export function usePanel<T extends string>(key: string, initial: T | null): [T | null, (p: T | null) => void] {
   const [panel, setPanelRaw] = useState<T | null>(() => {
+    if (narrowScreen()) return null;
     try {
       const v = localStorage.getItem(`banyan.inspector.${key}`);
       return v === null ? initial : v === "" ? null : (v as T);
@@ -1295,6 +1322,7 @@ export function usePanel<T extends string>(key: string, initial: T | null): [T |
   });
   const setPanel = (p: T | null) => {
     setPanelRaw(p);
+    if (narrowScreen()) return;
     try {
       localStorage.setItem(`banyan.inspector.${key}`, p ?? "");
     } catch {
