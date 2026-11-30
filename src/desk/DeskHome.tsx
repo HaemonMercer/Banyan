@@ -43,6 +43,7 @@ import { boxSelect, Menu, MenuRow } from "../drawer/ui";
 import "./board.css";
 import "./desk.css";
 import "../drawer/drawer.css";
+import { confirmDialog } from "../ui/dialogs";
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
@@ -188,8 +189,8 @@ export function DeskView(props: {
       setAdding({ base: t.id === "blank" ? "Untitled" : t.label, content: fileFromTemplate(t.id) });
     }
   };
-  function deleteTemplate(n: string) {
-    if (window.confirm(`Delete the template “${n}”? Files made from it are kept.`)) templates.update(n, "");
+  async function deleteTemplate(n: string) {
+    if (await confirmDialog({ message: `Delete the template “${n}”? Files made from it are kept.`, ok: "Delete", danger: true })) templates.update(n, "");
   }
   /** 把檔案（白板＋Dock）存成範本 */
   const saveTemplate = (name: string) => {
@@ -201,11 +202,11 @@ export function DeskView(props: {
   /** 打開：檔案就打開，範本就用它建立新檔案 */
   const open = (name: string) => (inTemplates ? fromTemplate(name) : props.onOpen(name));
   /** 刪掉（好幾個也只問一次） */
-  const remove = (list: string[]) => {
+  const remove = async (list: string[]) => {
     if (!list.length) return;
     if (!inTemplates) return props.onDelete(list);
     if (list.length === 1) return deleteTemplate(list[0]);
-    if (window.confirm(`Delete ${list.length} templates? Files made from them are kept.`)) for (const n of list) templates.update(n, "");
+    if (await confirmDialog({ message: `Delete ${list.length} templates? Files made from them are kept.`, ok: "Delete", danger: true })) for (const n of list) templates.update(n, "");
   };
   const rename = (from: string, to: string | null) => {
     setRenaming(null);

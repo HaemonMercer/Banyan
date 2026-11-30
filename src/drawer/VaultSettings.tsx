@@ -22,6 +22,7 @@ import { defaultPageStore } from "../pages/pages";
 import { defaultDeskStore } from "../desk/store";
 import { defaultDayBoardStore } from "../journal/dayBoards";
 import { storageInfo } from "../shell/storage";
+import { confirmDialog } from "../ui/dialogs";
 
 /** 設定畫面的 Vault 區塊：登入（伺服器網址＋密碼）、同步狀態、衝突 */
 export function VaultSection() {
@@ -202,7 +203,7 @@ export function VaultSignIn(props: { onSignedIn: () => void; autoFocus?: boolean
 function ClearCopies() {
   const [busy, setBusy] = useState(false);
   const clear = async () => {
-    if (!window.confirm("Remove the notes downloaded to this device? They stay in your Vault and download again when you open them. Changes not yet synced are kept.")) return;
+    if (!(await confirmDialog({ message: "Remove the notes downloaded to this device? They stay in your Vault and download again when you open them. Changes not yet synced are kept.", ok: "Remove" }))) return;
     setBusy(true);
     try {
       const dir = (await storageInfo().catch(() => null))?.dir ?? "";

@@ -69,6 +69,7 @@ import { DOCK_IMPORT, importAsDoc, saveImported } from "./docImport";
 import { loadCollapsed, loadDockDoc, loadPanes, saveCollapsed, saveDockDoc, savePanes } from "./store";
 import { newId } from "./board";
 import { useWheelZoom } from "./wheelZoom";
+import { confirmDialog } from "../ui/dialogs";
 
 /** Dock 比這個窄時文件清單自動收起（1280px 視窗＋側邊欄約 1030px） */
 const DOCK_NARROW = 1100;
@@ -323,25 +324,25 @@ export function Dock(props: {
     onChange((f) => addFolder(f, undefined, ids ?? [], id).file);
     setRenaming(id);
   };
-  const deleteDocs = (ids: string[]) => {
+  const deleteDocs = async (ids: string[]) => {
     const gone = file.docs.filter((d) => ids.includes(d.id));
     if (!gone.length) return;
     const what = gone.length === 1 ? `“${gone[0].title}”` : `${gone.length} documents`;
-    if (!window.confirm(`Delete ${what} from the Dock? This can't be undone.`)) return;
+    if (!(await confirmDialog({ message: `Delete ${what} from the Dock? This can't be undone.`, ok: "Delete", danger: true }))) return;
     onChange((f) => removeDocs(f, ids));
     setPick(noPick());
     if (doc && ids.includes(doc.id)) props.onActive(file.docs.find((d) => !ids.includes(d.id))?.id ?? null);
   };
   /** 刪掉資料夾：預設把文件搬出來；withDocs 連文件一起刪（要確認） */
-  const deleteFolder = (id: string, withDocs: boolean) => {
+  const deleteFolder = async (id: string, withDocs: boolean) => {
     const folder = file.folders?.find((x) => x.id === id);
     if (!folder) return;
     const inside = file.docs.filter((d) => d.folder === id);
     const n = inside.length;
     const docs = `${n} ${n === 1 ? "document" : "documents"}`;
     if (withDocs) {
-      if (!window.confirm(`Delete the folder “${folder.name}” and its ${docs}? This can't be undone.`)) return;
-    } else if (n && !window.confirm(`Delete the folder “${folder.name}”? Its ${docs} will move out of the folder.`)) return;
+      if (!(await confirmDialog({ message: `Delete the folder “${folder.name}” and its ${docs}? This can't be undone.`, ok: "Delete", danger: true }))) return;
+    } else if (n && !(await confirmDialog({ message: `Delete the folder “${folder.name}”? Its ${docs} will move out of the folder.`, ok: "Delete" }))) return;
     onChange((f) => removeFolder(f, id, withDocs));
     if (withDocs) {
       const ids = inside.map((d) => d.id);

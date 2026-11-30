@@ -23,6 +23,7 @@ import { dayTitle } from "./journal";
 import type { Card } from "../desk/board";
 import type { Docs } from "./useJournals";
 import "./cardLibrary.css";
+import { toast as showToast } from "../ui/dialogs";
 
 /**
  * Card Library（側邊欄的獨立頁面，參考 Heptabase 的 Card Library）：所有日子白板上的卡片排成一格一格，
@@ -193,12 +194,12 @@ export function CardLibrary(props: {
   }, [all]);
 
   const [adding, setAdding] = useState<{ keys: string[]; x: number; y: number; above?: boolean } | null>(null);
-  const [toast, setToast] = useState<{ text: string; file?: string; undo?: () => void } | null>(null);
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), toast.undo ? 8000 : 4000);
-    return () => clearTimeout(t);
-  }, [toast]);
+  /** 底部提示（`ui/dialogs.tsx` 的 `toast`，和 App 其他地方同一個） */
+  const setToast = (o: { text: string; file?: string; undo?: () => void }) =>
+    void showToast({
+      text: o.text,
+      action: o.undo ? { label: "Undo", run: o.undo } : o.file ? { label: "Open", run: () => props.onOpenFile?.(o.file!) } : undefined,
+    });
 
   // 頁面上的選取（挑選模式不用）：只留還在的卡片
   const [selRaw, setSel] = useState<string[]>([]);
@@ -531,27 +532,6 @@ export function CardLibrary(props: {
         />
       )}
       {box && <div className="cl-box" style={{ left: box.x0, top: box.y0, width: box.x1 - box.x0, height: box.y1 - box.y0 }} />}
-      {toast && (
-        <div className="jc-toast" role="status">
-          {toast.text}
-          {toast.file && (
-            <button className="journal-link" onClick={() => props.onOpenFile?.(toast.file!)}>
-              Open
-            </button>
-          )}
-          {toast.undo && (
-            <button
-              className="journal-link"
-              onClick={() => {
-                toast.undo!();
-                setToast(null);
-              }}
-            >
-              Undo
-            </button>
-          )}
-        </div>
-      )}
     </div>
   );
 }

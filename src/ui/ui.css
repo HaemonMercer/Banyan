@@ -1,0 +1,145 @@
+/*
+ * App 共用的基本元件（src/ui/）：只用 editor.css 的 --ed-* 變數，深色模式自動跟著。
+ * 對話框在所有選單、白板、Draw 之上（目前最高的是 9000）。
+ */
+
+.ui-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: grid;
+  place-items: start center;
+  padding: 18vh 16px 16px;
+  background: rgb(15 15 15 / 30%);
+  animation: ui-fade 0.12s ease-out;
+}
+.ui-dialog {
+  width: min(400px, 100%);
+  padding: 18px 20px 14px;
+  border-radius: 12px;
+  background: var(--ed-popover);
+  box-shadow: var(--ed-shadow);
+  color: var(--ed-text);
+  font-family: var(--ed-font);
+}
+.ui-dialog-title {
+  margin-bottom: 6px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.ui-dialog-text {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ed-text-soft);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ui-dialog-input {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--ed-faint);
+  border-radius: 6px;
+  background: var(--ed-bg);
+  color: var(--ed-text);
+  font: inherit;
+  font-size: 14px;
+  outline: none;
+}
+.ui-dialog-input:focus {
+  border-color: var(--ed-accent);
+  box-shadow: 0 0 0 3px var(--ed-accent-ring);
+}
+.ui-dialog-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.ui-btn {
+  min-height: 30px;
+  padding: 0 14px;
+  border: 1px solid var(--ed-faint);
+  border-radius: 6px;
+  background: var(--ed-bg);
+  color: var(--ed-text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.ui-btn:hover {
+  background: var(--ed-hover);
+}
+.ui-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ed-accent-ring);
+}
+.ui-btn.primary {
+  border-color: transparent;
+  background: var(--ed-accent);
+  color: #fff;
+  font-weight: 600;
+}
+.ui-btn.primary:hover {
+  background: color-mix(in srgb, var(--ed-accent) 88%, #000);
+}
+.ui-btn.danger {
+  background: var(--ed-danger);
+}
+.ui-btn.danger:hover {
+  background: color-mix(in srgb, var(--ed-danger) 88%, #000);
+}
+
+.ui-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 9500;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 32px);
+  padding: 6px 8px 6px 14px;
+  border: 1px solid var(--ed-faint);
+  border-radius: 10px;
+  background: var(--ed-popover);
+  box-shadow: var(--ed-shadow);
+  color: var(--ed-text);
+  font-family: var(--ed-font);
+  font-size: 13px;
+  transform: translateX(-50%);
+  animation: ui-fade 0.12s ease-out;
+}
+.ui-toast-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-toast-btn {
+  flex: none;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--ed-accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ui-toast-btn:hover {
+  background: var(--ed-hover);
+}
+
+@keyframes ui-fade {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-dialog-backdrop,
+  .ui-toast {
+    animation: none;
+  }
+}

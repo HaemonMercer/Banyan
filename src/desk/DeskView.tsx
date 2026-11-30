@@ -18,6 +18,7 @@ import { forgetCamera, loadDockDoc, saveDockDoc, touchFile } from "./store";
 import { Whiteboard, type SendTarget } from "./Whiteboard";
 import "./board.css";
 import "./desk.css";
+import { alertDialog } from "../ui/dialogs";
 
 export type DeskTab = "board" | "dock" | "tasks";
 
@@ -91,7 +92,7 @@ export function FileTitle(props: { name: string; onRename: (to: string) => Promi
         className="doc-title-input"
         onDone={(v) => {
           setEditing(false);
-          if (v !== null && v.trim() && v.trim() !== props.name) void props.onRename(v).then((err) => err && window.alert(err));
+          if (v !== null && v.trim() && v.trim() !== props.name) void props.onRename(v).then((err) => void (err && alertDialog(err)));
         }}
       />
     );
@@ -121,7 +122,7 @@ export function FileView(props: {
   now: string;
   onOpenRef: (ref: CardRef) => void;
   /** 刪除卡片指向的頁面或日記（App 確認），回傳是否刪了 */
-  onDeleteRef?: (ref: CardRef) => boolean;
+  onDeleteRef?: (ref: CardRef) => boolean | Promise<boolean>;
   /** 資料庫的列標題連到同名頁面 */
   onOpenPage: (title: string) => void;
   hasPage: (title: string) => boolean;

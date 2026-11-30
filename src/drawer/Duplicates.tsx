@@ -3,6 +3,7 @@ import { CloseIcon, CopyIcon, TrashIcon } from "../editor/icons";
 import { duplicateGroups, extraCopies, placeKey, placeLabel, removePlace, setFilesTrashed, type Place } from "./files";
 import type { Library } from "./model";
 import { PlaceRow } from "./FilesPane";
+import { confirmDialog } from "../ui/dialogs";
 
 /**
  * 重複內容：加入檔案前的確認（`DuplicatePrompt`）與整個 Drawer 的重複檢查工具（`DuplicateFinder`）。
@@ -90,15 +91,15 @@ export function DuplicateFinder(props: {
   const groups = useMemo(() => duplicateGroups(lib), [lib]);
   const extras = groups.flatMap(extraCopies);
 
-  const removeExtras = () => {
+  const removeExtras = async () => {
     if (!extras.length) return;
-    if (!window.confirm(`Move ${extras.length === 1 ? "1 extra copy" : `${extras.length} extra copies`} in Files to the Trash? The oldest copy of each file stays.`)) return;
+    if (!(await confirmDialog({ message: `Move ${extras.length === 1 ? "1 extra copy" : `${extras.length} extra copies`} in Files to the Trash? The oldest copy of each file stays.`, ok: "Move to Trash" }))) return;
     onModify((l) => setFilesTrashed(l, extras.map((f) => f.id), true));
     props.onNotice(`Removed ${extras.length === 1 ? "1 duplicate" : `${extras.length} duplicates`}`);
   };
-  const removeOne = (p: Place) => {
+  const removeOne = async (p: Place) => {
     const what = p.kind === "file" ? `Move “${p.file.name}” (${placeLabel(lib, p)}) to the Trash?` : `Remove the attachment “${p.att.name}” from “${p.item.title || "Untitled"}”?`;
-    if (!window.confirm(what)) return;
+    if (!(await confirmDialog({ message: what, ok: "Remove" }))) return;
     onModify((l) => removePlace(l, p));
   };
 

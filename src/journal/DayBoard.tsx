@@ -46,7 +46,7 @@ export function DayBoardView(props: {
   /** 選取的卡片放到 Desk 檔案的白板 */
   desk?: DeskTarget;
   onOpen: (ref: CardRef) => void;
-  onDeleteRef?: (ref: CardRef) => boolean;
+  onDeleteRef?: (ref: CardRef) => boolean | Promise<boolean>;
 }) {
   const { date, boards } = props;
   const { update } = boards;

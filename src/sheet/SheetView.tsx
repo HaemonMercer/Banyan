@@ -83,6 +83,7 @@ import { clampZoom, useWheelZoom } from "../desk/wheelZoom";
 import { SheetZoom } from "./zoom";
 import { parseTsv, quoteTsv } from "../editor/table";
 import "./sheet.css";
+import { confirmDialog } from "../ui/dialogs";
 
 /**
  * 試算表的畫面（參考 Numbers）：上方工具列與公式列、工作表分頁；中間畫布上自由擺放表格與圖表；
@@ -702,11 +703,11 @@ export function SheetView(props: {
     if (id) select({ k: "cells", tid: id, a: { r: 0, c: 0 }, b: { r: 0, c: 0 } });
   };
 
-  const deleteTable = (tid: string) => {
+  const deleteTable = async (tid: string) => {
     const t = tableOf(tid);
     if (!t) return;
     const filled = Object.values(t.cells).some((c) => c.v);
-    if (filled && !window.confirm(`Delete “${t.name}” and its charts?`)) return;
+    if (filled && !(await confirmDialog({ message: `Delete “${t.name}” and its charts?`, ok: "Delete", danger: true }))) return;
     run((w) => removeTable(w, tid));
     setSel(null);
   };
@@ -1426,10 +1427,10 @@ export function SheetView(props: {
             setSel(null);
           }
         }}
-        onDelete={(id) => {
+        onDelete={async (id) => {
           const s = wb.sheets.find((x) => x.id === id);
           if (!s || wb.sheets.length <= 1) return;
-          if (!window.confirm(`Delete the sheet “${s.name}” with its tables and charts?`)) return;
+          if (!(await confirmDialog({ message: `Delete the sheet “${s.name}” with its tables and charts?`, ok: "Delete", danger: true }))) return;
           run((w) => removeSheet(w, id));
           if (id === sheet.id) setSheetId(wb.sheets.find((x) => x.id !== id)!.id);
           setSel(null);

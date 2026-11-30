@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { resetDemo } from "./seed";
 import "./demo.css";
+import { confirmDialog } from "../ui/dialogs";
 
 /** 網頁 Demo 的提示：資料只存在這個瀏覽器、可以重設示範資料。左下角一個小標籤，可以收起來。 */
 export function DemoBanner() {
@@ -16,8 +17,8 @@ export function DemoBanner() {
       <strong>Web demo</strong>
       <span>Your changes stay in this browser.</span>
       <button
-        onClick={() => {
-          if (!confirm("Reset the demo? Everything you changed will be replaced with the sample content.")) return;
+        onClick={async () => {
+          if (!(await confirmDialog({ message: "Reset the demo? Everything you changed will be replaced with the sample content.", ok: "Reset", danger: true }))) return;
           resetDemo(window.localStorage);
           window.location.reload();
         }}

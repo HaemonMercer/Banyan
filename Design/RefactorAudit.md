@@ -93,3 +93,8 @@
   - 3.2 `shell/longPress.ts`（長按＝右鍵，4 個測試）；`shell.css` 一條 `(hover: none)` 規則涵蓋 20 種滑過才出現的按鈕。
   - 3.4 `shell/platform.ts`：`isDesktop()`、`WEB`、`DEMO`、`touchOnly()`；原本的 `isTauri()` 都改用它（`backend.ts` 自己除外）。
   - 還沒做：3.3 斷點（放到第 5 步設計變數一起做）。
+- **2026-11-30 第 3 步**：
+  - `src/ui/dialogs.tsx`＋`ui.css`：`confirmDialog`／`alertDialog`／`promptDialog`／`toast`、`<UiHost />`（6 個測試）；23 個原生 `confirm`／`alert`／`prompt` 全部換掉。
+  - 1.3 刪除：`deleteTargets` 取代 `confirmDelete`／`askDelete`／頂端列／Desk 首頁群選四種寫法；內容在記憶體裡就不問、給 Undo，否則用確認框。白板的 `onDeleteRef` 可以是非同步。
+  - Card Library 自己的提示改用 `toast`（拿掉 `.jc-toast`）。
+  - 還沒做：`Popover`／`Menu`（選單 38 個）放到第 6 步一區一區換時一起做，先做出來沒有人用。

@@ -204,7 +204,7 @@ interface Props {
   now: string;
   onOpen: (ref: CardRef) => void;
   /** 刪除卡片指向的頁面或日記（App 確認），刪了回傳 true，這張白板上指向它的卡片也拿掉 */
-  onDeleteRef?: (ref: CardRef) => boolean;
+  onDeleteRef?: (ref: CardRef) => boolean | Promise<boolean>;
   /** Dock 裡的文件（送到 Dock 的選單用） */
   dock?: { id: string; title: string; kind: DockKind }[];
   /** 把卡片（已照閱讀順序排好）送到 Dock，回傳那份文件的標題；沒有就沒有「Send to Dock」（日記的白板） */
@@ -2436,11 +2436,16 @@ export function Whiteboard(props: Props) {
               }
               case "delete-ref": {
                 const c = b.cards.find((x) => x.id === a.id);
-                if (!c || !isDocRef(c.ref) || !props.onDeleteRef?.(c.ref)) return;
-                // 頁面刪了，這張白板上指向它的卡片也拿掉（其他白板的卡片留著，像連結一樣）
-                const key = refKey(c.ref);
-                const ids = b.cards.filter((x) => x.ref.kind === c.ref.kind && refKey(x.ref) === key).map((x) => x.id);
-                return apply(removeItems(boardRef.current, ids));
+                if (!c || !isDocRef(c.ref) || !props.onDeleteRef) return;
+                const del = props.onDeleteRef;
+                void (async () => {
+                  if (!(await del(c.ref))) return;
+                  // 頁面刪了，這張白板上指向它的卡片也拿掉（其他白板的卡片留著，像連結一樣）
+                  const key = refKey(c.ref);
+                  const ids = boardRef.current.cards.filter((x) => x.ref.kind === c.ref.kind && refKey(x.ref) === key).map((x) => x.id);
+                  apply(removeItems(boardRef.current, ids));
+                })();
+                return;
               }
               case "send":
                 return setSend({ x: menu.x, y: menu.y });

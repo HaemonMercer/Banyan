@@ -94,6 +94,7 @@ import { initVaultIndex, needsVaultGate, searchVault, startVaultSync, useDocSour
 import { idbDocStore } from "./vault/idbDocs";
 import { SearchDialog } from "./shell/SearchDialog";
 import { installLongPress } from "./shell/longPress";
+import { confirmDialog, toast, UiHost } from "./ui/dialogs";
 import { installDropGuard } from "./shell/fileDrop";
 import type { SearchSources, SearchTarget } from "./shell/search";
 import { VaultGate } from "./drawer/VaultGate";
@@ -717,22 +718,56 @@ function App() {
     setFavorites((f) => forgetTarget(f, t));
     setRecents((r) => forgetTarget(r, t));
   };
-  const confirmDelete = (t: NavTarget): boolean => {
-    if (t.kind === "doc") return false;
-    if (t.kind === "file") {
-      return window.confirm(`Delete “${t.name}” with its whiteboard and every Dock document? Pages and journals on the whiteboard are kept. This can't be undone.`);
-    }
-    const what = t.kind === "day" ? `the journal for ${dayTitle(t.date, now)}` : `the page “${t.name}”`;
-    return window.confirm(`Delete ${what}? Links to it are kept. This can't be undone.`);
+  /** 刪掉之前的內容（Undo 用）；用到才下載、還沒讀進來的拿不到，是 null */
+  const snapshotOf = (t: NavTarget): string | null => {
+    const c = t.kind === "file" ? files.contents[t.name] : t.kind === "page" ? pages.contents[t.name] : t.kind === "day" ? journals.contents[t.date] : undefined;
+    return c ?? null;
   };
-  /** 從側邊欄、白板卡片刪除：確認後刪掉；正開著它就先回到行事曆（以免空白頁又被記進最近）。回傳是否刪了。 */
-  const askDelete = (t: NavTarget): boolean => {
-    if (!confirmDelete(t)) return false;
+  const deleteLabel = (t: NavTarget) => (t.kind === "day" ? `the journal for ${dayTitle(t.date, now)}` : t.kind === "doc" ? "" : `“${t.name}”`);
+  /**
+   * 刪除日記、頁面或 Desk 檔案（側邊欄、頂端列、白板卡片、Desk 首頁都走這裡，重構盤點 1.3）：
+   * 內容都在記憶體裡就直接刪、底部提示給 Undo（寫回原本的內容與收藏、最近）；
+   * 有還沒讀進來的（登入 Vault、用到才下載）沒辦法復原，先問。
+   * 正開著的就先離開（以免刪完的空白頁又被記進最近）。回傳是否刪了。
+   */
+  const deleteTargets = async (list: NavTarget[]): Promise<boolean> => {
+    const ts = list.filter((t) => t.kind !== "doc");
+    if (!ts.length) return false;
+    const snaps = ts.map(snapshotOf);
+    const undoable = snaps.every((s) => s !== null);
+    const files_ = ts.filter((t) => t.kind === "file").length;
+    const what = ts.length === 1 ? deleteLabel(ts[0]) : files_ === ts.length ? `${ts.length} files` : `${ts.length} items`;
+    if (!undoable) {
+      const extra = files_ ? " Pages and journals on the whiteboard are kept." : " Links to it are kept.";
+      const ok = await confirmDialog({ message: `Delete ${what}?${extra} This can't be undone.`, ok: "Delete", danger: true });
+      if (!ok) return false;
+    }
     const open = targetOf(view);
-    if (open && sameTarget(open, t)) navigate(t.kind === "file" ? { kind: "desk" } : { kind: "bujo" });
-    deleteDoc(t);
+    if (open && ts.some((t) => sameTarget(open, t))) navigate(open.kind === "file" ? { kind: "desk" } : { kind: "bujo" });
+    const favs = favorites;
+    const recs = recents;
+    for (const t of ts) deleteDoc(t);
+    if (undoable) {
+      toast({
+        text: `Deleted ${what}`,
+        action: {
+          label: "Undo",
+          run: () => {
+            ts.forEach((t, i) => {
+              const c = snaps[i]!;
+              if (t.kind === "file") files.update(t.name, c);
+              else if (t.kind === "page") pages.update(t.name, c);
+              else if (t.kind === "day") journals.update(t.date, c);
+            });
+            setFavorites(favs);
+            setRecents(recs);
+          },
+        },
+      });
+    }
     return true;
   };
+  const askDelete = (t: NavTarget) => deleteTargets([t]);
 
   // 點頁面連結、反向連結：開啟日記的某一天或某個頁面
   const pageNames = useRef<Set<string> | null>(null);
@@ -1237,11 +1272,7 @@ function App() {
                 onClick={() => {
                   // Desk 檔案：Dock 開著文件時 target 是那份文件，但這個按鈕刪的是整個檔案
                   const t: NavTarget | null = view.kind === "file" ? { kind: "file", name: view.name } : target;
-                  if (!t || !confirmDelete(t)) return;
-                  // 先離開畫面再刪，以免刪完的空白頁又被記進最近
-                  if (t.kind === "page" || t.kind === "day") navigate({ kind: "bujo" });
-                  else navigate({ kind: "desk" });
-                  deleteDoc(t);
+                  if (t) void deleteTargets([t]);
                 }}
                 title={day !== null ? "Delete this journal" : view.kind === "file" ? "Delete this file" : "Delete this page"}
               >
@@ -1317,16 +1348,7 @@ function App() {
                 templates={fileTemplates}
                 onOpen={(n) => openFile(n)}
                 onCreate={createFile}
-                onDelete={(names) => {
-                  // 好幾個檔案一起刪：只問一次
-                  if (names.length === 1) {
-                    const t: NavTarget = { kind: "file", name: names[0] };
-                    if (confirmDelete(t)) deleteDoc(t);
-                    return;
-                  }
-                  if (!window.confirm(`Delete ${names.length} files with their whiteboards and every Dock document? Pages and journals on the whiteboards are kept. This can't be undone.`)) return;
-                  for (const name of names) deleteDoc({ kind: "file", name });
-                }}
+                onDelete={(names) => void deleteTargets(names.map((name) => ({ kind: "file", name })))}
                 onRename={renameFile}
               />
             )}
@@ -1381,6 +1403,7 @@ function App() {
       )}
       {sheetPick && <SheetPicker books={sheetBooks} onDone={(md) => (setSheetPick(null), sheetPick.done(md))} />}
       <PredictBar />
+      <UiHost />
       {gate && <VaultGate onDone={closeGate} />}
       <InputModeBadge />
     </div>

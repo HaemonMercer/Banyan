@@ -53,6 +53,7 @@ import {
 } from "./files";
 import type { Library } from "./model";
 import { boxSelect, Menu, MenuRow, RenameInput, reveal, TagsEditor } from "./ui";
+import { confirmDialog } from "../ui/dialogs";
 
 /**
  * Drawer 的檔案庫頁中間與右欄：資料邏輯和文獻庫一樣——左欄（DrawerView）選範圍
@@ -202,13 +203,13 @@ export function FilesPane(props: {
   };
 
   /** 刪除：先移到垃圾桶；在垃圾桶裡是永久刪除（和文獻庫一樣） */
-  const trash = (ids: string[]) => {
+  const trash = async (ids: string[]) => {
     if (!ids.length) return;
     if (inTrash) {
       const what = ids.length === 1 ? `“${fileById.get(ids[0])?.name ?? "this file"}”` : `${ids.length} files`;
       const att = ids.reduce((n, id) => n + attachedTo(lib, id).length, 0);
       const also = att ? ` ${att === 1 ? "It's attached to an item — that attachment" : `They're attached to items — those ${att} attachments`} will be removed too.` : "";
-      if (!window.confirm(`Delete ${what} permanently?${also} This can't be undone.`)) return;
+      if (!(await confirmDialog({ message: `Delete ${what} permanently?${also} This can't be undone.`, ok: "Delete", danger: true }))) return;
       onModify((l) => deleteFiles(l, ids));
     } else {
       onModify((l) => setFilesTrashed(l, ids, true));
@@ -224,10 +225,10 @@ export function FilesPane(props: {
     selectNext(ids);
   };
 
-  const emptyTrash = () => {
+  const emptyTrash = async () => {
     const att = lib.files.filter((f) => f.trashed).reduce((n, f) => n + attachedTo(lib, f.id).length, 0);
     const also = att ? ` Item attachments that use them (${att}) will be removed too.` : "";
-    if (trashCount && window.confirm(`Delete all ${trashCount === 1 ? "1 file" : `${trashCount} files`} in the Trash permanently?${also} This can't be undone.`)) onModify(emptyFileTrash);
+    if (trashCount && (await confirmDialog({ message: `Delete all ${trashCount === 1 ? "1 file" : `${trashCount} files`} in the Trash permanently?${also} This can't be undone.`, ok: "Empty Trash", danger: true }))) onModify(emptyFileTrash);
   };
 
   const cut = (ids: string[]) => {

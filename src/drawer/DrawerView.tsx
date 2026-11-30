@@ -123,6 +123,7 @@ import {
 import { RelationGraph } from "./RelationGraph";
 import { type GraphTarget } from "./graph";
 import "./drawer.css";
+import { confirmDialog, promptDialog } from "../ui/dialogs";
 
 /** 要在 Drawer 裡打開的備註（`item` 是條目 id）。 */
 export interface DrawerFocus {
@@ -365,10 +366,10 @@ export function DrawerView(props: {
 
   const patch = (id: string, p: Partial<Item>) => onModify((l) => updateItem(l, id, p));
 
-  const trash = (ids: string[]) => {
+  const trash = async (ids: string[]) => {
     if (!ids.length) return;
     if (scope.kind === "trash") {
-      if (!window.confirm(ids.length === 1 ? "Delete this item permanently? This can't be undone." : `Delete ${ids.length} items permanently? This can't be undone.`)) return;
+      if (!(await confirmDialog({ message: ids.length === 1 ? "Delete this item permanently? This can't be undone." : `Delete ${ids.length} items permanently? This can't be undone.`, ok: "Delete", danger: true }))) return;
       onModify((l) => removeItems(l, ids));
     } else {
       onModify((l) => setTrashed(l, ids, true));
@@ -835,10 +836,10 @@ export function DrawerView(props: {
     }
   };
 
-  const deleteFolder = (id: string) => {
+  const deleteFolder = async (id: string) => {
     const f = lib.folders.find((x) => x.id === id);
     if (!f) return;
-    if (!window.confirm(`Delete the folder “${f.name}” and its subfolders? The files stay in All Files.`)) return;
+    if (!(await confirmDialog({ message: `Delete the folder “${f.name}” and its subfolders? The files stay in All Files.`, ok: "Delete", danger: true }))) return;
     onModify((l) => removeFolder(l, id));
   };
 
@@ -1083,7 +1084,7 @@ export function DrawerView(props: {
           {inTrash && trashCount > 0 && (
             <button
               className="dr-btn danger"
-              onClick={() => window.confirm(`Delete all ${trashCount} items in the Trash permanently? This can't be undone.`) && onModify(emptyTrash)}
+              onClick={async () => (await confirmDialog({ message: `Delete all ${trashCount} items in the Trash permanently? This can't be undone.`, ok: "Empty Trash", danger: true })) && onModify(emptyTrash)}
             >
               <TrashIcon /> Empty Trash
             </button>
@@ -1425,10 +1426,10 @@ export function DrawerView(props: {
             icon={<TrashIcon />}
             label="Delete collection…"
             danger
-            onClick={() => {
+            onClick={async () => {
               setMenu(null);
               const c = lib.collections.find((x) => x.id === menu.id);
-              if (c && window.confirm(`Delete the collection “${c.name}” and its subcollections? The items stay in My Library.`)) onModify((l) => removeCollection(l, menu.id));
+              if (c && (await confirmDialog({ message: `Delete the collection “${c.name}” and its subcollections? The items stay in My Library.`, ok: "Delete", danger: true }))) onModify((l) => removeCollection(l, menu.id));
             }}
           />
         </Menu>
@@ -1502,9 +1503,9 @@ export function DrawerView(props: {
           <MenuRow
             icon={<HashIcon />}
             label="Rename tag…"
-            onClick={() => {
+            onClick={async () => {
               setMenu(null);
-              const to = window.prompt(`Rename the tag “${menu.tag}” to:`, menu.tag);
+              const to = await promptDialog({ message: `Rename the tag “${menu.tag}” to:`, value: menu.tag, ok: "Rename" });
               if (to?.trim() && to.trim() !== menu.tag) {
                 onModify((l) => (files ? renameFileTag : renameTag)(l, menu.tag, to));
                 setSideSel((ts) => ts.map((t) => (t === menu.tag ? to.trim() : t)));
@@ -1515,9 +1516,9 @@ export function DrawerView(props: {
             icon={<TrashIcon />}
             label="Delete tag…"
             danger
-            onClick={() => {
+            onClick={async () => {
               setMenu(null);
-              if (window.confirm(`Remove the tag “${menu.tag}” from every ${files ? "file" : "item"}?`)) {
+              if (await confirmDialog({ message: `Remove the tag “${menu.tag}” from every ${files ? "file" : "item"}?`, ok: "Remove", danger: true })) {
                 onModify((l) => (files ? renameFileTag : renameTag)(l, menu.tag, ""));
                 setSideSel((ts) => ts.filter((t) => t !== menu.tag));
               }
