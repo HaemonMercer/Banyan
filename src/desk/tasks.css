@@ -48,7 +48,7 @@
   display: flex;
   flex-direction: column;
   border: 1px solid var(--ed-faint);
-  border-radius: 12px;
+  border-radius: var(--r-xl);
   background: var(--ed-bg);
 }
 .tk-list.lifted {
@@ -67,11 +67,11 @@
   min-width: 0;
   padding: 3px 6px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-text);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-base);
   font-weight: 600;
   outline: none;
   cursor: text;
@@ -98,7 +98,7 @@
 .tk-count {
   min-width: 14px;
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
   text-align: right;
 }
 .tk-menu-wrap {
@@ -144,7 +144,7 @@
 .tk-card {
   padding: 8px 10px;
   border: 1px solid var(--ed-faint);
-  border-radius: 9px;
+  border-radius: var(--r-l);
   background: var(--ed-bg);
   box-shadow: 0 1px 1px rgba(15, 15, 15, 0.04);
   cursor: pointer;
@@ -159,7 +159,7 @@
 }
 .tk-title {
   color: var(--ed-text);
-  font-size: 13.5px;
+  font-size: var(--fs-base);
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -176,14 +176,14 @@
 .tk-label {
   min-width: 36px;
   height: 7px;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: var(--tk-c);
 }
 .tk-label.named {
   height: auto;
   padding: 1px 7px;
   color: #fff;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   line-height: 16px;
 }
@@ -194,7 +194,7 @@
   gap: 8px;
   margin-top: 6px;
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .tk-badge {
   display: inline-flex;
@@ -215,11 +215,11 @@
   gap: 4px;
   padding: 1px 6px;
   border: none;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-text-soft);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-s);
   cursor: pointer;
 }
 button.tk-due:hover {
@@ -244,11 +244,11 @@ button.tk-due:hover {
   align-items: center;
   gap: 6px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: none;
   color: var(--ed-text-soft);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
   cursor: pointer;
 }
 .tk-add-card {
@@ -265,7 +265,7 @@ button.tk-due:hover {
   width: 272px;
   padding: 11px 14px;
   border: 1px dashed color-mix(in srgb, var(--ed-text) 20%, transparent);
-  border-radius: 12px;
+  border-radius: var(--r-xl);
 }
 .tk-new-list:hover {
   background: var(--ed-hover);
@@ -276,18 +276,18 @@ button.tk-due:hover {
   width: 100%;
   padding: 7px 9px;
   border: 1px solid var(--ed-accent);
-  border-radius: 9px;
+  border-radius: var(--r-l);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
-  font-size: 13.5px;
+  font-size: var(--fs-base);
   line-height: 1.4;
   resize: none;
   outline: none;
 }
 .tk-ghost {
   position: fixed;
-  z-index: 1000;
+  z-index: var(--z-drag);
   pointer-events: none;
   transform: rotate(2deg);
   opacity: 0.92;
@@ -298,7 +298,7 @@ button.tk-due:hover {
 }
 .tk-ghost-list {
   border: 1px solid var(--ed-faint);
-  border-radius: 12px;
+  border-radius: var(--r-xl);
   background: var(--ed-bg);
 }
 
@@ -329,11 +329,11 @@ button.tk-due:hover {
   margin-left: 6px;
   padding: 4px 10px;
   border: 1px solid var(--ed-faint);
-  border-radius: 7px;
+  border-radius: var(--r-m);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--fs-m);
   cursor: pointer;
 }
 .tk-today:hover {
@@ -344,7 +344,7 @@ button.tk-due:hover {
   grid-template-columns: repeat(7, 1fr);
   padding-bottom: 4px;
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
   text-align: right;
 }
 .tk-cal-week span {
@@ -383,9 +383,9 @@ button.tk-due:hover {
   align-self: flex-end;
   min-width: 22px;
   padding: 1px 5px;
-  border-radius: 11px;
+  border-radius: var(--r-xl);
   color: var(--ed-text-soft);
-  font-size: 12px;
+  font-size: var(--fs-s);
   text-align: center;
 }
 .tk-day.today .tk-day-num {
@@ -400,10 +400,10 @@ button.tk-due:hover {
   gap: 5px;
   padding: 3px 6px;
   border: 1px solid var(--ed-faint);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
   color: var(--ed-text);
-  font-size: 12px;
+  font-size: var(--fs-s);
   line-height: 1.3;
   cursor: pointer;
   user-select: none;
@@ -448,12 +448,12 @@ button.tk-due:hover {
 .tk-chip-labels span {
   width: 6px;
   height: 6px;
-  border-radius: 3px;
+  border-radius: var(--r-xs);
   background: var(--tk-c);
 }
 .tk-day .tk-add-form textarea {
   padding: 4px 6px;
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 
 /* ─── 卡片的檢閱器 ─── */
@@ -468,7 +468,7 @@ button.tk-due:hover {
 }
 .tk-insp-title {
   margin: 0 0 10px;
-  font-size: 14px;
+  font-size: var(--fs-base);
   font-weight: 600;
   resize: none;
 }
@@ -498,7 +498,7 @@ button.tk-due:hover {
   background: none;
   color: var(--ed-text-soft);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-s);
   text-decoration: underline;
   cursor: pointer;
 }
@@ -514,10 +514,10 @@ button.tk-due:hover {
   width: 40px;
   height: 26px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: color-mix(in srgb, var(--tk-c) 35%, transparent);
   color: #fff;
-  font-size: 13px;
+  font-size: var(--fs-m);
   font-weight: 700;
   cursor: pointer;
 }
@@ -538,7 +538,7 @@ button.tk-due:hover {
 .tk-progress {
   height: 5px;
   margin-bottom: 10px;
-  border-radius: 3px;
+  border-radius: var(--r-xs);
   background: var(--ed-faint);
   overflow: hidden;
 }
@@ -555,7 +555,7 @@ button.tk-due:hover {
   width: 100%;
   padding: 6px 0;
   border: 1px solid var(--ed-faint);
-  border-radius: 7px;
+  border-radius: var(--r-m);
   background: var(--ed-bg);
   color: var(--ed-danger);
   font: inherit;
@@ -576,10 +576,10 @@ button.tk-due:hover {
   min-width: 20px;
   height: 20px;
   padding: 0 6px;
-  border-radius: 10px;
+  border-radius: var(--r-l);
   background: var(--ed-accent);
   color: #fff;
-  font-size: 12px;
+  font-size: var(--fs-s);
   font-weight: 600;
   line-height: 20px;
   text-align: center;
@@ -587,7 +587,7 @@ button.tk-due:hover {
 }
 .tk-bulk-n {
   display: block;
-  font-size: 15px;
+  font-size: var(--fs-l);
 }
 .tk-bulk-labels {
   display: flex;

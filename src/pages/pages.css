@@ -24,7 +24,7 @@
 }
 .page-note {
   color: var(--ed-muted);
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 
 /* ─── 反向連結 ─── */
@@ -40,7 +40,7 @@
   gap: 8px;
   margin: 0 0 12px;
   color: var(--ed-text-soft);
-  font-size: 14px;
+  font-size: var(--fs-base);
   font-weight: 600;
 }
 .bl-icon {
@@ -49,18 +49,18 @@
 .backlinks-empty {
   margin: 0;
   color: var(--ed-muted);
-  font-size: 14px;
+  font-size: var(--fs-base);
 }
 .backlinks-empty code {
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: var(--ed-hover);
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 .bl-source {
   margin-bottom: 14px;
   padding: 10px 14px;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--ed-chrome);
 }
 .bl-title {
@@ -69,7 +69,7 @@
   background: none;
   color: var(--ed-text);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-base);
   font-weight: 700;
   cursor: pointer;
 }
@@ -82,8 +82,8 @@
 .bl-block {
   padding: 2px 6px;
   margin: 0 -6px;
-  border-radius: 5px;
-  font-size: 15px;
+  border-radius: var(--r-s);
+  font-size: var(--fs-l);
   line-height: 1.65;
   cursor: pointer;
 }
@@ -102,11 +102,11 @@
   height: 38px;
   padding: 0 12px;
   border: 1px solid var(--ed-faint);
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
-  font-size: 15px;
+  font-size: var(--fs-l);
   outline: none;
 }
 .page-search input:focus {
@@ -145,10 +145,10 @@
 }
 .pr-tag {
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--ed-hover);
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .pr-del {
   display: grid;
@@ -157,7 +157,7 @@
   height: 24px;
   padding: 0;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-muted);
   cursor: pointer;
@@ -174,7 +174,7 @@
 }
 .pr-refs {
   color: var(--ed-muted);
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 
 /* ─── 範本（`templates.ts`） ─── */
@@ -182,10 +182,10 @@
 .page-badge {
   align-self: center;
   padding: 1px 8px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--ed-faint);
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
   font-weight: 600;
 }
 .page-action {
@@ -196,11 +196,11 @@
   gap: 6px;
   padding: 3px 10px;
   border: 1px solid var(--ed-faint);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-muted);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--fs-m);
   cursor: pointer;
 }
 .page-action:hover {
@@ -215,11 +215,11 @@
 .tpl-help {
   margin: -6px 0 14px;
   color: var(--ed-muted);
-  font-size: 13px;
+  font-size: var(--fs-m);
   line-height: 1.7;
 }
 .tpl-help code {
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .tpl-start {
   display: flex;
@@ -230,7 +230,7 @@
 }
 .tpl-start-label {
   color: var(--ed-muted);
-  font-size: 13px;
+  font-size: var(--fs-m);
   margin-right: 2px;
 }
 .tpl-chip {
@@ -239,11 +239,11 @@
   gap: 6px;
   padding: 3px 10px;
   border: 1px solid var(--ed-faint);
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: none;
   color: inherit;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
   cursor: pointer;
 }
 .tpl-chip:hover {

@@ -106,10 +106,10 @@
   position: absolute;
   z-index: 30;
   padding: 2px 6px;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: var(--ed-text);
   color: var(--ed-bg);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
@@ -197,7 +197,7 @@
   position: absolute;
   transform: translate(-50%, -50%);
   padding: 0 6px;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: var(--board-bg);
   color: var(--ed-text-soft);
   line-height: 1.4;
@@ -244,7 +244,7 @@
 }
 .dw-menu .hint {
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 
 /* 下方樣式列的 Draw 部分 */
@@ -274,7 +274,7 @@
 }
 .mm-bar .mmb-btn.italic {
   font-family: Georgia, "Times New Roman", serif;
-  font-size: 15px;
+  font-size: var(--fs-l);
   font-style: italic;
 }
 .dwb-ring {
@@ -294,7 +294,7 @@
 
 .dw-ghost {
   position: fixed;
-  z-index: 1000;
+  z-index: var(--z-drag);
   transform: translate(-50%, -50%);
   overflow: visible;
   opacity: 0.8;
@@ -319,7 +319,7 @@
 .dp-export-menu .hint {
   margin-left: auto;
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 
 /* ─── 網頁設計（參考 Figma） ─── */
@@ -413,12 +413,12 @@
   gap: 6px;
   padding: 4px 6px 6px;
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
   font-weight: 600;
 }
 .dw-layers-count {
   padding: 0 6px;
-  border-radius: 9px;
+  border-radius: var(--r-l);
   background: var(--ed-hover);
   font-weight: 500;
 }
@@ -428,7 +428,7 @@
 .dw-layers-empty {
   margin: 6px 8px 8px;
   color: var(--ed-muted);
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 .dw-layer {
   position: relative;
@@ -437,9 +437,9 @@
   gap: 6px;
   height: 30px;
   padding-right: 4px;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   color: var(--ed-text-soft);
-  font-size: 13px;
+  font-size: var(--fs-m);
   cursor: default;
   user-select: none;
 }
@@ -487,10 +487,10 @@
 .dw-layer-tag {
   margin-left: 6px;
   padding: 0 5px;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: var(--ed-hover);
   color: var(--ed-muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 .dw-layer-input {
   flex: 1;
@@ -498,7 +498,7 @@
   height: 24px;
   padding: 0 6px;
   border: 1px solid var(--ed-accent);
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
@@ -511,7 +511,7 @@
   width: 24px;
   height: 24px;
   padding: 0;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   color: var(--ed-muted);
   opacity: 0;
 }
@@ -568,9 +568,9 @@
   height: 28px;
   padding: 0 8px;
   border: 1px solid var(--ed-faint);
-  border-radius: 7px;
+  border-radius: var(--r-m);
   background: var(--ed-bg);
-  font-size: 12.5px;
+  font-size: var(--fs-m);
 }
 .dwb-field:focus-within {
   border-color: var(--ed-accent);
@@ -602,17 +602,17 @@
   width: 14px;
   height: 14px;
   border: 1px solid var(--ed-faint);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
 }
 .dwb-select {
   height: 28px;
   padding: 0 6px;
   border: 1px solid var(--ed-faint);
-  border-radius: 7px;
+  border-radius: var(--r-m);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--fs-m);
 }
 .dwb-range {
   flex: 1;
@@ -631,11 +631,11 @@
   width: 100%;
   padding: 6px 8px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
   cursor: pointer;
 }
 .mm-bar .dwb-item:hover,
@@ -645,7 +645,7 @@
 .dwb-hint {
   margin-left: auto;
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
   font-variant-numeric: tabular-nums;
 }
 
@@ -718,11 +718,11 @@
   z-index: 6;
   max-width: calc(100% - 32px);
   padding: 6px 12px;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--ed-popover);
   box-shadow: 0 2px 8px rgba(15, 15, 15, 0.12);
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
   text-align: center;
   pointer-events: none;
 }

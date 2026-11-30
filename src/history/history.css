@@ -48,7 +48,7 @@
   flex: none;
   border-bottom: 1px solid var(--ed-faint);
   background: var(--ed-bg);
-  font-size: 14px;
+  font-size: var(--fs-base);
 }
 .vh-bar-title {
   font-weight: 600;
@@ -58,7 +58,7 @@
 }
 .vh-bar-sub {
   color: var(--ed-muted);
-  font-size: 12.5px;
+  font-size: var(--fs-m);
   white-space: nowrap;
 }
 .vh-bar-gap {
@@ -68,11 +68,11 @@
   height: 30px;
   padding: 0 14px;
   border: 1px solid var(--ed-faint);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -158,7 +158,7 @@
   background: transparent;
   color: var(--ed-text);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--fs-m);
   cursor: pointer;
 }
 .vh-sheet-tabs button.on {
@@ -199,7 +199,7 @@
 .vh-live .row.vh-added,
 .vh-live .row.vh-removed,
 .vh-live .row.vh-changed {
-  border-radius: 3px;
+  border-radius: var(--r-xs);
   box-shadow: -10px 0 0 -7px var(--vh-add);
 }
 .vh-live .row.vh-added {
@@ -243,7 +243,7 @@ del.vh-del {
   gap: 8px;
   margin-bottom: 6px;
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .vh-slide .slide-frame {
   box-shadow: var(--vh-paper-shadow);
@@ -284,7 +284,7 @@ del.vh-del {
 .vh-empty,
 .vh-hint {
   color: var(--ed-muted);
-  font-size: 13.5px;
+  font-size: var(--fs-base);
 }
 .vh-hint {
   padding: 4px 16px;
@@ -292,7 +292,7 @@ del.vh-del {
 }
 .vh-badge {
   color: var(--vh-add);
-  font-size: 11.5px;
+  font-size: var(--fs-s);
 }
 .vh-slide.s-del .vh-badge {
   color: var(--vh-del);
@@ -323,7 +323,7 @@ del.vh-del {
 .vh-side-sub {
   margin-top: -6px;
   color: var(--ed-muted);
-  font-size: 12.5px;
+  font-size: var(--fs-m);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -333,11 +333,11 @@ del.vh-del {
   height: 28px;
   padding: 0 6px;
   border: 1px solid var(--ed-faint);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 .vh-list {
   flex: 1;
@@ -348,7 +348,7 @@ del.vh-del {
 .vh-list h3 {
   margin: 10px 16px 4px;
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
   font-weight: 600;
 }
 .vh-item {
@@ -371,7 +371,7 @@ del.vh-del {
   min-width: 0;
 }
 .vh-item-title {
-  font-size: 13.5px;
+  font-size: var(--fs-base);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -382,7 +382,7 @@ del.vh-del {
 .vh-item-sub {
   margin-top: 2px;
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .vh-more {
   flex: none;
@@ -399,12 +399,12 @@ del.vh-del {
   height: 26px;
   padding: 0 6px;
   border: 1px solid var(--ed-accent);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   outline: none;
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
-  font-size: 13.5px;
+  font-size: var(--fs-base);
 }
 .vh-changes {
   display: flex;
@@ -412,7 +412,7 @@ del.vh-del {
   gap: 8px;
   padding: 12px 16px;
   border-top: 1px solid var(--ed-faint);
-  font-size: 13px;
+  font-size: var(--fs-m);
   cursor: pointer;
 }
 
@@ -423,11 +423,11 @@ del.vh-del {
 }
 .vh-menu {
   position: fixed;
-  z-index: 61;
+  z-index: var(--z-popover);
   min-width: 180px;
   padding: 4px;
   transform: translateX(-100%);
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--ed-popover);
   box-shadow: var(--ed-shadow);
 }
@@ -436,11 +436,11 @@ del.vh-del {
   width: 100%;
   padding: 7px 10px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: transparent;
   color: var(--ed-text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
   text-align: left;
   cursor: pointer;
 }

@@ -41,7 +41,7 @@ body {
   height: 46px;
   padding: 0 10px 0 16px;
   flex: none;
-  font-size: 13.5px;
+  font-size: var(--fs-base);
   border-bottom: 1px solid transparent;
   transition: border-color 0.15s;
 }
@@ -125,7 +125,7 @@ body {
   height: 28px;
   padding: 0 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: transparent;
   color: var(--ed-text-soft);
   font: inherit;
@@ -146,7 +146,7 @@ body {
   width: 26px;
   height: 26px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: transparent;
   color: var(--ed-muted);
   cursor: pointer;
@@ -228,6 +228,6 @@ body {
 }
 .actions .stat {
   margin: 0 6px;
-  font-size: 13px;
+  font-size: var(--fs-m);
   white-space: nowrap;
 }

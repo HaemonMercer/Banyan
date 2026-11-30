@@ -41,18 +41,18 @@
   height: 28px;
   padding: 0 10px;
   border: 1px solid var(--ed-faint);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
   color: var(--ed-text-soft);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
   cursor: pointer;
 }
 .cal-today {
   margin-right: 4px;
   height: 30px;
   padding: 0 14px;
-  border-radius: 8px;
+  border-radius: var(--r-m);
 }
 .cal-today:hover,
 .cal-help:hover,
@@ -111,7 +111,7 @@
 .cal-head-row .cal-wd {
   padding: 6px 0;
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
   text-align: center;
 }
 .cal-head-row .cal-wd.weekend {
@@ -150,11 +150,11 @@
   margin-bottom: 2px;
   padding: 0 4px;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--r-xl);
   background: none;
   color: var(--ed-text-soft);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
@@ -179,8 +179,8 @@
   align-items: center;
   min-width: 0;
   padding: 1px 4px 1px 22px;
-  border-radius: 5px;
-  font-size: 12.5px;
+  border-radius: var(--r-s);
+  font-size: var(--fs-m);
   line-height: 1.55;
 }
 .cal-item:hover {
@@ -203,7 +203,7 @@
   flex: none;
   margin-right: 4px;
   color: var(--ed-muted);
-  font-size: 11.5px;
+  font-size: var(--fs-s);
   font-variant-numeric: tabular-nums;
 }
 .cal-item-text {
@@ -234,7 +234,7 @@
   background: none;
   color: var(--ed-muted);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-s);
   cursor: pointer;
 }
 .cal-more:hover {
@@ -253,7 +253,7 @@
 .cal-side h2 {
   margin: 0;
   color: var(--ed-text-soft);
-  font-size: 13px;
+  font-size: var(--fs-m);
   font-weight: 600;
 }
 /* 未完成：小月曆下面，太多時自己捲動 */
@@ -268,7 +268,7 @@
   display: flex;
   gap: 2px;
   padding: 2px;
-  border-radius: 7px;
+  border-radius: var(--r-m);
   background: var(--ed-hover);
 }
 .cal-kind button {
@@ -279,11 +279,11 @@
   gap: 5px;
   height: 26px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-text-soft);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
   cursor: pointer;
 }
 .cal-kind button.on {
@@ -300,11 +300,11 @@
 .cal-link {
   padding: 2px 6px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-accent);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--fs-m);
   cursor: pointer;
 }
 .cal-link:hover {
@@ -313,7 +313,7 @@
 .cal-empty {
   margin: 4px 0 0;
   color: var(--ed-muted);
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 
 .cal-od {
@@ -329,7 +329,7 @@
   flex-wrap: wrap;
   gap: 2px 0;
   padding-left: 22px;
-  font-size: 14px;
+  font-size: var(--fs-base);
   line-height: 1.6;
 }
 .cal-od-main .task-glyph {
@@ -358,12 +358,12 @@
   gap: 3px;
   padding: 1px 8px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
   box-shadow: 0 0 0 1px var(--ed-faint);
   color: var(--ed-text-soft);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-s);
   cursor: pointer;
   overflow: hidden;
 }
@@ -394,7 +394,7 @@
 .cal-key td {
   padding: 4px 6px 4px 0;
   border-bottom: 1px solid var(--ed-faint);
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 .cal-key td:first-child {
   width: 22px;
@@ -406,16 +406,16 @@
 }
 .cal-key code {
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: var(--ed-hover);
-  font-size: 12px;
+  font-size: var(--fs-s);
   white-space: nowrap;
 }
 .cal-key ul {
   margin: 10px 0 0;
   padding-left: 1.2em;
   color: var(--ed-text-soft);
-  font-size: 12.5px;
+  font-size: var(--fs-m);
   line-height: 1.7;
 }
 
@@ -438,18 +438,18 @@
   display: flex;
   gap: 2px;
   padding: 2px;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--ed-hover);
 }
 .cal-views button {
   min-width: 38px;
   height: 26px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-text-soft);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
   cursor: pointer;
 }
 .cal-views button.on {
@@ -483,7 +483,7 @@
   gap: 2px;
   margin-bottom: 4px;
   padding-left: 6px;
-  font-size: 13px;
+  font-size: var(--fs-m);
   font-weight: 600;
 }
 .cal-mini-head span {
@@ -498,7 +498,7 @@
 .cal-mini-wd {
   padding: 2px 0;
   color: var(--ed-muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 .cal-mini-day {
   position: relative;
@@ -510,7 +510,7 @@
   background: none;
   color: var(--ed-text-soft);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-s);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
@@ -576,7 +576,7 @@
 }
 .tg-wd {
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .tg-day.weekend .tg-wd {
   color: var(--ed-danger);
@@ -621,7 +621,7 @@
 .tg-label {
   align-self: center;
   color: var(--ed-muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   text-align: center;
 }
 .tg-allday-cell {
@@ -650,7 +650,7 @@
   right: 8px;
   transform: translateY(-50%);
   color: var(--ed-muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
 }
 .tg-col {
@@ -672,10 +672,10 @@
   min-width: 0;
   padding: 2px 6px 2px 4px;
   overflow: hidden;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   border-left: 3px solid var(--ed-muted);
   background: var(--ed-hover);
-  font-size: 12.5px;
+  font-size: var(--fs-m);
   line-height: 1.35;
   cursor: pointer;
 }
@@ -735,7 +735,7 @@
 .tg-item-time {
   padding-left: 18px;
   color: var(--ed-muted);
-  font-size: 11.5px;
+  font-size: var(--fs-s);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -774,7 +774,7 @@
 
 .cal-pop {
   position: fixed;
-  z-index: 50;
+  z-index: var(--z-popover);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -813,7 +813,7 @@
   align-items: center;
   gap: 6px;
   color: var(--ed-text-soft);
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 .cal-time-row > svg {
   flex: none;
@@ -824,11 +824,11 @@
   height: 28px;
   padding: 0 6px;
   border: 1px solid var(--ed-faint);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
   color-scheme: light dark;
 }
 .cal-time-row input:focus {
@@ -854,13 +854,13 @@
 .cal-pop-hint {
   margin-right: auto;
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .popover .cal-btn {
   width: auto;
   gap: 5px;
   padding: 5px 12px;
-  border-radius: 7px;
+  border-radius: var(--r-m);
   white-space: nowrap;
 }
 .popover .cal-btn.primary {
@@ -909,9 +909,9 @@
   width: auto;
   gap: 4px;
   padding: 3px 9px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   box-shadow: 0 0 0 1px var(--ed-faint);
-  font-size: 12.5px;
+  font-size: var(--fs-m);
 }
 .popover .cal-states button.on {
   background: var(--ed-accent-soft);
@@ -919,11 +919,11 @@
   box-shadow: 0 0 0 1px var(--ed-accent-ring);
 }
 
-@media (max-width: 720px) {
+@media (max-width: 760px) {
   .tg-v-week .tg-dnum {
     min-width: 26px;
     height: 26px;
-    font-size: 14px;
+    font-size: var(--fs-base);
   }
   .tg-v-week .tg-item-time {
     display: none;
@@ -1003,11 +1003,11 @@
   margin: 0 0 6px 4px;
   padding: 2px 6px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-text);
   font: inherit;
-  font-size: 15px;
+  font-size: var(--fs-l);
   font-weight: 700;
   cursor: pointer;
 }
@@ -1026,7 +1026,7 @@
 .cal-ym-wd {
   padding-bottom: 2px;
   color: var(--ed-muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 .cal-ym-wd.weekend {
   color: var(--ed-danger);
@@ -1042,7 +1042,7 @@
   background: none;
   color: var(--ed-text-soft);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-s);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
@@ -1081,9 +1081,9 @@
 .agenda {
   margin: 4px 0 18px;
   padding: 8px 12px 8px;
-  border-radius: 10px;
+  border-radius: var(--r-l);
   background: var(--ed-chrome);
-  font-size: 14.5px;
+  font-size: var(--fs-l);
 }
 .agenda-head {
   display: flex;
@@ -1091,7 +1091,7 @@
   gap: 6px;
   margin: 2px 0 4px;
   color: var(--ed-text-soft);
-  font-size: 12.5px;
+  font-size: var(--fs-m);
   font-weight: 600;
 }
 .agenda-head:not(:first-child) {
@@ -1115,7 +1115,7 @@
   gap: 2px 8px;
   min-height: 28px;
   padding: 2px 4px 2px 26px;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   line-height: 1.5;
 }
 .agenda-row:hover {
@@ -1129,7 +1129,7 @@
 }
 .agenda-time {
   color: var(--ed-accent);
-  font-size: 12.5px;
+  font-size: var(--fs-m);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -1159,11 +1159,11 @@
   margin-left: auto;
   padding: 0 6px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-muted);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-s);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -1176,12 +1176,12 @@
   gap: 3px;
   padding: 1px 8px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
   box-shadow: 0 0 0 1px var(--ed-faint);
   color: var(--ed-text-soft);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-s);
   cursor: pointer;
 }
 .agenda-act:hover {
@@ -1209,15 +1209,15 @@ body.cal-dragging * {
 }
 .cal-drag-ghost {
   position: fixed;
-  z-index: 1000;
+  z-index: var(--z-drag);
   max-width: 220px;
   padding: 3px 9px;
   overflow: hidden;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-popover);
   box-shadow: var(--ed-shadow);
   color: var(--ed-text);
-  font-size: 12.5px;
+  font-size: var(--fs-m);
   white-space: nowrap;
   text-overflow: ellipsis;
   pointer-events: none;
@@ -1260,11 +1260,11 @@ body.cal-dragging * {
   max-height: min(560px, calc(100vh - 80px));
   padding: 10px 10px 6px;
   box-sizing: border-box;
-  border-radius: 10px;
+  border-radius: var(--r-l);
   background: var(--ed-popover);
   box-shadow: var(--ed-shadow);
   color: var(--ed-text);
-  font-size: 14px;
+  font-size: var(--fs-base);
   line-height: 1.4;
   animation: pop-in 0.12s ease-out;
 }
@@ -1281,7 +1281,7 @@ body.cal-dragging * {
 .tl-seg {
   display: flex;
   padding: 2px;
-  border-radius: 7px;
+  border-radius: var(--r-m);
   background: var(--ed-chrome);
 }
 .tl-seg button {
@@ -1290,11 +1290,11 @@ body.cal-dragging * {
   gap: 4px;
   padding: 2px 9px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-text-soft);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--fs-m);
   cursor: pointer;
 }
 .tl-seg button.on {
@@ -1306,10 +1306,10 @@ body.cal-dragging * {
   min-width: 16px;
   padding: 0 4px;
   box-sizing: border-box;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--ed-accent);
   color: #fff;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   line-height: 16px;
   text-align: center;
 }
@@ -1323,7 +1323,7 @@ body.cal-dragging * {
 .tl-empty {
   margin: 14px 6px;
   color: var(--ed-muted);
-  font-size: 13px;
+  font-size: var(--fs-m);
   text-align: center;
 }
 .tl-src {
@@ -1333,11 +1333,11 @@ body.cal-dragging * {
   width: 100%;
   padding: 3px 4px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-text-soft);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--fs-m);
   font-weight: 600;
   text-align: left;
   cursor: pointer;
@@ -1362,7 +1362,7 @@ body.cal-dragging * {
   gap: 8px;
   min-height: 28px;
   padding: 1px 4px;
-  border-radius: 6px;
+  border-radius: var(--r-s);
 }
 .tl-row:hover {
   background: var(--ed-hover);
@@ -1376,7 +1376,7 @@ body.cal-dragging * {
   justify-content: center;
   width: 20px;
   height: 22px;
-  font-size: 15px;
+  font-size: var(--fs-l);
 }
 .tl-text {
   flex: 1;
@@ -1412,7 +1412,7 @@ body.cal-dragging * {
   overflow: hidden;
   padding: 1px 4px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: none;
   color: var(--ed-text);
   font: inherit;
@@ -1436,7 +1436,7 @@ body.cal-dragging * {
   height: 22px;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: none;
   color: var(--ed-muted);
   cursor: pointer;
@@ -1459,7 +1459,7 @@ body.cal-dragging * {
   min-width: 0;
   padding: 1px 4px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   outline: none;
   background: var(--ed-bg);
   box-shadow: 0 0 0 1px var(--ed-accent);
@@ -1471,7 +1471,7 @@ body.cal-dragging * {
   margin-left: auto;
   padding-left: 8px;
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
   font-variant-numeric: tabular-nums;
 }
 /* 群組的封存按鈕：滑過那一組才出現 */
@@ -1483,7 +1483,7 @@ body.cal-dragging * {
   height: 22px;
   margin-left: auto;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-muted);
   cursor: pointer;
@@ -1517,11 +1517,11 @@ body.cal-dragging * {
   width: 100%;
   padding: 4px 6px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-muted);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
   font-weight: 500;
   text-align: left;
   cursor: pointer;
@@ -1546,7 +1546,7 @@ body.cal-dragging * {
   align-items: center;
   gap: 8px;
   padding: 2px 4px 2px 25px;
-  border-radius: 6px;
+  border-radius: var(--r-s);
 }
 .tl-arch-row:hover {
   background: var(--ed-hover);
@@ -1562,7 +1562,7 @@ body.cal-dragging * {
   background: none;
   color: var(--ed-text-soft);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
   text-align: left;
   cursor: pointer;
 }
@@ -1574,17 +1574,17 @@ body.cal-dragging * {
 .tl-arch-where {
   flex: none;
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .tl-unarchive {
   flex: none;
   padding: 2px 7px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-accent);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-s);
   font-weight: 500;
   cursor: pointer;
 }
@@ -1597,7 +1597,7 @@ body.cal-dragging * {
   margin: -2px 0 2px;
   padding: 0 4px;
   font-weight: 400;
-  font-size: 12px;
+  font-size: var(--fs-s);
   color: var(--ed-muted);
 }
 .tl-group .tl-src svg {

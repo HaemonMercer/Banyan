@@ -41,11 +41,11 @@
   justify-content: center;
   padding: 0 6px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-text-soft);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
   cursor: pointer;
 }
 .sv-btn.labeled {
@@ -100,7 +100,7 @@
   background: none;
   color: var(--ed-muted);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
   cursor: pointer;
   white-space: nowrap;
 }
@@ -142,7 +142,7 @@
   align-items: center;
   justify-content: center;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-muted);
   cursor: pointer;
@@ -167,7 +167,7 @@
 }
 .sv-cellname {
   min-width: 64px;
-  font-size: 12px;
+  font-size: var(--fs-s);
   font-weight: 600;
   color: var(--ed-text-soft);
   font-variant-numeric: tabular-nums;
@@ -185,7 +185,7 @@
   margin: 0;
   padding: 0 8px;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   resize: none;
   overflow: hidden;
   background: none;
@@ -215,10 +215,10 @@
   right: 14px;
   top: 7px;
   padding: 2px 8px;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: var(--ed-popover);
   box-shadow: var(--ed-shadow);
-  font-size: 12px;
+  font-size: var(--fs-s);
   color: var(--ed-text-soft);
   pointer-events: none;
 }
@@ -258,7 +258,7 @@
   margin-left: -14px;
   padding: 0 4px;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: none;
   color: var(--ed-muted);
   font: inherit;
@@ -279,7 +279,7 @@
   left: 40px;
   top: 40px;
   color: var(--ed-muted);
-  font-size: 14px;
+  font-size: var(--fs-base);
 }
 
 /* ─── 表格 ─── */
@@ -315,7 +315,7 @@
   bottom: 2px;
   height: 24px;
   line-height: 24px;
-  font-size: 15px;
+  font-size: var(--fs-l);
   font-weight: 600;
   color: var(--ed-text);
   white-space: nowrap;
@@ -346,7 +346,7 @@
   align-items: center;
   justify-content: center;
   border: none;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-muted);
   cursor: grab;
@@ -379,7 +379,7 @@
   content: "";
   position: absolute;
   border: 1px solid var(--sv-line-strong);
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--ed-bg);
   pointer-events: none;
 }
@@ -404,7 +404,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 10px;
+  font-size: var(--fs-2xs);
   color: var(--ed-muted);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
@@ -452,7 +452,7 @@
   overflow: hidden;
   padding: 0 7px;
   line-height: 27px; /* 列高不同時由 style 蓋過 */
-  font-size: 13px;
+  font-size: var(--fs-m);
   white-space: nowrap;
   text-overflow: ellipsis;
   border-right: 1px solid var(--sv-line);
@@ -480,7 +480,7 @@
 }
 .sc.err {
   color: var(--ed-danger);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .sc.neg {
   color: var(--ed-danger);
@@ -524,7 +524,7 @@
 .sc-pop {
   flex: none;
   color: var(--ed-muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   cursor: pointer;
 }
 .sc-pop:hover {
@@ -536,7 +536,7 @@
   height: 14px;
   margin-top: 6px;
   border: 1.5px solid var(--sv-line-strong);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   vertical-align: top;
   cursor: pointer;
 }
@@ -684,7 +684,7 @@
   left: -28px;
   width: 18px;
   border: 1px solid var(--sv-line-strong);
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--ed-bg);
   cursor: grab;
 }
@@ -702,10 +702,10 @@
   right: 4px;
   bottom: 4px;
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: var(--ed-accent);
   color: #fff;
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 
 /* ─── 圖表 ─── */
@@ -714,7 +714,7 @@
   position: absolute;
   display: flex;
   flex-direction: column;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--sv-chart-bg);
   box-shadow: 0 0 0 1px var(--sv-line);
   cursor: grab;
@@ -727,7 +727,7 @@
   flex: none;
   padding: 8px 12px 0;
   height: 30px;
-  font-size: 14px;
+  font-size: var(--fs-base);
   font-weight: 600;
   text-align: center;
   overflow: hidden;
@@ -736,7 +736,7 @@
 }
 .sc-chart-empty {
   margin: auto;
-  font-size: 13px;
+  font-size: var(--fs-m);
   color: var(--ed-muted);
 }
 .sc-plot {
@@ -750,12 +750,12 @@
 }
 .sc-axis {
   fill: var(--ed-muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-family: var(--ed-font);
 }
 .sc-pie-label {
   fill: #fff;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   text-anchor: middle;
   dominant-baseline: middle;
@@ -768,7 +768,7 @@
   gap: 4px 14px;
   height: 24px;
   overflow: hidden;
-  font-size: 12px;
+  font-size: var(--fs-s);
   color: var(--ed-text-soft);
 }
 .sc-legend i {
@@ -801,7 +801,7 @@
   height: 28px;
   padding: 0 8px;
   border: 1px solid var(--ed-faint);
-  border-radius: 7px;
+  border-radius: var(--r-m);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
@@ -839,7 +839,7 @@
   place-items: center;
   height: 30px;
   border: 1px solid var(--ed-faint);
-  border-radius: 7px;
+  border-radius: var(--r-m);
   background: var(--ed-bg);
   color: var(--ed-text);
   cursor: pointer;
@@ -856,7 +856,7 @@
 }
 .sv-insp-old > section > h4 {
   margin: 0 0 10px;
-  font-size: 13px;
+  font-size: var(--fs-m);
   font-weight: 600;
 }
 .sv .dc-sec .sv-row.three {
@@ -881,7 +881,7 @@
   margin-bottom: 10px;
 }
 .sv-field > span {
-  font-size: 12px;
+  font-size: var(--fs-s);
   color: var(--ed-text-soft);
 }
 .sv-field input,
@@ -889,7 +889,7 @@
   height: 28px;
   padding: 0 8px;
   border: 1px solid var(--sv-line-strong);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
@@ -908,7 +908,7 @@
   min-width: 0;
 }
 .sv-row.three .sv-field > span {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   white-space: nowrap;
 }
 .sv-check {
@@ -931,7 +931,7 @@
   align-items: center;
   justify-content: center;
   border: 1px solid var(--sv-line-strong);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
@@ -943,7 +943,7 @@
   justify-content: space-between;
   height: 28px;
   border: 1px solid var(--sv-line-strong);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
 }
 .sv-stepper button {
@@ -988,7 +988,7 @@
   height: 22px;
   padding: 0;
   border: 1px solid var(--sv-line);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: linear-gradient(var(--th) 0 35%, color-mix(in srgb, var(--th) 12%, var(--ed-bg)) 35%);
   cursor: pointer;
 }
@@ -1012,7 +1012,7 @@
 }
 .sv-note {
   margin: 4px 0 10px;
-  font-size: 12px;
+  font-size: var(--fs-s);
   color: var(--ed-muted);
 }
 .sv-note.pad {
@@ -1029,7 +1029,7 @@
   height: 28px;
   padding: 0 16px;
   border-top: 1px solid var(--sv-line);
-  font-size: 12px;
+  font-size: var(--fs-s);
   color: var(--ed-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -1048,14 +1048,14 @@
 
 .sv-pop {
   position: fixed;
-  z-index: 1000;
+  z-index: var(--z-popover);
   min-width: 200px;
   padding: 4px;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--ed-popover);
   box-shadow: var(--ed-shadow);
   font-family: var(--ed-font);
-  font-size: 13px;
+  font-size: var(--fs-m);
   color: var(--ed-text);
 }
 .sv-pop button {
@@ -1065,7 +1065,7 @@
   width: 100%;
   padding: 6px 10px;
   border: none;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: none;
   color: inherit;
   font: inherit;
@@ -1086,7 +1086,7 @@
   flex: 1;
 }
 .sv-pop .hint {
-  font-size: 12px;
+  font-size: var(--fs-s);
   color: var(--ed-muted);
 }
 .sv-pop-sep {
@@ -1137,10 +1137,10 @@
 .st-filtered {
   margin-left: 10px;
   padding: 1px 7px;
-  border-radius: 10px;
+  border-radius: var(--r-l);
   background: var(--ed-accent-soft);
   color: var(--ed-accent);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   vertical-align: 2px;
 }
@@ -1174,14 +1174,14 @@
   padding: 5px 12px;
   border-bottom: 1px solid var(--sv-line);
   background: var(--ed-chrome);
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 .sv-find input:not([type]) {
   width: 200px;
   height: 26px;
   padding: 0 8px;
   border: 1px solid var(--sv-line-strong);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
@@ -1193,7 +1193,7 @@
 .sv-find-count {
   min-width: 70px;
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
   font-variant-numeric: tabular-nums;
 }
 .sv-find-opt {
@@ -1201,16 +1201,16 @@
   align-items: center;
   gap: 4px;
   color: var(--ed-text-soft);
-  font-size: 12px;
+  font-size: var(--fs-s);
   cursor: pointer;
 }
 
 .sv-ac {
   position: fixed;
-  z-index: 1000;
+  z-index: var(--z-popover);
   min-width: 240px;
   padding: 4px;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--ed-popover);
   box-shadow: var(--ed-shadow);
   font: 13px var(--ed-font);
@@ -1222,7 +1222,7 @@
   width: 100%;
   padding: 4px 8px;
   border: none;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: none;
   color: inherit;
   font: inherit;
@@ -1235,7 +1235,7 @@
 }
 .sv-ac button span {
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1246,7 +1246,7 @@
 }
 .sv-ac p {
   margin: 4px 8px 2px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--ed-muted);
 }
 
@@ -1254,7 +1254,7 @@
   margin-bottom: 10px;
   padding: 8px;
   border: 1px solid var(--sv-line);
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--ed-bg);
 }
 .sv-rule-head {
@@ -1263,7 +1263,7 @@
   justify-content: space-between;
   gap: 6px;
   margin-bottom: 6px;
-  font-size: 12px;
+  font-size: var(--fs-s);
   color: var(--ed-text-soft);
 }
 .sv-rule select,
@@ -1272,11 +1272,11 @@
   height: 26px;
   padding: 0 6px;
   border: 1px solid var(--sv-line-strong);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-s);
   outline: none;
   min-width: 0;
 }
@@ -1292,7 +1292,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--fs-s);
   color: var(--ed-muted);
 }
 .sv-cond-values input {
@@ -1306,7 +1306,7 @@
   height: 22px;
   padding: 0;
   border: none;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-muted);
   cursor: pointer;
@@ -1330,7 +1330,7 @@
   height: 22px;
   padding: 0;
   border: 1px solid var(--sv-line);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: var(--ed-bg);
   font: 12px var(--ed-font);
   cursor: pointer;
@@ -1345,11 +1345,11 @@
   height: 28px;
   padding: 0 8px;
   border: 1px dashed var(--sv-line-strong);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-text-soft);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-s);
   cursor: pointer;
 }
 .sv-add:hover {
@@ -1362,7 +1362,7 @@
 }
 .sv-muted {
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .sv-msg {
   color: var(--ed-text-soft);
@@ -1478,7 +1478,7 @@
 }
 .xl-chart {
   margin: 4px 0;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--sv-chart-bg);
   box-shadow: 0 0 0 1px var(--sv-line);
   padding-bottom: 6px;
@@ -1521,11 +1521,11 @@
   width: 100%;
   padding: 6px 8px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
   text-align: left;
   cursor: pointer;
 }
@@ -1559,12 +1559,12 @@
   text-overflow: ellipsis;
 }
 .xp-book-file {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--ed-muted);
 }
 .xp-sheet {
   padding: 8px 8px 4px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -1575,7 +1575,7 @@
 }
 .xp-none {
   padding: 12px 8px;
-  font-size: 13px;
+  font-size: var(--fs-m);
   color: var(--ed-muted);
 }
 .xp-preview {
@@ -1588,7 +1588,7 @@
   color: var(--ed-text);
 }
 .xp-hint {
-  font-size: 12px;
+  font-size: var(--fs-s);
   color: var(--ed-muted);
 }
 @media (max-width: 760px) {
@@ -1619,7 +1619,7 @@
 }
 .xe-input {
   position: fixed;
-  z-index: 1000;
+  z-index: var(--z-popover);
   box-sizing: border-box;
   margin: 0;
   padding: 0 7px;
@@ -1673,11 +1673,11 @@
 /* Style 選單 */
 .popover.xe-menu {
   position: fixed;
-  z-index: 1000;
+  z-index: var(--z-popover);
   width: 280px;
   overflow-y: auto;
   padding: 10px 12px 12px;
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 /* 資料檢視：欄、排序、篩選（Style 選單與插入對話框共用，`TableViewControls`） */
 .xe-cols {
@@ -1706,11 +1706,11 @@
   margin-bottom: 6px;
   padding: 0 6px;
   border: 1px solid var(--sv-line-strong);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 :is(.xe-view, .xp-view) .xe-seg button {
   display: block;
@@ -1721,7 +1721,7 @@
   background: none;
   color: var(--ed-text);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-s);
   text-align: center;
   cursor: pointer;
 }
@@ -1756,7 +1756,7 @@
   display: flex;
   margin-bottom: 8px;
   border: 1px solid var(--ed-faint);
-  border-radius: 7px;
+  border-radius: var(--r-m);
   overflow: hidden;
 }
 :is(.xe-menu, .xe-panel) .xe-btns button {
@@ -1769,7 +1769,7 @@
   background: none;
   color: var(--ed-text);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-s);
   text-align: center;
   cursor: pointer;
 }
@@ -1790,7 +1790,7 @@
 }
 .xe-menu-title {
   margin: 0 0 8px;
-  font-size: 12px;
+  font-size: var(--fs-s);
   font-weight: 600;
   color: var(--ed-text);
 }
@@ -1804,7 +1804,7 @@
   margin-bottom: 4px;
   padding: 0 8px;
   border: 1px solid var(--sv-line-strong);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
@@ -1837,7 +1837,7 @@
   min-height: 26px;
 }
 .xe-prop-head {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--ed-muted);
   text-transform: uppercase;
@@ -1857,7 +1857,7 @@
 }
 .xe-tip {
   margin: -2px 0 4px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--ed-muted);
 }
 
@@ -1921,11 +1921,11 @@ body.xe-resizing-row * {
   margin-top: 16px;
   padding-top: 12px;
   border-top: 1px solid var(--ed-faint);
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 .xe-label {
   margin: 4px 0 6px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -1962,11 +1962,11 @@ body.xe-resizing-row * {
   height: 22px;
   padding: 0 8px;
   border: 1px solid var(--ed-faint);
-  border-radius: 11px;
+  border-radius: var(--r-xl);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-s);
   cursor: pointer;
 }
 :is(.xe-menu, .xe-panel) .xe-auto.on {
@@ -1984,7 +1984,7 @@ body.xe-resizing-row * {
   display: flex;
   margin-bottom: 6px;
   border: 1px solid var(--ed-faint);
-  border-radius: 7px;
+  border-radius: var(--r-m);
   overflow: hidden;
 }
 :is(.xe-menu, .xe-panel) .xe-seg button {
@@ -2012,7 +2012,7 @@ body.xe-resizing-row * {
   width: 100%;
   padding: 5px 0;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-accent);
   font: inherit;
@@ -2025,7 +2025,7 @@ body.xe-resizing-row * {
 }
 .xe-note {
   margin-top: 4px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--ed-muted);
 }
 
@@ -2049,7 +2049,7 @@ body.xe-resizing-row * {
   margin: 0;
   padding: 3px 4px 3px 8px;
   border: 1px solid var(--ed-faint);
-  border-radius: 7px;
+  border-radius: var(--r-m);
   background: var(--ed-popover);
   box-shadow: var(--ed-shadow);
   font-size: 0.78em;
@@ -2071,7 +2071,7 @@ body.xe-resizing-row * {
   gap: 4px;
   max-width: none;
   padding: 3px 4px;
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 /* Word 的紙張是整張 transform 縮放（--paper-zoom，PaperEditor）：工具列反過來縮放，畫面上一直是正常大小、跟表格一樣寬 */
 .paper-content .sheet-table .pe-head {
@@ -2131,7 +2131,7 @@ body.xe-resizing-row * {
   height: 24px;
   padding: 0 7px;
   border: none;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-text-soft);
   font: inherit;
@@ -2157,7 +2157,7 @@ body.xe-resizing-row * {
   padding: 0 9px;
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--ed-accent) 35%, transparent);
-  border-radius: 11px;
+  border-radius: var(--r-xl);
   background: color-mix(in srgb, var(--ed-accent) 8%, var(--ed-bg));
   color: var(--ed-accent);
   font: inherit;
@@ -2176,7 +2176,7 @@ body.xe-resizing-row * {
   margin-top: 2px;
   padding: 0 8px;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: none;
   color: var(--ed-muted);
   font: inherit;
@@ -2250,11 +2250,11 @@ body.xe-resizing-row * {
   margin-bottom: 8px;
   padding: 0 6px;
   border: 1px solid var(--ed-faint);
-  border-radius: 7px;
+  border-radius: var(--r-m);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .xe-text-row {
   display: flex;
@@ -2275,7 +2275,7 @@ body.xe-resizing-row * {
   height: 28px;
   padding: 0 6px 0 8px;
   border: 1px solid var(--ed-faint);
-  border-radius: 7px;
+  border-radius: var(--r-m);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
@@ -2297,13 +2297,13 @@ body.xe-resizing-row * {
 }
 .xe-caret {
   color: var(--ed-muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 .xe-colors {
   margin: -2px 0 10px;
   padding: 6px;
   border: 1px solid var(--ed-faint);
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--ed-popover);
 }
 
@@ -2320,11 +2320,11 @@ body.xe-resizing-row * {
   height: 26px;
   padding: 0 6px;
   border: 1px solid var(--sv-line-strong, var(--ed-faint));
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .xe-pv-line select + select {
   flex: 0 0 92px;
@@ -2347,7 +2347,7 @@ body.xe-resizing-row * {
 
 /* ─── 樞紐分析：欄位清單（`PivotFields.tsx`，參考 Excel 的欄位窗格）與表格裡的小計、收合 ─── */
 .pv {
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .pv-search {
   box-sizing: border-box;
@@ -2356,7 +2356,7 @@ body.xe-resizing-row * {
   margin-bottom: 6px;
   padding: 0 8px;
   border: 1px solid var(--ed-faint);
-  border-radius: 7px;
+  border-radius: var(--r-m);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
@@ -2370,7 +2370,7 @@ body.xe-resizing-row * {
   margin-bottom: 8px;
   overflow-y: auto;
   border: 1px solid var(--ed-faint);
-  border-radius: 7px;
+  border-radius: var(--r-m);
 }
 .pv-field {
   display: flex;
@@ -2398,7 +2398,7 @@ body.xe-resizing-row * {
 }
 .pv-field-kind {
   flex: none;
-  font-size: 10px;
+  font-size: var(--fs-2xs);
   color: var(--ed-muted);
 }
 .pv-none,
@@ -2423,7 +2423,7 @@ body.xe-resizing-row * {
   margin-bottom: 6px;
   padding: 6px;
   border: 1px solid var(--ed-faint);
-  border-radius: 7px;
+  border-radius: var(--r-m);
   background: var(--ed-bg);
 }
 .pv-area.over {
@@ -2435,7 +2435,7 @@ body.xe-resizing-row * {
   align-items: center;
   gap: 5px;
   margin-bottom: 4px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--ed-muted);
   text-transform: uppercase;
@@ -2444,7 +2444,7 @@ body.xe-resizing-row * {
 .pv-drop {
   padding: 6px;
   border: 1px dashed var(--ed-faint);
-  border-radius: 5px;
+  border-radius: var(--r-s);
   color: var(--ed-muted);
   text-align: center;
 }
@@ -2458,7 +2458,7 @@ body.xe-resizing-row * {
   margin-bottom: 3px;
   padding: 3px 4px 3px 8px;
   border: 1px solid color-mix(in srgb, var(--ed-accent) 30%, var(--ed-faint));
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: color-mix(in srgb, var(--ed-accent) 7%, var(--ed-bg));
   cursor: grab;
   user-select: none;
@@ -2480,7 +2480,7 @@ body.xe-resizing-row * {
   height: 20px;
   padding: 0;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: none;
   color: var(--ed-muted);
   font: inherit;
@@ -2498,20 +2498,20 @@ body.xe-resizing-row * {
 }
 .pv-ghost {
   position: fixed;
-  z-index: 2000;
+  z-index: var(--z-drag);
   padding: 3px 8px;
   border: 1px solid var(--ed-accent);
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: var(--ed-popover);
   box-shadow: var(--ed-shadow);
-  font-size: 12px;
+  font-size: var(--fs-s);
   pointer-events: none;
 }
 .pv-menu {
   margin: 2px 0 6px;
   padding: 8px;
   border: 1px solid var(--ed-faint);
-  border-radius: 7px;
+  border-radius: var(--r-m);
   background: var(--ed-popover);
   box-shadow: var(--ed-shadow);
 }
@@ -2525,11 +2525,11 @@ body.xe-resizing-row * {
   width: auto;
   padding: 3px 8px;
   border: 1px solid var(--ed-faint);
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-s);
   cursor: pointer;
 }
 :is(.xe-menu, .xe-panel, .pv) .pv-opts button.on {
@@ -2581,7 +2581,7 @@ body.xe-resizing-row * {
   margin-right: 4px;
   padding: 0;
   border: 1px solid var(--sv-line-strong);
-  border-radius: 3px;
+  border-radius: var(--r-xs);
   background: var(--ed-bg);
   color: var(--ed-text-soft);
   font: inherit;

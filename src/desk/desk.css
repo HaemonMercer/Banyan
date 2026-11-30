@@ -3,7 +3,7 @@
 .desk-intro {
   margin: -6px 0 18px;
   color: var(--ed-text-soft);
-  font-size: 14px;
+  font-size: var(--fs-base);
   line-height: 1.6;
 }
 /* 內容區整個給檔案（白板與 Dock 自己處理捲動） */
@@ -20,7 +20,7 @@
   gap: 2px;
   margin-left: 4px;
   padding: 2px;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--ed-hover);
 }
 .desk-switch button {
@@ -31,7 +31,7 @@
   height: 24px;
   padding: 0;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-text-soft);
   cursor: pointer;
@@ -52,7 +52,7 @@
 
 .board-card.note {
   border-color: transparent;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: var(--bg-yellow);
   box-shadow: 0 1px 2px rgba(15, 15, 15, 0.08), 0 6px 16px rgba(15, 15, 15, 0.08);
 }
@@ -100,7 +100,7 @@
   margin-left: auto;
   padding-left: 12px;
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 
 .board-toast {
@@ -112,17 +112,17 @@
   align-items: center;
   gap: 12px;
   padding: 8px 10px 8px 14px;
-  border-radius: 9px;
+  border-radius: var(--r-l);
   background: var(--ed-text);
   color: var(--ed-bg);
-  font-size: 13px;
+  font-size: var(--fs-m);
   box-shadow: var(--ed-shadow);
   z-index: 5;
 }
 .board-toast button {
   padding: 3px 10px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: color-mix(in srgb, var(--ed-bg) 20%, transparent);
   color: inherit;
   font: inherit;
@@ -158,7 +158,7 @@
   justify-content: space-between;
   padding: 2px 4px 8px 8px;
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
   font-weight: 600;
   letter-spacing: 0.02em;
   text-transform: uppercase;
@@ -199,7 +199,7 @@
 }
 .deck-strip-head h4 {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--fs-s);
   font-weight: 600;
   letter-spacing: 0.02em;
   text-transform: uppercase;
@@ -214,7 +214,7 @@
   flex-direction: column;
   min-width: 180px;
   padding: 4px;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--ed-popover);
   box-shadow: var(--ed-shadow);
 }
@@ -224,11 +224,11 @@
   gap: 8px;
   padding: 6px 8px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-text);
   font: inherit;
-  font-size: 13.5px;
+  font-size: var(--fs-base);
   text-align: left;
   cursor: pointer;
 }
@@ -281,9 +281,9 @@
   margin-top: 4px;
   padding: 8px;
   border: 1.5px dashed var(--ed-faint);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
   text-align: center;
 }
 .dl-tail.drop {
@@ -298,22 +298,22 @@
 .dl-menu .hint {
   margin-left: auto;
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .ds-empty {
   margin: 8px;
   color: var(--ed-muted);
-  font-size: 13px;
+  font-size: var(--fs-m);
   line-height: 1.55;
 }
 /* 匯入檔案的結果（Documents 清單上方） */
 .ds-import-note {
   margin: 4px 6px 8px;
   padding: 6px 8px;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-accent-soft);
   color: var(--ed-text-soft);
-  font-size: 12.5px;
+  font-size: var(--fs-m);
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
@@ -339,9 +339,9 @@
   align-items: center;
   gap: 8px;
   padding: 6px 6px 6px 8px;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   color: var(--ed-text-soft);
-  font-size: 14px;
+  font-size: var(--fs-base);
   cursor: pointer;
   user-select: none;
   outline: none;
@@ -377,7 +377,7 @@
   border-top: 1px solid var(--ed-faint);
   background: var(--ed-chrome);
   color: var(--ed-text-soft);
-  font-size: 12.5px;
+  font-size: var(--fs-m);
 }
 .dl-bar button {
   display: inline-flex;
@@ -386,7 +386,7 @@
   height: 24px;
   padding: 0 7px;
   border: none;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: none;
   color: inherit;
   font: inherit;
@@ -435,7 +435,7 @@
 }
 .dl-kind {
   color: var(--ed-muted);
-  font-size: 11.5px;
+  font-size: var(--fs-s);
 }
 .dl-del {
   display: none;
@@ -444,7 +444,7 @@
   height: 22px;
   padding: 0;
   border: none;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-muted);
   cursor: pointer;
@@ -459,7 +459,7 @@
   margin: -3px 0;
   padding: 2px 6px;
   border: 1px solid var(--ed-accent);
-  border-radius: 5px;
+  border-radius: var(--r-s);
   outline: none;
   box-shadow: 0 0 0 2px var(--ed-accent-ring);
   background: var(--ed-bg, var(--board-card));
@@ -494,7 +494,7 @@
 .dock-start p {
   margin: 0 0 28px;
   color: var(--ed-text-soft);
-  font-size: 14px;
+  font-size: var(--fs-base);
 }
 .dock-kinds {
   display: grid;
@@ -508,7 +508,7 @@
   gap: 6px;
   padding: 22px 14px;
   border: 1px solid var(--ed-faint);
-  border-radius: 12px;
+  border-radius: var(--r-xl);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
@@ -521,14 +521,14 @@
 }
 .dock-kind span:last-child {
   color: var(--ed-muted);
-  font-size: 12.5px;
+  font-size: var(--fs-m);
 }
 .dk-icon {
   display: grid;
   place-items: center;
   width: 40px;
   height: 40px;
-  border-radius: 10px;
+  border-radius: var(--r-l);
   background: var(--ed-accent-soft);
   color: var(--ed-accent);
 }
@@ -607,7 +607,7 @@
   padding: 0 6px 0 12px;
   border-right: 1px solid var(--ed-faint);
   color: var(--ed-muted);
-  font-size: 13px;
+  font-size: var(--fs-m);
   cursor: pointer;
   user-select: none;
 }
@@ -663,7 +663,7 @@
   height: 20px;
   padding: 0;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: none;
   color: inherit;
   cursor: pointer;
@@ -710,7 +710,7 @@
   border-color: transparent;
   background: none;
   color: var(--ed-text-soft);
-  font-size: 12.5px;
+  font-size: var(--fs-m);
 }
 .dp-actions .dp-btn:hover:not(:disabled),
 .dp-actions .dp-btn.on {
@@ -725,7 +725,7 @@
   width: 140px;
   flex: none;
   margin: 0;
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 .dg-body {
   position: relative;
@@ -761,16 +761,16 @@
 /* 拖曳中跟著指標的分頁名稱 */
 .dg-ghost {
   position: fixed;
-  z-index: 1000;
+  z-index: var(--z-drag);
   display: flex;
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-popover);
   box-shadow: var(--ed-shadow);
   color: var(--ed-text);
-  font-size: 13px;
+  font-size: var(--fs-m);
   pointer-events: none;
   white-space: nowrap;
 }
@@ -830,17 +830,17 @@ body.dock-resizing iframe {
 .dp-seg {
   display: inline-flex;
   padding: 2px;
-  border-radius: 7px;
+  border-radius: var(--r-m);
   background: var(--ed-hover);
 }
 .dp-seg button {
   padding: 4px 11px;
   border: none;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-text-soft);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
   cursor: pointer;
 }
 .dp-seg button.on {
@@ -854,11 +854,11 @@ body.dock-resizing iframe {
   gap: 6px;
   padding: 5px 11px;
   border: 1px solid var(--ed-faint);
-  border-radius: 7px;
+  border-radius: var(--r-m);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
   cursor: pointer;
 }
 .dp-btn:hover:not(:disabled) {
@@ -881,7 +881,7 @@ body.dock-resizing iframe {
   padding: 7px 18px;
   background: var(--ed-accent-soft);
   color: var(--ed-text-soft);
-  font-size: 12.5px;
+  font-size: var(--fs-m);
   word-break: break-all;
 }
 .dp-body {
@@ -929,17 +929,17 @@ body.dock-resizing iframe {
 .dp-tip {
   margin: 0 0 16px;
   padding: 8px 12px;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--ed-hover);
   color: var(--ed-text-soft);
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 .dp-tip code {
   padding: 1px 4px;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: var(--ed-inline-code-bg);
   font-family: var(--ed-mono);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 
 /* ─── Word：直接在 A4 紙上編輯（紙張永遠是白底黑字） ─── */
@@ -987,7 +987,7 @@ body.dock-resizing iframe {
   position: absolute;
 }
 .paper-flow {
-  font-size: 15px;
+  font-size: var(--fs-l);
   line-height: 1.6;
 }
 /* 字型、字級、行距照版面設定（寫在 .paper-flow 的 style 上） */
@@ -1009,7 +1009,7 @@ body.dock-resizing iframe {
   right: 0;
   bottom: 40px;
   color: rgba(47, 46, 43, 0.45);
-  font-size: 12px;
+  font-size: var(--fs-s);
   text-align: center;
   pointer-events: none;
 }
@@ -1047,11 +1047,11 @@ body.dock-resizing iframe {
   flex: none;
   padding-top: 2px;
   color: var(--ed-muted);
-  font-size: 11.5px;
+  font-size: var(--fs-s);
   text-align: right;
 }
 .deck-thumb .slide-frame {
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   box-shadow: 0 0 0 1px var(--ed-faint);
   pointer-events: none;
 }
@@ -1070,7 +1070,7 @@ body.dock-resizing iframe {
   box-shadow: 0 0 0 2px var(--ed-accent-ring);
 }
 .deck-thumb.sel {
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-accent-soft);
   box-shadow: 0 0 0 4px var(--ed-accent-soft);
 }
@@ -1124,7 +1124,7 @@ body.dock-resizing iframe {
   height: 22px;
   padding: 0;
   border: none;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: rgba(255, 255, 255, 0.92);
   color: #55534e;
   box-shadow: 0 1px 2px rgba(15, 15, 15, 0.18);
@@ -1145,11 +1145,11 @@ body.dock-resizing iframe {
   margin-left: 24px;
   padding: 8px;
   border: 1px dashed var(--ed-faint);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-muted);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--fs-m);
   cursor: pointer;
 }
 .deck-add:hover {
@@ -1184,14 +1184,14 @@ body.dock-resizing iframe {
 .deck-pos {
   white-space: nowrap;
   color: var(--ed-muted);
-  font-size: 12.5px;
+  font-size: var(--fs-m);
 }
 .deck-canvas-wrap {
   flex: none;
 }
 .deck-canvas {
   position: relative;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   box-shadow: 0 1px 3px rgba(15, 15, 15, 0.12), 0 10px 30px rgba(15, 15, 15, 0.1);
 }
 .slide.slide-edit {
@@ -1200,7 +1200,7 @@ body.dock-resizing iframe {
 .deck-over {
   margin: 10px 0 0;
   color: #b4551e;
-  font-size: 12.5px;
+  font-size: var(--fs-m);
   text-align: center;
 }
 
@@ -1380,7 +1380,7 @@ body.dock-resizing iframe {
   height: 26px;
   padding: 0 8px;
   border: 1px solid var(--ed-faint);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
@@ -1391,7 +1391,7 @@ body.dock-resizing iframe {
 }
 .dc-num span {
   color: var(--ed-muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   text-align: center;
 }
 .dc-swatch-inline .swatches {
@@ -1406,7 +1406,7 @@ body.dock-resizing iframe {
 .presenter {
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  z-index: var(--z-modal);
   display: grid;
   place-items: center;
   background: #000;
@@ -1421,10 +1421,10 @@ body.dock-resizing iframe {
   align-items: center;
   gap: 6px;
   padding: 4px 8px;
-  border-radius: 9px;
+  border-radius: var(--r-l);
   background: rgba(0, 0, 0, 0.6);
   color: #fff;
-  font-size: 13px;
+  font-size: var(--fs-m);
   opacity: 0;
   transition: opacity 0.2s;
   cursor: default;
@@ -1438,7 +1438,7 @@ body.dock-resizing iframe {
   width: 28px;
   height: 28px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: none;
   color: inherit;
   cursor: pointer;
@@ -1520,7 +1520,7 @@ body.dock-resizing iframe {
   height: 44px;
   padding: 0 8px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: none;
   color: var(--ed-text-soft);
   font: inherit;
@@ -1552,13 +1552,13 @@ body.dock-resizing iframe {
   stroke-width: 1.4;
 }
 .dc-tlabel {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   line-height: 1.1;
   white-space: nowrap;
 }
 .dc-caret {
   color: var(--ed-muted);
-  font-size: 10px;
+  font-size: var(--fs-2xs);
 }
 .dc-menu-wrap {
   position: relative;
@@ -1579,7 +1579,7 @@ body.dock-resizing iframe {
 .dc-menu .hint {
   margin-left: auto;
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .dc-menu .check {
   margin-left: auto;
@@ -1630,7 +1630,7 @@ body.dock-resizing iframe {
   flex-direction: column;
   border-left: 1px solid var(--ed-faint);
   background: var(--ed-chrome);
-  font-size: 13px;
+  font-size: var(--fs-m);
   user-select: none;
 }
 .dc-insp-title {
@@ -1687,14 +1687,14 @@ body.dock-resizing iframe {
 }
 .dc-sec h4 {
   margin: 0 0 10px;
-  font-size: 13px;
+  font-size: var(--fs-m);
   font-weight: 600;
 }
 .dc-empty,
 .dc-note {
   margin: 8px 0 0;
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
   line-height: 1.45;
 }
 .dc-empty {
@@ -1713,7 +1713,7 @@ body.dock-resizing iframe {
 .dc-label-inline {
   margin-left: auto;
   color: var(--ed-text-soft);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .dc-field {
   display: flex;
@@ -1725,7 +1725,7 @@ body.dock-resizing iframe {
   width: 64px;
   flex: none;
   color: var(--ed-text-soft);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .dc-field-ctl {
   flex: 1;
@@ -1737,7 +1737,7 @@ body.dock-resizing iframe {
 .dc-seg {
   display: inline-flex;
   border: 1px solid var(--ed-faint);
-  border-radius: 7px;
+  border-radius: var(--r-m);
   background: var(--ed-bg);
   overflow: hidden;
 }
@@ -1752,7 +1752,7 @@ body.dock-resizing iframe {
   background: none;
   color: var(--ed-text);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-base);
   cursor: pointer;
 }
 .dc-seg button:first-child {
@@ -1771,7 +1771,7 @@ body.dock-resizing iframe {
 }
 .dc-mono {
   font-family: var(--ed-mono);
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 .dc-popup {
   position: relative;
@@ -1785,7 +1785,7 @@ body.dock-resizing iframe {
   height: 28px;
   padding: 0 8px 0 10px;
   border: 1px solid var(--ed-faint);
-  border-radius: 7px;
+  border-radius: var(--r-m);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
@@ -1797,7 +1797,7 @@ body.dock-resizing iframe {
 }
 .dc-popup.big > button {
   height: 36px;
-  font-size: 14px;
+  font-size: var(--fs-base);
   font-weight: 600;
 }
 .dc-popup-val {
@@ -1823,7 +1823,7 @@ body.dock-resizing iframe {
   font-weight: 700;
 }
 .dc-style.s-h3 {
-  font-size: 14px;
+  font-size: var(--fs-base);
   font-weight: 700;
 }
 .dc-style.s-quote {
@@ -1832,7 +1832,7 @@ body.dock-resizing iframe {
 }
 .dc-style.s-code {
   font-family: var(--ed-mono);
-  font-size: 12.5px;
+  font-size: var(--fs-m);
 }
 .dc-well-wrap {
   position: relative;
@@ -1844,7 +1844,7 @@ body.dock-resizing iframe {
   height: 28px;
   padding: 0 6px 0 4px;
   border: 1px solid var(--ed-faint);
-  border-radius: 7px;
+  border-radius: var(--r-m);
   background: var(--ed-bg);
   cursor: pointer;
 }
@@ -1857,10 +1857,10 @@ body.dock-resizing iframe {
   place-items: center;
   width: 22px;
   height: 18px;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   box-shadow: inset 0 0 0 1px var(--ed-faint);
   color: var(--ed-text);
-  font-size: 12px;
+  font-size: var(--fs-s);
   font-weight: 700;
 }
 .dc-swatch-menu {
@@ -1882,7 +1882,7 @@ body.dock-resizing iframe {
   width: 22px;
   height: 20px;
   color: var(--ed-text);
-  font-size: 13px;
+  font-size: var(--fs-m);
   font-weight: 700;
   line-height: 1;
 }
@@ -1905,7 +1905,7 @@ body.dock-resizing iframe {
 .dc-sublabel {
   margin-bottom: 6px;
   color: var(--ed-text-soft);
-  font-size: 12px;
+  font-size: var(--fs-s);
   font-weight: 600;
 }
 .dc-margins {
@@ -1914,7 +1914,7 @@ body.dock-resizing iframe {
   gap: 4px 12px;
   margin-top: 10px;
   color: var(--ed-text-soft);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .dc-btns {
   display: flex;
@@ -1935,11 +1935,11 @@ body.dock-resizing iframe {
   gap: 4px;
   padding: 8px 2px 6px;
   border: 1px solid var(--ed-faint);
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--ed-bg);
   color: var(--ed-text-soft);
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--fs-s);
   cursor: pointer;
 }
 .dc-fx:hover {
@@ -1969,7 +1969,7 @@ body.dock-resizing iframe {
   background: var(--ed-popover);
   box-shadow: 0 1px 4px rgba(15, 15, 15, 0.15);
   color: var(--ed-text-soft);
-  font-size: 12px;
+  font-size: var(--fs-s);
   white-space: nowrap;
   transform: translateX(-50%);
   user-select: none;
@@ -1980,7 +1980,7 @@ body.dock-resizing iframe {
   border-left: 1px solid var(--ed-faint);
   border-radius: 0;
   background: none;
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .dc-count .deck-toast button {
   padding: 0 6px;
@@ -2045,7 +2045,7 @@ body.dock-resizing iframe {
 .deck-menu .hint {
   margin-left: auto;
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .deck-toast {
   display: inline-flex;
@@ -2053,16 +2053,16 @@ body.dock-resizing iframe {
   gap: 8px;
   margin-left: 10px;
   padding: 3px 4px 3px 10px;
-  border-radius: 7px;
+  border-radius: var(--r-m);
   background: var(--ed-accent-soft);
   color: var(--ed-text-soft);
-  font-size: 12.5px;
+  font-size: var(--fs-m);
   animation: pop-in 0.12s ease-out;
 }
 .deck-toast button {
   padding: 2px 8px;
   border: none;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-accent);
   font: inherit;
@@ -2086,7 +2086,7 @@ body.dock-resizing iframe {
   place-items: center;
   width: 18px;
   height: 18px;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: rgba(255, 255, 255, 0.92);
   color: var(--ed-accent);
   box-shadow: 0 1px 2px rgba(15, 15, 15, 0.18);
@@ -2102,7 +2102,7 @@ body.dock-resizing iframe {
   left: 0;
   top: 0;
   z-index: 5;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   overflow: hidden;
   background: #fff;
   cursor: pointer;
@@ -2295,7 +2295,7 @@ body.dock-resizing iframe {
   align-items: center;
   gap: 8px;
   padding: 8px 18px;
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 .rp-head label,
 .rp-row {
@@ -2313,8 +2313,8 @@ body.dock-resizing iframe {
 }
 .rp-row {
   padding: 4px 6px;
-  border-radius: 6px;
-  font-size: 13.5px;
+  border-radius: var(--r-s);
+  font-size: var(--fs-base);
 }
 .rp-row:hover {
   background: var(--ed-hover);
@@ -2330,7 +2330,7 @@ body.dock-resizing iframe {
 }
 .rp-empty {
   margin: 4px 0;
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 
 /* ─── Desk 首頁：標題列、檔案卡片（DeskHome.tsx） ─── */
@@ -2362,11 +2362,11 @@ body.dock-resizing iframe {
   height: 30px;
   padding: 0 8px;
   border: 1px solid var(--ed-accent);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-base);
   outline: none;
   box-shadow: 0 0 0 3px var(--ed-accent-soft);
 }
@@ -2377,13 +2377,13 @@ body.dock-resizing iframe {
   gap: 10px;
   margin: -8px 0 18px;
   padding: 8px 10px;
-  border-radius: 10px;
+  border-radius: var(--r-l);
   background: var(--ed-hover);
 }
 .dh-new-hint {
   flex: none;
   color: var(--ed-muted);
-  font-size: 12.5px;
+  font-size: var(--fs-m);
 }
 .dh-create {
   display: inline-flex;
@@ -2393,11 +2393,11 @@ body.dock-resizing iframe {
   height: 30px;
   padding: 0 12px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-accent);
   color: #fff;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
   font-weight: 600;
   cursor: pointer;
 }
@@ -2415,7 +2415,7 @@ body.dock-resizing iframe {
   height: 30px;
   padding: 0 4px 0 9px;
   border: 1px solid var(--ed-faint);
-  border-radius: 7px;
+  border-radius: var(--r-m);
   background: var(--ed-bg);
   color: var(--ed-muted);
 }
@@ -2433,7 +2433,7 @@ body.dock-resizing iframe {
   background: none;
   color: var(--ed-text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
   outline: none;
 }
 .dh-search input::placeholder {
@@ -2446,7 +2446,7 @@ body.dock-resizing iframe {
   height: 22px;
   padding: 0;
   border: none;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-muted);
   cursor: pointer;
@@ -2467,7 +2467,7 @@ body.dock-resizing iframe {
   flex-direction: column;
   min-width: 0;
   border: 1px solid var(--ed-faint);
-  border-radius: 12px;
+  border-radius: var(--r-xl);
   background: var(--ed-bg);
   color: var(--ed-text);
   overflow: hidden;
@@ -2496,7 +2496,7 @@ body.dock-resizing iframe {
   display: grid;
   place-items: center;
   color: var(--ed-muted);
-  font-size: 12.5px;
+  font-size: var(--fs-m);
 }
 .dh-thumb rect {
   stroke-width: 1;
@@ -2555,7 +2555,7 @@ body.dock-resizing iframe {
   height: 28px;
   padding: 0;
   border: none;
-  border-radius: 7px;
+  border-radius: var(--r-m);
   background: var(--ed-popover);
   box-shadow: var(--ed-shadow);
   color: var(--ed-muted);
@@ -2587,7 +2587,7 @@ body.dock-resizing iframe {
 .dh-notice {
   margin: -6px 0 14px;
   color: var(--ed-muted);
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 .tgal-file {
   width: 100%;
@@ -2606,7 +2606,7 @@ body.dock-resizing iframe {
   padding: 4px 8px;
   border-top: 1px solid var(--ed-faint);
   color: var(--ed-muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2622,7 +2622,7 @@ body.dock-resizing iframe {
 }
 .dh-name {
   overflow: hidden;
-  font-size: 14.5px;
+  font-size: var(--fs-l);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2632,7 +2632,7 @@ body.dock-resizing iframe {
   min-width: 0;
   padding: 1px 6px;
   border: 1px solid var(--ed-accent);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   outline: none;
   background: var(--ed-bg);
   color: var(--ed-text);
@@ -2640,7 +2640,7 @@ body.dock-resizing iframe {
 }
 .dh-name-input {
   margin: -2px -7px;
-  font-size: 14.5px;
+  font-size: var(--fs-l);
   font-weight: 600;
 }
 .doc-title-input {
@@ -2651,7 +2651,7 @@ body.dock-resizing iframe {
 }
 .dh-meta {
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 
 /* 空的 Desk、搜尋沒有結果 */
@@ -2664,7 +2664,7 @@ body.dock-resizing iframe {
   border-radius: 14px;
   color: var(--ed-muted);
   text-align: center;
-  font-size: 14px;
+  font-size: var(--fs-base);
   line-height: 1.7;
 }
 .dbs-empty strong {
@@ -2677,7 +2677,7 @@ body.dock-resizing iframe {
   padding: 40px 0;
   color: var(--ed-muted);
   text-align: center;
-  font-size: 14px;
+  font-size: var(--fs-base);
 }
 
 /* 功能區的對齊在放映、縮圖上也要看得到（Markdown 裡是 <div class="align-center"> 容器） */
@@ -2712,7 +2712,7 @@ body.dock-resizing iframe {
   gap: 3px;
   padding: 8px;
   border: none;
-  border-radius: 10px;
+  border-radius: var(--r-l);
   background: none;
   color: inherit;
   font: inherit;
@@ -2729,18 +2729,18 @@ body.dock-resizing iframe {
   height: 126px;
   display: grid;
   place-items: center;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-code-bg);
   overflow: hidden;
   margin-bottom: 4px;
 }
 .tgal-label {
   font-weight: 600;
-  font-size: 13.5px;
+  font-size: var(--fs-base);
 }
 .tgal-hint {
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
   line-height: 1.35;
 }
 .tgal-del {
@@ -2750,7 +2750,7 @@ body.dock-resizing iframe {
   display: none;
   padding: 4px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-popover);
   color: var(--ed-muted);
   cursor: pointer;
@@ -2770,7 +2770,7 @@ body.dock-resizing iframe {
   padding: 10px 20px 16px;
   border-top: 1px solid var(--ed-faint);
   color: var(--ed-muted);
-  font-size: 12.5px;
+  font-size: var(--fs-m);
 }
 
 /* 縮圖：A4 紙、16:9 投影片、表格、Desk 檔案 */
@@ -2827,7 +2827,7 @@ body.dock-resizing iframe {
   text-align: center;
 }
 .tp-slide-title {
-  font-size: 12px;
+  font-size: var(--fs-s);
   font-weight: 700;
 }
 .tp-slide-sub {
@@ -2907,11 +2907,11 @@ body.dock-resizing iframe {
   margin-top: 14px;
   padding: 10px 12px;
   border: 1px solid var(--ed-faint);
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
   line-height: 1.5;
   resize: vertical;
   outline: none;
@@ -2930,7 +2930,7 @@ body.dock-resizing iframe {
   place-items: center;
   width: 20px;
   height: 20px;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: rgba(0, 0, 0, 0.55);
   color: #fff;
 }
@@ -2956,11 +2956,11 @@ body.dock-resizing iframe {
   gap: 6px;
   padding: 6px;
   border: 2px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: none;
   color: var(--ed-text-soft);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-s);
   cursor: pointer;
 }
 .deck-table-item .slide-frame {
@@ -2982,7 +2982,7 @@ body.dock-resizing iframe {
   height: 24px;
   padding: 0;
   border: 1px solid var(--ed-faint);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   cursor: pointer;
 }
 .deck-bg.theme {
@@ -3003,11 +3003,11 @@ body.dock-resizing iframe {
   gap: 4px;
   padding: 4px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: none;
   color: var(--ed-text-soft);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   cursor: pointer;
 }
 .deck-theme.on {
@@ -3021,8 +3021,8 @@ body.dock-resizing iframe {
   width: 100%;
   aspect-ratio: 16 / 9;
   border: 1px solid var(--ed-faint);
-  border-radius: 4px;
-  font-size: 14px;
+  border-radius: var(--r-xs);
+  font-size: var(--fs-base);
 }
 .deck-theme-swatch i {
   position: absolute;
@@ -3045,7 +3045,7 @@ body.dock-resizing iframe {
   max-height: 32vh;
   overflow: auto;
   padding: 14px 18px;
-  border-radius: 10px;
+  border-radius: var(--r-l);
   background: rgba(0, 0, 0, 0.78);
   color: #fff;
   font-size: 17px;
@@ -3107,7 +3107,7 @@ body.dock-resizing iframe {
   padding: 0 8px;
   background: var(--paper-bg, #fff);
   color: var(--ed-muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   line-height: 18px;
 }
 #print-root .content .page-break {
@@ -3118,7 +3118,7 @@ body.dock-resizing iframe {
   position: absolute;
   overflow: hidden;
   color: #8a877f;
-  font-size: 12px;
+  font-size: var(--fs-s);
   white-space: nowrap;
   text-overflow: ellipsis;
   text-align: center;
@@ -3133,10 +3133,10 @@ body.dock-resizing iframe {
   gap: 6px;
   padding: 8px;
   border: 1px solid var(--ed-faint);
-  border-radius: 10px;
+  border-radius: var(--r-l);
   background: var(--ed-chrome);
   box-shadow: 0 8px 28px rgba(15, 15, 15, 0.16);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .doc-find-row {
   display: flex;
@@ -3148,7 +3148,7 @@ body.dock-resizing iframe {
   height: 28px;
   padding: 0 8px;
   border: 1px solid var(--ed-faint);
-  border-radius: 7px;
+  border-radius: var(--r-m);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
@@ -3164,7 +3164,7 @@ body.dock-resizing iframe {
   height: 26px;
   padding: 0 4px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-text-soft);
   font: inherit;
@@ -3205,11 +3205,11 @@ body.dock-resizing iframe {
   padding: 12px 8px;
   border-right: 1px solid var(--ed-faint);
   background: var(--ed-chrome);
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 .dc-outline h4 {
   margin: 0 8px 8px;
-  font-size: 13px;
+  font-size: var(--fs-m);
   font-weight: 600;
 }
 .dc-outline button {
@@ -3217,7 +3217,7 @@ body.dock-resizing iframe {
   width: 100%;
   padding: 5px 8px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-text);
   font: inherit;
@@ -3237,7 +3237,7 @@ body.dock-resizing iframe {
 .dc-outline button.l3 {
   padding-left: 32px;
   color: var(--ed-text-soft);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .dc-count button {
   border: none;
@@ -3258,10 +3258,10 @@ body.dock-resizing iframe {
   min-width: 220px;
   padding: 10px 14px;
   border: 1px solid var(--ed-faint);
-  border-radius: 10px;
+  border-radius: var(--r-l);
   background: var(--ed-chrome);
   box-shadow: 0 8px 28px rgba(15, 15, 15, 0.16);
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 .dc-stats div {
   display: flex;
@@ -3281,7 +3281,7 @@ body.dock-resizing iframe {
 .dc-symbols button {
   height: 30px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-text);
   font-size: 16px;
@@ -3322,7 +3322,7 @@ body.dock-resizing iframe {
 .dc-border-color {
   height: 22px;
   border: 2px solid;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: transparent;
   cursor: pointer;
 }
@@ -3340,7 +3340,7 @@ body.dock-resizing iframe {
   justify-content: space-between;
   margin-bottom: 4px;
   color: var(--ed-text-soft);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .dc-link {
   display: grid;
@@ -3349,7 +3349,7 @@ body.dock-resizing iframe {
   height: 22px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-muted);
   cursor: pointer;
@@ -3389,7 +3389,7 @@ body.dock-resizing iframe {
   height: 28px;
   padding: 0;
   border: 1px solid var(--ed-faint);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
   color: var(--ed-text-soft);
   font-size: 16px;
@@ -3414,7 +3414,7 @@ body.dock-resizing iframe {
   gap: 10px;
   margin-top: 6px;
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .dc-style-mod span {
   flex: 1;
@@ -3443,7 +3443,7 @@ body.dock-resizing iframe {
   padding: 0 8px;
   box-sizing: border-box;
   border: 1px solid var(--ed-accent);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
@@ -3455,7 +3455,7 @@ body.dock-resizing iframe {
   max-width: 100%;
   margin: 0 !important;
   padding: 1px 6px !important;
-  font-size: 13px !important;
+  font-size: var(--fs-m) !important;
   line-height: 1.3 !important;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3501,10 +3501,10 @@ body.dock-resizing iframe {
   max-width: 100%;
   margin-bottom: 12px;
   padding: 6px 12px;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--ed-select);
   color: var(--ed-text-soft);
-  font-size: 12px;
+  font-size: var(--fs-s);
   text-align: center;
 }
 .deck-master-tile {
@@ -3519,7 +3519,7 @@ body.dock-resizing iframe {
   gap: 6px;
   max-width: 140px;
   color: var(--ed-text-soft);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .deck-master-name > span {
   overflow: hidden;
@@ -3529,14 +3529,14 @@ body.dock-resizing iframe {
 .deck-master-name em {
   flex: none;
   color: var(--ed-accent);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-style: normal;
 }
 .deck-master-name small {
   flex: none;
   margin-left: auto;
   color: var(--ed-muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 .deck-thumb.on .deck-master-name {
   color: var(--ed-text);
@@ -3556,11 +3556,11 @@ body.dock-resizing iframe {
   min-width: 0;
   padding: 4px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: none;
   color: var(--ed-text-soft);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   cursor: pointer;
 }
 .deck-layout > span {
@@ -3571,7 +3571,7 @@ body.dock-resizing iframe {
 }
 .deck-layout .slide-frame {
   border: 1px solid var(--ed-faint);
-  border-radius: 3px;
+  border-radius: var(--r-xs);
 }
 .deck-layout.on {
   border-color: var(--ed-accent);
@@ -3592,7 +3592,7 @@ body.dock-resizing iframe {
   height: 28px;
   padding: 0;
   border: 1px solid var(--ed-faint);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
   color: var(--ed-text-soft);
   cursor: pointer;
@@ -3626,7 +3626,7 @@ body.dock-resizing iframe {
 .sl-opacity span {
   width: 36px;
   color: var(--ed-text-soft);
-  font-size: 12px;
+  font-size: var(--fs-s);
   text-align: right;
 }
 
@@ -3657,7 +3657,7 @@ body.dock-resizing iframe {
 .dp-look-label {
   margin: 2px 0 6px;
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .dp-look-size {
   display: flex;
@@ -3672,7 +3672,7 @@ body.dock-resizing iframe {
   height: 28px;
   padding: 0;
   border: 1px solid var(--ed-faint);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-text);
   font-weight: 600;
@@ -3685,19 +3685,19 @@ body.dock-resizing iframe {
 .dp-look-value {
   flex: 1;
   text-align: center;
-  font-size: 13px;
+  font-size: var(--fs-m);
   font-variant-numeric: tabular-nums;
 }
 .dp-look-icon {
   font-weight: 600;
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 .dp-look .dp-look-reset {
   margin-top: 10px;
   width: 100%;
   justify-content: center;
   color: var(--ed-text-soft);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 
 /* Style → Font 的字級：輸入框右邊的 ▾ 列出常用字級 */
@@ -3748,7 +3748,7 @@ body.dock-resizing iframe {
 
 /* 檢閱器的顏色選單畫在 body 上（不被檢閱器裁掉）；太高時自己捲動 */
 .dc-swatch-float {
-  z-index: 1000;
+  z-index: var(--z-popover);
   max-height: calc(100vh - 16px);
   overflow-y: auto;
 }
@@ -3763,7 +3763,7 @@ body.dock-resizing iframe {
   height: 26px;
   box-sizing: border-box;
   border: 1.5px solid var(--ed-text-soft);
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--ed-bg);
   overflow: hidden;
 }
@@ -3841,7 +3841,7 @@ body.dock-resizing iframe {
   height: 22px;
   padding: 0;
   border: 2px solid;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: transparent;
 }
 .dc-pill-pop .dc-border-color.none {
@@ -3861,7 +3861,7 @@ body.dock-resizing iframe {
 }
 .dc-pill-pop .deck-bg {
   border: 1px solid var(--ed-faint);
-  border-radius: 6px;
+  border-radius: var(--r-s);
 }
 .dc-pill-pop .dc-paper-color {
   border: 1px solid rgba(120, 120, 120, 0.45);
@@ -3906,7 +3906,7 @@ body.dock-resizing iframe {
 .dh-tile-meta {
   overflow: hidden;
   color: var(--ed-muted);
-  font-size: 11.5px;
+  font-size: var(--fs-s);
   text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3927,5 +3927,5 @@ body.dock-resizing iframe {
 }
 .desk-files .dr-files-actions .dbs-input {
   height: 28px;
-  font-size: 13px;
+  font-size: var(--fs-m);
 }

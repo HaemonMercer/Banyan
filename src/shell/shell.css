@@ -47,7 +47,7 @@ body,
   height: 100%;
   display: flex;
   flex-direction: column;
-  font-size: 13.5px;
+  font-size: var(--fs-base);
   color: var(--ed-text-soft);
 }
 
@@ -103,7 +103,7 @@ nav.sb-section {
   gap: 6px;
   margin: 10px 0 2px;
   padding: 0 8px;
-  font-size: 11.5px;
+  font-size: var(--fs-s);
   font-weight: 600;
   color: var(--ed-muted);
   letter-spacing: 0.02em;
@@ -120,7 +120,7 @@ nav.sb-section {
   height: 30px;
   padding: 0 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -160,7 +160,7 @@ nav.sb-section {
 }
 .sb-hint {
   flex: none;
-  font-size: 12px;
+  font-size: var(--fs-s);
   color: var(--ed-muted);
 }
 /* 頁面列尾的刪除鈕：滑過才出現 */
@@ -182,7 +182,7 @@ nav.sb-section {
   height: 22px;
   padding: 0;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: transparent;
   color: var(--ed-muted);
   cursor: pointer;
@@ -203,7 +203,7 @@ nav.sb-section {
   background: none;
   padding: 0;
   font-family: var(--ed-font);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--ed-muted);
   opacity: 0;
   transition: opacity 0.12s;
@@ -214,7 +214,7 @@ nav.sb-section {
 
 .sb-empty {
   margin: 2px 8px 4px;
-  font-size: 12.5px;
+  font-size: var(--fs-m);
   line-height: 1.55;
   color: var(--ed-muted);
 }
@@ -295,7 +295,7 @@ nav.sb-section {
   .sidebar {
     position: fixed;
     inset: 0 auto 0 0;
-    z-index: 40;
+    z-index: var(--z-sidebar);
     box-shadow: var(--ed-shadow);
   }
   .sidebar.closed {
@@ -305,7 +305,7 @@ nav.sb-section {
     display: block;
     position: fixed;
     inset: 0;
-    z-index: 39;
+    z-index: calc(var(--z-sidebar) - 1);
     background: rgba(15, 15, 15, 0.25);
     animation: fade-in 0.15s ease-out;
   }
@@ -342,7 +342,7 @@ nav.sb-section {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 50;
+  z-index: var(--z-modal);
   display: grid;
   place-items: start center;
   padding: 12vh 16px 16px;
@@ -354,7 +354,7 @@ nav.sb-section {
   max-height: 76vh;
   display: flex;
   flex-direction: column;
-  border-radius: 12px;
+  border-radius: var(--r-xl);
   background: var(--ed-popover);
   box-shadow: var(--ed-shadow);
   color: var(--ed-text);
@@ -369,7 +369,7 @@ nav.sb-section {
 }
 .modal-title {
   font-weight: 600;
-  font-size: 15px;
+  font-size: var(--fs-l);
 }
 
 .shortcut-groups {
@@ -378,7 +378,7 @@ nav.sb-section {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 4px 28px;
-  font-size: 13.5px;
+  font-size: var(--fs-base);
 }
 .shortcut-groups section:last-child {
   grid-column: 2;
@@ -386,7 +386,7 @@ nav.sb-section {
 }
 .shortcut-groups h3 {
   margin: 12px 0 6px;
-  font-size: 12px;
+  font-size: var(--fs-s);
   font-weight: 600;
   color: var(--ed-muted);
 }
@@ -442,7 +442,7 @@ nav.sb-section {
   border-radius: 50%;
   display: inline-grid;
   place-items: center;
-  font-size: 10px;
+  font-size: var(--fs-2xs);
   font-weight: 700;
   letter-spacing: 0.02em;
   color: hsl(var(--who) 55% 32%);
@@ -512,7 +512,7 @@ nav.sb-section {
   width: 100%;
   padding: 8px 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: none;
   color: inherit;
   font: inherit;
@@ -526,7 +526,7 @@ nav.sb-section {
   flex: none;
   width: 72px;
   padding-top: 1px;
-  font-size: 12px;
+  font-size: var(--fs-s);
   color: var(--ed-muted);
 }
 .search-text {
@@ -536,13 +536,13 @@ nav.sb-section {
   min-width: 0;
 }
 .search-title {
-  font-size: 14px;
+  font-size: var(--fs-base);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .search-snippet {
-  font-size: 12px;
+  font-size: var(--fs-s);
   color: var(--ed-muted);
   overflow-wrap: anywhere;
 }
@@ -554,6 +554,6 @@ nav.sb-section {
 .search-empty,
 .search-more {
   margin: 8px 10px;
-  font-size: 13px;
+  font-size: var(--fs-m);
   color: var(--ed-muted);
 }

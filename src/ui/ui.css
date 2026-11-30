@@ -6,7 +6,7 @@
 .ui-dialog-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 10000;
+  z-index: var(--z-dialog);
   display: grid;
   place-items: start center;
   padding: 18vh 16px 16px;
@@ -16,7 +16,7 @@
 .ui-dialog {
   width: min(400px, 100%);
   padding: 18px 20px 14px;
-  border-radius: 12px;
+  border-radius: var(--r-xl);
   background: var(--ed-popover);
   box-shadow: var(--ed-shadow);
   color: var(--ed-text);
@@ -24,11 +24,11 @@
 }
 .ui-dialog-title {
   margin-bottom: 6px;
-  font-size: 15px;
+  font-size: var(--fs-l);
   font-weight: 600;
 }
 .ui-dialog-text {
-  font-size: 14px;
+  font-size: var(--fs-base);
   line-height: 1.5;
   color: var(--ed-text-soft);
   white-space: pre-wrap;
@@ -40,11 +40,11 @@
   margin-top: 10px;
   padding: 6px 10px;
   border: 1px solid var(--ed-faint);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-base);
   outline: none;
 }
 .ui-dialog-input:focus {
@@ -62,11 +62,11 @@
   min-height: 30px;
   padding: 0 14px;
   border: 1px solid var(--ed-faint);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
   cursor: pointer;
 }
 .ui-btn:hover {
@@ -96,19 +96,19 @@
   position: fixed;
   left: 50%;
   bottom: 24px;
-  z-index: 9500;
+  z-index: var(--z-toast);
   display: flex;
   align-items: center;
   gap: 8px;
   max-width: calc(100vw - 32px);
   padding: 6px 8px 6px 14px;
   border: 1px solid var(--ed-faint);
-  border-radius: 10px;
+  border-radius: var(--r-l);
   background: var(--ed-popover);
   box-shadow: var(--ed-shadow);
   color: var(--ed-text);
   font-family: var(--ed-font);
-  font-size: 13px;
+  font-size: var(--fs-m);
   transform: translateX(-50%);
   animation: ui-fade 0.12s ease-out;
 }
@@ -121,7 +121,7 @@
   flex: none;
   padding: 4px 8px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-accent);
   font: inherit;

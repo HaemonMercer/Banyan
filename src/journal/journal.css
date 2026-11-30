@@ -46,14 +46,14 @@ button.journal-title:hover {
 }
 .journal-weekday {
   color: var(--ed-muted);
-  font-size: 14px;
+  font-size: var(--fs-base);
 }
 .journal-rel {
   padding: 1px 8px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--ed-hover);
   color: var(--ed-text-soft);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .journal-rel.today {
   background: var(--ed-accent-soft);
@@ -65,7 +65,7 @@ button.journal-title:hover {
 .journal-end {
   padding: 8px 0;
   color: var(--ed-muted);
-  font-size: 14px;
+  font-size: var(--fs-base);
 }
 .journal-end {
   padding-top: 24px;
@@ -83,11 +83,11 @@ button.journal-title:hover {
 .journal-link {
   padding: 2px 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-text-soft);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
   cursor: pointer;
 }
 .journal-link:hover {
@@ -97,7 +97,7 @@ button.journal-title:hover {
 .journal-note {
   margin-left: 6px;
   color: var(--ed-muted);
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 
 /* ─── 頂端列：切換日記／文件 ─── */
@@ -106,18 +106,18 @@ button.journal-title:hover {
   display: flex;
   gap: 2px;
   padding: 2px;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--ed-hover);
 }
 .view-tabs button {
   height: 24px;
   padding: 0 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: transparent;
   color: var(--ed-text-soft);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
   cursor: pointer;
 }
 .view-tabs button.on {
@@ -154,18 +154,18 @@ button.journal-title:hover {
 .cal-wd {
   padding: 4px 0;
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
   text-align: center;
 }
 .cal-day {
   position: relative;
   height: 32px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: transparent;
   color: var(--ed-text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
   cursor: pointer;
 }
 .cal-day:hover {
@@ -200,7 +200,7 @@ button.journal-title:hover {
   padding-top: 8px;
   border-top: 1px solid var(--ed-faint);
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 
 /* 月曆借用 .popover 的外框，但按鈕不要套用選單項目的樣式 */
@@ -256,7 +256,7 @@ button.journal-title:hover {
   width: 26px;
   height: 26px;
   border: 1px solid var(--ed-faint);
-  border-radius: 7px;
+  border-radius: var(--r-m);
   background: var(--ed-bg);
   color: var(--ed-text-soft);
   opacity: 0;

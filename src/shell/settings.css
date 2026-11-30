@@ -16,7 +16,7 @@
 }
 .set-section h2 {
   margin: 0 0 14px;
-  font-size: 13px;
+  font-size: var(--fs-m);
   font-weight: 600;
   letter-spacing: 0.02em;
   text-transform: uppercase;
@@ -41,7 +41,7 @@
 .set-label small,
 .set-note {
   color: var(--ed-muted);
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 .set-note {
   margin: 6px 0 0;
@@ -50,7 +50,7 @@
 .set-error {
   margin: 12px 0 0;
   color: var(--ed-danger);
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 
 /* 主題卡片 */
@@ -66,7 +66,7 @@
   gap: 4px;
   padding: 10px 10px 12px;
   border: 1px solid var(--ed-faint);
-  border-radius: 10px;
+  border-radius: var(--r-l);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
@@ -87,7 +87,7 @@
 }
 .theme-card small {
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .theme-name {
   display: flex;
@@ -103,7 +103,7 @@
   width: 100%;
   aspect-ratio: 16 / 9;
   overflow: hidden;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   border: 1px solid rgba(128, 128, 128, 0.25);
   --tp-side: #f4f4f2;
   --tp-bg: #ffffff;
@@ -135,7 +135,7 @@
 }
 .tp-body span {
   height: 5px;
-  border-radius: 3px;
+  border-radius: var(--r-xs);
   background: var(--tp-line);
 }
 .tp-body span:nth-child(1) {
@@ -153,7 +153,7 @@
   gap: 8px;
   padding: 10px 12px;
   border: 1px solid var(--ed-faint);
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--ed-chrome);
   color: var(--ed-muted);
   min-width: 0;
@@ -164,7 +164,7 @@
 .storage-path code,
 .storage-confirm code {
   font-family: var(--ed-mono);
-  font-size: 13px;
+  font-size: var(--fs-m);
   color: var(--ed-text);
   overflow-wrap: anywhere;
 }
@@ -175,9 +175,9 @@
 .set-badge {
   flex: none;
   padding: 1px 7px;
-  border-radius: 10px;
+  border-radius: var(--r-l);
   background: var(--ed-hover);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 
 .set-actions {
@@ -197,11 +197,11 @@
   height: 30px;
   padding: 0 12px;
   border: 1px solid var(--ed-faint);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
   cursor: pointer;
 }
 .set-btn:hover:not(:disabled) {
@@ -229,7 +229,7 @@
   margin-top: 14px;
   padding: 12px 14px;
   border: 1px solid var(--ed-accent-ring);
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--ed-accent-soft);
 }
 .storage-confirm p {
@@ -282,7 +282,7 @@
   flex: none;
   width: 36px;
   height: 20px;
-  border-radius: 10px;
+  border-radius: var(--r-l);
   background: var(--ed-faint);
   position: relative;
   cursor: pointer;
@@ -314,18 +314,18 @@
 /* 字預測（Typing 底下） */
 .set-sub {
   margin: 20px 0 10px;
-  font-size: 14px;
+  font-size: var(--fs-base);
   font-weight: 600;
 }
 .set-select {
   flex: none;
   padding: 4px 8px;
   border: 1px solid var(--ed-faint);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 
 /* Vault（`drawer/VaultSettings.tsx`） */
@@ -352,7 +352,7 @@
   text-decoration: underline;
 }
 .vault-form label > span {
-  font-size: 13px;
+  font-size: var(--fs-m);
   color: var(--ed-muted);
 }
 .set-input {
@@ -360,11 +360,11 @@
   height: 30px;
   padding: 0 8px;
   border: 1px solid var(--ed-faint);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 .set-input:focus-visible {
   outline: 2px solid var(--ed-accent-ring);
@@ -406,7 +406,7 @@
 }
 .vault-conflict-text small {
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
   overflow-wrap: anywhere;
 }
 .vault-conflict .set-actions {
@@ -418,7 +418,7 @@
 .vault-gate {
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  z-index: var(--z-gate);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -434,7 +434,7 @@
   gap: 12px;
 }
 .vault-gate-mark {
-  border-radius: 9px;
+  border-radius: var(--r-l);
 }
 .vault-gate h1 {
   margin: 4px 0 0;
@@ -464,5 +464,5 @@
 .vault-gate-skip {
   align-self: center;
   margin-top: 8px;
-  font-size: 13px;
+  font-size: var(--fs-m);
 }

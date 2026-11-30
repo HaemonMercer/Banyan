@@ -1,5 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
+// 設計變數（字級、圓角、圖層）：所有 CSS 之前
+import "./ui/tokens.css";
 import App from "./App";
 import { initMedia, installMediaFallback } from "./editor/media";
 import { applyTheme, loadTheme } from "./shell/nav";

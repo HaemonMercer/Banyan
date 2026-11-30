@@ -102,3 +102,8 @@
   - 1.2 導覽：`shell/views.ts`（`View`、`parseView`、`savedView`、`viewOf…` 七個入口換成畫面、`viewTitle`、`pageClass`…，10 個測試）。要選取的卡片放進畫面（`card`），拿掉 `boardFocus`／`fileFocus`；上一頁也會再選一次。Drawer 的 `drawerFocus` 留著（Drawer 自己的狀態，要 `stamp` 才能點同一個備註兩次）。
   - 1.4 App.tsx 1,383 → 1,166 行：`useHistoryNav`／`useToday` 到 `shell/useHistoryNav.ts`，頂端列到 `shell/TopBar.tsx`，標題、圖示、版面 class 的三元運算換成 `views.ts`，三個「新增 Desk 檔案」合成 `putInDeskFile`，`openDesk` 用 `parseView`。
   - 還沒做：`useAppData`（stores、Vault、同步）與 `useLinkRewrite` 還在 App 裡；它們和其他狀態綁很緊，拆開的風險比好處大，等第 6 步碰到再說。
+- **2026-11-30 第 5 步**：
+  - `src/ui/tokens.css`：字級（10–15px 六級）、圓角（4／6／8／10／12、pill）、圖層十層。字級 539 處、圓角 398 處換成變數；半號（11.5、12.5、13.5、14.5px）併到大一號、3／5／7／9／11px 的圓角併到旁邊那一級（差 0.5–1px）。16px 以上的字（標題、圖示）、1–2px 與 14px 以上的圓角、50% 不動。
+  - 圖層：portal 到 body 的選單有的在 30–61（低於對話框外框 50、窄視窗的側邊欄 40），全部改成 `--z-popover`；對話框外框改成 `--z-modal`（500），比選單低、比側邊欄高，對話框裡打開的選單才在上面。拖曳的影子（原本 20–2000）與框選框（15–50，Card Library 的對話框裡會被蓋住）一律 `--z-drag`。
+  - 斷點：720、720、640 併到 760；900、1100、1440 是刻意的版面階段，留著並寫進 tokens.css；shell/library.css 的是 container query，不算。
+  - 深色模式：寫死的淺色背景都是刻意的（投影片、紙張、範本縮圖、Draw 卡片與匯出一樣是淺色、取色器的漸層、主題縮圖），Excel 尋找的醒目提示本來就有深色規則，沒有要改的。

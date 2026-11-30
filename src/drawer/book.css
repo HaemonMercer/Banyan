@@ -74,7 +74,7 @@
 .bk-foot {
   height: 40px;
   color: var(--bk-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .bk-reader.idle .bk-top,
 .bk-reader.idle .bk-foot,
@@ -103,12 +103,12 @@
 }
 .bk-heading strong {
   font-family: "Segoe UI Variable", "Segoe UI", "Microsoft JhengHei UI", "Microsoft JhengHei", sans-serif;
-  font-size: 13px;
+  font-size: var(--fs-m);
   font-weight: 600;
 }
 .bk-heading span {
   color: var(--bk-muted);
-  font-size: 11.5px;
+  font-size: var(--fs-s);
 }
 .bk-icon {
   display: inline-flex;
@@ -118,7 +118,7 @@
   height: 30px;
   padding: 0 8px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: none;
   color: var(--bk-fg);
   font: inherit;
@@ -231,11 +231,11 @@
   overflow: hidden;
   padding: 8px 14px;
   border: 1px solid var(--bk-line);
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: none;
   color: var(--bk-fg);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
@@ -417,7 +417,7 @@
   flex: none;
   width: 64px;
   height: 92px;
-  border-radius: 3px;
+  border-radius: var(--r-xs);
   object-fit: cover;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
 }
@@ -435,11 +435,11 @@
   min-width: 0;
   flex-direction: column;
   gap: 3px;
-  font-size: 12.5px;
+  font-size: var(--fs-m);
 }
 .bk-toc-head strong {
   font-family: "Segoe UI Variable", "Segoe UI", "Microsoft JhengHei UI", "Microsoft JhengHei", sans-serif;
-  font-size: 14px;
+  font-size: var(--fs-base);
   line-height: 1.3;
 }
 .bk-toc-head span,
@@ -463,7 +463,7 @@
   background: none;
   color: var(--bk-fg);
   font: inherit;
-  font-size: 13.5px;
+  font-size: var(--fs-base);
   line-height: 1.4;
   text-align: left;
   cursor: pointer;
@@ -504,14 +504,14 @@
   background: var(--bk-panel);
   color: var(--bk-fg);
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.22);
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 .bk-sizes {
   display: flex;
   align-items: center;
   overflow: hidden;
   border: 1px solid var(--bk-line);
-  border-radius: 10px;
+  border-radius: var(--r-l);
 }
 .bk-sizes button {
   flex: 1;
@@ -532,7 +532,7 @@
 .bk-sizes span {
   min-width: 34px;
   color: var(--bk-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
   text-align: center;
 }
 .bk-themes {
@@ -571,7 +571,7 @@
   box-shadow: 0 0 0 2px var(--bk-panel), 0 0 0 4px var(--ed-accent);
 }
 .bk-swatch em {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-style: normal;
 }
 .bk-fonts {
@@ -579,7 +579,7 @@
   flex-direction: column;
   overflow: hidden;
   border: 1px solid var(--bk-line);
-  border-radius: 10px;
+  border-radius: var(--r-l);
 }
 .bk-fonts button {
   display: flex;
@@ -589,7 +589,7 @@
   border: 0;
   background: none;
   color: var(--bk-fg);
-  font-size: 15px;
+  font-size: var(--fs-l);
   text-align: left;
   cursor: pointer;
 }
@@ -602,7 +602,7 @@
 .bk-fonts small {
   flex: 1;
   color: var(--bk-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .bk-fonts svg {
   align-self: center;
@@ -617,17 +617,17 @@
 .bk-seg {
   display: flex;
   padding: 2px;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--bk-hover);
 }
 .bk-seg button {
   padding: 4px 9px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--bk-fg);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-s);
   cursor: pointer;
 }
 .bk-seg button.on {
@@ -645,7 +645,7 @@
   accent-color: var(--ed-accent);
 }
 
-@media (max-width: 720px) {
+@media (max-width: 760px) {
   .bk-foot-side {
     width: auto;
     max-width: 30%;

@@ -81,7 +81,7 @@
   position: absolute;
   display: flex;
   flex-direction: column;
-  border-radius: 10px;
+  border-radius: var(--r-l);
   background: var(--board-card);
   border: 1px solid var(--ed-faint);
   box-shadow: 0 1px 2px rgba(15, 15, 15, 0.06), 0 4px 14px rgba(15, 15, 15, 0.05);
@@ -110,7 +110,7 @@
   border-radius: 10px 10px 0 0;
   cursor: grab;
   font-weight: 600;
-  font-size: 14.5px;
+  font-size: var(--fs-l);
   color: var(--ed-text);
 }
 .bc-icon {
@@ -127,7 +127,7 @@
   flex: none;
   color: var(--ed-muted);
   font-weight: 400;
-  font-size: 12.5px;
+  font-size: var(--fs-m);
 }
 
 /* Drawer 的標註卡片：文中引用不截斷、條目標題截斷；原文是劃記顏色的底（editor.css 的 .anno-quote） */
@@ -158,16 +158,16 @@
   padding: 0 14px 10px 30px;
   user-select: text;
   cursor: auto;
-  font-size: 14.5px;
+  font-size: var(--fs-l);
 }
 .bc-loading {
   padding: 6px 0 4px;
   color: var(--ed-muted);
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 /* 卡片裡的編輯器：小一點 */
 .board-card .md-editor {
-  font-size: 14.5px;
+  font-size: var(--fs-l);
 }
 .board-card .md-editor .tail {
   min-height: 8px;
@@ -277,11 +277,11 @@
   top: 10px;
   max-width: calc(100% - 24px);
   padding: 3px 10px;
-  border-radius: 7px;
+  border-radius: var(--r-m);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 15px;
+  font-size: var(--fs-l);
   font-weight: 600;
   color: var(--ed-text-soft);
   cursor: grab;
@@ -352,11 +352,11 @@
   position: absolute;
   transform: translate(-50%, -50%);
   padding: 2px 9px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--board-card);
   border: 1px solid var(--ed-faint);
   color: var(--ed-text-soft);
-  font-size: 12.5px;
+  font-size: var(--fs-m);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -509,7 +509,7 @@
   position: absolute;
   z-index: 5;
   border: 1px solid var(--ed-accent-ring);
-  border-radius: 3px;
+  border-radius: var(--r-xs);
   background: var(--ed-select-box);
   pointer-events: none;
 }
@@ -523,10 +523,10 @@
   gap: 2px;
   height: 36px;
   padding: 0 4px;
-  border-radius: 10px;
+  border-radius: var(--r-l);
   background: var(--ed-popover);
   box-shadow: var(--ed-shadow);
-  font-size: 13px;
+  font-size: var(--fs-m);
   color: var(--ed-text-soft);
 }
 .board-toolbar {
@@ -545,7 +545,7 @@
   height: 28px;
   padding: 0 8px;
   border: none;
-  border-radius: 7px;
+  border-radius: var(--r-m);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -572,10 +572,10 @@
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
-  border-radius: 9px;
+  border-radius: var(--r-l);
   background: var(--ed-accent-soft);
   color: var(--ed-accent);
-  font-size: 11.5px;
+  font-size: var(--fs-s);
   font-weight: 600;
   line-height: 18px;
   text-align: center;
@@ -621,14 +621,14 @@
   min-width: 0;
   height: 30px;
   padding: 0;
-  border-radius: 6px;
+  border-radius: var(--r-s);
 }
 .board-menu-tiles button svg {
   width: 16px;
   height: 16px;
 }
 .board-menu-tiles .bt-code {
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 
 .board-hint {
@@ -637,7 +637,7 @@
   bottom: 14px;
   z-index: 4;
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
   pointer-events: none;
 }
 @media (max-width: 900px) {
@@ -664,7 +664,7 @@
 .be-hint {
   margin: 0 0 14px;
   color: var(--ed-muted);
-  font-size: 14px;
+  font-size: var(--fs-base);
 }
 .be-btn {
   display: inline-flex;
@@ -672,11 +672,11 @@
   gap: 6px;
   padding: 7px 14px;
   border: 1px solid var(--ed-faint);
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--ed-popover);
   color: var(--ed-text);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-base);
   cursor: pointer;
   pointer-events: auto;
 }
@@ -716,7 +716,7 @@
   margin-left: auto;
   flex: none;
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 .bp-tag {
   color: var(--ed-accent);
@@ -743,7 +743,7 @@
   display: flex;
   flex-direction: column;
   border: 1px solid var(--ed-faint);
-  border-radius: 12px;
+  border-radius: var(--r-xl);
   background: var(--ed-bg);
   overflow: hidden;
   text-align: left;
@@ -793,7 +793,7 @@
   margin-left: auto;
   flex: none;
   color: var(--ed-muted);
-  font-size: 12.5px;
+  font-size: var(--fs-m);
 }
 .bt-del {
   position: absolute;
@@ -802,7 +802,7 @@
   display: none;
   padding: 4px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-popover);
   box-shadow: var(--ed-shadow);
   color: var(--ed-muted);
@@ -823,7 +823,7 @@
   gap: 6px;
   margin-top: 28px;
   color: var(--ed-muted);
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 .on-boards button {
   display: inline-flex;
@@ -831,7 +831,7 @@
   gap: 5px;
   padding: 3px 9px;
   border: 1px solid var(--ed-faint);
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: transparent;
   color: var(--ed-text-soft);
   font: inherit;
@@ -863,7 +863,7 @@
 .bc-code-icon,
 .bt-code {
   font-family: var(--ed-mono);
-  font-size: 12px;
+  font-size: var(--fs-s);
   font-weight: 600;
 }
 .code-head .code-tools.in-card {
@@ -883,7 +883,7 @@
 .code-edit {
   display: grid;
   font-family: var(--ed-mono);
-  font-size: 13px;
+  font-size: var(--fs-m);
   line-height: 1.6;
   tab-size: 4;
 }
@@ -943,7 +943,7 @@
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  border-radius: 9px;
+  border-radius: var(--r-l);
   cursor: grab;
 }
 .bm-img,
@@ -977,7 +977,7 @@
   height: 10px;
   padding: 0;
   transform: translateX(-50%);
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: var(--ed-faint);
   opacity: 0;
   transition: opacity 0.15s;
@@ -997,7 +997,7 @@
   gap: 6px;
   height: 100%;
   color: var(--ed-muted);
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 .bm-broken svg {
   width: 22px;
@@ -1036,11 +1036,11 @@
   height: 24px;
   padding: 0 8px;
   border: 1px solid var(--ed-faint);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
   color: var(--ed-text-soft);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-s);
   cursor: pointer;
   opacity: 0;
   transition: opacity 0.12s;
@@ -1078,13 +1078,13 @@
 .bt-name {
   margin: 0 0 4px;
   color: var(--ed-text);
-  font-size: 13px;
+  font-size: var(--fs-m);
   font-weight: 600;
 }
 .bt-table table {
   border-collapse: collapse;
   table-layout: fixed;
-  font-size: 12.5px;
+  font-size: var(--fs-m);
   line-height: 1.3;
   color: var(--ed-text);
 }
@@ -1124,7 +1124,7 @@
 
 .bt-more {
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 
 /* 在白板上方編輯圖表：蓋住整個視窗，上方一條標題列 */
@@ -1132,7 +1132,7 @@
   outline: none;
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: var(--z-modal);
   display: flex;
   flex-direction: column;
   background: var(--ed-bg);
@@ -1155,7 +1155,7 @@
 .bde-hint {
   flex: 1;
   color: var(--ed-muted);
-  font-size: 12.5px;
+  font-size: var(--fs-m);
 }
 .bde-body {
   display: flex;
@@ -1257,20 +1257,20 @@
 
 /* 形狀 */
 .mm-topic.s-rounded {
-  border-radius: 8px;
+  border-radius: var(--r-m);
 }
 .mm-topic.d0.s-rounded {
-  border-radius: 10px;
+  border-radius: var(--r-l);
 }
 .mm-topic.s-rect {
   border-radius: 2px;
 }
 .mm-topic.s-pill {
-  border-radius: 999px;
+  border-radius: var(--r-pill);
 }
 .mm-topic.s-underline,
 .mm-topic.s-plain {
-  border-radius: 4px;
+  border-radius: var(--r-xs);
 }
 
 .mm-topic.selected {
@@ -1350,10 +1350,10 @@
   align-items: center;
   justify-content: center;
   border: 1.5px solid var(--mm-c);
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--board-bg);
   color: var(--mm-c);
-  font-size: 10px;
+  font-size: var(--fs-2xs);
   font-weight: 700;
   line-height: 1;
   cursor: pointer;
@@ -1374,11 +1374,11 @@
   position: absolute;
   z-index: 5;
   padding: 4px 10px;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-popover);
   box-shadow: var(--ed-shadow);
   color: var(--ed-text);
-  font-size: 14px;
+  font-size: var(--fs-base);
   white-space: pre;
   opacity: 0.9;
   pointer-events: none;
@@ -1395,11 +1395,11 @@
   gap: 2px;
   height: 40px;
   padding: 0 6px;
-  border-radius: 12px;
+  border-radius: var(--r-xl);
   background: var(--ed-popover);
   box-shadow: var(--ed-shadow);
   color: var(--ed-text-soft);
-  font-size: 13px;
+  font-size: var(--fs-m);
   transform: translateX(-50%);
 }
 .mmb-group {
@@ -1426,7 +1426,7 @@
   height: 30px;
   padding: 0 5px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: var(--r-m);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -1445,7 +1445,7 @@
   padding: 0 8px;
 }
 .mm-bar .mmb-btn.bold {
-  font-size: 14px;
+  font-size: var(--fs-base);
   font-weight: 800;
 }
 .mmb-text {
@@ -1474,7 +1474,7 @@
   border-radius: 50%;
   border: 1px solid var(--ed-faint);
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
   cursor: help;
 }
 /* 樣式列在下方時，縮放按鈕移到它上面 */
@@ -1506,11 +1506,11 @@
   width: auto;
   padding: 7px 2px 5px;
   border: 1px solid var(--ed-faint);
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: transparent;
   color: var(--ed-text-soft);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-s);
   cursor: pointer;
 }
 .mm-bar .mmb-tile:hover {
@@ -1543,7 +1543,7 @@
   width: 12px;
   flex: none;
   color: var(--ed-accent);
-  font-size: 12px;
+  font-size: var(--fs-s);
 }
 /* 白板上浮在右邊的 Excel 檢閱器（Format、Organize） */
 .sv-boardpanel {
@@ -1554,7 +1554,7 @@
   bottom: 108px;
   z-index: 7;
   display: flex;
-  border-radius: 12px;
+  border-radius: var(--r-xl);
   background: var(--ed-chrome);
   box-shadow: var(--ed-shadow);
   overflow: hidden;
@@ -1604,7 +1604,7 @@
 .mms-theme i {
   display: block;
   box-sizing: border-box;
-  border-radius: 3px;
+  border-radius: var(--r-xs);
 }
 .mms-theme .root {
   width: 16px;
@@ -1699,7 +1699,7 @@
 .mmb-count {
   padding: 0 6px 0 4px;
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
   white-space: nowrap;
 }
 .mmb-dot.none,
@@ -1739,7 +1739,7 @@
 }
 .board .board-world .board-section.s-pill .bs-head {
   left: 28px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
 }
 .board .board-world .board-section.s-underline,
 .board .board-world .board-section.s-plain {
@@ -1779,7 +1779,7 @@
   flex: none;
   padding: 7px 10px 5px;
   color: var(--ed-text-soft);
-  font-size: 13px;
+  font-size: var(--fs-m);
   cursor: grab;
 }
 .bdb-head svg {
@@ -1795,7 +1795,7 @@
 .bdb-sub,
 .bdb-count {
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
   white-space: nowrap;
 }
 .bdb-count {
@@ -1820,11 +1820,11 @@
   height: 18px;
   padding: 0 7px 0 5px;
   border: 1px solid var(--ed-faint);
-  border-radius: 9px;
+  border-radius: var(--r-l);
   background: var(--ed-bg);
   color: var(--ed-text-soft);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -1855,11 +1855,11 @@
   margin: 2px 8px 6px;
   padding: 5px 8px;
   border: 1px solid var(--ed-faint);
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-m);
   outline: none;
 }
 .desk-menu-search:focus {
@@ -1880,10 +1880,10 @@
   max-width: 100%;
   height: 20px;
   border: 1px solid var(--ed-faint);
-  border-radius: 10px;
+  border-radius: var(--r-l);
   background: var(--ed-bg);
   color: var(--ed-text-soft);
-  font-size: 11.5px;
+  font-size: var(--fs-s);
 }
 .bc-cite:hover {
   border-color: var(--ed-accent);
@@ -1948,7 +1948,7 @@
 .cp-detail {
   overflow: hidden;
   color: var(--ed-muted);
-  font-size: 11.5px;
+  font-size: var(--fs-s);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1974,7 +1974,7 @@
   padding: 1px 4px;
   margin-left: -4px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   outline: none;
   background: transparent;
   color: var(--ed-text);
@@ -1997,18 +1997,18 @@
 }
 .tk-count {
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 .tk-clear {
   padding: 1px 7px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-muted);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-s);
   font-weight: 500;
   cursor: pointer;
   opacity: 0;
@@ -2030,11 +2030,11 @@
   flex: none;
   padding: 2px 5px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-muted);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-s);
   font-weight: 500;
   cursor: pointer;
   opacity: 0;
@@ -2080,7 +2080,7 @@
 .bc-body.tk-body {
   position: relative;
   padding: 0 6px 8px 8px;
-  font-size: 14px;
+  font-size: var(--fs-base);
 }
 /* 拖曳的握把：滑過那一列才出現 */
 .tk-grip {
@@ -2133,7 +2133,7 @@
   gap: 6px;
   min-height: 28px;
   padding: 0 4px;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   line-height: 1.5;
 }
 .tk-row:hover {
@@ -2149,7 +2149,7 @@
   width: 18px;
   height: 22px;
   margin: 0;
-  font-size: 15px;
+  font-size: var(--fs-l);
 }
 .tk-input {
   flex: 1;
@@ -2177,7 +2177,7 @@
   height: 20px;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: none;
   color: var(--ed-muted);
   cursor: pointer;

@@ -25,11 +25,11 @@
   height: 42px;
   padding: 0 130px 0 38px;
   border: 1px solid var(--ed-faint);
-  border-radius: 10px;
+  border-radius: var(--r-l);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
-  font-size: 15px;
+  font-size: var(--fs-l);
   outline: none;
   transition: border-color 0.15s, box-shadow 0.15s;
 }
@@ -44,7 +44,7 @@
   position: absolute;
   right: 12px;
   color: var(--ed-muted);
-  font-size: 12px;
+  font-size: var(--fs-s);
   pointer-events: none;
 }
 .ls-hint kbd,
@@ -52,9 +52,9 @@
   padding: 1px 5px;
   border: 1px solid var(--ed-faint);
   border-bottom-width: 2px;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   font-family: inherit;
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 
 /* ─── 頁面卡片（像 Heptabase 的卡片庫；一排四張） ─── */
@@ -125,7 +125,7 @@
   min-height: 0;
   overflow: hidden;
   color: var(--ed-text-soft);
-  font-size: 12.5px;
+  font-size: var(--fs-m);
   line-height: 1.6;
   word-break: break-word;
 }
@@ -162,7 +162,7 @@
   border: 1.5px dashed var(--ed-faint);
   background: transparent;
   color: var(--ed-muted);
-  font-size: 14px;
+  font-size: var(--fs-base);
   text-align: center;
 }
 .lib-card.create:hover,
@@ -200,7 +200,7 @@
   height: 28px;
   padding: 0;
   border: none;
-  border-radius: 7px;
+  border-radius: var(--r-m);
   background: var(--ed-popover);
   box-shadow: var(--ed-shadow);
   color: var(--ed-muted);
@@ -220,7 +220,7 @@
   padding: 40px 0;
   color: var(--ed-muted);
   text-align: center;
-  font-size: 14px;
+  font-size: var(--fs-base);
 }
 
 /* 沒有東西 */
@@ -230,7 +230,7 @@
   border-radius: 14px;
   color: var(--ed-muted);
   text-align: center;
-  font-size: 14px;
+  font-size: var(--fs-base);
   line-height: 1.7;
 }
 .lib-empty strong {
@@ -241,9 +241,9 @@
 }
 .lib-empty code {
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: var(--ed-hover);
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 
 @media (max-width: 760px) {

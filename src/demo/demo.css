@@ -4,13 +4,13 @@
   left: 50%;
   bottom: 12px;
   transform: translateX(-50%);
-  z-index: 9000;
+  z-index: var(--z-banner);
   display: flex;
   align-items: center;
   gap: 10px;
   max-width: calc(100vw - 32px);
   padding: 6px 8px 6px 14px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   border: 1px solid var(--ed-hover, rgba(0, 0, 0, 0.12));
   background: var(--ed-bg, #fff);
   color: var(--ed-text, #2f2e2b);
@@ -28,7 +28,7 @@
   border: 1px solid currentColor;
   background: transparent;
   color: inherit;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   padding: 3px 10px;
   font: inherit;
   cursor: pointer;
@@ -39,7 +39,7 @@
 .demo-badge .demo-x {
   border: none;
   padding: 3px 8px;
-  font-size: 15px;
+  font-size: var(--fs-l);
 }
 .demo-badge.demo-min {
   padding: 4px 12px;

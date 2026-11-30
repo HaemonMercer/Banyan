@@ -23,7 +23,7 @@
   align-items: center;
   gap: 8px;
   font-weight: 600;
-  font-size: 15px;
+  font-size: var(--fs-l);
   white-space: nowrap;
 }
 .ip-title svg {
@@ -54,7 +54,7 @@
   background: none;
   color: var(--ed-text);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-base);
 }
 .ip-clear {
   display: grid;
@@ -91,7 +91,7 @@
   background: none;
   color: var(--ed-muted);
   font: inherit;
-  font-size: 13.5px;
+  font-size: var(--fs-base);
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
@@ -118,7 +118,7 @@
 .ip-section {
   margin: 6px 0 8px;
   color: var(--ed-muted);
-  font-size: 12.5px;
+  font-size: var(--fs-m);
   font-weight: 500;
 }
 .ip-crumbs {
@@ -127,7 +127,7 @@
   align-items: center;
   gap: 2px;
   margin-bottom: 8px;
-  font-size: 14px;
+  font-size: var(--fs-base);
 }
 .ip-crumb {
   display: inline-flex;
@@ -137,7 +137,7 @@
 .ip-crumbs button {
   padding: 4px 8px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   background: none;
   color: var(--ed-muted);
   font: inherit;
@@ -164,11 +164,11 @@
   height: 44px;
   padding: 0 14px;
   border: 1px solid var(--ed-faint);
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
-  font-size: 13.5px;
+  font-size: var(--fs-base);
   text-align: left;
   cursor: pointer;
 }
@@ -198,7 +198,7 @@
   min-width: 0;
   padding: 0;
   border: 1px solid var(--ed-faint);
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
@@ -234,12 +234,12 @@
 }
 .ip-name {
   padding-top: 8px;
-  font-size: 13px;
+  font-size: var(--fs-m);
   font-weight: 500;
 }
 .ip-where {
   color: var(--ed-muted);
-  font-size: 11.5px;
+  font-size: var(--fs-s);
 }
 .ip-name:last-of-type,
 .ip-where {
@@ -254,17 +254,17 @@
   display: grid;
   place-items: center;
   padding: 0 4px;
-  border-radius: 11px;
+  border-radius: var(--r-xl);
   background: var(--ed-accent);
   color: #fff;
-  font-size: 12px;
+  font-size: var(--fs-s);
   font-weight: 700;
 }
 .ip-empty {
   padding: 48px 16px;
   color: var(--ed-muted);
   text-align: center;
-  font-size: 14px;
+  font-size: var(--fs-base);
 }
 
 .ip-upload {
@@ -276,7 +276,7 @@
   justify-content: center;
   gap: 10px;
   border: 2px dashed var(--ed-faint);
-  border-radius: 12px;
+  border-radius: var(--r-xl);
   text-align: center;
 }
 .ip-upload-icon {
@@ -289,17 +289,17 @@
 }
 .ip-upload-or {
   color: var(--ed-muted);
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 .ip-upload-note,
 .ip-url-note {
   max-width: 440px;
   color: var(--ed-muted);
-  font-size: 12.5px;
+  font-size: var(--fs-m);
 }
 .ip-error {
   color: var(--ed-danger);
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 
 .ip-url {
@@ -315,11 +315,11 @@
   height: 40px;
   padding: 0 14px;
   border: 1px solid var(--ed-faint);
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--ed-bg);
   color: var(--ed-text);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-base);
   outline: none;
 }
 .ip-url-input:focus {
@@ -332,7 +332,7 @@
   width: min(640px, 100%);
   display: grid;
   place-items: center;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--ed-code-bg);
   overflow: hidden;
 }
@@ -343,7 +343,7 @@
 }
 .ip-url-hint {
   color: var(--ed-muted);
-  font-size: 13.5px;
+  font-size: var(--fs-base);
 }
 
 .ip-foot {
@@ -364,7 +364,7 @@
   align-items: center;
   gap: 10px;
   color: var(--ed-muted);
-  font-size: 13px;
+  font-size: var(--fs-m);
 }
 .ip-link {
   padding: 0;
@@ -378,7 +378,7 @@
   text-decoration: underline;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 760px) {
   .ip-head {
     flex-wrap: wrap;
   }
