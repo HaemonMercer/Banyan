@@ -95,7 +95,7 @@
 .ui-toast {
   position: fixed;
   left: 50%;
-  bottom: 24px;
+  bottom: calc(24px + var(--pagebar-h, 0px));
   z-index: var(--z-toast);
   display: flex;
   align-items: center;
@@ -142,4 +142,49 @@
   .ui-toast {
     animation: none;
   }
+}
+
+/* 大檔案的傳輸進度（Transfers.tsx）：左下角，可以同時好幾個 */
+.ui-transfers {
+  position: fixed;
+  left: 16px;
+  bottom: calc(16px + var(--pagebar-h, 0px));
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(280px, calc(100vw - 32px));
+  pointer-events: none;
+}
+.ui-transfer {
+  padding: 8px 10px;
+  border: 1px solid var(--ed-faint);
+  border-radius: var(--r-m);
+  background: var(--ed-popover);
+  box-shadow: var(--ed-shadow);
+  color: var(--ed-text);
+  font-family: var(--ed-font);
+  font-size: var(--fs-s);
+  animation: ui-fade 0.12s ease-out;
+}
+.ui-transfer-text {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.ui-transfer-size {
+  color: var(--ed-muted);
+  font-variant-numeric: tabular-nums;
+}
+.ui-transfer-bar {
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: var(--ed-faint);
+  overflow: hidden;
+}
+.ui-transfer-bar > div {
+  height: 100%;
+  background: var(--ed-accent);
+  transition: width 0.2s;
 }

@@ -1,0 +1,44 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Banyan Drawer",
+  "mainBinaryName": "banyan-drawer",
+  "identifier": "com.banyan.drawer",
+  "build": {
+    "devUrl": "http://localhost:1450",
+    "beforeDevCommand": "npm run dev -- --port 1450"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Banyan Drawer",
+        "width": 1100,
+        "height": 760,
+        "minWidth": 520,
+        "minHeight": 400
+      }
+    ]
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "banyan-drawer"
+        ]
+      },
+      "mobile": [
+        {
+          "scheme": [
+            "banyan-drawer"
+          ],
+          "host": "open",
+          "appLink": false
+        }
+      ]
+    },
+    "updater": {
+      "endpoints": [
+        "https://github.com/HaemonMercer/Banyan/releases/latest/download/latest-drawer.json"
+      ]
+    }
+  }
+}

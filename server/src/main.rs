@@ -9,7 +9,7 @@
 //!   BANYAN_WEB       前端檔案（預設 /app/web）
 //!   PORT             埠號（預設 8080）
 //!   BANYAN_PASSWORD  有設定就要 HTTP Basic 登入（帳號是 BANYAN_USER，預設 banyan）
-//!   BANYAN_MAX_UPLOAD_MB  上傳檔案的大小上限（預設 512）
+//!   BANYAN_MAX_UPLOAD_MB  上傳檔案的大小上限（預設 16384＝16 GB；媒體檔串流寫進磁碟，不佔記憶體）
 
 #[path = "../../src-tauri/src/data.rs"]
 mod data;
@@ -21,7 +21,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use axum::body::{Body, Bytes};
+use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path as UrlPath, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
@@ -34,6 +34,8 @@ use tower_http::services::{ServeDir, ServeFile};
 
 struct Config {
     root: PathBuf,
+    /// 一個請求最多幾個位元組（`BANYAN_MAX_UPLOAD_MB`）
+    max: usize,
     /// `Basic <base64>` 的完整標頭值；None 是不用登入
     auth: Option<String>,
 }
@@ -66,7 +68,7 @@ async fn main() {
     let root = PathBuf::from(env_or("BANYAN_DATA", "/data"));
     let web = PathBuf::from(env_or("BANYAN_WEB", "/app/web"));
     let port: u16 = env_or("PORT", "8080").parse().expect("PORT must be a number");
-    let max_mb: usize = env_or("BANYAN_MAX_UPLOAD_MB", "512").parse().expect("BANYAN_MAX_UPLOAD_MB must be a number");
+    let max_mb: usize = env_or("BANYAN_MAX_UPLOAD_MB", "16384").parse().expect("BANYAN_MAX_UPLOAD_MB must be a number");
 
     std::fs::create_dir_all(&root).unwrap_or_else(|e| panic!("Couldn't use {}: {e}", root.display()));
     // 舊版的資料夾位置搬到新位置（和桌面版啟動時一樣）
@@ -81,7 +83,7 @@ async fn main() {
         let user = env_or("BANYAN_USER", "banyan");
         format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pw}")))
     });
-    let cfg = Arc::new(Config { root: root.clone(), auth });
+    let cfg = Arc::new(Config { root: root.clone(), max: max_mb * 1024 * 1024, auth });
 
     let app = Router::new()
         .route("/api/{cmd}", post(api))
@@ -140,12 +142,48 @@ fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+/// `save_media` 的內容串流寫進暫存檔再算雜湊（影片可能好幾 GB，不整個放進記憶體）
+async fn save_media_stream(root: PathBuf, ext: String, body: Body, max: usize) -> Result<Value, String> {
+    use futures_util::StreamExt;
+    use tokio::io::AsyncWriteExt;
+    let tmp = data::incoming_file(&root)?;
+    let written = async {
+        let mut file = tokio::fs::File::create(&tmp).await.map_err(|e| e.to_string())?;
+        let mut stream = body.into_data_stream();
+        let mut size = 0usize;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|e| e.to_string())?;
+            size += chunk.len();
+            if size > max {
+                return Err(format!("The file is larger than {} MB (BANYAN_MAX_UPLOAD_MB)", max / 1024 / 1024));
+            }
+            file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+        }
+        file.flush().await.map_err(|e| e.to_string())
+    }
+    .await;
+    if let Err(e) = written {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(e);
+    }
+    tokio::task::spawn_blocking(move || data::store_media_file(&root, &tmp, &ext).map(Value::from))
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()))
+}
+
 /// `POST /api/<指令名>`：參數是 JSON（和 Tauri 的 invoke 一樣用 camelCase），`save_media` 是原始位元組。
 /// 成功回傳 JSON；失敗是 400 與錯誤訊息文字（前端照 Tauri 的習慣把它當成 reject 的值）。
-async fn api(State(cfg): State<Arc<Config>>, UrlPath(cmd): UrlPath<String>, headers: HeaderMap, body: Bytes) -> Response {
+async fn api(State(cfg): State<Arc<Config>>, UrlPath(cmd): UrlPath<String>, headers: HeaderMap, body: Body) -> Response {
     let root = cfg.root.clone();
     let ext = headers.get("x-ext").and_then(|v| v.to_str().ok()).map(str::to_string);
-    let result = tokio::task::spawn_blocking(move || dispatch(&root, &cmd, ext.as_deref(), &body)).await;
+    let result = if cmd == "save_media" {
+        Ok(save_media_stream(root, ext.unwrap_or_else(|| "bin".into()), body, cfg.max).await)
+    } else {
+        match axum::body::to_bytes(body, cfg.max).await {
+            Ok(body) => tokio::task::spawn_blocking(move || dispatch(&root, &cmd, ext.as_deref(), &body)).await,
+            Err(e) => return (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
+        }
+    };
     match result {
         Ok(Ok(v)) => {
             let mut res = Response::new(Body::from(v.to_string()));

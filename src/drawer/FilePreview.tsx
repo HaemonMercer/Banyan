@@ -9,6 +9,7 @@ import { newWorkbook, serializeWorkbook } from "../sheet/model";
 import { SheetView } from "../sheet/SheetView";
 import { decodeTableText } from "../sheet/formats";
 import { docParasHtml, docText, odpSlides, odtHtml, rtfHtml } from "../desk/docImport";
+import { VideoPlayer } from "../ui/VideoPlayer";
 import { BookView } from "./BookView";
 import { readBook, sniffImage, type Book } from "./ebook";
 import { codeLang, decodeText, docxHtml, docxImages, looksBig5, looksText, pptxSlides, previewKind, type SlideText } from "./preview";
@@ -187,8 +188,9 @@ export function FilePreview(props: {
   );
 
   if (kind === "image") return <img src={url} alt={name} />;
-  if (kind === "video") return <video src={url} controls />;
-  if (kind === "audio" || kind === "pdf" || kind === "html") return <DirectFile kind={kind} name={name} src={src} url={url} />;
+  // 影片、音訊：Plyr 播放器（大檔案只讀需要的部分；本機沒有的直接從 Vault 串流）
+  if (kind === "video" || kind === "audio") return <VideoPlayer src={url} kind={kind} title={name} />;
+  if (kind === "pdf" || kind === "html") return <DirectFile kind={kind} name={name} src={src} url={url} />;
 
   switch (loaded.kind) {
     case "loading":
@@ -278,7 +280,7 @@ export function FilePreview(props: {
  * 直接給網址顯示的檔案（音訊、PDF、網頁）：本機還沒有（另一台裝置加的，Vault 上有）就先下載。
  * 圖片、影片不用：`installMediaFallback` 在載入失敗時下載。
  */
-function DirectFile(props: { kind: "audio" | "pdf" | "html"; name: string; src: string; url: string }) {
+function DirectFile(props: { kind: "pdf" | "html"; name: string; src: string; url: string }) {
   const { kind, name, src, url } = props;
   const [ready, setReady] = useState<boolean | null>(null);
   useEffect(() => {
@@ -297,7 +299,6 @@ function DirectFile(props: { kind: "audio" | "pdf" | "html"; name: string; src: 
         It isn't on this device or your Vault.
       </div>
     );
-  if (kind === "audio") return <audio src={url} controls />;
   // HTML 不讓它跑程式（sandbox）
   return <iframe src={url} title={name} sandbox={kind === "html" ? "" : undefined} />;
 }

@@ -11,7 +11,6 @@ import {
   DrawerIcon,
   ExportIcon,
   FolderIcon,
-  GraphIcon,
   HashIcon,
   ImportIcon,
   LinkIcon,
@@ -125,42 +124,8 @@ import { type GraphTarget } from "./graph";
 import "./drawer.css";
 import { confirmDialog, promptDialog } from "../ui/dialogs";
 
-/** 要在 Drawer 裡打開的備註（`item` 是條目 id）。 */
-export interface DrawerFocus {
-  item: string;
-  remark: string;
-  stamp: number;
-}
-
-/** Drawer 的三頁（像 Desk 檔案的 Whiteboard／Dock／Tasks）：文獻庫、檔案庫、關聯圖。由 App 的畫面決定（`{ kind: "drawer", tab }`）。 */
-export type DrawerTab = "library" | "files" | "graph";
-export const DRAWER_TABS: readonly DrawerTab[] = ["library", "files", "graph"];
-export const nextDrawerTab = (t: DrawerTab): DrawerTab => DRAWER_TABS[(DRAWER_TABS.indexOf(t) + 1) % DRAWER_TABS.length];
-/** 存起來的頁名 → 頁（不認得就是文獻庫） */
-export const drawerTabOf = (v: unknown): DrawerTab => (DRAWER_TABS.includes(v as DrawerTab) ? (v as DrawerTab) : "library");
-
-/** Library／Files／Graph 切換：跟 `DeskSwitch` 一樣只有圖示，放在 App 頂端列的標題後面（Alt+D 輪流換） */
-export function DrawerSwitch(props: { tab: DrawerTab; onTab: (t: DrawerTab) => void }) {
-  const item = (t: DrawerTab, label: string, icon: ReactNode) => (
-    <button
-      className={props.tab === t ? "on" : ""}
-      role="tab"
-      aria-selected={props.tab === t}
-      aria-label={label}
-      title={`${label} (Alt+D to switch)`}
-      onClick={() => props.onTab(t)}
-    >
-      {icon}
-    </button>
-  );
-  return (
-    <div className="desk-switch" role="tablist" aria-label="Library, Files or Graph">
-      {item("library", "Library", <DrawerIcon />)}
-      {item("files", "Files", <FolderIcon />)}
-      {item("graph", "Graph", <GraphIcon />)}
-    </div>
-  );
-}
+export { DRAWER_TABS, DrawerSwitch, drawerTabOf, nextDrawerTab, type DrawerFocus, type DrawerTab } from "../shell/viewTabs";
+import type { DrawerFocus, DrawerTab } from "../shell/viewTabs";
 
 const scopeKey = (s: Scope) => (s.kind === "collection" ? `c:${s.id}` : s.kind);
 /** 文獻庫頁左欄選的範圍（舊版記的 `f:…` 是檔案庫的資料夾，交給 `fileScopeFrom`） */

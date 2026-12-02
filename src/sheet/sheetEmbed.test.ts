@@ -6,7 +6,7 @@ import { md } from "../editor/markdown";
 import { setSheetSources } from "../pages/embeds";
 import { editEmbedCell, evenColumns, evenRows, fitColumns, fitRows, setSheetWriter, writeEmbedCell } from "./embedEdit";
 import { gridTable, key, parseWorkbook, serializeWorkbook, type Chart, type Workbook } from "./model";
-import { formatLook, parseLook, renderSheetObject, sheetObjects } from "./sheetEmbed";
+import { formatLook, loadChartRenderer, parseLook, renderSheetObject, sheetObjects } from "./sheetEmbed";
 
 function book(): Workbook {
   const t = gridTable("Sales", ["Month", "Amount"], [["Jan", "10"], ["Feb", "20"], ["Total", "=SUM(B2:B3)"]]);
@@ -210,7 +210,19 @@ describe("sheetEmbed", () => {
     const r = renderSheetObject(serializeWorkbook(wb), "t1")!;
     expect([...r.el.querySelectorAll("tr")].map((tr) => tr.textContent)).toEqual(["Amount", "10", "20", "30"]);
   });
-  it("圖表是可以縮放的 SVG", () => {
+  it("圖表的畫法還沒載入：先留空、載入後通知重畫", async () => {
+    const { citeStamp } = await import("../drawer/citeRef");
+    const r = renderSheetObject(serializeWorkbook(book()), "c1")!;
+    const before = citeStamp();
+    if (!r.el.querySelector("svg")) {
+      expect(r.el.querySelector(".pe-note")).not.toBeNull();
+      await loadChartRenderer();
+      await new Promise((ok) => setTimeout(ok, 0));
+      expect(citeStamp()).toBeGreaterThan(before);
+    }
+  });
+  it("圖表是可以縮放的 SVG", async () => {
+    await loadChartRenderer();
     const r = renderSheetObject(serializeWorkbook(book()), "c1")!;
     const svg = r.el.querySelector("svg")!;
     expect(svg.getAttribute("viewBox")).toMatch(/^0 0 400 /);

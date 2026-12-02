@@ -185,6 +185,21 @@ export function setStylesText(text: string) {
   save();
 }
 
+/** 樣式檔被別的 App 改了（`shell/dataWatch.ts`）：重新讀，換上去但不寫回（自己剛寫的內容一樣，略過） */
+export function reloadStyles() {
+  if (!loaded) return;
+  void read()
+    .then((text) => {
+      if (text === serializeStyleFile(styles, chars)) return;
+      const data = parseStyleData(text);
+      styles = data.styles;
+      chars = data.chars;
+      syncSheet();
+      notify();
+    })
+    .catch(() => {});
+}
+
 /** 樣式改了就通知（Vault 排程同步用） */
 export const subscribeStyles = subscribe;
 

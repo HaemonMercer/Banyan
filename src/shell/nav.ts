@@ -54,6 +54,8 @@ export function renameFileTargets(list: NavTarget[], from: string, to: string): 
 
 /** Desk 上次停在哪裡（首頁或某個檔案的白板／Dock 文件）：再按 Desk 時直接回到那裡。 */
 export const DESK_LAST_KEY = "banyan.deskLast";
+/** Git 上次停的地方（首頁或某個儲存庫；側邊欄的 Git 回到這裡） */
+export const GIT_LAST_KEY = "banyan.gitLast";
 /** Drawer 上次看的那一頁（文獻庫或檔案庫） */
 export const DRAWER_TAB_KEY = "banyan.drawerTab";
 

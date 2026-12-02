@@ -45,6 +45,12 @@ export interface Docs {
   modify: (key: string, fn: (content: string) => string) => void;
   /** 改名：先把沒寫入的修改寫掉，再搬檔案，記憶體裡的內容跟著換鍵（失敗會丟出錯誤） */
   rename: (from: string, to: string) => Promise<void>;
+  /**
+   * 磁碟上的這份被別人改了（另一個 App、同步資料夾；`shell/dataWatch.ts`）：重新讀。
+   * 自己剛寫的（內容一樣）略過；自己也改了、還沒存的用 `merge` 合併（沒給就留自己的）。
+   * 用到才下載、還沒讀進來的不讀（Vault 的索引會更新清單）。
+   */
+  refresh: (key: string) => void;
   /** 還有沒寫入的修改 */
   saving: boolean;
   /**
@@ -66,7 +72,16 @@ const SAVE_DELAY = 400;
 /** 讀不到的文件，修改隔多久再試（毫秒） */
 const MODIFY_RETRY = 5_000;
 
-export function useDocs(store: DocStore, onSaved?: (key: string, content: string, prev: string | undefined) => void): Docs {
+export interface DocsOptions {
+  /** 外部修改與自己沒存的修改合併（base：上次讀到或寫入的；local：記憶體裡的；disk：磁碟上新的） */
+  merge?: (base: string, local: string, disk: string) => string;
+}
+
+export function useDocs(
+  store: DocStore,
+  onSaved?: (key: string, content: string, prev: string | undefined) => void,
+  options?: DocsOptions,
+): Docs {
   const [dates, setDates] = useState<Set<string> | null>(null);
   const [contents, setContents] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
@@ -81,6 +96,10 @@ export function useDocs(store: DocStore, onSaved?: (key: string, content: string
   onSavedRef.current = onSaved;
   /** 磁碟上的內容（讀進來的或最後寫入的；版本歷史要知道存檔前的樣子） */
   const onDisk = useRef(new Map<string, string>());
+  /** 正在寫入的內容（寫完前就收到自己的修改通知時，認得出是自己寫的） */
+  const inflight = useRef(new Map<string, string>());
+  const mergeRef = useRef(options?.merge);
+  mergeRef.current = options?.merge;
 
   const lazy = store.lazy;
   /** 用到才下載：Vault 索引的摘要（`view` 用） */
@@ -172,16 +191,22 @@ export function useDocs(store: DocStore, onSaved?: (key: string, content: string
     pending.current.clear();
     if (!items.length) return Promise.resolve();
     return Promise.all(
-      items.map(([key, content]) =>
-        storeRef.current.write(key, content).then(
+      items.map(([key, content]) => {
+        inflight.current.set(key, content);
+        const done = () => inflight.current.get(key) === content && inflight.current.delete(key);
+        return storeRef.current.write(key, content).then(
           () => {
+            done();
             const prev = onDisk.current.get(key);
             onDisk.current.set(key, content);
             onSavedRef.current?.(key, content, prev);
           },
-          (err) => console.error("Couldn't save", key, err),
-        ),
-      ),
+          (err) => {
+            done();
+            console.error("Couldn't save", key, err);
+          },
+        );
+      }),
     ).then(() => {
       if (!pending.current.size) setSaving(false);
     });
@@ -260,6 +285,37 @@ export function useDocs(store: DocStore, onSaved?: (key: string, content: string
     [read, update],
   );
 
+  const refresh = useCallback((key: string) => {
+    const store = storeRef.current;
+    if (store.lazy && !(key in contentsRef.current)) return;
+    store.read(key).then(
+      (disk) => {
+        if (disk === onDisk.current.get(key) || disk === inflight.current.get(key)) return;
+        const mem = contentsRef.current[key];
+        let next = disk;
+        if (mem !== undefined && pending.current.has(key)) {
+          next = mergeRef.current ? mergeRef.current(onDisk.current.get(key) ?? "", mem, disk) : mem;
+          pending.current.set(key, next);
+        }
+        onDisk.current.set(key, disk);
+        loading.current.set(key, Promise.resolve(next));
+        if (mem === next) return;
+        const contents = { ...contentsRef.current, [key]: next };
+        contentsRef.current = contents;
+        setContents(contents);
+        setDates((ds) => {
+          const blank = isBlank(next);
+          if (!!ds?.has(key) === !blank) return ds;
+          const out = new Set(ds ?? []);
+          if (blank) out.delete(key);
+          else out.add(key);
+          return out;
+        });
+      },
+      (err) => console.error("Couldn't re-read", key, err),
+    );
+  }, []);
+
   // 關閉視窗、切換畫面時把沒寫入的修改寫掉
   useEffect(() => {
     window.addEventListener("beforeunload", flush);
@@ -273,7 +329,7 @@ export function useDocs(store: DocStore, onSaved?: (key: string, content: string
 
   const cleared = useCallback((key: string) => clearedKeys.current.has(key), []);
 
-  return { dates, contents, view, ready: dates !== null, load, update, modify, rename, saving, cleared };
+  return { dates, contents, view, ready: dates !== null, load, update, modify, rename, refresh, saving, cleared };
 }
 
 /** 舊名稱 */

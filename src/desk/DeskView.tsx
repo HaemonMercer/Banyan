@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { AdobeColors } from "../editor/ColorPicker";
-import { BoardIcon, DeskIcon, WhiteboardIcon } from "../editor/icons";
 import { dayTitle } from "../journal/journal";
 import type { Docs } from "../journal/useJournals";
 import { newWorkbook, parseWorkbook, serializeWorkbook } from "../sheet/model";
@@ -18,91 +17,14 @@ import { forgetCamera, loadDockDoc, saveDockDoc, touchFile } from "./store";
 import { Whiteboard, type SendTarget } from "./Whiteboard";
 import "./board.css";
 import "./desk.css";
-import { alertDialog } from "../ui/dialogs";
 
-export type DeskTab = "board" | "dock" | "tasks";
-
-/** Alt+D：Whiteboard → Dock → Tasks → Whiteboard */
-export const nextDeskTab = (t: DeskTab): DeskTab => (t === "board" ? "dock" : t === "dock" ? "tasks" : "board");
+export { DeskSwitch, FileTitle, nextDeskTab, RenameField, type DeskTab } from "../shell/viewTabs";
+import type { DeskTab } from "../shell/viewTabs";
 
 /** Desk 首頁（檔案清單）在 `DeskHome.tsx` */
 export { DeskView } from "./DeskHome";
 
 /* ─── 一個檔案：Whiteboard／Dock／Tasks ─── */
-
-/** Whiteboard／Dock／Tasks 切換：只有圖示的分段按鈕，放在 App 頂端列的標題後面（名稱在提示裡，Alt+D 輪流換） */
-export function DeskSwitch(props: { tab: DeskTab; onTab: (t: DeskTab) => void }) {
-  const item = (t: DeskTab, label: string, icon: ReactNode) => (
-    <button
-      className={props.tab === t ? "on" : ""}
-      role="tab"
-      aria-selected={props.tab === t}
-      aria-label={label}
-      title={`${label} (Alt+D to switch)`}
-      onClick={() => props.onTab(t)}
-    >
-      {icon}
-    </button>
-  );
-  return (
-    <div className="desk-switch" role="tablist" aria-label="Whiteboard, Dock or Tasks">
-      {item("board", "Whiteboard", <WhiteboardIcon />)}
-      {item("dock", "Dock", <DeskIcon />)}
-      {item("tasks", "Tasks", <BoardIcon />)}
-    </div>
-  );
-}
-
-/** 改名的文字框：Enter 或離開時確定、Esc 取消（點擊不會傳到外面的卡片） */
-export function RenameField(props: { value: string; className?: string; onDone: (name: string | null) => void }) {
-  const ref = useRef<HTMLInputElement>(null);
-  const done = useRef(false);
-  useEffect(() => ref.current?.select(), []);
-  const finish = (v: string | null) => {
-    if (done.current) return;
-    done.current = true;
-    props.onDone(v);
-  };
-  return (
-    <input
-      ref={ref}
-      className={`rename-field${props.className ? " " + props.className : ""}`}
-      defaultValue={props.value}
-      spellCheck={false}
-      aria-label="File name"
-      onClick={(e) => e.stopPropagation()}
-      onPointerDown={(e) => e.stopPropagation()}
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.key === "Enter") finish(e.currentTarget.value);
-        else if (e.key === "Escape") finish(null);
-      }}
-      onBlur={(e) => finish(e.currentTarget.value)}
-    />
-  );
-}
-
-/** 頂端列的檔案名稱：按兩下改名 */
-export function FileTitle(props: { name: string; onRename: (to: string) => Promise<string | null> }) {
-  const [editing, setEditing] = useState(false);
-  if (editing) {
-    return (
-      <RenameField
-        value={props.name}
-        className="doc-title-input"
-        onDone={(v) => {
-          setEditing(false);
-          if (v !== null && v.trim() && v.trim() !== props.name) void props.onRename(v).then((err) => void (err && alertDialog(err)));
-        }}
-      />
-    );
-  }
-  return (
-    <span className="doc-title file-title" title="Double-click to rename" onDoubleClick={() => setEditing(true)}>
-      {props.name}
-    </span>
-  );
-}
 
 export function FileView(props: {
   name: string;

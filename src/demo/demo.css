@@ -2,7 +2,7 @@
 .demo-badge {
   position: fixed;
   left: 50%;
-  bottom: 12px;
+  bottom: calc(12px + var(--pagebar-h, 0px));
   transform: translateX(-50%);
   z-index: var(--z-banner);
   display: flex;
@@ -49,5 +49,12 @@
 @media (max-width: 560px) {
   .demo-badge span {
     display: none;
+  }
+}
+
+/* 手機：底部有分頁列（shell/TabBar.tsx），放在它上面 */
+@media (max-width: 560px) {
+  .demo-badge {
+    bottom: 68px;
   }
 }

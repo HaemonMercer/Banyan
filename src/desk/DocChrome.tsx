@@ -1,4 +1,5 @@
 import { createPortal } from "react-dom";
+import { useNarrowArea } from "../ui/useNarrowArea";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { editorBus, type EditorCommands, type EditorStatus } from "../editor/Editor";
 import { AlignCenterIcon, AlignLeftIcon, AlignRightIcon, ChevronLeftIcon, ChevronRightIcon, ClipIcon, DrawerIcon, ImportIcon, IndentIcon, LinkIcon, OutdentIcon } from "../editor/icons";
@@ -48,23 +49,6 @@ const keepFocus = (e: React.MouseEvent) => {
   if (!(e.target as HTMLElement).closest("input, select, textarea")) e.preventDefault();
 };
 
-/**
- * 元素（或它的外層）比 max 窄：手機、平板直放、Dock 分割成好幾欄、視窗很小的時候。
- * 量的是文件這一區的寬度，不是整個視窗，所以分割視窗也對。工具列只留圖示、檢閱器蓋在文件上（desk.css）。
- */
-function useNarrowArea(ref: RefObject<HTMLElement | null>, max: number, parent = false): boolean {
-  const [narrow, setNarrow] = useState(false);
-  useLayoutEffect(() => {
-    const el = parent ? ref.current?.parentElement : ref.current;
-    if (!el) return;
-    const measure = () => setNarrow(el.clientWidth > 0 && el.clientWidth < max);
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [ref, max, parent]);
-  return narrow;
-}
 
 export function Toolbar(props: { children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);

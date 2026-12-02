@@ -52,6 +52,8 @@ pub fn dispatch(root: &Path, cmd: &str, ext: Option<&str>, body: &[u8]) -> Resul
         "drawer_write" => done(data::drawer_write(root, arg("content")?)),
         "styles_read" => ok(data::styles_read(root)),
         "styles_write" => done(data::styles_write(root, arg("content")?)),
+        "prefs_read" => ok(data::prefs_read(root)),
+        "prefs_write" => done(data::prefs_write(root, arg("content")?)),
         "predict_model_read" => ok(data::predict_model_read(root, arg("lang")?)),
         "predict_model_write" => done(data::predict_model_write(root, arg("lang")?, arg("content")?)),
         _ => Err(format!("Unknown command: {cmd}")),

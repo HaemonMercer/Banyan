@@ -253,6 +253,16 @@ kbd {
 .column .row .gutter .add {
   display: none;
 }
+/* 手機：左邊空間不夠放「＋」與把手（打 / 一樣能加區塊），只留把手，頁面左邊距跟著縮（App.css 的 .page） */
+@media (max-width: 560px) {
+  .row .gutter {
+    left: -24px;
+    width: 20px;
+  }
+  .row .gutter .add {
+    display: none;
+  }
+}
 
 .indent-block {
   padding-left: 1.65em;
@@ -718,7 +728,7 @@ kbd {
 .format-bar {
   position: fixed;
   left: 50%;
-  bottom: 22px;
+  bottom: calc(22px + var(--pagebar-h, 0px));
   z-index: 12;
   display: flex;
   align-items: center;
@@ -955,6 +965,18 @@ kbd {
 }
 .block-bg.block-box > .row .gutter {
   left: calc(-66px - var(--box-inset, 0pt));
+}
+/* 手機只有把手（見上面 .row .gutter 的手機規則），一樣往內收 34px */
+@media (max-width: 560px) {
+  .block-bg > .row .gutter {
+    left: -32px;
+  }
+  .block-box > .row .gutter {
+    left: calc(-24px - var(--box-inset, 0pt));
+  }
+  .block-bg.block-box > .row .gutter {
+    left: calc(-32px - var(--box-inset, 0pt));
+  }
 }
 .content span.gray,
 .tc-gray {
@@ -1212,7 +1234,7 @@ kbd {
 .link-ask {
   position: fixed;
   left: 50%;
-  bottom: 74px;
+  bottom: calc(74px + var(--pagebar-h, 0px));
   z-index: 13;
   display: flex;
   align-items: center;
@@ -2680,7 +2702,7 @@ li.task.t-cancelled .when-chip {
 .ime-badge {
   position: fixed;
   right: 12px;
-  bottom: 12px;
+  bottom: calc(12px + var(--pagebar-h, 0px));
   z-index: 900;
   display: flex;
   align-items: center;
@@ -3259,4 +3281,56 @@ body:has(.board.has-mm-bar .board-zoom) .ime-badge {
   background: var(--ed-bg);
   color: var(--ed-text);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+/* ─── 手機的鍵盤工具列（KeyboardBar.tsx）：編輯中時在主欄最下面＝螢幕鍵盤上方 ─── */
+.kb-bar {
+  display: none;
+}
+@media (max-width: 560px) and (pointer: coarse) {
+  .kb-bar {
+    display: flex;
+    flex: none;
+    align-items: center;
+    height: 44px;
+    border-top: 1px solid var(--ed-faint);
+    background: var(--ed-chrome);
+  }
+  /* 按鈕多過寬度時左右滑，「收起鍵盤」固定在右邊 */
+  .kb-scroll {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .kb-btn {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    padding: 0;
+    background: none;
+    color: var(--ed-text-soft);
+    -webkit-tap-highlight-color: transparent;
+  }
+  .kb-btn svg {
+    width: 20px;
+    height: 20px;
+  }
+  .kb-btn.on {
+    color: var(--ed-accent);
+  }
+  .kb-btn:active {
+    background: var(--ed-hover);
+  }
+  .kb-bar > .kb-btn {
+    border-left: 1px solid var(--ed-faint);
+  }
+  .kb-text {
+    font-size: 18px;
+    font-weight: 600;
+  }
 }

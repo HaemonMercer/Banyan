@@ -113,3 +113,44 @@
   - 換掉 25 處自己寫的關選單：Editor（區塊、任務、日期選單，表格右鍵選單、程式碼語言）、Desk（Format 的下拉與浮動色盤、Dock 的新增、清單右鍵、匯出、外觀、分頁右鍵、投影片縮圖右鍵、Tasks 清單、Add to Desk、白板的 Insert、送到 Dock、兩個挑選器、右鍵選單、樣式列）、Card Library 的篩選、Drawer 標註的 Add to Desk、Excel（浮動選單、嵌入表格的設定、樞紐分析欄位）。行為的改變：Editor 的選單按 Esc 不會再連編輯一起結束；樞紐分析的欄位選單、白板的 Insert 也能按 Esc 關。
   - 沒換的：Editor 的斜線選單與連結選單（跟著游標、由編輯器的按鍵控制）、Draw 的圖層面板（是面板）、字預測列、Excel 點外面存檔（不是選單）。
   - 1.4 剩下的 `useAppData`／`useLinkRewrite` 仍在 App.tsx（見第 4 步）。
+
+## 6. 對照設計規範 3.5 的缺口（2026-12-01）
+
+使用者要求把現有的類型對照 `DesignGuide.md` 3.5「每種類型必須有的功能」。方法：grep 各畫面的按鍵、事件與 import，缺的再讀程式碼確認；**沒有實際操作**，觸控、Esc、Demo、深色模式沒有逐一檢查。做完一項就從這裡劃掉、寫進 Features.md。
+
+### 6.1 基準（A）的缺口
+
+| # | 缺什麼 | 哪裡 | 現況 |
+|---|---|---|---|
+| A1 | Alt＋F 搜尋不到內容 | Desk 白板的卡片、每天的白板、Excel、Draw／Sketch、Tasks 看板、Drawer 的條目與檔案 | `search.ts` 的 `localSearch` 只找名稱、日記、頁面、Dock 的筆記／Word／簡報（Drawer 有自己的搜尋框，但 Alt＋F 找不到） |
+| A2 | 沒有版本歷史 | 每天的白板、Drawer 文獻庫 | `data.rs` 的 `history_path` 只允許 `journals`／`pages`／`desk`，App 只有這三個 `VersionLog` |
+| A3 | 沒有 Ctrl＋Z 復原 | Drawer（條目欄位、收藏、標籤、檔案庫的搬移與改名）、行事曆（拖到別天、改時間）、Desk 首頁（改名） | 只有刪除有確認框或 Undo；行事曆改的是日記本體，只能到日記裡復原 |
+| A4 | 沒有右鍵選單 | 編輯器頁的區塊（只有把手選單、表格、任務符號有）、Tasks 看板的卡片與清單、Card Library 的卡片、行事曆的項目 | 這些地方右鍵是瀏覽器的選單，長按也沒有東西 |
+| A5 | 不能複製貼上 | Tasks 看板的卡片、Card Library 的卡片（不能複製後貼到白板）、Desk 首頁的檔案（沒有複製／製作副本）、行事曆的項目 | 只能經 Add to Desk 或手動重做 |
+| A6 | 不能加進收藏與最近 | 每天的白板、Drawer 的條目與檔案 | `nav.ts` 的 `NavTarget` 只有 `day`／`page`／`file`／`doc` |
+| A7 | 快捷鍵說明不完整 | Draw／Sketch、Excel、簡報、Tasks 看板、Drawer、Card Library、行事曆 | `shortcuts.ts` 的說明只有 Navigate、Interface、Dock、Whiteboard、Editing 五組，這些畫面自己的按鍵（例如 Ctrl＋A、Delete、方向鍵）沒寫 |
+
+### 6.2 原型（B）「●」的缺口
+
+| # | 缺什麼 | 哪裡 | 現況 |
+|---|---|---|---|
+| B1 | 尋找取代 | 簡報 | Word 有 `DocFind`、Excel 有尋找取代，簡報沒有 |
+| B2 | 匯出成檔案 | Desk 白板、每天的白板（心智圖同） | 只有「Copy as image」（`snapItems`／`copyPng`），不能存成 PNG／SVG／PDF；Draw／Sketch 有完整匯出 |
+| B3 | 引用文獻 | Excel（文件）；Draw／Sketch 的圖形、Tasks 看板的卡片 | 只有白板卡片（`Card.cites`）與 Markdown 文件（`[[@引用鍵]]`）能引用 |
+| B4 | 垃圾桶 | Desk 首頁（資料庫原型） | 刪除檔案經 `deleteTargets` 給 Undo，提示消失後就找不回來（只剩版本歷史的檔案） |
+
+「○」（內容適用時）沒有列：例如編輯器頁的 Ctrl＋F、Draw／Sketch 的範本，等有需要再評估。
+
+### 6.3 依內容（C）
+
+沒有發現明顯的缺口：日期、任務、引用、圖片、標籤、改名、嵌入、樣式都已經接上對應的全域功能。B3 補上之後，Excel 與 Draw 的引用也要進 `buildGraph`。
+
+### 6.4 建議順序
+
+1. **A7 快捷鍵說明**：只改 `shortcuts.ts`，最小。
+2. **A1 搜尋**：`localSearch` 加白板卡片文字、每天的白板、Excel 格子、Draw 文字、Tasks 卡片、Drawer（條目標題、作者、備註、檔名）；結果用 `viewOfSearch` 打開到那張卡片／那一格。
+3. **A4、A5 Tasks 看板與 Card Library 的右鍵選單、複製貼上**（看板卡片 JSON；Card Library 複製成參照卡片，貼到白板就是 `daycard`）。
+4. **B1 簡報的尋找取代**（沿用 `DocFind`）。
+5. **A2 每天的白板的版本歷史**（`history_path` 加 `dayboards`、`onSaved`、`Preview.tsx` 用 `Whiteboard`）。
+6. **A3 Drawer 的復原**（`onModify` 記前後的文獻庫，像 `SheetView` 的 `modify`）。
+7. **A6 收藏**（`NavTarget` 加 `dayboard`、`drawer`）、**B2 白板匯出**、**B4 Desk 首頁的垃圾桶**、**A3 行事曆的復原**、**B3 引用**：範圍較大，做之前先跟使用者確認要不要。

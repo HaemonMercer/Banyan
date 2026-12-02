@@ -917,3 +917,75 @@ export const ChartIcon = (p: IconProps) => (
     <path d="M4.5 13.5V8.5M8 13.5V4M11.5 13.5V6.5" strokeWidth={2.2} />
   </svg>
 );
+
+/** Git 分支（Banyan Git 的 App 圖示） */
+export const BranchIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <circle cx="4.5" cy="3.5" r="1.5" />
+    <circle cx="4.5" cy="12.5" r="1.5" />
+    <circle cx="11.5" cy="5" r="1.5" />
+    <path d="M4.5 5v6M11.5 6.5c0 3-7 2.5-7 4.5" />
+  </svg>
+);
+
+/** 提交（圓點在線上） */
+export const CommitIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <circle cx="8" cy="8" r="2.5" />
+    <path d="M1.5 8h4M10.5 8h4" />
+  </svg>
+);
+
+/** 標籤 */
+export const TagIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M2.5 2.5h5l6 6-5 5-6-6z" />
+    <circle cx="5.3" cy="5.3" r="0.9" />
+  </svg>
+);
+
+/** 重新整理、Fetch */
+export const RefreshIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v2.5h-2.5" />
+  </svg>
+);
+
+/** 遠端（雲） */
+export const CloudIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M4.5 12.5h7a2.8 2.8 0 0 0 .3-5.6A4 4 0 0 0 4.1 7a2.8 2.8 0 0 0 .4 5.5z" />
+  </svg>
+);
+
+/** 使用者、帳號 */
+export const UserIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <circle cx="8" cy="5.5" r="2.5" />
+    <path d="M3 13.5c.6-2.6 2.6-4 5-4s4.4 1.4 5 4" />
+  </svg>
+);
+
+/** 本機快照（相機） */
+export const SnapshotIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M2.5 5.5a1 1 0 0 1 1-1h1.8l1-1.5h3.4l1 1.5h1.8a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z" />
+    <circle cx="8" cy="8.5" r="2.2" />
+  </svg>
+);
+
+/** GitHub issue（圓圈裡一個點） */
+export const IssueIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <circle cx="8" cy="8" r="5.5" />
+    <circle cx="8" cy="8" r="1" />
+  </svg>
+);
+
+/** 命令列（>_） */
+export const TerminalIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <rect x="2" y="3" width="12" height="10" rx="1.5" />
+    <path d="M4.8 6.3 6.8 8l-2 1.7M8.3 10h3" />
+  </svg>
+);

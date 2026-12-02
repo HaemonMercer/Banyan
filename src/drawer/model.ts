@@ -140,6 +140,8 @@ export interface Item {
   modified: number;
   /** 在垃圾桶裡 */
   trashed?: boolean;
+  /** 丟進垃圾桶的時間（定期清理用；舊資料沒有，清理時從那時開始算） */
+  trashedAt?: number;
 }
 
 export interface Collection {
@@ -342,7 +344,10 @@ export function cleanItem(v: unknown): Item | null {
   out.annoSeq = Math.max(typeof o.annoSeq === "number" ? o.annoSeq : 0, ...out.annotations.map((a) => remarkNum(a.id)));
   out.added = typeof o.added === "number" ? o.added : 0;
   out.modified = typeof o.modified === "number" ? o.modified : out.added;
-  if (o.trashed === true) out.trashed = true;
+  if (o.trashed === true) {
+    out.trashed = true;
+    if (typeof o.trashedAt === "number") out.trashedAt = o.trashedAt;
+  }
   return out;
 }
 
@@ -496,8 +501,9 @@ export function setTrashed(lib: Library, ids: Iterable<string>, trashed: boolean
     ...lib,
     items: lib.items.map((i) => {
       if (!set.has(i.id)) return i;
-      const { trashed: _, ...rest } = i;
-      return trashed ? { ...rest, trashed: true, modified: now } : { ...rest, modified: now };
+      if (!!i.trashed === trashed) return i;
+      const { trashed: _, trashedAt: _at, ...rest } = i;
+      return trashed ? { ...rest, trashed: true, trashedAt: now, modified: now } : { ...rest, modified: now };
     }),
   };
 }

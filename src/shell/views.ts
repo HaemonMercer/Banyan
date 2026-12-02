@@ -3,7 +3,9 @@ import type { CardRef } from "../desk/board";
 import type { DeskTab } from "../desk/DeskView";
 import type { DrawerTab } from "../drawer/DrawerView";
 import type { GraphTarget } from "../drawer/graph";
+import type { GitTab } from "../git/model";
 import { dayTitle, isDateKey, weekday } from "../journal/journal";
+import { APP, appKey, defaultView, foreignApp, takeHandoff, type AppId } from "./apps";
 import type { NavTarget } from "./nav";
 import type { SearchTarget } from "./search";
 
@@ -18,6 +20,7 @@ import type { SearchTarget } from "./search";
 /** Desk 檔案與 Drawer 的分頁，存起來的值不對時用第一個 */
 const DESK_TABS: DeskTab[] = ["board", "dock", "tasks"];
 const DRAWER_TABS: DrawerTab[] = ["library", "files", "graph"];
+const GIT_TABS: GitTab[] = ["changes", "history", "tasks"];
 
 export type View =
   /** tab：日記（沒有）、那天的白板；card：白板上要選取的卡片 */
@@ -30,6 +33,8 @@ export type View =
   /** tab：文獻庫、檔案庫或關聯圖 */
   | { kind: "drawer"; tab: DrawerTab }
   | { kind: "settings" }
+  /** Banyan Git：repo 是儲存庫的資料夾（沒有＝上次的），tab 是變更或歷史 */
+  | { kind: "git"; tab: GitTab; repo?: string }
   /** doc：Dock 開著的文件（沒有就用上次在這個檔案開的，再沒有就是第一份）；card：白板上要選取的卡片 */
   | { kind: "file"; name: string; tab: DeskTab; doc?: string; card?: string };
 
@@ -53,6 +58,10 @@ export function parseView(v: unknown): View | null {
       return { kind: "desk" };
     case "drawer":
       return { kind: "drawer", tab: DRAWER_TABS.includes(o.tab as DrawerTab) ? (o.tab as DrawerTab) : "library" };
+    case "git": {
+      const tab = GIT_TABS.includes(o.tab as GitTab) ? (o.tab as GitTab) : "changes";
+      return str(o.repo) ? { kind: "git", tab, repo: o.repo } : { kind: "git", tab };
+    }
     case "day":
       if (typeof o.date !== "string" || !isDateKey(o.date)) return null;
       // 舊的日記 All cards 分頁變成獨立的 Card Library
@@ -78,14 +87,21 @@ export function savedView(v: View): View {
   return v;
 }
 
-export function loadView(today: string): View {
+/**
+ * 打開 App 時的畫面：別的 App 交接過來的（`takeHandoff`）、這個 App 上次的、預設的。
+ * 存起來的畫面不屬於這個 App（例如舊版整合版存的）就用預設的。
+ */
+export function loadView(today: string, app: AppId = APP): View {
+  const mine = (v: View | null) => (v && !foreignApp(v, app) ? v : null);
+  const handed = mine(parseView(takeHandoff()));
+  if (handed) return handed;
   try {
-    const v = parseView(JSON.parse(localStorage.getItem(VIEW_KEY) ?? "null"));
+    const v = mine(parseView(JSON.parse(localStorage.getItem(appKey(VIEW_KEY, app)) ?? "null")));
     if (v) return v;
   } catch {
-    /* 沒存過或格式不對就從今天的日記開始 */
+    /* 沒存過或格式不對就用這個 App 的預設畫面 */
   }
-  return { kind: "day", date: today };
+  return defaultView(app, today);
 }
 
 export const sameView = (a: View, b: View) => JSON.stringify(a) === JSON.stringify(b);
@@ -171,9 +187,9 @@ export const viewOfDay = (date: string, from: View): View =>
 /* ─── 畫面的資料 ─── */
 
 /** 側邊欄「主要畫面」：Desk 的檔案算在「Desk」；日記與頁面不屬於任何主要畫面 */
-export function mainOf(view: View): "bujo" | "desk" | "drawer" | "cards" | null {
+export function mainOf(view: View): "bujo" | "desk" | "drawer" | "cards" | "git" | null {
   if (view.kind === "file") return "desk";
-  return view.kind === "bujo" || view.kind === "desk" || view.kind === "drawer" || view.kind === "cards" ? view.kind : null;
+  return view.kind === "bujo" || view.kind === "desk" || view.kind === "drawer" || view.kind === "cards" || view.kind === "git" ? view.kind : null;
 }
 
 /** 可以收藏、記進最近的目標（Dock 開著的文件由 App 另外算） */
@@ -199,6 +215,9 @@ export function viewTitle(view: View, now: string): string {
       return "Card Library";
     case "settings":
       return "Settings";
+    case "git":
+      // 儲存庫的資料夾名稱；首頁是 Git
+      return view.repo ? (view.repo.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "Git") : "Git";
     case "bujo":
       return "Calendar";
   }
@@ -210,6 +229,7 @@ export function pageClass(view: View): string {
   if (view.kind === "file" || (view.kind === "day" && view.tab === "board")) return "page-board";
   if (view.kind === "cards") return "page-cards";
   if (view.kind === "drawer" || view.kind === "desk") return "page-drawer";
+  if (view.kind === "git") return "page-git";
   return "";
 }
 

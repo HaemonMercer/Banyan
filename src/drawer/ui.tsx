@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type HTMLAttributes, type ReactNode, type Ref } from "react";
-import { isDesktop } from "../shell/platform";
+import { isNativeApp } from "../shell/platform";
 import { ClipIcon, CloseIcon, FolderIcon } from "../editor/icons";
 import { mediaFilePath } from "../editor/media";
 import { FilePreview } from "./FilePreview";
@@ -124,7 +124,7 @@ export { MenuRow };
 
 export async function openLink(url: string) {
   if (!/^https?:\/\//i.test(url)) return;
-  if (isDesktop()) {
+  if (isNativeApp()) {
     const { openUrl } = await import("@tauri-apps/plugin-opener");
     await openUrl(url);
   } else window.open(url, "_blank", "noopener");

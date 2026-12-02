@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useFileDrop } from "../shell/fileDrop";
 import { highlightCode, parseCodeBlock } from "../editor/codeHighlight";
@@ -34,15 +34,13 @@ import {
 } from "../editor/icons";
 import { citeItem, citeLabel, citeReference, citeRemark, citeStamp, remarkTitle, subscribeCites, suggestAnnotations, suggestCites } from "../drawer/citeRef";
 import { isAnnotation } from "../drawer/model";
-import { fetchMissingMedia, kindOf, mediaUrl, saveMedia } from "../editor/media";
+import { fetchMissingMedia, isStreamUrl, kindOf, mediaName, mediaUrl, saveMedia, streamUrl } from "../editor/media";
 import { parseDiagram } from "./draw";
 import { loadImages, pngBlob, toSvg } from "./drawExport";
 import { copyPng, svgToPng } from "./imageClip";
 import { mapSvg } from "./mindmapExport";
 import { snapCard, snapItems, snapPng } from "./cardImage";
-import { DrawView } from "./DrawView";
 import { newCardWorkbook, sheetCardSize, sheetPreview, tabularClip } from "./boardSheet";
-import { SheetView } from "../sheet/SheetView";
 import { parseWorkbook, patchTable, serializeWorkbook, titleCss, type Workbook } from "../sheet/model";
 import { COLORS, COLOR_LABELS, type Color } from "../editor/inline";
 import { dayTitle, isDateKey, weekday } from "../journal/journal";
@@ -149,6 +147,13 @@ import { CardsDialog } from "../journal/CardsDialog";
 import { DeskMenu } from "./DeskMenu";
 import "./board.css";
 import { useMenuPosition, usePopoverClose } from "../ui/popover";
+
+/**
+ * Excel 與 Draw 的編輯器用到才載入（`Design/Mobile.md` 第 3 步）：白板（包括 Journal 每天的白板）打開時不用先下載它們，
+ * 只有表格卡片、編輯圖表時才載入；載入中那張卡片先空著（`Suspense` 只包那一塊，白板其他部分照常）。
+ */
+const SheetView = lazy(() => import("../sheet/SheetView").then((m) => ({ default: m.SheetView })));
+const DrawView = lazy(() => import("./DrawView").then((m) => ({ default: m.DrawView })));
 
 /**
  * Desk 檔案的白板（參考 Heptabase）：發想用，想到什麼就貼上去，不管順序。
@@ -3129,7 +3134,13 @@ const MediaCard = memo(function MediaCard(props: { card: Card; selected: boolean
         controls={selected}
         preload="metadata"
         playsInline
-        onError={() => void fetchMissingMedia(ref.src).then((ok) => !ok && setBroken(true))}
+        // 本機沒有：先試 Vault 的串流連結（`installMediaFallback` 換網址，不用下載整個影片），沒有才下載
+        onError={(e) => {
+          if (isStreamUrl(e.currentTarget.currentSrc)) return;
+          void streamUrl(mediaName(ref.src) ?? "").then((s) => {
+            if (!s) void fetchMissingMedia(ref.src).then((ok) => !ok && setBroken(true));
+          });
+        }}
       />
     );
   } else {
@@ -3354,7 +3365,9 @@ const LiveSheetCard = memo(function LiveSheetCard(props: {
   return (
     <div className={`board-card media sheet live${props.selected ? " selected" : ""}${props.linkTarget ? " link-target" : ""}`} data-id={id} style={cardStyle(card)}>
       <div className="bm-live bt-live">
-        <SheetView json={props.json} onModify={modify} board={board} />
+        <Suspense fallback={null}>
+          <SheetView json={props.json} onModify={modify} board={board} />
+        </Suspense>
       </div>
       {(["top", "right", "bottom", "left"] as const).map((side) => (
         <span key={side} className={`bc-dot ${side}`} data-connect={id} title="Drag to another card to connect" />
@@ -3401,11 +3414,13 @@ function CardEditor(props: {
         </button>
       </div>
       <div className="bde-body">
-        {sheet ? (
-          <SheetView json={props.card.text} onModify={props.onModifySheet} />
-        ) : (
-          <DrawView docId={`board-${props.card.id}`} title="Diagram" value={props.card.text} onChange={props.onChange} />
-        )}
+        <Suspense fallback={null}>
+          {sheet ? (
+            <SheetView json={props.card.text} onModify={props.onModifySheet} />
+          ) : (
+            <DrawView docId={`board-${props.card.id}`} title="Diagram" value={props.card.text} onChange={props.onChange} />
+          )}
+        </Suspense>
       </div>
     </div>,
     document.body,

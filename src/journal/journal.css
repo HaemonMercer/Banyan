@@ -80,6 +80,12 @@ button.journal-title:hover {
   margin: -36px 0 20px;
   min-height: 28px;
 }
+/* 往上拉進頁面的上邊距（App.css 的 .page）；手機的上邊距只有 24px，拉太多會躲到頂端列底下 */
+@media (max-width: 560px) {
+  .journal-nav {
+    margin-top: -16px;
+  }
+}
 .journal-link {
   padding: 2px 8px;
   border: 0;

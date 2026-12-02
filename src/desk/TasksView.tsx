@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { BoardIcon, CalendarIcon, ExportIcon, CheckboxIcon, ChevronLeftIcon, ChevronRightIcon, ClockIcon, CloseIcon, MoreIcon, PlusIcon, TextIcon, TrashIcon } from "../editor/icons";
 import { monthGrid, monthName, today, WEEKDAYS_SHORT } from "../journal/journal";
 import { boxSelect } from "../drawer/ui";
@@ -54,6 +54,18 @@ import { usePopoverClose } from "../ui/popover";
 
 type View = "board" | "calendar";
 
+/**
+ * 別的地方借用這個看板時加的東西（Banyan Git：卡片的編號 `T-12`、檢閱器的分支與提交、工具列的 Issues）。
+ */
+export interface TasksExt {
+  /** 卡片標題前的小標記 */
+  cardTag?: (c: TaskCard) => ReactNode;
+  /** 卡片檢閱器標題下面多的一段 */
+  inspector?: (c: TaskCard) => ReactNode;
+  /** 工具列 Board／Calendar 後面多的按鈕 */
+  toolbar?: ReactNode;
+}
+
 type Drag =
   /** ids：一起搬的卡片（拖的那張在選取裡就是整組） */
   | { kind: "card"; id: string; ids: string[]; x: number; y: number; dx: number; dy: number; w: number; over: { list: string; index: number } | { date: string } | null }
@@ -83,7 +95,7 @@ function startBox(e: ReactPointerEvent, sel: string[], onSel: (ids: string[]) =>
 }
 
 /** stateKey：記住檢視的鍵（Desk 檔名）；title：匯出的檔名 */
-export function TasksView(props: { stateKey: string; title: string; value: string; onChange: (json: string) => void }) {
+export function TasksView(props: { stateKey: string; title: string; value: string; onChange: (json: string) => void; ext?: TasksExt }) {
   const board = useMemo(() => parseTasks(props.value), [props.value]);
   const value = useRef(props.value);
   value.current = props.value;
@@ -210,6 +222,7 @@ export function TasksView(props: { stateKey: string; title: string; value: strin
       <Toolbar>
         <TBtn icon={<BoardIcon />} label="Board" title="Lists and cards" on={shown === "board"} onClick={() => setView("board")} />
         {dated && <TBtn icon={<CalendarIcon />} label="Calendar" title="Cards with a due date, by month" on={shown === "calendar"} onClick={() => setView("calendar")} />}
+        {props.ext?.toolbar}
         <span className="dc-sep" />
         <TBtn icon={<PlusIcon />} label="List" title="Add a list" onClick={newList} />
         <span className="dc-gap" />
@@ -230,12 +243,12 @@ export function TasksView(props: { stateKey: string; title: string; value: strin
       <div className="dc-main">
         <div className="dc-doc">
           {shown === "board" ? (
-            <BoardView board={board} commit={commit} sel={sel} onSel={setSel} onPick={pick} focusList={focusList} onFocused={() => setFocusList(null)} onNewList={newList} />
+            <BoardView ext={props.ext} board={board} commit={commit} sel={sel} onSel={setSel} onPick={pick} focusList={focusList} onFocused={() => setFocusList(null)} onNewList={newList} />
           ) : (
             <CalendarView board={board} commit={commit} sel={sel} onSel={setSel} onPick={pick} />
           )}
         </div>
-        {card && <CardInspector board={board} card={card} commit={commit} onClose={() => setSel([])} />}
+        {card && <CardInspector ext={props.ext} board={board} card={card} commit={commit} onClose={() => setSel([])} />}
         {sel.length > 1 && <BulkInspector board={board} ids={sel} commit={commit} onClose={() => setSel([])} />}
       </div>
     </div>
@@ -317,6 +330,7 @@ function listSpot(x: number, id: string, root: HTMLElement | null): number | nul
 /* ─── Board 檢視 ─── */
 
 function BoardView(props: {
+  ext?: TasksExt;
   board: TaskBoard;
   commit: Commit;
   sel: string[];
@@ -403,6 +417,7 @@ function BoardView(props: {
                   <div key={c.id}>
                     {dropAt === i && <div className="tk-drop" />}
                     <CardFace
+                      ext={props.ext}
                       card={c}
                       board={board}
                       selected={props.sel.includes(c.id)}
@@ -446,7 +461,7 @@ function BoardView(props: {
       </button>
       {dragCard && drag && (
         <div className={`tk-ghost${dragIds.length > 1 ? " stack" : ""}`} style={{ left: drag.x - drag.dx, top: drag.y - drag.dy, width: drag.w }}>
-          <CardFace card={dragCard} board={board} selected={false} />
+          <CardFace ext={props.ext} card={dragCard} board={board} selected={false} />
           {dragIds.length > 1 && <span className="tk-ghost-n">{dragIds.length}</span>}
         </div>
       )}
@@ -561,14 +576,17 @@ function LabelBars(props: { card: TaskCard; board: TaskBoard }) {
 }
 
 /** 卡片：標籤、標題、截止日（點了切換完成）、說明與檢查清單的小標記 */
-function CardFace(props: { card: TaskCard; board: TaskBoard; selected: boolean; onPointerDown?: (e: ReactPointerEvent) => void; onToggleDone?: () => void }) {
+function CardFace(props: { ext?: TasksExt; card: TaskCard; board: TaskBoard; selected: boolean; onPointerDown?: (e: ReactPointerEvent) => void; onToggleDone?: () => void }) {
   const c = props.card;
   const due = dueState(c);
   const p = checkProgress(c);
   return (
     <div className={`tk-card${props.selected ? " selected" : ""}${c.done ? " done" : ""}`} data-card={c.id} onPointerDown={props.onPointerDown}>
       <LabelBars card={c} board={props.board} />
-      <div className="tk-title">{c.title || "Untitled"}</div>
+      <div className="tk-title">
+        {props.ext?.cardTag?.(c)}
+        {c.title || "Untitled"}
+      </div>
       {(c.due || c.desc || p.total > 0) && (
         <div className="tk-badges">
           {c.due && (
@@ -718,7 +736,7 @@ function ChipLabels(props: { card: TaskCard; board: TaskBoard }) {
 
 /* ─── 卡片的檢閱器 ─── */
 
-function CardInspector(props: { board: TaskBoard; card: TaskCard; commit: Commit; onClose: () => void }) {
+function CardInspector(props: { ext?: TasksExt; board: TaskBoard; card: TaskCard; commit: Commit; onClose: () => void }) {
   const { board, card: c, commit } = props;
   const id = c.id;
   const [newItem, setNewItem] = useState("");
@@ -760,6 +778,7 @@ function CardInspector(props: { board: TaskBoard; card: TaskCard; commit: Commit
           <input type="checkbox" checked={!!c.done} onChange={(e) => commit((b) => updateCard(b, id, { done: e.target.checked }))} /> Mark as complete
         </label>
       </Section>
+      {props.ext?.inspector?.(c)}
       <Section title="Due Date">
         <div className="tk-due-row">
           <input className="dc-input" type="date" value={c.due ?? ""} aria-label="Due date" onChange={(e) => commit((b) => updateCard(b, id, { due: e.target.value || undefined }))} />

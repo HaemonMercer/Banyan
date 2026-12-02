@@ -125,3 +125,31 @@ export function missingMeta(kind: MetaKind, ix: IndexState): string[] {
 }
 
 export type { DocMeta };
+
+/** 上次打開的時間（鍵是 `種類/id`）；定期清理下載副本用 */
+export type OpenedTimes = Record<string, number>;
+
+/**
+ * 很久沒打開、可以從這台清掉的下載副本（定期清理）：快取裡有、沒讀進記憶體、有基準版（Vault 上有一樣的），
+ * 上次打開在 `cutoff` 以前。沒記過打開時間的回傳在 `unknown`（呼叫的人記成現在，從現在開始算）。
+ * 內容和基準版一不一樣要讀檔才知道，由呼叫的人再比一次（改過、還沒送出的不清）。
+ */
+export function staleCopies(
+  kind: MetaKind,
+  cached: string[],
+  loaded: Record<string, string>,
+  opened: OpenedTimes,
+  state: SyncState,
+  cutoff: number,
+): { stale: string[]; unknown: string[] } {
+  const stale: string[] = [];
+  const unknown: string[] = [];
+  for (const id of cached) {
+    const key = keyOf(kind, id);
+    if (id in loaded || typeof state.base[key]?.data?.text !== "string") continue;
+    const at = opened[key];
+    if (at === undefined) unknown.push(id);
+    else if (at <= cutoff) stale.push(id);
+  }
+  return { stale, unknown };
+}

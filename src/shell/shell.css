@@ -67,6 +67,155 @@ body,
   color: var(--ed-text);
   letter-spacing: 0.01em;
 }
+/* 側邊欄上方的使用者（UserMenu.tsx） */
+.um {
+  min-width: 0;
+  flex: 1;
+}
+.um-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 8px 0 4px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: var(--r-m);
+  background: none;
+  color: var(--ed-text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.um-btn:hover,
+.um-btn.on {
+  background: var(--sb-item-on);
+}
+.um-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.um-avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--r-pill);
+  background: var(--ed-accent);
+  color: #fff;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+.um-avatar.local {
+  background: var(--brand, var(--ed-accent));
+}
+.um-avatar.big {
+  width: 40px;
+  height: 40px;
+  font-size: var(--fs-l);
+}
+.um-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--r-pill);
+  background: var(--ed-accent);
+}
+.um-dot.syncing {
+  background: var(--ed-muted);
+}
+.um-dot.error {
+  background: var(--ed-danger);
+}
+.um-pop {
+  position: fixed;
+  top: 44px;
+  left: 10px;
+  z-index: var(--z-popover);
+  width: 280px;
+  padding: 14px;
+}
+.um-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.um-who {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.um-who b {
+  font-size: var(--fs-l);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.um-who span {
+  color: var(--ed-muted);
+  font-size: var(--fs-s);
+}
+.um-info {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 12px 0;
+  padding: 10px 0;
+  border-block: 1px solid var(--ed-faint);
+  font-size: var(--fs-s);
+}
+.um-info dt {
+  color: var(--ed-muted);
+}
+.um-info dd {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.um-info dd.err {
+  color: var(--ed-danger);
+  white-space: normal;
+}
+.um-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.um-act {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--r-s);
+  background: none;
+  color: var(--ed-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.um-act svg {
+  width: 16px;
+  height: 16px;
+}
+.um-act:hover:not(:disabled) {
+  background: var(--sb-item-on);
+}
+.um-act:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.um-act.primary {
+  color: var(--ed-accent);
+  font-weight: 600;
+}
+.um-act.danger {
+  color: var(--ed-danger);
+}
 .sb-logo {
   flex: none;
   display: block;
@@ -284,6 +433,8 @@ nav.sb-section {
       .pr-del,
       .lib-del,
       .dw-layers .dw-layer-btn,
+      .gc-act,
+      .rs-row .icon-btn,
       .code-tools
     ) {
     opacity: 1;
@@ -308,6 +459,149 @@ nav.sb-section {
     z-index: calc(var(--z-sidebar) - 1);
     background: rgba(15, 15, 15, 0.25);
     animation: fade-in 0.15s ease-out;
+  }
+  /* 抽屜蓋住整個視窗：手機的狀態列、手勢列底下不放東西 */
+  .sidebar {
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+}
+
+/* ─── 桌面版的底部頁面列（PageBar.tsx，參考 DaVinci Resolve） ─── */
+.pagebar {
+  flex: none;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  height: var(--pagebar-h);
+  padding: 0 10px 0 14px;
+  border-top: 1px solid var(--ed-faint);
+  background: var(--sb-bg);
+  font-size: var(--fs-base);
+  color: var(--ed-text-soft);
+  transition: background-color 0.2s, border-color 0.2s;
+}
+.pb-side {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.pb-end {
+  justify-content: flex-end;
+  gap: 2px;
+}
+.pb-logo {
+  flex: none;
+  display: block;
+}
+.pb-brand {
+  font-weight: 600;
+  color: var(--ed-text);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+.pb-pages {
+  display: flex;
+  gap: 6px;
+}
+.pb-page {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 72px;
+  height: 46px;
+  padding: 3px 10px;
+  border: 0;
+  border-radius: var(--r-m);
+  background: none;
+  color: var(--ed-muted);
+  font: inherit;
+  font-size: var(--fs-2xs);
+  cursor: pointer;
+}
+.pb-page svg {
+  width: 22px;
+  height: 22px;
+}
+.pb-page:hover {
+  color: var(--ed-text);
+  background: var(--sb-item-on);
+}
+.pb-page.on {
+  color: var(--ed-accent);
+}
+.pb-end .icon-btn.on {
+  color: var(--ed-accent);
+}
+/* 頁面列已經有別的 App 與設定，側邊欄不重複列出 */
+@media (min-width: 561px) {
+  .sb-apps,
+  .sb-foot {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .pb-brand {
+    display: none;
+  }
+}
+@media (max-width: 560px) {
+  .pagebar {
+    display: none;
+  }
+}
+
+/* ─── 手機的底部分頁列（TabBar.tsx） ─── */
+.tabbar {
+  display: none;
+}
+@media (max-width: 560px) {
+  .tabbar {
+    display: flex;
+    flex: none;
+    border-top: 1px solid var(--ed-faint);
+    background: var(--ed-bg);
+  }
+  .tb-tab {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-height: 52px;
+    padding: 6px 0 4px;
+    border: 0;
+    background: none;
+    color: var(--ed-muted);
+    font: inherit;
+    font-size: var(--fs-2xs);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .tb-tab svg {
+    width: 22px;
+    height: 22px;
+  }
+  .tb-tab.on {
+    color: var(--ed-accent);
+  }
+  /* 打字時（螢幕鍵盤開著）讓出空間 */
+  :root:has(:is([contenteditable="true"], [contenteditable="plaintext-only"], input, textarea, select):focus) .tabbar {
+    display: none;
+  }
+  /* 側邊欄改從分頁列的 More 打開 */
+  .topbar .sidebar-btn {
+    display: none;
+  }
+}
+/* 手機的觸控目標（Mobile.md 5.3 第 9 項）：頂端列的按鈕放大 */
+@media (max-width: 560px) and (pointer: coarse) {
+  .topbar .icon-btn {
+    width: 36px;
+    height: 36px;
   }
 }
 
@@ -556,4 +850,58 @@ nav.sb-section {
   margin: 8px 10px;
   font-size: var(--fs-m);
   color: var(--ed-muted);
+}
+
+/* ─── 頂端列的分頁切換與改名（`shell/viewTabs.tsx`；三個 App 都用，不放在用到才載入的 desk.css） ─── */
+/* Journal／Whiteboard、Whiteboard／Dock／Tasks、Library／Files／Graph 切換：頂端列標題後面的分段按鈕 */
+.desk-switch {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  margin-left: 4px;
+  padding: 2px;
+  border-radius: var(--r-m);
+  background: var(--ed-hover);
+}
+.desk-switch button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-s);
+  background: none;
+  color: var(--ed-text-soft);
+  cursor: pointer;
+}
+.desk-switch button:hover {
+  color: var(--ed-text);
+}
+.desk-switch button.on {
+  background: var(--ed-bg);
+  color: var(--ed-text);
+  box-shadow: 0 0 0 1px var(--ed-faint), 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.desk-switch button.on svg {
+  color: var(--ed-accent);
+}
+
+/* 改名：卡片上的檔名、頂端列的標題 */
+.rename-field {
+  min-width: 0;
+  padding: 1px 6px;
+  border: 1px solid var(--ed-accent);
+  border-radius: var(--r-s);
+  outline: none;
+  background: var(--ed-bg);
+  color: var(--ed-text);
+  font: inherit;
+}
+.doc-title-input {
+  width: min(320px, 40vw);
+}
+.file-title {
+  cursor: text;
 }

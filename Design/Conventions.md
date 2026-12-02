@@ -1,6 +1,6 @@
 # Banyan 開發規範
 
-> 寫程式、改功能、提交前要遵守的規則。各模組的架構細節（檔案、函式、資料格式）在 [CLAUDE.md](../CLAUDE.md)；已實作的功能在 [Features.md](Features.md)。本文件只寫「怎麼做」，不重複模組說明。
+> 寫程式、改功能、提交前要遵守的規則。各模組的架構細節（檔案、函式、資料格式）在 [CLAUDE.md](../CLAUDE.md)；已實作的功能在 [Features.md](Features.md)。本文件只寫「怎麼做」，不重複模組說明；功能「做成什麼樣」（畫面原型、視覺、元件、互動、資料設計）在 [DesignGuide.md](DesignGuide.md)。
 > 規則改了就更新這份文件。
 
 ## 1. 基本原則
@@ -118,6 +118,7 @@
 | `CLAUDE.md` | 架構、檔案位置、必須遵守的規則改變時 |
 | `Design/OfficeParity.md` | Word／簡報／Excel 加了功能 |
 | `Design/Conventions.md` | 開發規則改變時 |
+| `Design/DesignGuide.md` | 使用者決定了新的設計方向、新增畫面原型或共用元件時 |
 
 ## 11. 版本與發佈
 
@@ -128,6 +129,7 @@
 
 ## 12. 提交前檢查清單
 
+- [ ] 符合 `DesignGuide.md` 的新功能檢查清單
 - [ ] 沒有改到使用者原始碼中不相關的部分
 - [ ] 邏輯在純函式裡，並有測試
 - [ ] `npm test` 全部通過

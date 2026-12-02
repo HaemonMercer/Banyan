@@ -14,21 +14,30 @@ import {
   KeyboardIcon,
   SettingsIcon,
   SidebarIcon,
-  BanyanMark,
   StarIcon,
   TodayIcon,
   TrashIcon,
+  BranchIcon,
 } from "../editor/icons";
 import { dayTitle, relativeLabel } from "../journal/journal";
+import { APP, APP_NAMES, availableApps, type AppId } from "./apps";
+import { UserMenu } from "./UserMenu";
 import { sameTarget, targetKey, type NavTarget } from "./nav";
 
-export type MainView = "bujo" | "desk" | "drawer" | "cards";
+export type MainView = "bujo" | "desk" | "drawer" | "cards" | "git";
 
-const MAIN: { kind: MainView; label: string; icon: ReactNode; keys: string }[] = [
+/** 主要畫面屬於哪個 App（`shell/apps.ts`）；側邊欄只列這個 App 的 */
+export const MAIN_APP: Record<MainView, AppId> = { bujo: "journal", cards: "journal", desk: "desk", drawer: "drawer", git: "git" };
+
+/** 側邊欄下方「Apps」：其他的 App（點了交接，見 App 的 `navigate`） */
+const APP_ICONS: Record<AppId, ReactNode> = { journal: <TodayIcon />, desk: <DeskIcon />, drawer: <DrawerIcon />, git: <BranchIcon /> };
+
+export const MAIN: { kind: MainView; label: string; icon: ReactNode; keys: string }[] = [
   { kind: "bujo", label: "Calendar", icon: <CalendarIcon />, keys: "Alt+Shift+1" },
   { kind: "desk", label: "Desk", icon: <DeskIcon />, keys: "Alt+Shift+2" },
   { kind: "drawer", label: "Drawer", icon: <DrawerIcon />, keys: "Alt+Shift+3" },
   { kind: "cards", label: "Card Library", icon: <GalleryIcon />, keys: "Alt+Shift+4" },
+  { kind: "git", label: "Git", icon: <BranchIcon />, keys: "Alt+Shift+5" },
 ];
 
 /** Dock 文件的標題與種類（App 從 Desk 檔案查；查不到是 null：文件已經刪掉） */
@@ -116,24 +125,23 @@ export function Sidebar(props: {
     <aside className={`sidebar${props.open ? "" : " closed"}`} aria-hidden={!props.open}>
       <div className="sb-inner">
         <div className="sb-head">
-          <span className="sb-brand">
-            <BanyanMark className="sb-logo" />
-            Banyan
-          </span>
+          <UserMenu onSettings={props.onSettings} />
           <button className="icon-btn" onClick={props.onClose} title="Hide sidebar (Ctrl+\)">
             <SidebarIcon />
           </button>
         </div>
 
         <nav className="sb-section">
-          <button className={`sb-item${props.isToday ? " on" : ""}`} onClick={props.onToday} title="Alt+T">
-            <span className="sb-icon">
-              <TodayIcon />
-            </span>
-            <span className="sb-label">Today</span>
-            <kbd className="sb-kbd">Alt T</kbd>
-          </button>
-          {MAIN.map((m) => (
+          {APP === "journal" && (
+            <button className={`sb-item${props.isToday ? " on" : ""}`} onClick={props.onToday} title="Alt+T">
+              <span className="sb-icon">
+                <TodayIcon />
+              </span>
+              <span className="sb-label">Today</span>
+              <kbd className="sb-kbd">Alt T</kbd>
+            </button>
+          )}
+          {MAIN.filter((m) => MAIN_APP[m.kind] === APP).map((m) => (
             <button
               key={m.kind}
               className={`sb-item${props.main === m.kind ? " on" : ""}`}
@@ -148,6 +156,21 @@ export function Sidebar(props: {
         </nav>
 
         <div className="sb-scroll">
+          <section className="sb-section sb-apps">
+            <h2 className="sb-title">Apps</h2>
+            {availableApps().filter((a) => a !== APP).map((a) => (
+              <button
+                key={a}
+                className="sb-item"
+                onClick={() => (a === "journal" ? props.onToday() : props.onMain(a))}
+                title={`Open ${APP_NAMES[a]}`}
+              >
+                <span className="sb-icon">{APP_ICONS[a]}</span>
+                <span className="sb-label">{APP_NAMES[a].replace("Banyan ", "")}</span>
+              </button>
+            ))}
+          </section>
+
           <section className="sb-section">
             <h2 className="sb-title">
               <StarIcon /> Favorites

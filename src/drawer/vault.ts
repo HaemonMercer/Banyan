@@ -1,15 +1,16 @@
 import { useMemo, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { isDesktop } from "../shell/platform";
+import { isDesktop, isNativeApp } from "../shell/platform";
 import { call, hasBackend, WEB } from "../shell/backend";
-import { mediaUrl, setMediaFetcher } from "../editor/media";
+import { MEDIA_PART, mediaUrl, mediaWriter, setMediaFetcher, setMediaStreamer } from "../editor/media";
+import { trackTransfer } from "../editor/transfers";
 import type { Library } from "./model";
 import { applyServer, emptyState, keyOf, planPush, pushedChanges, type Op, type ServerRecord, type SyncState } from "./vaultSync";
 import { othersOnline, startLive, stopLive } from "./vaultLive";
 import { applyDocChanges, DOC_KINDS, isDocKind, mediaRefs, planDocPush, sentTexts, type DocKind } from "./vaultDocs";
 import type { DocStore } from "../journal/useJournals";
 import { META_VERSION, docMeta, isMetaKind, type MetaKind } from "../vault/docMeta";
-import { idbGet, idbSet } from "../vault/idb";
+import { idbAvailable, idbGet, idbSet, idbWrite, persistStorage } from "../vault/idb";
 import {
   applyIndexPage,
   digestsOf,
@@ -20,7 +21,9 @@ import {
   planLazyPush,
   remoteDeleted,
   setIndexEntry,
+  staleCopies,
   staleLoaded,
+  type OpenedTimes,
   type IndexChange,
   type IndexState,
 } from "../vault/lazySync";
@@ -36,7 +39,7 @@ import {
  * - 一輪同步：拉 → 推 → 套用推的結果 → 媒體檔（文件與文獻庫用到的 `media/檔名`：本機有、伺服器沒有的上傳；
  *   檔名是內容雜湊，兩邊同一個名稱）。合併規則：Drawer 在 `vaultSync.ts`、文件在 `vaultDocs.ts`。
  * - 媒體檔用到才下載：畫面要顯示、匯出、預覽本機沒有的檔案時（`editor/media.ts` 的 `fetchMissingMedia`）才向 Vault 拿；
- *   設定裡開了「Keep every file on this device」（`offline`）才在每一輪把伺服器有、本機沒有的全部下載。
+ *   設定裡開了「Make everything available offline」（`keepAll`）才在每一輪把伺服器有、本機沒有的全部下載。
  * - 啟動時先登入（`VaultGate.tsx`）：沒登入、也沒選「不用 Vault」（`skipVaultGate`）就先出現登入畫面。
  * - 什麼時候同步：App 啟動、每分鐘、視窗拿回焦點、資料改了之後幾秒（`vaultDataChanged`）。
  * - App 用 `startVaultSync` 交出讀寫文獻庫的方法；設定畫面（`VaultSettings.tsx`）用 `subscribeVault`／`vaultStatus` 看狀態。
@@ -50,8 +53,12 @@ export interface VaultConfig {
   /** 這台裝置的 token（登出是空的） */
   token: string;
   on: boolean;
-  /** 所有媒體檔都下載到這台（離線也能看）；預設只下載用到的 */
-  offline?: boolean;
+  /**
+   * 全部下載到這台（設定的「Make everything available offline」：文件與媒體檔，離線也能看）；預設只下載用到的。
+   * 舊版的 `offline` 原本只管媒體檔，後來擴大成所有文件，所以不再沿用（`keepAll` 要使用者重新打開）。
+   * 每次登入都從關著開始：登入後不會把所有資料下載到這台。
+   */
+  keepAll?: boolean;
 }
 
 export interface VaultHost {
@@ -146,7 +153,7 @@ export function loadVaultConfig(): VaultConfig {
       const token = String(v.token ?? "");
       // 舊版（oCIS 登入、App token）的設定不能用了，要重新登入
       const on = v.on === true && /^[0-9a-f]{64}$/.test(token);
-      return { url: String(v.url || DEFAULT_URL), user: String(v.user ?? ""), token: on ? token : "", on, offline: v.offline === true };
+      return { url: String(v.url || DEFAULT_URL), user: String(v.user ?? ""), token: on ? token : "", on, keepAll: v.keepAll === true };
     }
   } catch {
     /* 讀不到就用預設 */
@@ -178,6 +185,9 @@ function deviceId(): string {
   }
 }
 
+/** 這台裝置給人看的名稱（側邊欄的使用者資料用） */
+export const vaultDeviceName = (): string => deviceName();
+
 /** 給人看的裝置名稱（Vault 的驗證頁列出每台裝置用）：桌面版或網頁版＋作業系統 */
 function deviceName(): string {
   const ua = navigator.userAgent;
@@ -192,14 +202,31 @@ const stateKey = (cfg: VaultConfig) => `${STATE_PREFIX}${base(cfg.url)}|${cfg.us
 /** 存起來的同步狀態記住它屬於哪個資料夾（`folder`）；舊版沒記的當成目前這個 */
 type StoredState = SyncState & { folder?: string };
 
-function loadState(cfg: VaultConfig, folder: string): SyncState {
-  try {
-    const v = JSON.parse(localStorage.getItem(stateKey(cfg)) ?? "null") as StoredState | null;
-    if (v && typeof v.since === "number" && v.base && typeof v.base === "object" && (v.folder === undefined || v.folder === folder)) {
-      return { since: v.since, base: v.base };
+/**
+ * 同步狀態存在 IndexedDB（基準版有每一份文件的完整內容，localStorage 的 5 MB 放不下，放不下時又不會報錯）。
+ * 舊版存在 localStorage 的，第一次讀到時搬過來並刪掉。每次同步都重新讀（網頁版開好幾個分頁時拿到最新的），
+ * 讀之前先等還沒寫完的。
+ */
+async function loadState(cfg: VaultConfig, folder: string): Promise<SyncState> {
+  await stateWrites;
+  const key = stateKey(cfg);
+  let v = (await idbGet<StoredState>(key).catch(() => undefined)) ?? null;
+  if (!v) {
+    try {
+      const old = localStorage.getItem(key);
+      if (old) {
+        v = JSON.parse(old) as StoredState;
+        if (await idbAvailable()) {
+          await idbSet(key, v);
+          localStorage.removeItem(key);
+        }
+      }
+    } catch {
+      /* 從頭同步 */
     }
-  } catch {
-    /* 從頭同步 */
+  }
+  if (v && typeof v.since === "number" && v.base && typeof v.base === "object" && (v.folder === undefined || v.folder === folder)) {
+    return { since: v.since, base: v.base };
   }
   return emptyState();
 }
@@ -215,12 +242,30 @@ export function looksWiped(state: SyncState, lib: Library, docs: Record<string, 
   return libCount === 0 && docs.every((all) => Object.values(all).every((t) => !t.trim()));
 }
 
+/** 還沒寫進 IndexedDB 的同步狀態（鍵 → 最新的；一輪同步存很多次，只寫最後一個） */
+const dirtyStates = new Map<string, StoredState>();
+let stateWrites: Promise<void> = Promise.resolve();
+
 function saveState(cfg: VaultConfig, state: SyncState, folder: string) {
-  try {
-    localStorage.setItem(stateKey(cfg), JSON.stringify({ ...state, folder } satisfies StoredState));
-  } catch (e) {
-    console.error("Couldn't keep the Vault sync state", e);
-  }
+  dirtyStates.set(stateKey(cfg), { ...state, folder });
+  stateWrites = stateWrites.then(async () => {
+    if (!dirtyStates.size) return;
+    const items = [...dirtyStates];
+    dirtyStates.clear();
+    try {
+      await idbWrite(items);
+    } catch (e) {
+      console.error("Couldn't keep the Vault sync state", e);
+      // IndexedDB 用不了（舊的 WebView、隱私模式）：退回 localStorage，放得下就好
+      for (const [k, v] of items) {
+        try {
+          localStorage.setItem(k, JSON.stringify(v));
+        } catch {
+          /* 記不住就下一輪從頭比對 */
+        }
+      }
+    }
+  });
 }
 
 /* ─── HTTP ─── */
@@ -322,8 +367,10 @@ function withMeta(op: Op): Op {
 
 async function syncOnce(cfg: VaultConfig, host: VaultHost): Promise<void> {
   if (host.lazy) return syncLazy(cfg, host);
+  // 剛登入、App 還沒重新載入成用到才下載：不要用整份同步（會把 Vault 上的全部拉到這台），等重新載入
+  if (vaultLazy()) return;
   const folder = host.folder ?? "";
-  let state = loadState(cfg, folder);
+  let state = await loadState(cfg, folder);
   if (looksWiped(state, host.getLibrary(), docSnapshot(host).map(([, , all]) => all))) {
     console.warn("Vault: this folder is empty; downloading everything instead of deleting it on the Vault");
     state = emptyState();
@@ -372,6 +419,8 @@ async function syncOnce(cfg: VaultConfig, host: VaultHost): Promise<void> {
   }
   const files = hasBackend() ? await syncMedia(cfg, host) : { uploaded: 0, downloaded: 0, mediaFailed: [] };
   const { conflicts } = await api<{ conflicts: ServerConflict[] }>(cfg, "/api/v1/conflicts");
+  // 同步狀態寫好才算這一輪完成
+  await stateWrites;
   setStatus({ phase: "idle", last: Date.now(), error: undefined, pushed: ops.length, pulled, ...files, conflicts: conflicts.length });
 }
 
@@ -404,15 +453,32 @@ const fetchedBase = new Map<string, { rev: number; text: string }>();
 const ixKey = (cfg: VaultConfig, folder: string) => `index|${base(cfg.url)}|${cfg.user}|${folder}`;
 const adoptedKey = (cfg: VaultConfig, folder: string) => `adopted|${base(cfg.url)}|${cfg.user}|${folder}`;
 
+/** 索引存進 IndexedDB：一輪同步會改很多次，正在寫的時候又改了就等寫完再寫最新的一次（不是每改一次寫一次） */
+let ixDirty: string | null = null;
+let ixSaving: Promise<void> | null = null;
+
+function persistIx() {
+  ixDirty = ixKey(loadVaultConfig(), ixFolder);
+  ixSaving ??= (async () => {
+    while (ixDirty) {
+      const key = ixDirty;
+      ixDirty = null;
+      await idbSet(key, ix).catch((e) => console.error("Vault: couldn't keep the index", e));
+    }
+  })().finally(() => (ixSaving = null));
+}
+
 function setIx(next: IndexState) {
   ix = next;
-  void idbSet(ixKey(loadVaultConfig(), ixFolder), ix);
+  persistIx();
   for (const l of ixListeners) l();
 }
 
 /** App 一開始呼叫（知道資料夾的位置才知道用哪一份索引）；在那之前 `vaultDocStore` 的清單等著 */
 export async function initVaultIndex(folder: string): Promise<void> {
   ixFolder = folder;
+  // 快取裡有還沒送上去的修改：請瀏覽器空間不夠時不要清掉（不一定答應）
+  void persistStorage();
   const saved = await idbGet<IndexState>(ixKey(loadVaultConfig(), folder));
   ix = saved && typeof saved.since === "number" && saved.entries ? saved : emptyIndex();
   // 第一次（還沒有索引）：先拉一次，清單才完整
@@ -463,6 +529,7 @@ export function vaultDocStore(kind: MetaKind, local: DocStore): DocStore {
       return [...new Set([...Object.keys(live()), ...cached.filter((k) => !ix.entries[keyOf(kind, k)]?.deleted)])];
     },
     async read(key) {
+      touchOpened(kind, key);
       const cached = await local.read(key);
       if (cached.trim()) return cached;
       // 索引還沒讀好就判斷「Vault 上沒有」會把有內容的文件當成空白（空白＝刪掉）：一定要等
@@ -505,7 +572,7 @@ const BACKFILL = 25;
 async function syncLazy(cfg: VaultConfig, host: VaultHost): Promise<void> {
   const folder = host.folder ?? "";
   if (folder !== ixFolder) await initVaultIndex(folder);
-  let state = loadState(cfg, folder);
+  let state = await loadState(cfg, folder);
   // 打開文件時下載的版本記成基準版（還沒有、或比較新才記）
   for (const [key, f] of fetchedBase) {
     const b = state.base[key];
@@ -657,7 +724,7 @@ async function syncLazy(cfg: VaultConfig, host: VaultHost): Promise<void> {
   if (metaOps.length) await api(cfg, "/api/v1/sync", { method: "POST", body: JSON.stringify({ device: deviceId(), ops: metaOps }) });
 
   // 6. 「Make everything available offline」：還沒下載的也下載進快取（一輪最多 OFFLINE_BATCH 份，下一輪接著）
-  if (cfg.offline) {
+  if (cfg.keepAll) {
     let n = 0;
     for (const kind of LAZY_KINDS) {
       const local = host.lazy?.[kind];
@@ -679,7 +746,90 @@ async function syncLazy(cfg: VaultConfig, host: VaultHost): Promise<void> {
 
   const files = hasBackend() ? await syncMedia(cfg, host) : { uploaded: 0, downloaded: 0, mediaFailed: [] };
   const { conflicts } = await api<{ conflicts: ServerConflict[] }>(cfg, "/api/v1/conflicts");
+  // 同步狀態寫好才算這一輪完成
+  await stateWrites;
   setStatus({ phase: "idle", last: Date.now(), error: undefined, pushed, pulled, ...files, conflicts: conflicts.length });
+}
+
+/* ─── 上次打開的時間（定期清理下載副本用；存在 IndexedDB，依伺服器＋帳號＋資料夾分開） ─── */
+
+const openedKey = (folder: string) => `opened|${vaultScope()}|${folder}`;
+let opened: { folder: string; times: Promise<OpenedTimes> } | null = null;
+let openedDirty = false;
+let openedSaving: Promise<void> | null = null;
+
+function openedTimes(): Promise<OpenedTimes> {
+  if (!opened || opened.folder !== ixFolder) {
+    const folder = ixFolder;
+    opened = { folder, times: idbGet<OpenedTimes>(openedKey(folder)).then((t) => (t && typeof t === "object" ? t : {}), () => ({})) };
+  }
+  return opened.times;
+}
+
+/** 記下改過的時間：連續打開好幾份只寫一次 */
+function persistOpened() {
+  openedDirty = true;
+  const folder = ixFolder;
+  openedSaving ??= (async () => {
+    while (openedDirty) {
+      openedDirty = false;
+      await idbSet(openedKey(folder), await openedTimes()).catch((e) => console.error("Vault: couldn't keep when documents were opened", e));
+    }
+  })().finally(() => (openedSaving = null));
+}
+
+function touchOpened(kind: MetaKind, id: string) {
+  void openedTimes().then((t) => {
+    t[keyOf(kind, id)] = Date.now();
+    persistOpened();
+  });
+}
+
+/**
+ * 定期清理：`days` 天沒打開、和 Vault 上一樣的下載副本從這台清掉（打開時再下載）。
+ * 改過還沒送出的、正開著（讀進記憶體）的、開了「Make everything available offline」時都不清；不碰 Vault。
+ * 不和同步同時進行。回傳清掉幾份。
+ */
+export async function cleanVaultCopies(days: number, now = Date.now()): Promise<number> {
+  const cfg = loadVaultConfig();
+  if (!cfg.on || cfg.keepAll || !host?.lazy || days <= 0) return 0;
+  while (running) await new Promise((r) => setTimeout(r, 500));
+  if (!host?.lazy) return 0;
+  running = true;
+  try {
+    const h = host;
+    const folder = h.folder ?? "";
+    if (folder !== ixFolder) return 0;
+    const state = await loadState(cfg, folder);
+    const times = await openedTimes();
+    let n = 0;
+    for (const kind of LAZY_KINDS) {
+      const local = h.lazy?.[kind];
+      const loaded = h.docs[kind]?.get();
+      // 這一種還沒讀完（不知道哪些開著）就不清
+      if (!local || !loaded) continue;
+      const cached = await local.list().catch(() => [] as string[]);
+      const { stale, unknown } = staleCopies(kind, cached, loaded, times, state, now - days * 86_400_000);
+      for (const id of unknown) times[keyOf(kind, id)] = now;
+      for (const id of stale) {
+        const text = await local.read(id).catch(() => null);
+        if (text === null || text !== state.base[keyOf(kind, id)]?.data?.text) continue;
+        // 讀的時候有人打開了：留著
+        if (id in (h.docs[kind]?.get() ?? {})) continue;
+        await local.write(id, "");
+        delete times[keyOf(kind, id)];
+        n++;
+      }
+    }
+    persistOpened();
+    return n;
+  } finally {
+    running = false;
+    if (again) {
+      again = false;
+      schedule(0);
+    }
+  }
 }
 
 /** 離線模式一輪最多下載幾份 */
@@ -691,7 +841,7 @@ const OFFLINE_BATCH = 50;
  */
 export async function clearVaultCache(locals: Partial<Record<MetaKind, DocStore>>, folder: string): Promise<number> {
   const cfg = loadVaultConfig();
-  const state = loadState(cfg, folder);
+  const state = await loadState(cfg, folder);
   let n = 0;
   for (const kind of LAZY_KINDS) {
     const local = locals[kind];
@@ -712,12 +862,14 @@ export async function clearVaultCache(locals: Partial<Record<MetaKind, DocStore>
 
 /** 上傳時一次送多少（伺服器分段收，大檔案不用整個讀進記憶體） */
 const PART_BYTES = 8 * 1024 * 1024;
+/** 同時上傳幾個檔案（小圖片很多時快很多；一個大影片仍是一段一段照順序送） */
+const PARALLEL = 3;
 
 /**
  * 讀本機媒體檔的一段（Range）。Tauri 的 asset protocol 一次最多回 1000 KB，回多少算多少；
  * 不支援 Range 的（回 200）就是整個檔案。`total` 是檔案的大小。
  */
-async function readRange(url: string, from: number, len: number): Promise<{ blob: Blob; total: number }> {
+async function readRangeHttp(url: string, from: number, len: number): Promise<{ blob: Blob; total: number }> {
   const res = await fetch(url, { headers: { Range: `bytes=${from}-${from + len - 1}` } });
   const size = /\/(\d+)\s*$/.exec(res.headers.get("content-range") ?? "")?.[1];
   if (res.status === 416 && size) return { blob: new Blob(), total: Number(size) };
@@ -730,26 +882,63 @@ async function readRange(url: string, from: number, len: number): Promise<{ blob
   return { blob: await res.blob(), total: Number(size) };
 }
 
-/** 分段上傳一個媒體檔（`?offset&total`，伺服器滿了才變成正式的檔案） */
-async function uploadMedia(cfg: VaultConfig, name: string): Promise<void> {
-  const url = mediaUrl(`media/${name}`);
-  const path = `/api/v1/media/${encodeURIComponent(name)}`;
-  let offset = 0;
-  let total = Infinity;
-  for (;;) {
+/** 讀本機媒體檔的一段：桌面版直接請 Rust 讀（一次 8 MB，比 asset protocol 的 1000 KB 一段快）；網頁版用 HTTP Range */
+async function readPart(name: string, from: number, len: number): Promise<{ blob: Blob; total: number }> {
+  if (!isNativeApp()) {
+    const url = mediaUrl(`media/${name}`);
     const pieces: Blob[] = [];
     let got = 0;
-    while (got < PART_BYTES && offset + got < total) {
-      const r = await readRange(url, offset + got, PART_BYTES - got);
+    let total = Infinity;
+    while (got < len && from + got < total) {
+      const r = await readRangeHttp(url, from + got, len - got);
       total = r.total;
       if (!r.blob.size) break;
       pieces.push(r.blob);
       got += r.blob.size;
     }
-    const res = await api<{ size: number; done: boolean }>(cfg, `${path}?offset=${offset}&total=${total}`, { method: "PUT", body: new Blob(pieces) });
-    if (res.done) return;
-    if (res.size <= offset) throw new Error("The upload didn't move forward");
-    offset = res.size;
+    return { blob: new Blob(pieces), total };
+  }
+  const total = await call<number>("media_size", { name });
+  const bytes = from < total ? await call<ArrayBuffer>("media_read", { name, offset: from, len }) : new ArrayBuffer(0);
+  return { blob: new Blob([bytes]), total };
+}
+
+/**
+ * 伺服器上這個檔案上傳到哪裡了（上次中斷留下的暫存檔）：送一個不可能的位置（`total + 1`）、沒有內容，
+ * 伺服器回 409 和暫存檔的大小（不寫任何東西）；已經完整就是 200。舊版、出錯都從頭開始。
+ */
+async function resumeAt(cfg: VaultConfig, path: string, total: number): Promise<number | "done"> {
+  const res = await request(`${base(cfg.url)}${path}?offset=${total + 1}&total=${total}`, {
+    method: "PUT",
+    headers: { Authorization: `Bearer ${cfg.token}` },
+    body: new Blob([]),
+  }).catch(() => null);
+  if (res?.ok) return (await res.json().catch(() => null))?.done ? "done" : 0;
+  if (res?.status !== 409) return 0;
+  const size = Number((await res.json().catch(() => null))?.size);
+  return Number.isFinite(size) && size >= 0 && size <= total ? size : 0;
+}
+
+/** 分段上傳一個媒體檔（`?offset&total`，伺服器滿了才變成正式的檔案）；中斷過的從上次的地方接著送 */
+async function uploadMedia(cfg: VaultConfig, name: string): Promise<void> {
+  const path = `/api/v1/media/${encodeURIComponent(name)}`;
+  const first = await readPart(name, 0, PART_BYTES);
+  const total = first.total;
+  const t = trackTransfer("upload", name, total);
+  try {
+    const at = total > PART_BYTES ? await resumeAt(cfg, path, total) : 0;
+    if (at === "done") return;
+    let offset: number = at;
+    for (;;) {
+      t.progress(offset);
+      const part = offset === 0 ? first.blob : (await readPart(name, offset, PART_BYTES)).blob;
+      const res = await api<{ size: number; done: boolean }>(cfg, `${path}?offset=${offset}&total=${total}`, { method: "PUT", body: part });
+      if (res.done) return;
+      if (res.size <= offset) throw new Error("The upload didn't move forward");
+      offset = res.size;
+    }
+  } finally {
+    t.end();
   }
 }
 
@@ -772,16 +961,25 @@ async function syncMedia(cfg: VaultConfig, host: VaultHost): Promise<{ uploaded:
   let uploaded = 0;
   let downloaded = 0;
   const mediaFailed: { name: string; error: string }[] = [];
-  for (const name of refs) {
-    // 一個檔案失敗不擋住其他的（下一輪再試）；只有被登出才整輪停下
-    try {
-      await syncOneMedia(name);
-    } catch (e) {
-      if (signedOut(e)) throw e;
-      console.error(`Vault: couldn't sync media/${name}`, e);
-      mediaFailed.push({ name, error: e instanceof Error ? e.message : String(e) });
+  // 同時處理幾個（`PARALLEL`）；一個檔案失敗不擋住其他的（下一輪再試），只有被登出才整輪停下
+  const queue = [...refs];
+  let out: unknown = null;
+  const worker = async () => {
+    for (let name = queue.shift(); name !== undefined && !out; name = queue.shift()) {
+      try {
+        await syncOneMedia(name);
+      } catch (e) {
+        if (signedOut(e)) {
+          out = e;
+          return;
+        }
+        console.error(`Vault: couldn't sync media/${name}`, e);
+        mediaFailed.push({ name, error: e instanceof Error ? e.message : String(e) });
+      }
     }
-  }
+  };
+  await Promise.all(Array.from({ length: PARALLEL }, worker));
+  if (out) throw out;
   return { uploaded, downloaded, mediaFailed };
 
   async function syncOneMedia(name: string) {
@@ -789,18 +987,66 @@ async function syncMedia(cfg: VaultConfig, host: VaultHost): Promise<{ uploaded:
     if (local && !server.has(name)) {
       await uploadMedia(cfg, name);
       uploaded++;
-    } else if (!local && server.has(name) && cfg.offline) {
+    } else if (!local && server.has(name) && cfg.keepAll) {
       await downloadMedia(cfg, name);
       downloaded++;
     }
   }
 }
 
-/** 從 Vault 下載一個媒體檔存進本機 media/ */
+/**
+ * 從 Vault 下載一個媒體檔存進本機 media/。桌面版一邊收一邊一段一段寫進磁碟（`mediaWriter`），
+ * 幾 GB 的影片也不用整個放進記憶體。
+ */
 async function downloadMedia(cfg: VaultConfig, name: string): Promise<void> {
-  const bytes = await api<ArrayBuffer>(cfg, `/api/v1/media/${encodeURIComponent(name)}`);
   const ext = name.includes(".") ? name.split(".").pop()! : "bin";
-  const saved = await call<string>("save_media", bytes, { headers: { "x-ext": ext } });
+  const res = await request(`${base(cfg.url)}/api/v1/media/${encodeURIComponent(name)}`, { headers: { Authorization: `Bearer ${cfg.token}` } });
+  if (!res.ok) {
+    if (res.status === 401) await api(cfg, "/api/v1/me"); // 照 api() 的規則處理登出
+    throw new Error(`The Vault answered ${res.status}`);
+  }
+  let saved: string;
+  if (!isNativeApp() || !res.body) {
+    saved = await call<string>("save_media", await res.blob(), { headers: { "x-ext": ext } });
+  } else {
+    const t = trackTransfer("download", name, Number(res.headers.get("content-length")) || 0);
+    const w = mediaWriter();
+    try {
+      const reader = res.body.getReader();
+      let buf: Uint8Array[] = [];
+      let size = 0;
+      let done = 0;
+      const flush = async () => {
+        if (!size) return;
+        const all = new Uint8Array(size);
+        let at = 0;
+        for (const b of buf) {
+          all.set(b, at);
+          at += b.length;
+        }
+        await w.write(all);
+        done += size;
+        t.progress(done);
+        buf = [];
+        size = 0;
+      };
+      for (;;) {
+        const r = await reader.read();
+        if (r.done) break;
+        buf.push(r.value);
+        size += r.value.length;
+        if (size >= MEDIA_PART) await flush();
+      }
+      await flush();
+      if (!done) await w.write(new Uint8Array(0)); // 空的檔案也要有暫存檔
+      saved = await w.finish(ext);
+    } catch (e) {
+      await w.cancel();
+      throw e;
+    } finally {
+      t.end();
+    }
+  }
   // 檔名是內容雜湊，存回來一定是同一個名稱。不一樣表示 Vault 上那一份壞了（例如上傳到一半），
   // 不要把參照改成它（改了會同步到每台裝置、蓋掉原本完整的檔案的參照），當成失敗
   if (saved !== `media/${name}`) throw new Error(`The Vault's copy doesn't match its name (got ${saved})`);
@@ -815,9 +1061,22 @@ setMediaFetcher(async (name) => {
   return true;
 });
 
+// 本機沒有的影片、音訊：向 Vault 要一個短期的串流連結（支援 Range，可以邊下載邊播、跳著看），不先下載整個檔案。
+// `<video>` 不能帶 Authorization 標頭，所以由 Vault 發一個只能讀這一個檔案、幾個小時後失效的網址。
+// 網頁版的 `media/` 本來就是 Vault 的檔案（cookie 登入），不需要。
+setMediaStreamer(async (name) => {
+  const cfg = loadVaultConfig();
+  if (!cfg.on || !cfg.token || !isNativeApp()) return null;
+  const r = await api<{ url?: string }>(cfg, `/api/v1/media/${encodeURIComponent(name)}/link`, { method: "POST" }).catch((e) => {
+    if (signedOut(e)) throw e;
+    return null; // 舊版的 Vault 沒有串流連結、Vault 也沒有這個檔案：改成下載
+  });
+  return r?.url ? new URL(r.url.replace(/^\//, ""), `${base(cfg.url)}/`).href : null;
+});
+
 /** 開關「所有媒體檔都下載到這台」；打開時馬上同步一輪 */
 export function setVaultOffline(on: boolean) {
-  saveVaultConfig({ ...loadVaultConfig(), offline: on });
+  saveVaultConfig({ ...loadVaultConfig(), keepAll: on });
   setStatus({});
   if (on) schedule(0);
 }
@@ -997,7 +1256,7 @@ export async function connectVault(user: string, password: string, url?: string)
   const body = await res.json().catch(() => null);
   if (res.status === 401) throw new Error("Wrong username or password");
   if (!res.ok || typeof body?.token !== "string") throw new Error(body?.error ? `${body.error} (${res.status})` : `The Vault answered ${res.status}`);
-  saveVaultConfig({ url: base(url), user: String(body.user ?? ""), token: body.token, on: true, offline: loadVaultConfig().offline });
+  saveVaultConfig({ url: base(url), user: String(body.user ?? ""), token: body.token, on: true, keepAll: false });
   skipVaultGate(false);
   setStatus({ phase: "idle", error: undefined });
   // 登入後重新載入、換成用到才下載（`vaultLazy`），這裡不用舊的方式同步

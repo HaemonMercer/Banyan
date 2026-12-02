@@ -1,6 +1,7 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import { isDesktop } from "../shell/platform";
-import { call, hasBackend } from "../shell/backend";
+import { isNativeApp } from "../shell/platform";
+import { call, hasBackend, WEB } from "../shell/backend";
+import { trackTransfer } from "./transfers";
 
 /**
  * 媒體檔案（圖片、GIF、影片）。
@@ -22,7 +23,7 @@ let base: string | null = null;
 
 /** App 啟動時取得 media 資料夾位置（之後顯示圖片才能換成網址）。 */
 export async function initMedia(): Promise<void> {
-  if (!isDesktop()) return;
+  if (!isNativeApp()) return;
   try {
     base = await invoke<string>("media_dir");
   } catch {
@@ -59,11 +60,51 @@ function dataUrl(file: File): Promise<string> {
   });
 }
 
+/** 大檔案一次送多少到 Rust（分段上傳 `media_part`） */
+export const MEDIA_PART = 8 * 1024 * 1024;
+
+const uploadId = () => `u${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+/**
+ * 一段一段寫進 media/（桌面版：`media_part`＋`media_finish`，名稱一樣是內容雜湊）。
+ * 大檔案（影片、從 Vault 下載的）不用整個放進記憶體；`write` 要照順序呼叫，最後 `finish` 回傳 `media/檔名`。
+ */
+export function mediaWriter() {
+  const id = uploadId();
+  let offset = 0;
+  return {
+    async write(bytes: ArrayBuffer | Uint8Array) {
+      offset = await call<number>("media_part", bytes, { headers: { "x-upload": id, "x-offset": String(offset) } });
+    },
+    finish: (ext: string) => call<string>("media_finish", { id, ext }),
+    cancel: () => call<void>("media_cancel", { id }).catch(() => {}),
+  };
+}
+
 /** 存一個檔案（貼上、選擇檔案），回傳 Markdown 裡要寫的位置。 */
 export async function saveMedia(file: File): Promise<string> {
   if (!hasBackend()) return dataUrl(file);
-  const buf = await file.arrayBuffer();
-  return call<string>("save_media", buf, { headers: { "x-ext": extOf(file) } });
+  // 網頁版：直接送 File（瀏覽器從磁碟串流上傳，伺服器串流寫檔），不讀進記憶體
+  if (WEB) return call<string>("save_media", file, { headers: { "x-ext": extOf(file) } });
+  if (file.size <= MEDIA_PART) {
+    const buf = await file.arrayBuffer();
+    return call<string>("save_media", buf, { headers: { "x-ext": extOf(file) } });
+  }
+  // 桌面版的大檔案：每次讀一段送給 Rust
+  const w = mediaWriter();
+  const t = trackTransfer("save", file.name, file.size);
+  try {
+    for (let at = 0; at < file.size; at += MEDIA_PART) {
+      await w.write(await file.slice(at, at + MEDIA_PART).arrayBuffer());
+      t.progress(Math.min(at + MEDIA_PART, file.size));
+    }
+    return await w.finish(extOf(file));
+  } catch (e) {
+    await w.cancel();
+    throw e;
+  } finally {
+    t.end();
+  }
 }
 
 /** 複製磁碟上的檔案（從檔案總管拖進來的），回傳 Markdown 裡要寫的位置。 */
@@ -210,6 +251,37 @@ export async function ensureMedia(src: string): Promise<boolean> {
   return res?.ok ? true : fetchMissingMedia(src);
 }
 
+/* ─── 影片直接從 Vault 串流播放（不先下載整個檔案） ─── */
+
+/** 給一個本機沒有的媒體檔一個可以直接播放的網址（Vault 的短期連結，支援 Range）；拿不到是 null */
+type MediaStreamer = (name: string) => Promise<string | null>;
+let streamer: MediaStreamer | null = null;
+/** 拿到的連結記住一陣子（連結本身幾個小時後失效，失效時 `error` 會再要一次） */
+const streams = new Map<string, { url: string; at: number }>();
+const STREAM_KEEP = 60 * 60 * 1000;
+
+export function setMediaStreamer(s: MediaStreamer | null) {
+  streamer = s;
+  streams.clear();
+}
+
+/** 串流連結的網址形狀（`/api/v1/stream/<token>/<檔名>`）→ 檔名 */
+const streamNameOf = (url: string) => /\/api\/v1\/stream\/[\w-]+\/([\w.-]+)(?:[?#].*)?$/.exec(url)?.[1] ?? null;
+export const isStreamUrl = (url: string) => streamNameOf(url) !== null;
+/** `media/檔名` 的檔名；不是媒體檔是 null */
+export const mediaName = (src: string) => nameOf(src);
+
+/** 本機沒有的影片：串流網址；`fresh` 不用記住的（舊的失效了） */
+export async function streamUrl(name: string, fresh = false): Promise<string | null> {
+  if (!streamer) return null;
+  const hit = streams.get(name);
+  if (hit && !fresh && Date.now() - hit.at < STREAM_KEEP) return hit.url;
+  const url = await streamer(name).catch(() => null);
+  if (url) streams.set(name, { url, at: Date.now() });
+  else streams.delete(name);
+  return url;
+}
+
 /** 畫面上的 `<img>`／`<video>` 網址指向的媒體檔名 */
 function mediaNameOfUrl(url: string): string | null {
   let s = url;
@@ -228,8 +300,29 @@ function mediaNameOfUrl(url: string): string | null {
 export function installMediaFallback(): () => void {
   const onError = (e: Event) => {
     const el = e.target;
-    if (!(el instanceof HTMLImageElement || el instanceof HTMLVideoElement || el instanceof HTMLSourceElement)) return;
+    if (!(el instanceof HTMLImageElement || el instanceof HTMLMediaElement || el instanceof HTMLSourceElement)) return;
     const url = el.getAttribute("src") ?? "";
+    const media = el instanceof HTMLSourceElement ? el.parentElement : el;
+    // 影片、音訊：先試著直接從 Vault 串流（邊下載邊播，不等整個檔案）；串流連結失效了再要一次新的
+    if (media instanceof HTMLMediaElement) {
+      const streamed = streamNameOf(url);
+      const name = streamed ?? mediaNameOfUrl(url);
+      if (!name) return;
+      // 換過兩次還是不行（格式不支援、Vault 連不上）就不再試，不然會一直重來
+      const tries = Number(media.dataset.streamTries ?? 0);
+      if (streamed && tries >= 2) return;
+      void streamUrl(name, !!streamed).then((s) => {
+        if (el.getAttribute("src") !== url) return;
+        if (s && s !== url) {
+          media.dataset.streamTries = String(tries + 1);
+          el.setAttribute("src", s);
+          media.load();
+        } else if (!streamed) {
+          void fetchMissingMedia(`media/${name}`).then((ok) => ok && el.getAttribute("src") === url && media.load());
+        }
+      });
+      return;
+    }
     const name = mediaNameOfUrl(url);
     if (!name) return;
     void fetchMissingMedia(`media/${name}`).then((ok) => {

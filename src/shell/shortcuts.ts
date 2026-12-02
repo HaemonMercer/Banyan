@@ -11,6 +11,7 @@ export type ShortcutAction =
   | "view-desk"
   | "view-drawer"
   | "view-cards"
+  | "view-git"
   | "back"
   | "forward"
   | "newer-day"
@@ -54,6 +55,7 @@ const ALT_SHIFT: Record<string, ShortcutAction> = {
   Digit2: "view-desk",
   Digit3: "view-drawer",
   Digit4: "view-cards",
+  Digit5: "view-git",
 };
 
 const CTRL: Record<string, ShortcutAction> = {
@@ -80,6 +82,7 @@ export const SHORTCUT_GROUPS: { title: string; items: [keys: string[], label: st
       [["Alt", "Shift", "2"], "Desk"],
       [["Alt", "Shift", "3"], "Drawer"],
       [["Alt", "Shift", "4"], "Card Library"],
+      [["Alt", "Shift", "5"], "Git (desktop)"],
       [["Alt", "←"], "Back"],
       [["Alt", "→"], "Forward"],
       [["Alt", "↑"], "Next day's journal"],
@@ -92,13 +95,29 @@ export const SHORTCUT_GROUPS: { title: string; items: [keys: string[], label: st
       [["Alt", "F"], "Search pages, journals and Desk"],
       [["Ctrl", "\\"], "Show/hide sidebar"],
       [["Alt", "S"], "Favorite / unfavorite this page"],
-      [["Alt", "D"], "Cycle Whiteboard / Dock / Tasks (Desk file) or Library / Files / Graph (Drawer)"],
+      [["Alt", "D"], "Cycle Whiteboard / Dock / Tasks (Desk file), Library / Files / Graph (Drawer) or Changes / History / Tasks (Git)"],
       [["Alt", "H"], "Version history"],
       [["Alt", ","], "Settings"],
       [["Shift"], "Switch Chinese / English input (tap alone)"],
       [["Alt", "`"], "Switch Cangjie / Quick"],
       [["Alt", "0–9"], "Type a digit (while suggestions are open, 1–9 pick)"],
       [["Ctrl", "/"], "Keyboard shortcuts"],
+    ],
+  },
+  {
+    // Git 自己處理（`git/GitView.tsx`），不經過 matchShortcut
+    title: "Git",
+    items: [
+      [["↑/↓"], "Select the previous / next file or commit"],
+      [["Space"], "Stage / unstage the selected files"],
+      [["Ctrl", "A"], "Select all files"],
+      [["Delete"], "Discard changes in the selected files"],
+      [["Ctrl", "Enter"], "Commit (in the message box)"],
+      [["Double-click"], "Check out a branch"],
+      [["Ctrl", "`"], "Show / focus / hide the command line"],
+      [["↑/↓"], "Previous / next command (in the command line)"],
+      [["Ctrl", "C"], "Stop the running command (in the command line)"],
+      [["Ctrl", "L"], "Clear the command line"],
     ],
   },
   {

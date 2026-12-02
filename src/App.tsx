@@ -1,11 +1,12 @@
 import { loadStyles, setRewriteDocs, setStylesText, stylesText, subscribeStyles } from "./desk/styleLibrary";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { countWords } from "./editor/words";
 import { CalendarButton, JournalDay } from "./journal/Journals";
 import { TasksButton } from "./bujo/TasksButton";
 import type { WidgetOrigin } from "./bujo/allTasks";
-import { DayBoardView, DaySwitch, nextDayTab, type DayTab } from "./journal/DayBoard";
-import { CardLibrary, type CardPicks } from "./journal/CardLibrary";
+import { DaySwitch, DeskSwitch, DrawerSwitch, drawerTabOf, FileTitle, GitSwitch, nextDayTab, nextDeskTab, nextDrawerTab, nextGitTab, type DayTab, type DeskTab, type DrawerFocus } from "./shell/viewTabs";
+import { CalendarView, CardLibrary, DayBoardView, DeskView, DrawerView, FileView, GitView, ImagePicker, SettingsView, SheetPicker, VersionHistory } from "./shell/lazyViews";
+import type { CardPicks } from "./journal/CardLibrary";
 import { defaultDayBoardStore, pickFromDay, placeDayCards, placeJournalCards } from "./journal/dayBoards";
 import { addNote, boundsOf, cardRect, parseBoard, placeAnnots, removeItems, serializeBoard, type CardRef } from "./desk/board";
 import { dayBoardContent } from "./journal/dayBoards";
@@ -15,6 +16,7 @@ import {
   applyTheme,
   FAVORITES_KEY,
   DESK_LAST_KEY,
+  GIT_LAST_KEY,
   DRAWER_TAB_KEY,
   forgetFileTargets,
   renameFileTargets,
@@ -37,17 +39,14 @@ import {
 import { matchShortcut, type ShortcutAction } from "./shell/shortcuts";
 import { Sidebar } from "./shell/Sidebar";
 import { ShortcutHelp } from "./shell/ShortcutHelp";
-import { ImagePicker } from "./drawer/ImagePicker";
 import { setDrawerLibrary, setImagePicker, type PickedImage, type PickOptions } from "./drawer/drawerImages";
-import { SettingsView } from "./shell/Settings";
 import { useDocs } from "./journal/useJournals";
-import { CalendarView } from "./bujo/CalendarView";
 import { APPEND_EVENT, appendItems, type AppendRequest } from "./bujo/tasks";
 import { allPages, type Source } from "./pages/refIndex";
 import { Backlinks } from "./pages/Backlinks";
 import { OPEN_PAGE_EVENT, openPage, setPageNames } from "./pages/pageRef";
 import { setEmbedSources, setSheetSources } from "./pages/embeds";
-import { SheetPicker, type SheetBook } from "./sheet/SheetPicker";
+import type { SheetBook } from "./sheet/SheetPicker";
 import { setSheetPicker } from "./sheet/pickSheet";
 import { setSheetWriter } from "./sheet/embedEdit";
 import { InputModeBadge, PredictBar } from "./editor/PredictBar";
@@ -58,19 +57,16 @@ import { collectDocLinks, docLinkOf, objectRef, docRenames, linkKey, renameDocIn
 import { loadDockDoc, renameFileState, saveDockDoc } from "./desk/store";
 import { hasBackend, WEB } from "./shell/backend";
 import { defaultHistoryFiles, VersionLog } from "./history/store";
-import { VersionHistory } from "./history/VersionHistory";
 import { copyName } from "./history/versions";
 import { defaultPageStore, resolveTarget } from "./pages/pages";
 import { PageView } from "./pages/PagesView";
 import { pageKey } from "./pages/pageRef";
 import { collectTemplates, expandTemplate, findTemplate, JOURNAL_TEMPLATE, setTemplates } from "./pages/templates";
 import { isBlank } from "./journal/journal";
-import { DeskSwitch, DeskView, FileTitle, FileView, nextDeskTab, type DeskTab } from "./desk/DeskView";
 import { defaultDeskStore, defaultDeskTemplateStore, forgetFile } from "./desk/store";
 import { appendMarkdown, cleanFolders, dockOrder, emptyFile, freeTitle, isDataKind, keepFolder, parseFile, serializeFile, updateDoc, type DeskFile } from "./desk/file";
 import { parseWorkbook, serializeWorkbook } from "./sheet/model";
 import { newId } from "./desk/board";
-import { DrawerSwitch, DrawerView, drawerTabOf, nextDrawerTab, type DrawerFocus } from "./drawer/DrawerView";
 import type { DeskPlace } from "./drawer/Annotations";
 import { type GraphTarget } from "./drawer/graph";
 import { defaultDrawerStore, LIBRARY, loadUi as loadDrawerUi } from "./drawer/store";
@@ -78,10 +74,20 @@ import { citeItem, citeRemark, setCiteLibrary, setCiteStyle } from "./drawer/cit
 import { notePage, parseLibrary, serializeLibrary, type Item, type Library } from "./drawer/model";
 import { initVaultIndex, needsVaultGate, searchVault, startVaultSync, useDocSource, vaultDataChanged, vaultDocStore, vaultLazy, vaultScope } from "./drawer/vault";
 import { idbDocStore } from "./vault/idbDocs";
+import { startCleanup } from "./shell/cleanup";
 import { SearchDialog } from "./shell/SearchDialog";
+import { TabBar } from "./shell/TabBar";
+import { KeyboardBar } from "./editor/KeyboardBar";
+import { PageBar } from "./shell/PageBar";
 import { TopBar } from "./shell/TopBar";
 import { installLongPress } from "./shell/longPress";
-import { confirmDialog, toast, UiHost } from "./ui/dialogs";
+import { alertDialog, confirmDialog, toast, UiHost } from "./ui/dialogs";
+import { APP, APP_NAMES, appKey, foreignApp, openInApp } from "./shell/apps";
+import { installAppLinks } from "./shell/appLink";
+import { onDataChanged } from "./shell/dataWatch";
+import { installSharedPrefs, PREFS_EVENT, reloadSharedPrefs } from "./shell/sharedPrefs";
+import { mergeDoc } from "./drawer/vaultDocs";
+import { reloadStyles } from "./desk/styleLibrary";
 import { installDropGuard } from "./shell/fileDrop";
 import type { SearchSources, SearchTarget } from "./shell/search";
 import { VaultGate } from "./drawer/VaultGate";
@@ -114,6 +120,16 @@ import "./shell/shell.css";
 const NARROW = 760;
 const isNarrow = () => window.innerWidth < NARROW;
 
+/** 別的 App 改了檔案、這裡也還有沒存的修改時怎麼合併（`Docs.refresh`；規則和 Vault 同步一樣） */
+const MERGE = {
+  journals: { merge: (b: string, l: string, d: string) => mergeDoc("journals", b, l, d) },
+  pages: { merge: (b: string, l: string, d: string) => mergeDoc("pages", b, l, d) },
+  dayboards: { merge: (b: string, l: string, d: string) => mergeDoc("dayboards", b, l, d) },
+  desk: { merge: (b: string, l: string, d: string) => mergeDoc("desk", b, l, d) },
+  // 文獻庫是 JSON，照最上層欄位合併
+  drawer: { merge: (b: string, l: string, d: string) => mergeDoc("desk", b, l, d) },
+};
+
 function App() {
   const { view, go, back, forward, canBack, canForward, mapViews } = useHistoryNav();
   const [scrolled, setScrolled] = useState(false);
@@ -126,7 +142,8 @@ function App() {
   const [help, setHelp] = useState(false);
   const [search, setSearch] = useState(false);
   // 啟動時先登入 Vault（`drawer/VaultGate.tsx`）；App 照常在下面讀本機資料
-  const [gate, setGate] = useState(needsVaultGate);
+  // Git 不用 Vault 的資料（儲存庫在本機），不擋登入畫面
+  const [gate, setGate] = useState(() => APP !== "git" && needsVaultGate());
   const closeGate = useCallback(() => setGate(false), []);
   // 登入 Vault：日記、頁面、每天的白板、Desk 檔案用到才下載（Notion 模式，`drawer/vault.ts` 的 `vaultDocStore`）；
   // 本機的資料夾是快取（Vault 提供的網頁版是瀏覽器的 IndexedDB，不再寫伺服器上的工作資料夾）。
@@ -155,21 +172,21 @@ function App() {
     return { journals: new VersionLog("journals", f), pages: new VersionLog("pages", f), desk: new VersionLog("desk", f) };
   }, []);
   const [history, setHistory] = useState(false);
-  const journals = useDocs(journalStore, (k, c, p) => void logs.journals.record(k, c, p));
-  const pages = useDocs(pageStore, (k, c, p) => void logs.pages.record(k, c, p));
+  const journals = useDocs(journalStore, (k, c, p) => void logs.journals.record(k, c, p), MERGE.journals);
+  const pages = useDocs(pageStore, (k, c, p) => void logs.pages.record(k, c, p), MERGE.pages);
   const deskStore = useMemo(() => (lazy ? vaultDocStore("desk", localStores.desk) : localStores.desk), [lazy, localStores]);
-  const files = useDocs(deskStore, (k, c, p) => void logs.desk.record(k, c, p));
+  const files = useDocs(deskStore, (k, c, p) => void logs.desk.record(k, c, p), MERGE.desk);
   // 日記每一天的白板（journals/boards/，鍵是日期）
   const dayBoardStore = useMemo(() => (lazy ? vaultDocStore("dayboards", localStores.dayboards) : localStores.dayboards), [lazy, localStores]);
-  const dayBoards = useDocs(dayBoardStore);
+  const dayBoards = useDocs(dayBoardStore, undefined, MERGE.dayboards);
   const drawerStore = useMemo(defaultDrawerStore, []);
-  const drawer = useDocs(drawerStore);
+  const drawer = useDocs(drawerStore, undefined, MERGE.drawer);
   const now = useToday();
   const pageRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     try {
-      localStorage.setItem(VIEW_KEY, JSON.stringify(savedView(view)));
+      localStorage.setItem(appKey(VIEW_KEY), JSON.stringify(savedView(view)));
     } catch {
       /* 記不住上次的畫面也沒關係 */
     }
@@ -178,8 +195,12 @@ function App() {
     // Desk 記住上次停在哪裡（首頁或某個檔案），再按 Desk 時直接回去
     if (view.kind === "desk" || view.kind === "file") saveJson(DESK_LAST_KEY, savedView(view));
     if (view.kind === "drawer") saveJson(DRAWER_TAB_KEY, view.tab);
+    if (view.kind === "git") saveJson(GIT_LAST_KEY, view);
   }, [view]);
 
+  useEffect(() => {
+    document.title = APP_NAMES[APP];
+  }, []);
   useEffect(() => saveJson(RECENTS_KEY, recents), [recents]);
   useEffect(() => saveJson(FAVORITES_KEY, favorites), [favorites]);
   useEffect(() => {
@@ -194,11 +215,53 @@ function App() {
   /** 切換畫面；窄視窗時順便收起側邊欄抽屜。 */
   const navigate = useCallback(
     (v: View) => {
-      go(v);
       if (isNarrow()) setSidebar(false);
+      // 別的 App 的畫面交給那個 App 打開（`shell/apps.ts`）
+      const other = foreignApp(v);
+      if (!other) return go(v);
+      void openInApp(other, v).then((ok) => {
+        if (!ok) void alertDialog({ title: `Open ${APP_NAMES[other]}`, message: `This is in ${APP_NAMES[other]}. Install or open it to see this.` });
+      });
     },
     [go],
   );
+
+  // 三個 App 互相交接（桌面版的深層連結，`shell/appLink.ts`）
+  useEffect(() => installAppLinks(navigate), [navigate]);
+  // 別的 App 改了資料夾裡的文件：重新讀那幾份（`shell/dataWatch.ts`）
+  const watched = useRef({ journals, pages, dayBoards, files, drawer });
+  watched.current = { journals, pages, dayBoards, files, drawer };
+  useEffect(
+    () =>
+      onDataChanged((docs) => {
+        const w = watched.current;
+        for (const d of docs) {
+          if (d.kind === "journals") w.journals.refresh(d.key);
+          else if (d.kind === "pages") w.pages.refresh(d.key);
+          else if (d.kind === "dayboards") w.dayBoards.refresh(d.key);
+          else if (d.kind === "desk") w.files.refresh(d.key);
+          else if (d.kind === "drawer") w.drawer.refresh(LIBRARY);
+          else if (d.kind === "styles") reloadStyles();
+          else if (d.kind === "prefs") void reloadSharedPrefs();
+        }
+      }),
+    [],
+  );
+  // 三個 App 共用的設定（`shell/sharedPrefs.ts`）：別的 App 改了主題、收藏、最近，這裡跟著換
+  useEffect(() => {
+    const stop = installSharedPrefs();
+    const onPrefs = (e: Event) => {
+      const keys = (e as CustomEvent<string[]>).detail;
+      if (keys.includes(THEME_KEY)) setTheme(loadTheme());
+      if (keys.includes(FAVORITES_KEY)) setFavorites(loadTargets(FAVORITES_KEY));
+      if (keys.includes(RECENTS_KEY)) setRecents(loadTargets(RECENTS_KEY));
+    };
+    window.addEventListener(PREFS_EVENT, onPrefs);
+    return () => {
+      stop();
+      window.removeEventListener(PREFS_EVENT, onPrefs);
+    };
+  }, []);
 
   // 所有可以互相連結的文件（反向連結、頁面清單用）
   const sources = useMemo<Source[]>(
@@ -238,6 +301,11 @@ function App() {
   const libraryRef = useRef(library);
   libraryRef.current = library;
   const libraryLoaded = libraryJson !== undefined;
+  // 定期清理不常用的資料（Drawer 垃圾桶、Vault 的下載副本；`shell/cleanup.ts`，設定的 Cleanup）
+  useEffect(() => {
+    if (!libraryLoaded) return;
+    return startCleanup({ getLibrary: () => libraryRef.current, modifyLibrary: onModifyLibrary });
+  }, [libraryLoaded, onModifyLibrary]);
 
   // Dock 文件的連結 [[檔案/標題]]：和既有頁面同名的不算（頁面優先）
   const allDocs = useMemo(() => collectDocLinks(files.dates ?? [], files.view), [files.dates, files.view]);
@@ -707,6 +775,15 @@ function App() {
     if (view.kind === "drawer") return;
     navigate({ kind: "drawer", tab: drawerTabOf(loadJson<string>(DRAWER_TAB_KEY, "library", (v) => typeof v === "string")) });
   };
+  /**
+   * 側邊欄、頁面列的 Git（Alt+Shift+5），和 Desk 一樣：在儲存庫裡 → 回到首頁；在首頁 → 不動；
+   * 從別的畫面來 → 回到上次停的地方（`GIT_LAST_KEY`）。
+   */
+  const openGit = () => {
+    if (view.kind === "git") return view.repo ? navigate({ kind: "git", tab: "changes" }) : undefined;
+    const last = parseView(loadJson<unknown>(GIT_LAST_KEY, null, () => true));
+    navigate(last?.kind === "git" ? last : { kind: "git", tab: "changes" });
+  };
   /** Drawer 關聯圖上點了文件或卡片 */
   const openGraphTarget = (t: GraphTarget) => {
     const v = viewOfGraph(t);
@@ -869,6 +946,8 @@ function App() {
         return openDrawer();
       case "view-cards":
         return navigate({ kind: "cards" });
+      case "view-git":
+        return openGit();
       case "back":
         return back();
       case "forward":
@@ -884,6 +963,7 @@ function App() {
         if (view.kind === "file") navigate({ kind: "file", name: view.name, tab: nextDeskTab(view.tab) });
         else if (view.kind === "day") setDayTab(view.date, nextDayTab(dayTabOf(view)));
         else if (view.kind === "drawer") navigate({ kind: "drawer", tab: nextDrawerTab(view.tab) });
+        else if (view.kind === "git" && view.repo) navigate({ ...view, tab: nextGitTab(view.tab) });
         return;
       case "settings":
         return navigate({ kind: "settings" });
@@ -976,6 +1056,7 @@ function App() {
   );
   return (
     <div className={`app${sidebar ? " with-sidebar" : ""}`}>
+      <div className="app-row">
       <Sidebar
         open={sidebar}
         main={target ? null : mainOf(view)}
@@ -986,7 +1067,7 @@ function App() {
         recents={recents}
         settings={view.kind === "settings"}
         onSettings={() => navigate({ kind: "settings" })}
-        onMain={(kind) => (kind === "desk" ? openDesk() : kind === "drawer" ? openDrawer() : navigate({ kind }))}
+        onMain={(kind) => (kind === "desk" ? openDesk() : kind === "drawer" ? openDrawer() : kind === "git" ? openGit() : navigate({ kind }))}
         onToday={() => openDay(now)}
         onOpen={openTarget}
         onDelete={askDelete}
@@ -1013,6 +1094,8 @@ function App() {
               <DeskSwitch tab={view.tab} onTab={(tab) => navigate({ kind: "file", name: view.name, tab })} />
             ) : view.kind === "drawer" ? (
               <DrawerSwitch tab={view.tab} onTab={(tab) => navigate({ kind: "drawer", tab })} />
+            ) : view.kind === "git" && view.repo ? (
+              <GitSwitch tab={view.tab} onTab={(tab) => navigate({ ...view, tab })} />
             ) : view.kind === "day" ? (
               <DaySwitch tab={dayTabOf(view)} onTab={(t) => setDayTab(view.date, t)} />
             ) : null
@@ -1038,6 +1121,8 @@ function App() {
           }
         />
         <div className="workspace">
+          {/* 用到才載入的畫面（`shell/lazyViews.tsx`）：載入中先空著 */}
+          <Suspense fallback={null}>
           {history && hasHistory ? historyView() : (
           <main ref={pageRef} className={`page ${pageClass(view)}`.trim()} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 4)}>
             {view.kind === "day" && view.tab === "board" && (
@@ -1123,6 +1208,7 @@ function App() {
                 onAddToDesk={addAnnotsToDesk}
               />
             )}
+            {view.kind === "git" && <GitView tab={view.tab} repo={view.repo} onNav={(v) => navigate({ kind: "git", ...v })} />}
             {view.kind === "file" && (
               <FileView
                 key={view.name}
@@ -1147,14 +1233,38 @@ function App() {
             )}
           </main>
           )}
+          </Suspense>
         </div>
+        {/* 手機的底部分頁列（560px 以下才顯示） */}
+        <TabBar
+          main={target ? null : mainOf(view)}
+          isToday={view.kind === "day" && day === now}
+          more={sidebar}
+          onToday={() => openDay(now)}
+          onMain={(kind) => (kind === "desk" ? openDesk() : kind === "drawer" ? openDrawer() : kind === "git" ? openGit() : navigate({ kind }))}
+          onSearch={() => setSearch(true)}
+          onMore={() => setSidebar((v) => !v)}
+        />
+        {/* 手機的鍵盤工具列：編輯中時貼在螢幕鍵盤上方（560px 以下的觸控裝置） */}
+        <KeyboardBar />
       </div>
+      </div>
+      {/* 桌面版的底部頁面列（DaVinci Resolve 式；560px 以下藏起來，換成 TabBar） */}
+      <PageBar
+        settings={view.kind === "settings"}
+        onApp={(a) => (a === "journal" ? openDay(now) : a === "desk" ? openDesk() : a === "git" ? openGit() : openDrawer())}
+        onSearch={() => setSearch(true)}
+        onHelp={() => setHelp(true)}
+        onSettings={() => navigate({ kind: "settings" })}
+      />
       {help && <ShortcutHelp onClose={() => setHelp(false)} />}
       {search && <SearchDialog sources={searchSources} vault={lazy ? searchVault : undefined} onOpen={openSearchHit} onClose={() => setSearch(false)} />}
-      {imagePick && (
-        <ImagePicker lib={library} tab={imagePick.opts.tab} multiple={imagePick.opts.multiple} onDone={(list) => (setImagePick(null), imagePick.done(list))} />
-      )}
-      {sheetPick && <SheetPicker books={sheetBooks} onDone={(md) => (setSheetPick(null), sheetPick.done(md))} />}
+      <Suspense fallback={null}>
+        {imagePick && (
+          <ImagePicker lib={library} tab={imagePick.opts.tab} multiple={imagePick.opts.multiple} onDone={(list) => (setImagePick(null), imagePick.done(list))} />
+        )}
+        {sheetPick && <SheetPicker books={sheetBooks} onDone={(md) => (setSheetPick(null), sheetPick.done(md))} />}
+      </Suspense>
       <PredictBar />
       <UiHost />
       {gate && <VaultGate onDone={closeGate} />}

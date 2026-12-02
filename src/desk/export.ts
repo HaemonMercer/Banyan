@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import { isDesktop } from "../shell/platform";
+import { isDesktop, isMobileApp } from "../shell/platform";
+import { alertDialog } from "../ui/dialogs";
 import { fetchMedia } from "../editor/media";
 import { splitSlides } from "./file";
 import { DEFAULT_PAGE, docxPage, type PageSetup } from "./pageSetup";
@@ -431,6 +432,11 @@ export function withTransition(xml: string, t: Transition): string {
 
 /** 存到「下載」資料夾並在檔案總管裡選取它；回傳存好的路徑（瀏覽器下載時是 null）。 */
 export async function saveExport(fileName: string, bytes: Uint8Array): Promise<string | null> {
+  // Android 的 WebView 不會處理瀏覽器下載；之後改成系統的分享選單（`Design/Mobile.md` 5.5）
+  if (isMobileApp()) {
+    await alertDialog({ title: "Export", message: "Exporting files isn't available on this device yet. Use Banyan on a computer or in the browser to export." });
+    return null;
+  }
   if (!isDesktop()) {
     const url = URL.createObjectURL(new Blob([bytes as BlobPart]));
     const a = document.createElement("a");

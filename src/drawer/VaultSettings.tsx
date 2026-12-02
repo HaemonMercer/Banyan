@@ -17,6 +17,7 @@ import {
 } from "./vault";
 import { WEB } from "../shell/backend";
 import { idbDocStore } from "../vault/idbDocs";
+import { persistStorage, storageUse, type StorageUse } from "../vault/idb";
 import { defaultStore } from "../journal/journal";
 import { defaultPageStore } from "../pages/pages";
 import { defaultDeskStore } from "../desk/store";
@@ -75,7 +76,7 @@ export function VaultSection() {
                     download everything, to use it all without a connection.
                   </small>
                 </div>
-                <input type="checkbox" role="switch" checked={!!cfg.offline} onChange={(e) => setVaultOffline(e.target.checked)} />
+                <input type="checkbox" role="switch" checked={!!cfg.keepAll} onChange={(e) => setVaultOffline(e.target.checked)} />
               </label>
               <ClearCopies />
             </>
@@ -202,6 +203,18 @@ export function VaultSignIn(props: { onSignedIn: () => void; autoFocus?: boolean
 /** 清掉下載過的文件（只清和 Vault 一樣的；還沒送上去的修改留著），清完重新載入 */
 function ClearCopies() {
   const [busy, setBusy] = useState(false);
+  // 網頁版的快取在瀏覽器裡：顯示用了多少、空間不夠時會不會被清掉（桌面版的快取在資料夾，這個數字不準）
+  const [use, setUse] = useState<StorageUse | null>(null);
+  useEffect(() => {
+    if (!WEB) return;
+    let alive = true;
+    void persistStorage()
+      .then(() => storageUse())
+      .then((u) => alive && setUse(u));
+    return () => {
+      alive = false;
+    };
+  }, []);
   const clear = async () => {
     if (!(await confirmDialog({ message: "Remove the notes downloaded to this device? They stay in your Vault and download again when you open them. Changes not yet synced are kept.", ok: "Remove" }))) return;
     setBusy(true);
@@ -222,13 +235,28 @@ function ClearCopies() {
     <div className="set-row">
       <div className="set-label">
         <span>Downloaded notes</span>
-        <small>Free up space on this device. Nothing is removed from your Vault.</small>
+        <small>
+          Free up space on this device. Nothing is removed from your Vault.
+          {use && ` Using ${formatBytes(use.used)}${use.quota ? ` of ${formatBytes(use.quota)}` : ""}${use.persisted ? "." : "; the browser may clear it when space runs low."}`}
+        </small>
       </div>
       <button className="set-btn" disabled={busy} onClick={() => void clear()}>
         {busy ? "Clearing…" : "Clear downloaded copies"}
       </button>
     </div>
   );
+}
+
+export function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let v = n / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
 }
 
 function ago(t: number): string {

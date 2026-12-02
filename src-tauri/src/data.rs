@@ -35,6 +35,8 @@ pub const DRAWER: &str = "drawer";
 pub const HISTORY: &str = ".banyan/history";
 pub const STYLES: &str = ".banyan/styles";
 pub const PREDICT: &str = ".banyan/predict";
+/// 三個 App 共用的偏好設定
+pub const PREFS: &str = ".banyan/prefs.json";
 
 /// 資料夾裡屬於 Banyan 的上層資料夾（換位置時複製這些）。
 pub const DATA_SUBDIRS: [&str; 6] = [JOURNALS, PAGES, MEDIA, DESK, DRAWER, ".banyan"];
@@ -153,6 +155,208 @@ pub fn store_media(root: &Path, bytes: &[u8], ext: &str) -> Result<String, Strin
         fs::write(&path, bytes).map_err(|e| e.to_string())?;
     }
     Ok(format!("media/{name}"))
+}
+
+// ─── 大檔案（影片、大型文件）：一段一段處理，不整個讀進記憶體 ─────────
+//
+// 名稱的雜湊和 `media_name` 完全相同：`[u8]` 的 Hash 是「長度（usize）＋內容」，
+// SipHash 的 write 分幾次寫和一次寫結果一樣，所以先寫長度、再一段一段寫內容就行（測試 `streamed_hash_matches`）。
+// 上傳中的暫存檔在 `.banyan/incoming/`（和 media/ 在同一個磁碟，完成時直接改名）。
+
+pub const INCOMING: &str = ".banyan/incoming";
+/// 一次讀寫多少
+const CHUNK: usize = 1024 * 1024;
+/// `media_read` 一次最多回傳多少
+pub const MEDIA_READ_MAX: u64 = 16 * 1024 * 1024;
+
+/// 和 `media_name` 一樣的雜湊，但一段一段算
+pub struct MediaHasher(DefaultHasher);
+
+impl MediaHasher {
+    /// `len` 是整個檔案的大小（要先知道：它是雜湊的開頭）
+    pub fn new(len: u64) -> Self {
+        let mut h = DefaultHasher::new();
+        h.write_usize(len as usize);
+        MediaHasher(h)
+    }
+    pub fn update(&mut self, bytes: &[u8]) {
+        self.0.write(bytes);
+    }
+    pub fn name(&self, ext: &str) -> String {
+        format!("{:016x}.{}", self.0.finish(), clean_ext(ext))
+    }
+}
+
+/// 磁碟上一個檔案的媒體檔名（一段一段讀）
+pub fn media_name_of_file(path: &Path, ext: &str) -> Result<String, String> {
+    use std::io::Read;
+    let mut f = fs::File::open(path).map_err(|e| e.to_string())?;
+    let len = f.metadata().map_err(|e| e.to_string())?.len();
+    let mut h = MediaHasher::new(len);
+    let mut buf = vec![0u8; CHUNK];
+    let mut seen = 0u64;
+    loop {
+        let n = f.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+        seen += n as u64;
+    }
+    if seen != len {
+        return Err("The file changed while it was being read".into());
+    }
+    Ok(h.name(ext))
+}
+
+/// 暫存檔的名稱（同一個程式裡不重複）
+fn temp_name() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    format!("t{:x}-{:x}-{}", std::process::id(), nanos, SEQ.fetch_add(1, Ordering::Relaxed))
+}
+
+fn incoming_dir(root: &Path) -> Result<PathBuf, String> {
+    let dir = root.join(INCOMING);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+/// 已經算好名稱的暫存檔放進 media/（已經有同名的就丟掉暫存檔：名稱是內容雜湊，同名就是同一個檔案）
+fn adopt_media(root: &Path, tmp: &Path, name: &str) -> Result<String, String> {
+    let dest = media_root(root)?.join(name);
+    if dest.exists() {
+        let _ = fs::remove_file(tmp);
+    } else {
+        fs::rename(tmp, &dest).map_err(|e| e.to_string())?;
+    }
+    Ok(format!("media/{name}"))
+}
+
+/// 複製磁碟上的檔案到 media/（從檔案總管拖進來的）：一邊讀一邊算雜湊、寫暫存檔，幾 GB 的影片也不佔記憶體
+pub fn import_media_file(root: &Path, src: &Path, ext: &str) -> Result<String, String> {
+    use std::io::{Read, Write};
+    let mut from = fs::File::open(src).map_err(|e| format!("Couldn't read {}: {e}", src.display()))?;
+    let len = from.metadata().map_err(|e| e.to_string())?.len();
+    let tmp = incoming_dir(root)?.join(temp_name());
+    let result = (|| {
+        let mut to = std::io::BufWriter::with_capacity(CHUNK, fs::File::create(&tmp).map_err(|e| e.to_string())?);
+        let mut h = MediaHasher::new(len);
+        let mut buf = vec![0u8; CHUNK];
+        let mut seen = 0u64;
+        loop {
+            let n = from.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            h.update(&buf[..n]);
+            to.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+            seen += n as u64;
+        }
+        to.flush().map_err(|e| e.to_string())?;
+        if seen != len {
+            return Err("The file changed while it was being copied".to_string());
+        }
+        drop(to);
+        adopt_media(root, &tmp, &h.name(ext))
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// 分段上傳的編號：英數字與連字號，最長 64 字（不讓路徑跑出資料夾）
+fn upload_path(root: &Path, id: &str) -> Result<PathBuf, String> {
+    if id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return Err(format!("Bad upload id: {id}"));
+    }
+    Ok(incoming_dir(root)?.join(format!("{id}.part")))
+}
+
+/// 分段上傳的一段：接在暫存檔後面。`offset` 0 是重新開始；其他位置要等於暫存檔目前的大小。回傳暫存檔的大小。
+pub fn media_part(root: &Path, id: &str, offset: u64, bytes: &[u8]) -> Result<u64, String> {
+    use std::io::Write;
+    let path = upload_path(root, id)?;
+    if offset == 0 {
+        sweep_incoming(root);
+    }
+    let mut f = if offset == 0 {
+        fs::File::create(&path).map_err(|e| e.to_string())?
+    } else {
+        let have = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        if have != offset {
+            return Err(format!("The upload is at {have}, not {offset}"));
+        }
+        fs::OpenOptions::new().append(true).open(&path).map_err(|e| e.to_string())?
+    };
+    f.write_all(bytes).map_err(|e| e.to_string())?;
+    Ok(offset + bytes.len() as u64)
+}
+
+/// 一個新的暫存檔位置（伺服器把上傳的內容串流寫進去，再交給 `store_media_file`）
+pub fn incoming_file(root: &Path) -> Result<PathBuf, String> {
+    Ok(incoming_dir(root)?.join(temp_name()))
+}
+
+/// 寫好的暫存檔放進 media/：算雜湊、改名，回傳 `media/檔名`；失敗時暫存檔刪掉
+pub fn store_media_file(root: &Path, tmp: &Path, ext: &str) -> Result<String, String> {
+    let result = media_name_of_file(tmp, ext).and_then(|name| adopt_media(root, tmp, &name));
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result
+}
+
+/// 分段上傳完成：算雜湊、放進 media/，回傳 `media/檔名`
+pub fn media_finish(root: &Path, id: &str, ext: &str) -> Result<String, String> {
+    store_media_file(root, &upload_path(root, id)?, ext)
+}
+
+/// 放棄分段上傳
+pub fn media_cancel(root: &Path, id: &str) -> Result<(), String> {
+    let path = upload_path(root, id)?;
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
+    }
+}
+
+/// 一天以上沒動的暫存檔（上傳到一半就關掉 App）清掉
+fn sweep_incoming(root: &Path) {
+    let Ok(entries) = fs::read_dir(root.join(INCOMING)) else { return };
+    let day = std::time::Duration::from_secs(24 * 60 * 60);
+    for e in entries.flatten() {
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > day);
+        if old {
+            let _ = fs::remove_file(e.path());
+        }
+    }
+}
+
+/// `media/檔名` 的檔名部分要是 media/ 裡的一個檔案（英數字、底線、連字號、點，不以點開頭）
+fn media_file(root: &Path, name: &str) -> Result<PathBuf, String> {
+    let ok = !name.is_empty() && !name.starts_with('.') && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
+    if !ok {
+        return Err(format!("Bad media name: {name}"));
+    }
+    Ok(root.join(MEDIA).join(name))
+}
+
+/// 媒體檔的大小（位元組）
+pub fn media_size(root: &Path, name: &str) -> Result<u64, String> {
+    fs::metadata(media_file(root, name)?).map(|m| m.len()).map_err(|e| e.to_string())
+}
+
+/// 讀媒體檔的一段（上傳到 Vault 用）；最多 `MEDIA_READ_MAX`，檔案結尾之後是空的
+pub fn media_read(root: &Path, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = fs::File::open(media_file(root, name)?).map_err(|e| e.to_string())?;
+    f.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    f.take(len.min(MEDIA_READ_MAX)).read_to_end(&mut out).map_err(|e| e.to_string())?;
+    Ok(out)
 }
 
 // ─── 日記 ────────────────────────────────────────────────────────
@@ -506,6 +710,52 @@ pub fn styles_write(root: &Path, content: &str) -> Result<(), String> {
     write_atomic(&styles_file(root), content)
 }
 
+// ─── 三個 App 共用的偏好設定 ──────────────────────────────────────
+//
+// Journal、Desk、Drawer 是三個 App，桌面版各自有自己的 WebView（localStorage 互相看不到）；主題、收藏、
+// 輔助打字這些要一起變的存在 .banyan/prefs.json（前端 `shell/sharedPrefs.ts`，內容是 { 鍵: 值 }）。
+
+fn prefs_file(root: &Path) -> PathBuf {
+    root.join(PREFS)
+}
+
+pub fn prefs_read(root: &Path) -> Result<String, String> {
+    read_or_empty(&prefs_file(root))
+}
+
+pub fn prefs_write(root: &Path, content: &str) -> Result<(), String> {
+    write_atomic(&prefs_file(root), content)
+}
+
+// ─── 資料夾裡哪一份文件改了（三個 App 同時開著時，`lib.rs` 監看資料夾用） ──
+
+/// 改了的文件：種類（前端 `shell/dataWatch.ts`）與鍵。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ChangedDoc {
+    pub kind: &'static str,
+    pub key: String,
+}
+
+/// 資料夾裡的相對路徑（`/` 或 `\` 分隔）→ 哪一份文件；不是文件（暫存檔、媒體檔、版本歷史…）就是 None。
+pub fn changed_doc(rel: &str) -> Option<ChangedDoc> {
+    let rel = rel.replace('\\', "/");
+    let (dir, file) = match rel.rsplit_once('/') {
+        Some((d, f)) => (d, f),
+        None => return None,
+    };
+    let doc = |kind: &'static str, key: String| Some(ChangedDoc { kind, key });
+    match dir {
+        JOURNALS => doc("journals", journal_date(file)?),
+        JOURNAL_BOARDS => doc("dayboards", journal_date(&format!("{}.md", file.strip_suffix(".json")?))?),
+        PAGES => doc("pages", page_name(file)?),
+        DESK => doc("desk", decoded_name(file, ".json")?),
+        DRAWER if file == "library.json" => doc("drawer", "library".into()),
+        STYLES if file == "block-styles.json" => doc("styles", String::new()),
+        ".banyan" if file == "prefs.json" => doc("prefs", String::new()),
+        _ => None,
+    }
+}
+
 // ─── 字預測：使用者自己的文本訓練的下一個字模型 ──────────────────
 //
 // 結果存在 `.banyan/predict/zh-ngram.txt`、`en-ngram.txt`（格式見 `src/editor/ngram.ts`）。
@@ -543,6 +793,48 @@ mod tests {
         assert_eq!(fs::read_to_string(to.join("a.md")).unwrap(), "kept");
         assert_eq!(fs::read_to_string(to.join("sub").join("b.md")).unwrap(), "b");
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn streamed_hash_matches() {
+        // 一段一段算的名稱一定要和 media_name 一樣（舊檔案、Drawer 的重複偵測、Vault 都靠它）
+        let bytes: Vec<u8> = (0..3_000_000u32).map(|i| (i * 7 % 251) as u8).collect();
+        for cut in [0usize, 1, 1000, CHUNK, bytes.len()] {
+            let mut h = MediaHasher::new(bytes.len() as u64);
+            h.update(&bytes[..cut]);
+            h.update(&bytes[cut..]);
+            assert_eq!(h.name("MP4"), media_name(&bytes, "mp4"));
+        }
+        assert_eq!(MediaHasher::new(0).name("txt"), media_name(b"", "txt"));
+    }
+
+    #[test]
+    fn big_files_go_through_parts() {
+        let root = std::env::temp_dir().join(format!("banyan-media-parts-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let bytes: Vec<u8> = (0..2_500_000u32).map(|i| (i % 253) as u8).collect();
+        let want = format!("media/{}", media_name(&bytes, "mp4"));
+        // 從磁碟複製（拖進來的檔案）
+        let src = root.join("clip.mp4");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(&src, &bytes).unwrap();
+        assert_eq!(import_media_file(&root, &src, "mp4").unwrap(), want);
+        assert_eq!(fs::read(root.join(&want)).unwrap(), bytes);
+        // 分段上傳
+        assert_eq!(media_part(&root, "u1", 0, &bytes[..1_000_000]).unwrap(), 1_000_000);
+        assert!(media_part(&root, "u1", 5, b"x").is_err());
+        assert_eq!(media_part(&root, "u1", 1_000_000, &bytes[1_000_000..]).unwrap(), bytes.len() as u64);
+        assert_eq!(media_finish(&root, "u1", "mp4").unwrap(), want);
+        assert!(!root.join(INCOMING).join("u1.part").exists());
+        assert!(media_part(&root, "../x", 0, b"x").is_err());
+        // 讀一段
+        let name = &want["media/".len()..];
+        assert_eq!(media_size(&root, name).unwrap(), bytes.len() as u64);
+        assert_eq!(media_read(&root, name, 10, 5).unwrap(), &bytes[10..15]);
+        assert!(media_read(&root, name, bytes.len() as u64 + 10, 5).unwrap().is_empty());
+        assert!(media_read(&root, "../secret", 0, 5).is_err());
+        assert_eq!(media_list(&root).unwrap(), [name]);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -603,5 +895,22 @@ mod tests {
         let file = encoded_file("a: b", "json").unwrap();
         assert_eq!(decoded_name(&file, ".json").as_deref(), Some("a: b"));
         assert_eq!(decoded_name("x.md", ".json"), None);
+    }
+
+    #[test]
+    fn changed_docs() {
+        let d = |k: &'static str, key: &str| Some(ChangedDoc { kind: k, key: key.into() });
+        assert_eq!(changed_doc("journals/2026_12_01.md"), d("journals", "2026-12-01"));
+        assert_eq!(changed_doc("journals\\boards\\2026_12_01.json"), d("dayboards", "2026-12-01"));
+        assert_eq!(changed_doc(&format!("pages/{}", page_file("A/B 頁").unwrap())), d("pages", "A/B 頁"));
+        assert_eq!(changed_doc(&format!("desk/{}", encoded_file("專案", "json").unwrap())), d("desk", "專案"));
+        assert_eq!(changed_doc("drawer/library.json"), d("drawer", "library"));
+        assert_eq!(changed_doc(".banyan/styles/block-styles.json"), d("styles", ""));
+        assert_eq!(changed_doc(".banyan/prefs.json"), d("prefs", ""));
+        assert_eq!(changed_doc("journals/2026_12_01.md.tmp"), None);
+        assert_eq!(changed_doc("media/abc.png"), None);
+        assert_eq!(changed_doc("desk/templates/x.json"), None);
+        assert_eq!(changed_doc(".banyan/history/journals/x/index.json"), None);
+        assert_eq!(changed_doc("prefs.json"), None);
     }
 }

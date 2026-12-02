@@ -17,9 +17,10 @@ export const hasBackend = (): boolean => WEB || isTauri();
 let reloading = false;
 
 /** 呼叫資料指令；失敗時跟 Tauri 一樣 reject 錯誤訊息文字。 */
-export async function call<T>(cmd: string, args?: InvokeArgs, options?: InvokeOptions): Promise<T> {
-  if (!WEB) return invoke<T>(cmd, args, options);
-  const raw = args instanceof ArrayBuffer || ArrayBuffer.isView(args);
+export async function call<T>(cmd: string, args?: InvokeArgs | Blob, options?: InvokeOptions): Promise<T> {
+  if (!WEB) return invoke<T>(cmd, args as InvokeArgs, options);
+  // 原始位元組：ArrayBuffer 或 Blob／File（File 由瀏覽器從磁碟串流上傳，大影片不用先讀進記憶體）
+  const raw = args instanceof ArrayBuffer || ArrayBuffer.isView(args) || (typeof Blob !== "undefined" && args instanceof Blob);
   const headers = new Headers(options?.headers as HeadersInit | undefined);
   headers.set("content-type", raw ? "application/octet-stream" : "application/json");
   const res = await fetch(`api/${encodeURIComponent(cmd)}`, {

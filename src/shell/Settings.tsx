@@ -24,6 +24,9 @@ import {
   type UpdateState,
 } from "./updates";
 import { VaultSection } from "../drawer/VaultSettings";
+import { CLEANUP_DAYS, cleanupText, lastCleanup, loadCleanupPrefs, runCleanup, saveCleanupPrefs, subscribeCleanup, type CleanupPrefs } from "./cleanup";
+import { vaultLazy } from "../drawer/vault";
+import { dateKey, dayTitle } from "../journal/journal";
 import "./settings.css";
 
 const THEMES: { pref: ThemePref; label: string; hint: string; icon: ReactNode }[] = [
@@ -79,6 +82,7 @@ export function SettingsView(props: { theme: ThemePref; onTheme: (t: ThemePref) 
       <TypingSection />
       <StorageSection saving={props.saving} />
       <VaultSection />
+      <CleanupSection />
       <UpdateSection saving={props.saving} />
     </div>
   );
@@ -311,6 +315,70 @@ function UpdateSection(props: { saving: boolean }) {
           {state.message}
         </p>
       )}
+    </section>
+  );
+}
+
+/** 定期清理（`cleanup.ts`）：Drawer 垃圾桶放多久、Vault 的下載副本多久沒打開就清，上次清了什麼，馬上清 */
+function CleanupSection() {
+  const [prefs, setPrefs] = useState(loadCleanupPrefs);
+  const [last, setLast] = useState(lastCleanup);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => subscribeCleanup(() => setLast(lastCleanup())), []);
+  const lazy = vaultLazy();
+  const change = (patch: Partial<CleanupPrefs>) => {
+    const next = { ...prefs, ...patch };
+    setPrefs(next);
+    saveCleanupPrefs(next);
+  };
+  const daysSelect = (value: number, onChange: (d: number) => void, label: string) => (
+    <select className="set-select" aria-label={label} value={value} onChange={(e) => onChange(Number(e.target.value))}>
+      {CLEANUP_DAYS.map((d) => (
+        <option key={d} value={d}>
+          {d ? `After ${d} days` : "Never"}
+        </option>
+      ))}
+    </select>
+  );
+  const now = async () => {
+    setBusy(true);
+    try {
+      await runCleanup(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="set-section">
+      <h2>Cleanup</h2>
+      <label className="set-row">
+        <div className="set-label">
+          <span>Empty the Drawer trash</span>
+          <small>Items and files that have been in the trash this long are deleted for good.</small>
+        </div>
+        {daysSelect(prefs.trashDays, (trashDays) => change({ trashDays }), "Empty the Drawer trash")}
+      </label>
+      {lazy && (
+        <label className="set-row">
+          <div className="set-label">
+            <span>Remove unopened downloads</span>
+            <small>
+              Notes you haven&apos;t opened on this device for this long are removed from it and download again when you open them. They
+              stay in your Vault; changes not yet synced are kept. Skipped while “Make everything available offline” is on.
+            </small>
+          </div>
+          {daysSelect(prefs.copyDays, (copyDays) => change({ copyDays }), "Remove unopened downloads")}
+        </label>
+      )}
+      <div className="set-row">
+        <div className="set-label">
+          <span>Clean up automatically once a day</span>
+          <small>{last ? `Last cleaned ${dayTitle(dateKey(new Date(last.at)))}: ${cleanupText(last)}.` : "Not cleaned up yet."}</small>
+        </div>
+        <button className="set-btn" disabled={busy} onClick={() => void now()}>
+          {busy ? "Cleaning…" : "Clean up now"}
+        </button>
+      </div>
     </section>
   );
 }

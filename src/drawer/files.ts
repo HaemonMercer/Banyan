@@ -29,6 +29,8 @@ export interface FileEntry {
   tags: string[];
   /** 在垃圾桶裡 */
   trashed?: boolean;
+  /** 丟進垃圾桶的時間（定期清理用） */
+  trashedAt?: number;
   /** 位元組數（不知道就是 0） */
   size: number;
   added: number;
@@ -81,7 +83,7 @@ export function cleanFiles(foldersRaw: unknown, filesRaw: unknown): { folders: F
             src: str(f.src),
             folders: uniq(inFolders.filter((x) => ids.has(x))),
             tags: uniq(strs(f.tags).map((t) => t.trim()).filter(Boolean)),
-            ...(f.trashed === true ? { trashed: true } : {}),
+            ...(f.trashed === true ? { trashed: true, ...(typeof f.trashedAt === "number" ? { trashedAt: f.trashedAt } : {}) } : {}),
             size: num(f.size),
             added,
             modified: num(f.modified) || added,
@@ -312,8 +314,8 @@ export function moveFiles(lib: Library, ids: Iterable<string>, from: string | nu
 export function setFilesTrashed(lib: Library, ids: Iterable<string>, trashed: boolean, now = Date.now()): Library {
   return mapFiles(lib, ids, (f) => {
     if (!!f.trashed === trashed) return f;
-    const { trashed: _t, ...rest } = f;
-    return trashed ? { ...rest, trashed: true, modified: now } : { ...rest, modified: now };
+    const { trashed: _t, trashedAt: _at, ...rest } = f;
+    return trashed ? { ...rest, trashed: true, trashedAt: now, modified: now } : { ...rest, modified: now };
   });
 }
 
@@ -589,4 +591,34 @@ export function formatSize(n: number): string {
     u++;
   }
   return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[u]}`;
+}
+
+/* ─── 定期清理（`shell/cleanup.ts`） ─── */
+
+const DAY_MS = 86_400_000;
+
+/**
+ * 垃圾桶裡放超過 `days` 天的條目與檔案永久刪除（像 Zotero、Google Drive 的 30 天）。
+ * 沒記丟進去時間的（舊資料）補上 `now`，從現在開始算，不會一次清掉。
+ * 沒有任何改變時回傳同一個 `lib`（呼叫的人可以不寫入）。
+ */
+export function purgeTrash(lib: Library, days: number, now = Date.now()): { lib: Library; items: number; files: number } {
+  const cutoff = now - days * DAY_MS;
+  let stamped = false;
+  const old = (x: { trashed?: boolean; trashedAt?: number }) => !!x.trashed && x.trashedAt !== undefined && x.trashedAt <= cutoff;
+  const stamp = <T extends { trashed?: boolean; trashedAt?: number }>(x: T): T => {
+    if (!x.trashed || x.trashedAt !== undefined) return x;
+    stamped = true;
+    return { ...x, trashedAt: now };
+  };
+  const goneItems = new Set(lib.items.filter(old).map((i) => i.id));
+  const goneFiles = lib.files.filter(old).map((f) => f.id);
+  let next: Library = {
+    ...lib,
+    items: lib.items.filter((i) => !goneItems.has(i.id)).map(stamp),
+    files: lib.files.map(stamp),
+  };
+  next = deleteFiles(next, goneFiles, now);
+  if (!stamped && !goneItems.size && !goneFiles.length) return { lib, items: 0, files: 0 };
+  return { lib: next, items: goneItems.size, files: goneFiles.length };
 }

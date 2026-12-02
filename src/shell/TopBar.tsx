@@ -65,10 +65,10 @@ export interface TopBarProps {
 export function TopBar(p: TopBarProps) {
   const { view } = p;
   return (
-    <header className={`topbar${p.scrolled ? " scrolled" : ""}`}>
+    <header className={`topbar${p.scrolled ? " scrolled" : ""}`} data-view={view.kind}>
       <div className="crumbs">
         {!p.sidebar && (
-          <button className="icon-btn" onClick={p.onShowSidebar} title="Show sidebar (Ctrl+\)">
+          <button className="icon-btn sidebar-btn" onClick={p.onShowSidebar} title="Show sidebar (Ctrl+\)">
             <SidebarIcon />
           </button>
         )}

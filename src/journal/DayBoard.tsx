@@ -1,7 +1,6 @@
-import { useCallback, useEffect, type ReactNode } from "react";
+import { useCallback, useEffect } from "react";
 import { Whiteboard, type DeskTarget } from "../desk/Whiteboard";
 import type { CardRef } from "../desk/board";
-import { CalendarIcon, WhiteboardIcon } from "../editor/icons";
 import { dayBoardContent, dayBoardName } from "./dayBoards";
 import type { Docs } from "./useJournals";
 
@@ -9,30 +8,7 @@ import type { Docs } from "./useJournals";
  * 日記的每一天有兩個分頁（頂端列的 `DaySwitch`，Alt＋D 換）：Journal（原本的日記）、Whiteboard（那天的白板，`DayBoardView`）。
  * 所有日子白板上的卡片集中在側邊欄的 Card Library（`CardLibrary.tsx`）。
  */
-export type DayTab = "journal" | "board";
-
-export const nextDayTab = (t: DayTab): DayTab => (t === "journal" ? "board" : "journal");
-
-export function DaySwitch(props: { tab: DayTab; onTab: (t: DayTab) => void }) {
-  const item = (t: DayTab, label: string, icon: ReactNode) => (
-    <button
-      className={props.tab === t ? "on" : ""}
-      role="tab"
-      aria-selected={props.tab === t}
-      aria-label={label}
-      title={`${label} (Alt+D to switch)`}
-      onClick={() => props.onTab(t)}
-    >
-      {icon}
-    </button>
-  );
-  return (
-    <div className="desk-switch" role="tablist" aria-label="Journal or Whiteboard">
-      {item("journal", "Journal", <CalendarIcon />)}
-      {item("board", "Whiteboard", <WhiteboardIcon />)}
-    </div>
-  );
-}
+export { DaySwitch, nextDayTab, type DayTab } from "../shell/viewTabs";
 
 /** 那一天的白板：就是 Desk 的白板，沒有 Dock 與 Tasks（不能 Send to Dock） */
 export function DayBoardView(props: {

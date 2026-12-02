@@ -8,7 +8,8 @@
  * 表格畫成 HTML `<table>`（格子帶 `data-r`／`data-c`，篩選掉、藏起來的列欄不顯示，合併格子用 rowspan／colspan），
  * 圖表用試算表同一個 `Plot` 畫成 SVG（縮放到文件的寬度）。
  */
-import { renderToStaticMarkup } from "react-dom/server";
+import type { ReactElement } from "react";
+import { refsChanged } from "../drawer/citeRef";
 import { Calc, show, sortKey } from "./calc";
 import { chartData } from "./chart";
 import { Plot } from "./ChartView";
@@ -402,6 +403,29 @@ export function defaultPivotFor(json: string, id: string): PivotSpec {
 }
 
 /** 活頁簿 JSON 裡 id 的表格或圖表 → 顯示用的元素與名稱（找不到是 null）。 */
+/**
+ * 圖表畫成靜態 SVG 用的 `renderToStaticMarkup`：react-dom/server 有 400 多 kB，用到圖表嵌入才載入（三個 App 的主程式都不帶它）。
+ * 還沒載入回傳 null 並開始載入，載入後 `refsChanged` 讓編輯器重畫。
+ */
+let staticRender: ((el: ReactElement) => string) | null = null;
+let renderLoading = false;
+function staticRenderer() {
+  if (!staticRender && !renderLoading) {
+    renderLoading = true;
+    void import("react-dom/server").then((m) => {
+      staticRender = m.renderToStaticMarkup;
+      refsChanged();
+    });
+  }
+  return staticRender;
+}
+
+/** 測試與預先載入用：等圖表的畫法載入完 */
+export async function loadChartRenderer(): Promise<void> {
+  staticRenderer();
+  if (!staticRender) staticRender = (await import("react-dom/server")).renderToStaticMarkup;
+}
+
 export function renderSheetObject(
   json: string,
   id: string,
@@ -652,8 +676,17 @@ export function chartElement(ch: Chart, table: Table | null, calc: Calc): HTMLEl
     return box;
   }
   const plotH = ch.h - (ch.title ? 30 : 8);
+  const render = staticRenderer();
+  if (!render) {
+    // react-dom/server 還沒載入：先空著，載入後所有編輯器重畫（`refsChanged`）
+    const wait = document.createElement("div");
+    wait.className = "pe-note";
+    wait.style.height = `${plotH}px`;
+    box.append(wait);
+    return box;
+  }
   const inner = document.createElement("div");
-  inner.innerHTML = renderToStaticMarkup(<Plot data={data} type={ch.type} w={ch.w} h={plotH} legend={ch.legend} />);
+  inner.innerHTML = render(<Plot data={data} type={ch.type} w={ch.w} h={plotH} legend={ch.legend} />);
   const svg = inner.querySelector("svg");
   if (svg) {
     // 固定的寬高換成 viewBox：跟著文件的寬度縮放

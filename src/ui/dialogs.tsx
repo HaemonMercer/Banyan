@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import "./ui.css";
+import { Transfers } from "./Transfers";
 
 /**
  * App 自己的確認框、提示、輸入框與底部提示（重構盤點 2，`Design/RefactorAudit.md`）。
@@ -228,6 +229,7 @@ export function UiHost() {
     <>
       {dialog && <DialogView key={dialog.id} req={dialog} />}
       {t && <ToastView key={t.id} t={t} />}
+      <Transfers />
     </>
   );
 }

@@ -1,6 +1,6 @@
 [package]
 name = "banyan-ime"
-version = "0.2.0"
+version = "0.3.0"
 description = "Banyan 輸入法：倉頡／速成、字預測與輔助打字（Windows TSF）"
 edition = "2024"
 publish = false

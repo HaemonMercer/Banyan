@@ -1,0 +1,44 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Banyan Git",
+  "mainBinaryName": "banyan-git",
+  "identifier": "com.banyan.git",
+  "build": {
+    "devUrl": "http://localhost:1460",
+    "beforeDevCommand": "npm run dev -- --port 1460"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Banyan Git",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 720,
+        "minHeight": 400
+      }
+    ]
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "banyan-git"
+        ]
+      },
+      "mobile": [
+        {
+          "scheme": [
+            "banyan-git"
+          ],
+          "host": "open",
+          "appLink": false
+        }
+      ]
+    },
+    "updater": {
+      "endpoints": [
+        "https://github.com/HaemonMercer/Banyan/releases/latest/download/latest-git.json"
+      ]
+    }
+  }
+}

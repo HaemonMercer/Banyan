@@ -63,7 +63,7 @@ export function previewKind(name: string, src = ""): PreviewKind {
   const e = extOf(name);
   const mime = /^data:([^;,]+)/.exec(src)?.[1] ?? "";
   if (/^(png|jpe?g|gif|webp|bmp|svg|avif|ico)$/.test(e) || mime.startsWith("image/")) return "image";
-  if (/^(mp4|webm|ogv|mov|m4v)$/.test(e) || mime.startsWith("video/")) return "video";
+  if (/^(mp4|webm|ogv|mov|m4v|mkv)$/.test(e) || mime.startsWith("video/")) return "video";
   if (/^(mp3|wav|ogg|oga|m4a|flac|aac|opus)$/.test(e) || mime.startsWith("audio/")) return "audio";
   if (e === "pdf" || mime === "application/pdf") return "pdf";
   if (/^html?$/.test(e)) return "html";
