@@ -19,6 +19,7 @@ import {
   LAZY_KINDS,
   missingMeta,
   planLazyPush,
+  planUploadAll,
   remoteDeleted,
   setIndexEntry,
   staleCopies,
@@ -394,15 +395,19 @@ async function syncOnce(cfg: VaultConfig, host: VaultHost): Promise<void> {
     }
   };
   // 拉：先把別台的修改併進來，推的時候基準版才是最新的（不會有假的衝突）
-  let pulled = 0;
+  // 所有分頁拉完才一起套用：條目指向的收藏、檔案指向的資料夾可能在後面的分頁，先套用會被 `parseLibrary` 當成不存在而拿掉
+  const pulledChanges: ServerRecord[] = [];
+  let since = state.since;
   for (;;) {
-    const page = await api<{ next: number; more: boolean; changes: ServerRecord[] }>(cfg, `/api/v1/sync?since=${state.since}&device=${encodeURIComponent(deviceId())}&name=${encodeURIComponent(deviceName())}`);
-    apply(page.changes);
-    pulled += page.changes.length;
-    state = { ...state, since: page.next };
-    saveState(cfg, state, folder);
+    const page = await api<{ next: number; more: boolean; changes: ServerRecord[] }>(cfg, `/api/v1/sync?since=${since}&device=${encodeURIComponent(deviceId())}&name=${encodeURIComponent(deviceName())}`);
+    pulledChanges.push(...page.changes);
+    since = page.next;
     if (!page.more) break;
   }
+  apply(pulledChanges);
+  const pulled = pulledChanges.length;
+  state = { ...state, since };
+  saveState(cfg, state, folder);
   // 推（文件帶著索引，用到才下載的裝置不必下載內容就有索引）
   const ops: Op[] = [...planPush(host.getLibrary(), state), ...docSnapshot(host).flatMap(([kind, , all]) => planDocPush(kind, all, state))].map(withMeta);
   for (const batch of batches(ops)) {
@@ -650,21 +655,64 @@ async function syncLazy(cfg: VaultConfig, host: VaultHost): Promise<void> {
     await idbSet(adoptedKey(cfg, folder), true);
   }
 
+  // 1b. 使用者按了「Upload everything on this device」：從頭拉索引，Vault 上沒有的全部送上去（`planUploadAll`）
+  const upload = uploadRequest;
+  if (upload) {
+    uploadRequest = null;
+    try {
+      setIx(emptyIndex());
+      await pullIndex(cfg);
+      const result: UploadAllResult = { uploaded: 0, onVault: 0, deleted: 0 };
+      const ops: Op[] = [];
+      for (const kind of LAZY_KINDS) {
+        const local = host.lazy?.[kind];
+        if (!local) continue;
+        const texts: Record<string, string> = {};
+        for (const k of await local.list()) {
+          // host.lazy 是本機資料夾本身（不是 vaultDocStore），讀不到不會去 Vault 下載
+          const t = await local.read(k).catch(() => "");
+          if (t.trim()) texts[k] = t;
+        }
+        const plan = planUploadAll(kind, texts, ix, state);
+        // Vault 上沒有、同步狀態卻記得的（換了伺服器）：舊的基準版作廢，送完記新的
+        for (const o of plan.ops) {
+          if (o.op === "upsert" && o.prev === null) {
+            const { [keyOf(kind, o.id)]: _stale, ...rest } = state.base;
+            state = { ...state, base: rest };
+          }
+        }
+        ops.push(...plan.ops);
+        result.onVault += plan.onVault;
+        result.deleted += plan.deleted;
+      }
+      result.uploaded = await pushOps(ops);
+      pushed += result.uploaded;
+      await idbSet(adoptedKey(cfg, folder), true);
+      upload.resolve(result);
+    } catch (e) {
+      upload.reject(e);
+      throw e;
+    }
+  }
+
   // 2. 拉：範本、樣式、Drawer 照舊整份（伺服器略過用到才下載的種類），日記、頁面、白板、Desk 只拉索引
-  let pulled = 0;
+  // 所有分頁拉完才一起套用（理由同 `syncOnce`：參照的收藏、資料夾可能在後面的分頁）
+  const eager: ServerRecord[] = [];
+  let since = state.since;
   for (;;) {
     const page = await api<{ next: number; more: boolean; changes: ServerRecord[] }>(
       cfg,
-      `/api/v1/sync?since=${state.since}&skip=${LAZY_KINDS.join(",")}&device=${encodeURIComponent(deviceId())}&name=${encodeURIComponent(deviceName())}`,
+      `/api/v1/sync?since=${since}&skip=${LAZY_KINDS.join(",")}&device=${encodeURIComponent(deviceId())}&name=${encodeURIComponent(deviceName())}`,
     );
     // 不認得 skip 的伺服器：用到才下載的種類在這裡不處理（看索引）
-    const eager = page.changes.filter((c) => !isLazyKind(c.kind));
-    apply(eager);
-    pulled += eager.length;
-    state = { ...state, since: page.next };
-    saveState(cfg, state, folder);
+    eager.push(...page.changes.filter((c) => !isLazyKind(c.kind)));
+    since = page.next;
     if (!page.more) break;
   }
+  apply(eager);
+  let pulled = eager.length;
+  state = { ...state, since };
+  saveState(cfg, state, folder);
   pulled += await pullIndex(cfg);
 
   // 3. 讀進來的文件有新版本：下載、合併；Vault 上刪掉而沒讀進來的：清掉快取（不送任何東西）
@@ -1178,6 +1226,31 @@ export function vaultDataChanged() {
 
 export function syncVaultNow() {
   schedule(0);
+}
+
+export interface UploadAllResult {
+  /** 送上去幾份 */
+  uploaded: number;
+  /** Vault 上已經有的（不一樣的要打開才合併） */
+  onVault: number;
+  /** Vault 上刪掉的（不送） */
+  deleted: number;
+}
+
+let uploadRequest: { resolve: (r: UploadAllResult) => void; reject: (e: unknown) => void } | null = null;
+
+/**
+ * 「Upload everything on this device」（Notion 模式）：下一輪同步把這台資料夾裡、Vault 上沒有的日記、頁面、白板、
+ * Desk 檔案全部送上去（只加、只改，不刪）。平常只送讀進來的文件，第一次登入才整個資料夾送一次。
+ */
+export function uploadAllToVault(): Promise<UploadAllResult> {
+  if (!host?.lazy || !loadVaultConfig().on) return Promise.reject(new Error("Sign in to a Vault first"));
+  uploadRequest?.reject(new Error("Started again"));
+  return new Promise((resolve, reject) => {
+    uploadRequest = { resolve, reject };
+    if (running) again = true;
+    else schedule(0);
+  });
 }
 
 /* ─── 自動找伺服器（使用者只填帳號密碼，像 Home Assistant App 找 homeassistant.local） ─── */

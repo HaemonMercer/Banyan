@@ -6,6 +6,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+banyan-core = { path = "../core" }
 axum = "0.8"
 base64 = "0.22"
 futures-util = { version = "0.3", default-features = false }

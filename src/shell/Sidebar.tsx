@@ -20,7 +20,7 @@ import {
   BranchIcon,
 } from "../editor/icons";
 import { dayTitle, relativeLabel } from "../journal/journal";
-import { APP, APP_NAMES, availableApps, type AppId } from "./apps";
+import { APP, APP_NAMES, INTEGRATED, availableApps, hasApp, type AppId } from "./apps";
 import { UserMenu } from "./UserMenu";
 import { sameTarget, targetKey, type NavTarget } from "./nav";
 
@@ -132,7 +132,7 @@ export function Sidebar(props: {
         </div>
 
         <nav className="sb-section">
-          {APP === "journal" && (
+          {hasApp("journal") && (
             <button className={`sb-item${props.isToday ? " on" : ""}`} onClick={props.onToday} title="Alt+T">
               <span className="sb-icon">
                 <TodayIcon />
@@ -141,7 +141,7 @@ export function Sidebar(props: {
               <kbd className="sb-kbd">Alt T</kbd>
             </button>
           )}
-          {MAIN.filter((m) => MAIN_APP[m.kind] === APP).map((m) => (
+          {MAIN.filter((m) => hasApp(MAIN_APP[m.kind])).map((m) => (
             <button
               key={m.kind}
               className={`sb-item${props.main === m.kind ? " on" : ""}`}
@@ -156,6 +156,8 @@ export function Sidebar(props: {
         </nav>
 
         <div className="sb-scroll">
+          {/* 整合版（桌面版）沒有別的 App 可以交接 */}
+          {!INTEGRATED && (
           <section className="sb-section sb-apps">
             <h2 className="sb-title">Apps</h2>
             {availableApps().filter((a) => a !== APP).map((a) => (
@@ -170,6 +172,7 @@ export function Sidebar(props: {
               </button>
             ))}
           </section>
+          )}
 
           <section className="sb-section">
             <h2 className="sb-title">

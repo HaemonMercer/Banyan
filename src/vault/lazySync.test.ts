@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyIndexPage, digestsOf, emptyIndex, missingMeta, planLazyPush, remoteDeleted, staleLoaded } from "./lazySync";
+import { applyIndexPage, digestsOf, emptyIndex, missingMeta, planLazyPush, planUploadAll, remoteDeleted, staleLoaded } from "./lazySync";
 import { META_VERSION } from "./docMeta";
 import type { SyncState } from "../drawer/vaultSync";
 
@@ -69,5 +69,41 @@ describe("用到才下載的同步", () => {
     expect(remoteDeleted("journals", { "2026-11-29": "old day" }, ix, state)).toEqual(["2026-11-28"]);
     // 讀進來的由合併處理，不在這裡
     expect(remoteDeleted("journals", { "2026-11-28": "another day" }, ix, state)).toEqual([]);
+  });
+});
+
+describe("planUploadAll", () => {
+  const ix = applyIndexPage(
+    emptyIndex(),
+    [
+      { kind: "journals", id: "2026-11-29", rev: 5, deleted: false, meta: null },
+      { kind: "journals", id: "2026-11-28", rev: 9, deleted: false, meta: null },
+      { kind: "journals", id: "2026-11-01", rev: 3, deleted: true, meta: null },
+    ],
+    20,
+  );
+
+  it("sends what the Vault lacks even if the sync state remembers it (a new server at the same address)", () => {
+    const fresh = applyIndexPage(emptyIndex(), [], 0);
+    const r = planUploadAll("journals", { "2026-11-29": "old day", "2026-11-27": "new" }, fresh, state);
+    expect(r.ops.map((o) => (o.op === "upsert" ? [o.id, o.prev] : null))).toEqual([
+      ["2026-11-29", null],
+      ["2026-11-27", null],
+    ]);
+  });
+
+  it("sends local edits on top of the Vault's version, leaves the rest for a merge, never revives deletions", () => {
+    const r = planUploadAll(
+      "journals",
+      { "2026-11-29": "edited day", "2026-11-28": "differs", "2026-11-01": "gone there", "2026-11-02": "  " },
+      ix,
+      state,
+    );
+    expect(r.ops).toHaveLength(1);
+    expect(r.ops[0]).toMatchObject({ op: "upsert", id: "2026-11-29", prev: { text: "old day" } });
+    // 基準版 rev 4、Vault 上 9：要先合併
+    expect(r.onVault).toBe(1);
+    expect(r.deleted).toBe(1);
+    expect(r.ops.some((o) => o.op === "delete")).toBe(false);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appKey, appOfView, appUrl, defaultView, foreignApp, handoffOf, resolveApp } from "./apps";
+import { appKey, appOfView, appUrl, defaultView, foreignApp, handoffOf, resolveApp, resolveIntegrated } from "./apps";
 import { parseView, type View } from "./views";
 
 describe("resolveApp", () => {
@@ -10,6 +10,26 @@ describe("resolveApp", () => {
     expect(resolveApp(undefined, "?app=drawer")).toBe("drawer");
     expect(resolveApp(undefined, "?app=nope")).toBe("journal");
     expect(resolveApp("", "")).toBe("journal");
+  });
+});
+
+describe("整合版（桌面版）", () => {
+  it("沒指定 App 的桌面版、VITE_APP=all、網址 ?app=all 是整合版", () => {
+    expect(resolveIntegrated(undefined, "", true)).toBe(true);
+    expect(resolveIntegrated("all", "", false)).toBe(true);
+    expect(resolveIntegrated(undefined, "?app=all", false)).toBe(true);
+    // 整合版的 APP 是 Journal（沿用它的 localStorage 鍵）
+    expect(resolveApp("all", "?app=all")).toBe("journal");
+  });
+  it("指定了 App（Android）、網頁版的分區網址不是整合版", () => {
+    expect(resolveIntegrated("desk", "", true)).toBe(false);
+    expect(resolveIntegrated(undefined, "?app=desk", false)).toBe(false);
+    expect(resolveIntegrated(undefined, "", false)).toBe(false);
+  });
+  it("整合版不交接：每個畫面都在這裡打開", () => {
+    expect(foreignApp({ kind: "desk" }, "journal", true)).toBeNull();
+    expect(foreignApp({ kind: "git", tab: "changes" }, "journal", true)).toBeNull();
+    expect(foreignApp({ kind: "desk" }, "journal", false)).toBe("desk");
   });
 });
 

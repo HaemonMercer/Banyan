@@ -1,7 +1,7 @@
 {
   "name": "banyan",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.3.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -15,7 +15,6 @@
     "journal": "node scripts/app.mjs journal",
     "desk": "node scripts/app.mjs desk",
     "drawer": "node scripts/app.mjs drawer",
-    "git": "node scripts/app.mjs git",
     "test": "vitest run"
   },
   "dependencies": {

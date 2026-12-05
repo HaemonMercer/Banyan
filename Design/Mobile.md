@@ -3,6 +3,7 @@
 使用者：「開發手機和平板端 先規劃」，之後：「把桌面版移植到手機和平板 並桌面版的功能拆開成 journal Desk Drawer」。問過後決定：
 
 - **只有三個獨立 App**：Banyan Journal、Banyan Desk、Banyan Drawer，不再有整合版。
+- **2026-12-05 改：桌面版（Windows、macOS）是一個整合的 Banyan**（使用者：「桌面端為整合所有軟件的功能」，選了「桌面版只有一個 App」）：Journal、Desk、Drawer、Git 都在同一個視窗，不交接（`apps.ts` 的 `INTEGRATED`）；分開的四個桌面 App 不再打包。Android 與網頁版照舊分開（下面各節講的交接只剩它們）。
 - **跨 App 的東西顯示內容，點了跳到另一個 App**：Desk 白板上的日記卡片、文獻引用、`![[嵌入]]`、關聯圖照常顯示；要打開、編輯別區的東西就交給那個 App。
 - **手機與平板是 Tauri 原生 App：先 Android，iOS 之後**（目前沒有 Mac、iPhone，iOS 先不排）。
 - 測試設備：Android 手機、Android 平板。

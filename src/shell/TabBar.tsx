@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { MoreIcon, SearchIcon, TodayIcon } from "../editor/icons";
-import { APP } from "./apps";
+import { hasApp } from "./apps";
 import { MAIN, MAIN_APP, type MainView } from "./Sidebar";
 
 /**
@@ -26,8 +26,8 @@ export function TabBar(props: {
   );
   return (
     <nav className="tabbar" aria-label="Main">
-      {APP === "journal" && tab("today", "Today", <TodayIcon />, props.isToday, props.onToday)}
-      {MAIN.filter((m) => MAIN_APP[m.kind] === APP).map((m) =>
+      {hasApp("journal") && tab("today", "Today", <TodayIcon />, props.isToday, props.onToday)}
+      {MAIN.filter((m) => hasApp(MAIN_APP[m.kind])).map((m) =>
         tab(m.kind, m.label === "Card Library" ? "Cards" : m.label, m.icon, props.main === m.kind, () => props.onMain(m.kind)),
       )}
       {tab("search", "Search", <SearchIcon />, false, props.onSearch)}

@@ -2,7 +2,7 @@
 //!
 //! 前端是 `npm run build:web` 產生的 dist-web/（`VITE_WEB=1`）：原本用 Tauri `invoke` 呼叫的資料指令，
 //! 改成 `POST /api/<指令名>`（`src/shell/backend.ts` 的 `call`），這裡照桌面版的規則讀寫資料夾。
-//! 讀寫規則與桌面版共用 `src-tauri/src/data.rs`，所以資料夾可以直接拿給桌面版打開，反過來也可以。
+//! 讀寫規則與桌面版共用 `banyan-core` 的 `data`（`core/src/data.rs`），所以資料夾可以直接拿給桌面版打開，反過來也可以。
 //!
 //! 設定（環境變數）：
 //!   BANYAN_DATA      資料夾（預設 /data）
@@ -11,14 +11,14 @@
 //!   BANYAN_PASSWORD  有設定就要 HTTP Basic 登入（帳號是 BANYAN_USER，預設 banyan）
 //!   BANYAN_MAX_UPLOAD_MB  上傳檔案的大小上限（預設 16384＝16 GB；媒體檔串流寫進磁碟，不佔記憶體）
 
-#[path = "../../src-tauri/src/data.rs"]
-mod data;
+// `crate::data` 給 dispatch.rs 用（banyan-vault 也用 #[path] 引入 dispatch.rs，它那邊的 `crate::data` 是自己引入的 data.rs）
+use banyan_core::data;
 mod dispatch;
 
 use dispatch::dispatch;
 
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -29,7 +29,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use base64::Engine;
-use serde_json::{Value, json};
+use serde_json::Value;
 use tower_http::services::{ServeDir, ServeFile};
 
 struct Config {
@@ -142,6 +142,22 @@ fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+/// 擋下別的網站送來的請求（CSRF）：瀏覽器會自動帶上 Basic 登入，沒設密碼時更是誰都能寫。
+/// - 內容類型只收前端 `backend.ts` 送的 JSON 與原始位元組：HTML 表單送不出這兩種，別的網站用 fetch 送會先 preflight，
+///   伺服器不回 CORS 標頭，瀏覽器就不會送出。
+/// - 瀏覽器有送 `Sec-Fetch-Site` 時要是同一個網站（`npm run dev:web` 經 Vite 轉送，對瀏覽器來說也是同源）。
+fn same_site(headers: &HeaderMap) -> Result<(), &'static str> {
+    let ct = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let ct = ct.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    if ct != "application/json" && ct != "application/octet-stream" {
+        return Err("Unsupported content type");
+    }
+    match headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
+        None | Some("same-origin") | Some("none") => Ok(()),
+        Some(_) => Err("Cross-site request"),
+    }
+}
+
 /// `save_media` 的內容串流寫進暫存檔再算雜湊（影片可能好幾 GB，不整個放進記憶體）
 async fn save_media_stream(root: PathBuf, ext: String, body: Body, max: usize) -> Result<Value, String> {
     use futures_util::StreamExt;
@@ -174,6 +190,9 @@ async fn save_media_stream(root: PathBuf, ext: String, body: Body, max: usize) -
 /// `POST /api/<指令名>`：參數是 JSON（和 Tauri 的 invoke 一樣用 camelCase），`save_media` 是原始位元組。
 /// 成功回傳 JSON；失敗是 400 與錯誤訊息文字（前端照 Tauri 的習慣把它當成 reject 的值）。
 async fn api(State(cfg): State<Arc<Config>>, UrlPath(cmd): UrlPath<String>, headers: HeaderMap, body: Body) -> Response {
+    if let Err(e) = same_site(&headers) {
+        return (StatusCode::FORBIDDEN, e).into_response();
+    }
     let root = cfg.root.clone();
     let ext = headers.get("x-ext").and_then(|v| v.to_str().ok()).map(str::to_string);
     let result = if cmd == "save_media" {
@@ -199,6 +218,8 @@ async fn api(State(cfg): State<Arc<Config>>, UrlPath(cmd): UrlPath<String>, head
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+    use std::path::Path;
 
     fn temp_root(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("banyan-server-{name}-{}", std::process::id()));
@@ -235,5 +256,24 @@ mod tests {
         assert!(run(&root, "nope", json!({})).unwrap_err().contains("Unknown command"));
         assert!(run(&root, "page_read", json!({})).unwrap_err().contains("name"));
         assert!(same(b"abc", b"abc") && !same(b"abc", b"abd") && !same(b"ab", b"abc"));
+    }
+
+    #[test]
+    fn cross_site_requests_are_refused() {
+        let h = |pairs: &[(&'static str, &'static str)]| {
+            let mut m = HeaderMap::new();
+            for (k, v) in pairs {
+                m.insert(*k, HeaderValue::from_static(*v));
+            }
+            m
+        };
+        assert!(same_site(&h(&[("content-type", "application/json")])).is_ok());
+        assert!(same_site(&h(&[("content-type", "application/octet-stream"), ("sec-fetch-site", "same-origin")])).is_ok());
+        // HTML 表單送得出的類型
+        assert!(same_site(&h(&[("content-type", "text/plain")])).is_err());
+        assert!(same_site(&h(&[("content-type", "application/x-www-form-urlencoded")])).is_err());
+        assert!(same_site(&h(&[])).is_err());
+        assert!(same_site(&h(&[("content-type", "application/json"), ("sec-fetch-site", "cross-site")])).is_err());
+        assert!(same_site(&h(&[("content-type", "application/json"), ("sec-fetch-site", "same-site")])).is_err());
     }
 }

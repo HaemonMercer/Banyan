@@ -5,8 +5,10 @@ import type { View } from "./views";
  * Banyan 分成四個獨立 App（`Design/Mobile.md`）：Journal、Desk、Drawer，同一份程式碼；
  * 第四個 Git（Git 用戶端，使用者 2026-12-02 決定）只有桌面版（`gitAvailable`）。
  *
- * - 桌面版、Android 建置時用 `VITE_APP` 決定是哪一個（固定）。
- * - 網頁版（Docker、Vault、Demo）是同一個網站的三個入口：網址的 `?app=desk`，沒寫就是 Journal。
+ * - 桌面版（Windows、macOS）是整合版（使用者 2026-12-05 決定）：一個 Banyan 有四個 App 的全部功能（`INTEGRATED`），
+ *   不交接、別區的畫面直接在這裡打開。
+ * - Android 建置時用 `VITE_APP` 決定是哪一個（固定）。
+ * - 網頁版（Docker、Vault、Demo）是同一個網站的三個入口：網址的 `?app=desk`，沒寫就是 Journal；`?app=all` 是整合版（開發中預覽用）。
  *
  * 每個 App 都讀全部資料、照常顯示別區的內容；打開別區的畫面一律經 App 的 `navigate` → `openInApp` 交給那個 App。
  */
@@ -33,6 +35,24 @@ export const availableApps = (): AppId[] => APPS.filter((a) => a !== "git" || gi
 
 const isApp = (v: unknown): v is AppId => typeof v === "string" && (APPS as string[]).includes(v);
 
+/**
+ * 整合版：`VITE_APP=all`，沒指定 `VITE_APP` 的桌面版，或網址 `?app=all`。
+ * 整合版的 `APP` 是 Journal（Journal 原本就用 `com.banyan`，localStorage 鍵沿用它的，上次的畫面、收藏照舊）。
+ */
+export function resolveIntegrated(env: string | undefined, search: string, desktop: boolean): boolean {
+  if (env === "all") return true;
+  if (isApp(env)) return false;
+  return desktop || new URLSearchParams(search).get("app") === "all";
+}
+
+export const INTEGRATED = resolveIntegrated(import.meta.env.VITE_APP, typeof location === "undefined" ? "" : location.search, isDesktop());
+
+/** 視窗標題、使用者資料裡的 App 名稱 */
+export const appTitle = (): string => (INTEGRATED ? "Banyan" : APP_NAMES[APP]);
+
+/** 這個 App 裡就有的區塊（側邊欄、分頁列列哪些主要畫面）：整合版是全部 */
+export const hasApp = (a: AppId): boolean => (INTEGRATED ? availableApps().includes(a) : a === APP);
+
 /** 建置時固定的 App（`VITE_APP`）；沒有就看網址的 `?app=`，再沒有是 Journal。 */
 export function resolveApp(env: string | undefined, search: string): AppId {
   if (isApp(env)) return env;
@@ -41,7 +61,7 @@ export function resolveApp(env: string | undefined, search: string): AppId {
 }
 
 /** 建置時就決定了是哪個 App（不能用網址換） */
-export const FIXED_APP = isApp(import.meta.env.VITE_APP);
+export const FIXED_APP = isApp(import.meta.env.VITE_APP) && !INTEGRATED;
 
 export const APP: AppId = resolveApp(import.meta.env.VITE_APP, typeof location === "undefined" ? "" : location.search);
 
@@ -66,7 +86,8 @@ export function appOfView(v: View): AppId | null {
 }
 
 /** 這個畫面要交給別的 App 打開（回傳那個 App）；這裡就能打開是 null */
-export function foreignApp(v: View, app: AppId = APP): AppId | null {
+export function foreignApp(v: View, app: AppId = APP, integrated = INTEGRATED): AppId | null {
+  if (integrated) return null;
   const a = appOfView(v);
   return a && a !== app ? a : null;
 }

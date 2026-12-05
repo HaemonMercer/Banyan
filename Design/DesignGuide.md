@@ -26,7 +26,7 @@
 4. **簡單優先：不要一個功能一顆按鈕。** 新的東西放進既有的入口：白板的 Insert ▾（`INSERTS`）、斜線選單、右鍵選單、檢閱器的分頁、`⋯` 更多選單、快捷鍵說明（Ctrl＋/）。工具列只放圖示，名稱放 tooltip；不加常駐的提示文字。
 5. **一個動作，一條路。** 打開東西一律 `viewOf…` → `navigate`；刪除一律 `deleteTargets`；放進 Desk 一律 `putInDeskFile`／`placeJournalCards`；改連結一律 `rewriteLinks`。新功能要加入口時，加一個 `viewOf…`／用既有的函式，不要在元件裡另寫一份。
 6. **四個平台同一套。** Windows 桌面版、網頁版（Docker／Vault）、手機與平板（Android App）、網頁 Demo 看到的介面與行為一樣；平台差異只在 `shell/platform.ts` 判斷，做不到的功能藏起來，不做成另一套。**例外：Banyan Git 只有桌面版**（要執行本機的 git.exe；使用者 2026-12-02 決定），網頁版與 Android 不顯示它（`apps.ts` 的 `gitAvailable`／`availableApps`），Demo 用示範儲存庫。
-7. **四個 App，一份程式。** Banyan 分成 Journal、Desk、Drawer 三個獨立 App（使用者 2026-12-01 決定，見 `Mobile.md`），2026-12-02 加上第四個 Git（使用者：「在桌面端增加個全新獨立的功能 Git 的客戶端」），同一份程式碼依 `shell/apps.ts` 的 `APP` 建置。Git 不讀寫使用者的資料夾（儲存庫在別處，設定存在本機的 `git.json`），所以不進 Vault 同步、版本歷史與 Alt＋F 搜尋。Git 的指令一律不收畫面傳來的任意參數，**例外只有儲存庫右邊的命令列**（使用者 2026-12-02：「在右邊增加一個可摺疊的命令行空間」，選了「只有 git 指令」；`GitTerminal.tsx`＋Rust `git_cli`）：使用者自己打的參數原樣交給 git.exe（不經過 shell、工作目錄固定是儲存庫、不能互動），不要把這條路給程式內部的功能用。每個 App 讀全部資料、照常顯示別區的內容（唯讀），打開或編輯別區的東西一律經 `navigate` → `openInApp` 交給那個 App，不在這裡另做一份編輯介面。
+7. **四個 App，一份程式。** Banyan 分成 Journal、Desk、Drawer 三個獨立 App（使用者 2026-12-01 決定，見 `Mobile.md`），2026-12-02 加上第四個 Git（使用者：「在桌面端增加個全新獨立的功能 Git 的客戶端」），同一份程式碼依 `shell/apps.ts` 的 `APP` 建置。**桌面版（Windows、macOS）是整合版**（使用者 2026-12-05：「桌面端為整合所有軟件的功能」）：一個 Banyan 有四區的全部功能、不交接（`INTEGRATED`、`hasApp`），分開的 App 只剩 Android 與網頁版。Git 不讀寫使用者的資料夾（儲存庫在別處，設定存在本機的 `git.json`），所以不進 Vault 同步、版本歷史與 Alt＋F 搜尋。Git 的指令一律不收畫面傳來的任意參數，**例外只有儲存庫右邊的命令列**（使用者 2026-12-02：「在右邊增加一個可摺疊的命令行空間」，選了「只有 git 指令」；`GitTerminal.tsx`＋Rust `git_cli`）：使用者自己打的參數原樣交給 git.exe（不經過 shell、工作目錄固定是儲存庫、不能互動），不要把這條路給程式內部的功能用。每個 App 讀全部資料、照常顯示別區的內容（唯讀），打開或編輯別區的東西一律經 `navigate` → `openInApp` 交給那個 App，不在這裡另做一份編輯介面。
 
 ---
 
@@ -281,6 +281,7 @@
 5. **顏色、樣式存名稱或固定寫法**（色盤名稱或 `#rrggbb`、`formatBlockStyle` 的白名單），畫面才換成 CSS。
 6. **同步**：新的文件種類要加進 Vault 同步（`vaultDocs.ts` 的 `DOC_KINDS`、伺服器 `db::DOC_KINDS`）、索引摘要（`docMeta.ts`）與版本歷史（`history_path`）。「看全部文件」的功能讀 `view`，要改用 `modify`；不要讓任何功能把全部文件拉到本機。
 7. **大檔案一段一段處理**，不整個讀進記憶體（`mediaWriter`、`MediaHasher`）。
+8. **Drawer 存在 Banyan 的資料夾、經資料庫伺服器（Vault／Station）同步**（使用者 2026-12-05：「把所有有關Seafile都刪掉改回儲在資料庫伺服器中」）：文獻庫是 `drawer/library.json`、附件與檔案庫的檔案在 `media/`，不接 Seafile 或其他外部檔案服務。
 
 ---
 

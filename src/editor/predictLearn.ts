@@ -1,5 +1,6 @@
 // 用使用者自己的文本訓練下一個字的模型（設定 → Typing → Learn from a folder）：
-// Rust 列出資料夾裡的文字檔（`corpus_files`）、逐一讀進來（`corpus_read`），在這裡用 `NgramTrainer` 訓練，
+// 桌面版由 Rust 列出資料夾裡的文字檔（`corpus_files`）、逐一讀進來（`corpus_read`）；網頁版與手機用瀏覽器選資料夾
+// （`pickCorpusFiles`，檔案在瀏覽器裡讀，不上傳）。兩邊都在這裡用 `NgramTrainer` 訓練（`learnFromSources`），
 // 結果存在資料夾的 `.banyan/predict/`（`predict_model_write`），啟動時 `loadFolderNgram` 讀回來交給 `setFolderNgram`。
 import { invoke } from "@tauri-apps/api/core";
 import { call } from "../shell/backend";
@@ -65,16 +66,87 @@ function chunkEnd(text: string, start: number): number {
   return code >= 0xd800 && code <= 0xdbff ? max + 1 : max;
 }
 
-/** 讀資料夾裡的文字檔訓練，取代之前的結果；onProgress(讀完幾個, 總共幾個) */
+/** 一個拿來訓練的文字檔：大小與讀內容的方法 */
+export interface CorpusSource {
+  size: number;
+  read: () => Promise<string>;
+}
+
+/** 和 Rust 的 `collect_corpus` 相同：哪些副檔名、單檔多大、最多幾個檔案 */
+const CORPUS_EXT = /\.(txt|md|markdown|text)$/i;
+const CORPUS_MAX_BYTES = 64 * 1024 * 1024;
+const CORPUS_MAX_FILES = 20000;
+
+/** 瀏覽器選的檔案（含資料夾裡的）挑出可以訓練的：照 Rust 的規則略過 `.` 開頭與 node_modules 裡的 */
+export function corpusFiles<F extends { name: string; size: number; webkitRelativePath?: string }>(files: Iterable<F>): F[] {
+  const out: F[] = [];
+  for (const f of files) {
+    if (out.length >= CORPUS_MAX_FILES) break;
+    const parts = (f.webkitRelativePath || f.name).split("/");
+    if (parts.some((p) => p.startsWith(".") || p === "node_modules")) continue;
+    if (CORPUS_EXT.test(f.name) && f.size <= CORPUS_MAX_BYTES) out.push(f);
+  }
+  return out;
+}
+
+/** 讀資料夾裡的文字檔訓練（桌面版：Rust 讀本機資料夾），取代之前的結果；onProgress(讀完幾個, 總共幾個) */
 export async function learnFromFolder(dir: string, onProgress: (done: number, total: number) => void): Promise<LearnInfo> {
+  const files = await invoke<{ path: string; size: number }[]>("corpus_files", { dir });
+  return learnFromSources(
+    dir,
+    files.map((f) => ({ size: f.size, read: () => invoke<string>("corpus_read", { path: f.path }) })),
+    onProgress,
+  );
+}
+
+/**
+ * 在瀏覽器裡選一個資料夾（網頁版、手機；不支援選資料夾的瀏覽器就是選好幾個檔案）；取消是 null。
+ * 檔案只在這個分頁裡讀，不會上傳，只有訓練好的模型存到資料夾。
+ */
+export function pickCorpusFiles(): Promise<{ name: string; files: File[] } | null> {
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.multiple = true;
+    input.accept = ".txt,.md,.markdown,.text,text/plain,text/markdown";
+    if ("webkitdirectory" in input) input.webkitdirectory = true;
+    let settled = false;
+    const finish = (v: { name: string; files: File[] } | null) => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener("focus", onFocus);
+      resolve(v);
+    };
+    // 取消：有 cancel 事件的瀏覽器直接知道；舊的瀏覽器看視窗拿回焦點後還是沒有檔案
+    const onFocus = () => setTimeout(() => (input.files?.length ? undefined : finish(null)), 500);
+    input.addEventListener("cancel", () => finish(null));
+    input.addEventListener("change", () => {
+      const all = [...(input.files ?? [])];
+      if (!all.length) return finish(null);
+      const top = all[0].webkitRelativePath?.split("/")[0];
+      finish({ name: top || (all.length === 1 ? all[0].name : `${all.length} files`), files: all });
+    });
+    window.addEventListener("focus", onFocus);
+    input.click();
+  });
+}
+
+/** 讀瀏覽器選的檔案訓練（網頁版、手機） */
+export function learnFromFiles(name: string, files: File[], onProgress: (done: number, total: number) => void): Promise<LearnInfo> {
+  const picked = corpusFiles(files);
+  if (!picked.length) return Promise.reject("No .txt or .md files there");
+  return learnFromSources(name, picked.map((f) => ({ size: f.size, read: () => f.text() })), onProgress);
+}
+
+/** 用這些文字檔訓練，取代之前的結果；`dir` 是顯示用的名稱 */
+export async function learnFromSources(dir: string, files: CorpusSource[], onProgress: (done: number, total: number) => void): Promise<LearnInfo> {
   const d = await loadPredictData();
   const dict = new Set([...d.phrases.values()].flat());
-  const files = await invoke<{ path: string; size: number }[]>("corpus_files", { dir });
   const trainers = LANGS.map((lang) => new NgramTrainer(lang, dict, { cap: 3_000_000 }));
   let done = 0;
   for (const f of files) {
     try {
-      const text = await invoke<string>("corpus_read", { path: f.path });
+      const text = await f.read();
       for (let i = 0; i < text.length; ) {
         const end = chunkEnd(text, i);
         const part = text.slice(i, end);

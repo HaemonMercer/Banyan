@@ -67,6 +67,20 @@ fn paths(list: &[String]) -> Result<Vec<String>, String> {
         .collect()
 }
 
+/// 儲存庫裡的相對路徑（捨棄前要先備份、`dir.join` 的那些）：不能是絕對路徑、不能有 `..`，否則會讀寫到儲存庫外面
+fn inside(list: &[String]) -> Result<(), String> {
+    use std::path::Component;
+    for p in list {
+        let ok = !p.is_empty()
+            && !p.contains('\0')
+            && Path::new(p).components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+        if !ok {
+            return Err(format!("Invalid path: {p}"));
+        }
+    }
+    Ok(())
+}
+
 /// 儲存庫的資料夾：要存在
 fn repo_dir(repo: &str) -> Result<PathBuf, String> {
     let p = PathBuf::from(repo);
@@ -462,9 +476,14 @@ fn discard_dir(id: &str) -> PathBuf {
 pub async fn git_discard(repo: String, tracked: Vec<String>, untracked: Vec<String>) -> Result<String, String> {
     blocking(move || {
         let dir = repo_dir(&repo)?;
+        inside(&tracked)?;
+        inside(&untracked)?;
+        // 同一毫秒捨棄兩次也不共用備份資料夾（Undo 只收數字）
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = format!(
-            "{}",
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
+            "{}{:04}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0),
+            SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 10_000
         );
         let backup = discard_dir(&id);
         for f in tracked.iter().chain(untracked.iter()) {
@@ -491,7 +510,7 @@ pub async fn git_discard(repo: String, tracked: Vec<String>, untracked: Vec<Stri
 #[tauri::command]
 pub async fn git_discard_undo(repo: String, id: String) -> Result<(), String> {
     blocking(move || {
-        if !id.chars().all(|c| c.is_ascii_digit()) {
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
             return Err("Invalid backup".into());
         }
         let dir = repo_dir(&repo)?;
@@ -525,6 +544,10 @@ pub async fn git_commit(repo: String, message: String, amend: bool, account: Opt
         let dir = repo_dir(&repo)?;
         if message.trim().is_empty() && !amend {
             return Err("Write a commit message first.".into());
+        }
+        // 修改上一個提交、沒寫訊息：沿用原本的訊息（`-F -` 給空的會讓 git 因為訊息是空的而中止）
+        if amend && message.trim().is_empty() {
+            return Run::new(Some(&dir), &["commit", "--amend", "--no-edit"]).account(account.as_ref(), false).ok().map(|_| ());
         }
         let mut run = Run::new(Some(&dir), &["commit", "--cleanup=strip", "-F", "-"]).account(account.as_ref(), false);
         if amend {
@@ -1254,11 +1277,11 @@ pub fn git_token_has(ids: Vec<String>) -> Vec<bool> {
 
 // ─── 設定（儲存庫清單、帳號資料、任務看板；本機的，不同步） ─────────────────
 
-fn config_file(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
+pub(crate) fn config_file(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
     Ok(app.path().config_dir().map_err(|e| e.to_string())?.join(crate::SHARED_ID).join(name))
 }
 
-fn read_config(app: &AppHandle, name: &str) -> Result<String, String> {
+pub(crate) fn read_config(app: &AppHandle, name: &str) -> Result<String, String> {
     match std::fs::read_to_string(config_file(app, name)?) {
         Ok(s) => Ok(s),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
@@ -1266,7 +1289,7 @@ fn read_config(app: &AppHandle, name: &str) -> Result<String, String> {
     }
 }
 
-fn write_config(app: &AppHandle, name: &str, text: &str) -> Result<(), String> {
+pub(crate) fn write_config(app: &AppHandle, name: &str, text: &str) -> Result<(), String> {
     let f = config_file(app, name)?;
     if let Some(p) = f.parent() {
         std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
@@ -1396,6 +1419,17 @@ pub async fn git_github(account: Account, host: String, method: String, path: St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discard_paths_stay_in_the_repo() {
+        assert!(inside(&["src/a.rs".into(), "./b".into(), "中文/檔案.md".into()]).is_ok());
+        assert!(inside(&["../x".into()]).is_err());
+        assert!(inside(&["a/../../x".into()]).is_err());
+        assert!(inside(&["/etc/passwd".into()]).is_err());
+        assert!(inside(&["".into()]).is_err());
+        #[cfg(windows)]
+        assert!(inside(&["C:\\Windows\\x".into()]).is_err());
+    }
 
     #[test]
     fn rejects_option_like_args() {

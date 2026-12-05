@@ -82,7 +82,7 @@ import { PageBar } from "./shell/PageBar";
 import { TopBar } from "./shell/TopBar";
 import { installLongPress } from "./shell/longPress";
 import { alertDialog, confirmDialog, toast, UiHost } from "./ui/dialogs";
-import { APP, APP_NAMES, appKey, foreignApp, openInApp } from "./shell/apps";
+import { APP, APP_NAMES, appKey, appOfView, appTitle, foreignApp, openInApp } from "./shell/apps";
 import { installAppLinks } from "./shell/appLink";
 import { onDataChanged } from "./shell/dataWatch";
 import { installSharedPrefs, PREFS_EVENT, reloadSharedPrefs } from "./shell/sharedPrefs";
@@ -199,7 +199,7 @@ function App() {
   }, [view]);
 
   useEffect(() => {
-    document.title = APP_NAMES[APP];
+    document.title = appTitle();
   }, []);
   useEffect(() => saveJson(RECENTS_KEY, recents), [recents]);
   useEffect(() => saveJson(FAVORITES_KEY, favorites), [favorites]);
@@ -1252,6 +1252,7 @@ function App() {
       {/* 桌面版的底部頁面列（DaVinci Resolve 式；560px 以下藏起來，換成 TabBar） */}
       <PageBar
         settings={view.kind === "settings"}
+        current={appOfView(view)}
         onApp={(a) => (a === "journal" ? openDay(now) : a === "desk" ? openDesk() : a === "git" ? openGit() : openDrawer())}
         onSearch={() => setSearch(true)}
         onHelp={() => setHelp(true)}

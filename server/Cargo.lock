@@ -61,10 +61,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "banyan-core"
+version = "0.3.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "banyan-server"
 version = "0.3.0"
 dependencies = [
  "axum",
+ "banyan-core",
  "base64",
  "futures-util",
  "serde_json",

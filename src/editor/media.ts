@@ -290,7 +290,8 @@ function mediaNameOfUrl(url: string): string | null {
   } catch {
     /* 照原樣比對 */
   }
-  return /[\\/]media[\\/]([\w.-]+)(?:[?#].*)?$/.exec(s)?.[1] ?? null;
+  // 網頁版的網址是相對的 `media/檔名`（前面沒有斜線），桌面版是 asset protocol 的 `…/media/檔名`
+  return /(?:^|[\\/])media[\\/]([\w.-]+)(?:[?#].*)?$/.exec(s)?.[1] ?? null;
 }
 
 /**

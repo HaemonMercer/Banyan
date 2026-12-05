@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Manager};
 
-// 檔案讀寫的規則在 data.rs（Docker 版的 server/ 也用同一個檔案）；這裡只有 Tauri 的指令與桌面版才有的功能。
-mod data;
+// 檔案讀寫的規則在 banyan-core 的 data（core/src/data.rs；Station、Docker 版的 server/ 也用它）；這裡只有 Tauri 的指令與桌面版才有的功能。
+use banyan_core::data;
 use data::*;
 
 // Banyan Git（第四個 App，只有桌面版）：系統的 git.exe 與帳號
@@ -156,7 +156,12 @@ fn storage_set(app: AppHandle, dir: Option<String>, copy: bool) -> Result<Storag
 async fn tailscale_peers() -> Vec<String> {
     tauri::async_runtime::spawn_blocking(|| {
         let mut out = vec![];
-        for exe in ["tailscale", r"C:\Program Files\Tailscale\tailscale.exe"] {
+        // PATH 上的、Windows 的安裝位置、macOS 的 App（App Store 版不會放進 PATH）
+        for exe in [
+            "tailscale",
+            r"C:\Program Files\Tailscale\tailscale.exe",
+            "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+        ] {
             let mut cmd = std::process::Command::new(exe);
             cmd.args(["status", "--json"]);
             #[cfg(windows)]

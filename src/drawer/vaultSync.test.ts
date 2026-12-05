@@ -12,6 +12,12 @@ function pulled(records: ServerRecord[], local: Library = lib({})): { lib: Libra
 }
 
 describe("vault sync", () => {
+  it("an item keeps its collection when the collection comes later in the same pull (vault.ts applies all pages together)", () => {
+    const r = pulled([srv("items", item("i1", { collections: ["c1"] }), 2), srv("collections", { id: "c1", name: "C", parent: null }, 3)]);
+    expect(r.lib.items[0].collections).toEqual(["c1"]);
+    expect(planPush(r.lib, r.state)).toEqual([]);
+  });
+
   it("adds server records and then has nothing to push (unknown fields stay on the server)", () => {
     const file = { id: "F1", name: "a.pdf", src: "media/ab.pdf", folders: [], tags: [], size: 3, added: 1, modified: 1, ocis: { id: "old" }, future: 42 };
     const r = pulled([srv("items", item("i1", { serverOnly: true })), srv("files", file)]);

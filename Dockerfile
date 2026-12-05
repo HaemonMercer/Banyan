@@ -21,8 +21,8 @@ RUN npm run build:web
 # ─── 2. 伺服器 ───────────────────────────────────────────────────
 FROM rust:1-bookworm AS server
 WORKDIR /build
-# server/ 用 #[path] 引入桌面版的 data.rs，要放在同樣的相對位置
-COPY src-tauri/src/data.rs ./src-tauri/src/data.rs
+# server/ 依賴 ../core（banyan-core：資料夾格式），要放在同樣的相對位置
+COPY core ./core
 COPY server ./server
 WORKDIR /build/server
 RUN --mount=type=cache,target=/usr/local/cargo/registry \

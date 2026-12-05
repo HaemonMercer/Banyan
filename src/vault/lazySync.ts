@@ -153,3 +153,43 @@ export function staleCopies(
   }
   return { stale, unknown };
 }
+
+/**
+ * 「Upload everything on this device」：這台資料夾裡的文件（讀不讀進來都算）對照剛從頭拉的 Vault 索引決定送什麼。
+ * - Vault 上沒有：送 upsert（`prev: null`，不管同步狀態記得什麼：同一個網址換了伺服器時，舊的基準版不能當成「Vault 已經有」）。
+ * - Vault 上有、基準版就是 Vault 現在的版本、這台改過：照一般的修改送（`prev`＝基準版）。
+ * - Vault 上有但這台的基準版不是那一版：要先下載合併，交給打開文件時的一般同步，這裡不送（算 `onVault`）。
+ * - Vault 上刪掉的：不送（不把別台刪掉的復活）。
+ * 只加、只改，不刪任何東西。
+ */
+export function planUploadAll(
+  kind: MetaKind,
+  local: Record<string, string>,
+  ix: IndexState,
+  state: SyncState,
+): { ops: Op[]; onVault: number; deleted: number } {
+  const ops: Op[] = [];
+  let onVault = 0;
+  let deleted = 0;
+  for (const [id, text] of Object.entries(local)) {
+    if (blank(text)) continue;
+    const key = keyOf(kind, id);
+    const e = ix.entries[key];
+    const meta = docMeta(kind, text);
+    const withMeta = meta ? { meta } : {};
+    if (!e) {
+      ops.push({ op: "upsert", kind, id, data: { id, text }, prev: null, ...withMeta });
+      continue;
+    }
+    if (e.deleted) {
+      deleted++;
+      continue;
+    }
+    const b = state.base[key];
+    const base = typeof b?.data?.text === "string" ? (b.data.text as string) : undefined;
+    if (b && b.rev === e.rev && base !== undefined && base !== text) {
+      ops.push({ op: "upsert", kind, id, data: { id, text }, prev: { id, text: base }, ...withMeta });
+    } else onVault++;
+  }
+  return { ops, onVault, deleted };
+}

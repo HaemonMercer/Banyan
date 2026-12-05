@@ -391,9 +391,11 @@ export function demoCall(cmd: string, a: Record<string, unknown>): unknown {
     case "git_commit": {
       const staged = files.filter((f) => f.staged);
       if (!staged.length && !a.amend) return fail("Nothing to commit. Stage some changes first.");
-      const msg = String(a.message).trim();
-      const nl = msg.indexOf("\n");
       const parent = head();
+      // 修改上一個提交、沒寫訊息：沿用原本的訊息（和 Rust 的 git_commit 一樣是 --no-edit）
+      const old = a.amend ? commits.find((x) => x.sha === parent) : undefined;
+      const msg = String(a.message ?? "").trim() || (old ? (old.body ? `${old.subject}\n\n${old.body}` : old.subject) : "");
+      const nl = msg.indexOf("\n");
       const c: DemoCommit = {
         sha: sha(++seq),
         parents: a.amend ? (commits.find((x) => x.sha === parent)?.parents ?? []) : parent ? [parent] : [],

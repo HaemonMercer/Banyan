@@ -1,7 +1,8 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { WEB } from "./backend";
+import { WEB, hasBackend } from "./backend";
+import { isDesktop } from "./platform";
 import { FolderIcon, MonitorIcon, MoonIcon, SunIcon } from "../editor/icons";
-import { forgetFolder, learnFromFolder, learnInfo, type LearnInfo } from "../editor/predictLearn";
+import { forgetFolder, learnFromFiles, learnFromFolder, learnInfo, pickCorpusFiles, type LearnInfo } from "../editor/predictLearn";
 import { setTypingPref, typingPrefs, type TypingPrefs } from "../editor/typing";
 import { inputSnapshot, predictPrefs, setPredictPrefs, subscribeInput, type ChineseInput } from "../editor/predict";
 import type { ThemePref } from "./nav";
@@ -30,7 +31,7 @@ import { dateKey, dayTitle } from "../journal/journal";
 import "./settings.css";
 
 const THEMES: { pref: ThemePref; label: string; hint: string; icon: ReactNode }[] = [
-  { pref: "system", label: "System", hint: "Follow Windows", icon: <MonitorIcon /> },
+  { pref: "system", label: "System", hint: "Follow your device", icon: <MonitorIcon /> },
   { pref: "light", label: "Light", hint: "Always light", icon: <SunIcon /> },
   { pref: "dark", label: "Dark", hint: "Always dark", icon: <MoonIcon /> },
 ];
@@ -150,7 +151,7 @@ function PredictRows() {
       <label className="set-row">
         <div className="set-label">
           <span>Chinese input</span>
-          <small>Type Cangjie or Quick codes with the English keyboard (turn off the Windows Chinese input method). Tap Shift to switch between Chinese and English; Alt+` switches Cangjie / Quick.</small>
+          <small>Type Cangjie or Quick codes with the English keyboard (turn off your system's Chinese input method). Tap Shift to switch between Chinese and English; Alt+` switches Cangjie / Quick.</small>
         </div>
         <select
           className="set-select"
@@ -164,7 +165,7 @@ function PredictRows() {
           ))}
         </select>
       </label>
-      <LearnRow />
+      {hasBackend() && <LearnRow />}
       <p className="set-note">
         Chinese: Space, Enter or 1–9 picks a character, ← → move the highlight, ↑ ↓ (or - =) change page, Backspace removes a code, Esc cancels.
         Suggestions: click or press 1–9, ← → then Tab or Enter, Esc hides the bar. Alt+0–9 types the digit.
@@ -182,11 +183,19 @@ function LearnRow() {
   const learn = async () => {
     setError(null);
     try {
-      // 瀏覽器預覽沒有對話框外掛：錯誤也顯示在這裡
-      const dir = await pickFolder(info?.dir, "Choose a folder of your writing");
-      if (!dir) return;
-      setBusy("Reading files…");
-      setInfo(await learnFromFolder(dir, (done, total) => setBusy(`Learning… ${done} / ${total} files`)));
+      const progress = (done: number, total: number) => setBusy(`Learning… ${done} / ${total} files`);
+      if (isDesktop()) {
+        const dir = await pickFolder(info?.dir, "Choose a folder of your writing");
+        if (!dir) return;
+        setBusy("Reading files…");
+        setInfo(await learnFromFolder(dir, progress));
+      } else {
+        // 網頁版、手機：瀏覽器選資料夾，檔案在這個分頁裡讀、不上傳
+        const picked = await pickCorpusFiles();
+        if (!picked) return;
+        setBusy("Reading files…");
+        setInfo(await learnFromFiles(picked.name, picked.files, progress));
+      }
     } catch (e) {
       setError(String(e));
     }
@@ -455,7 +464,7 @@ function StorageSection(props: { saving: boolean }) {
               Change…
             </button>
             <button className="set-btn" disabled={!info} onClick={() => info && revealFolder(info.dir).catch((e) => setError(String(e)))}>
-              Show in Explorer
+              Show in folder
             </button>
             {info?.custom && (
               <button

@@ -9,6 +9,8 @@ import {
   setVaultOffline,
   subscribeVault,
   syncVaultNow,
+  uploadAllToVault,
+  vaultLazy,
   vaultScope,
   vaultStatus,
   type VaultConflict,
@@ -78,6 +80,7 @@ export function VaultSection() {
                 </div>
                 <input type="checkbox" role="switch" checked={!!cfg.keepAll} onChange={(e) => setVaultOffline(e.target.checked)} />
               </label>
+              {vaultLazy() && <UploadAll />}
               <ClearCopies />
             </>
           )}
@@ -197,6 +200,48 @@ export function VaultSignIn(props: { onSignedIn: () => void; autoFocus?: boolean
         </p>
       )}
     </>
+  );
+}
+
+/** 把這台資料夾裡、Vault 上沒有的文件全部送上去（平常只送打開過的；只加、只改，不刪） */
+function UploadAll() {
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const upload = async () => {
+    setBusy(true);
+    setNote("");
+    try {
+      const r = await uploadAllToVault();
+      const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+      const parts = [r.uploaded ? `Uploaded ${plural(r.uploaded, "note")}.` : "Nothing new to upload."];
+      if (r.onVault) parts.push(`${plural(r.onVault, "note")} already on the Vault; open one that differs to merge it.`);
+      if (r.deleted) parts.push(`${plural(r.deleted, "note")} deleted on the Vault were left alone.`);
+      setNote(parts.join(" "));
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="set-row">
+      <div className="set-label">
+        <span>Notes on this device</span>
+        <small>
+          Only notes you open are synced. Upload every journal, page, whiteboard and Desk file in this folder that your Vault doesn&apos;t have yet.
+          Nothing is deleted.
+          {note && (
+            <>
+              <br />
+              <span role="status">{note}</span>
+            </>
+          )}
+        </small>
+      </div>
+      <button className="set-btn" disabled={busy} onClick={() => void upload()}>
+        {busy ? "Uploading…" : "Upload everything on this device"}
+      </button>
+    </div>
   );
 }
 

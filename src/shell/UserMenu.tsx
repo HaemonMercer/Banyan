@@ -2,7 +2,7 @@ import { useRef, useState, useSyncExternalStore } from "react";
 import { disconnectVault, loadVaultConfig, subscribeVault, syncVaultNow, vaultDeviceName, vaultStatus, type VaultStatus } from "../drawer/vault";
 import { SettingsIcon } from "../editor/icons";
 import { usePopoverClose } from "../ui/popover";
-import { APP, APP_NAMES } from "./apps";
+import { appTitle } from "./apps";
 
 /** 頭像上的字：帳號的第一個字（沒登入是 Banyan 的 B） */
 const initial = (name: string) => (name.trim()[0] ?? "B").toUpperCase();
@@ -67,7 +67,7 @@ export function UserMenu(props: { onSettings: () => void }) {
             <dt>Device</dt>
             <dd>{vaultDeviceName()}</dd>
             <dt>App</dt>
-            <dd>{APP_NAMES[APP]}</dd>
+            <dd>{appTitle()}</dd>
           </dl>
           <div className="um-actions">
             {signedIn ? (

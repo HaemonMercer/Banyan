@@ -1,6 +1,6 @@
-//! 資料指令（`POST /api/<指令名>`）→ `data.rs`：Docker 版的 `server/` 和 Banyan Vault 的網頁版（banyan-vault 的 `api/`，
-//! 用 `#[path]` 引入這個檔案與 `data.rs`）共用，兩邊的資料夾格式、媒體檔名才會一模一樣。新的資料指令加在這裡。
-//! 只能用 std 與 serde_json（呼叫端要在 crate 最上層有 `mod data`）。
+//! 資料指令（`POST /api/<指令名>`）→ `banyan-core` 的 `data`（`core/src/data.rs`）：Docker 版的 `server/` 和 Banyan Vault 的網頁版（banyan-vault 的 `api/`，
+//! 用 `#[path]` 引入這個檔案與 `src-tauri/src/data.rs`（相容用，`include!` 了 core 的 data.rs））共用，兩邊的資料夾格式、媒體檔名才會一模一樣。新的資料指令加在這裡。
+//! 只能用 std 與 serde_json（呼叫端要在 crate 最上層有 `data`：`use banyan_core::data;` 或 `mod data`）。
 
 use std::path::Path;
 

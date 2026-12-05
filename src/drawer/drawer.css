@@ -1940,8 +1940,14 @@
   .dr-side {
     grid-row: auto;
     max-height: 132px;
+    /* 放不下的（收藏、資料夾、標籤）整欄一起捲，不要溢出蓋到下面的清單 */
+    overflow-y: auto;
+    overscroll-behavior: contain;
     border-right: none;
     border-bottom: 1px solid var(--ed-faint);
+  }
+  .dr-side > * {
+    flex-shrink: 0;
   }
   .dr-tags {
     display: none;
