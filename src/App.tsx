@@ -5,7 +5,8 @@ import { CalendarButton, JournalDay } from "./journal/Journals";
 import { TasksButton } from "./bujo/TasksButton";
 import type { WidgetOrigin } from "./bujo/allTasks";
 import { DaySwitch, DeskSwitch, DrawerSwitch, drawerTabOf, FileTitle, GitSwitch, nextDayTab, nextDeskTab, nextDrawerTab, nextGitTab, type DayTab, type DeskTab, type DrawerFocus } from "./shell/viewTabs";
-import { CalendarView, CardLibrary, DayBoardView, DeskView, DrawerView, FileView, GitView, ImagePicker, SettingsView, SheetPicker, VersionHistory } from "./shell/lazyViews";
+import { CalendarView, CardLibrary, DayBoardView, DeskView, DrawerView, FileView, GitView, ImagePicker, ItemBoardView, SettingsView, SheetPicker, VersionHistory } from "./shell/lazyViews";
+import { defaultItemBoardStore, ITEM_BOARD_EVENT } from "./drawer/itemBoards";
 import type { CardPicks } from "./journal/CardLibrary";
 import { defaultDayBoardStore, pickFromDay, placeDayCards, placeJournalCards } from "./journal/dayBoards";
 import { addNote, boundsOf, cardRect, parseBoard, placeAnnots, removeItems, serializeBoard, type CardRef } from "./desk/board";
@@ -92,6 +93,7 @@ import { installDropGuard } from "./shell/fileDrop";
 import type { SearchSources, SearchTarget } from "./shell/search";
 import { VaultGate } from "./drawer/VaultGate";
 import { storageInfo } from "./shell/storage";
+import { isDesktop } from "./shell/platform";
 import { VaultPeople } from "./drawer/VaultPeople";
 import { noteTemplate } from "./drawer/cite";
 import { useHistoryNav, useToday } from "./shell/useHistoryNav";
@@ -107,6 +109,7 @@ import {
   viewOfDay,
   viewOfDayCard,
   viewOfGraph,
+  viewOfItemBoard,
   viewOfSearch,
   viewOfTarget,
   viewOfWidget,
@@ -125,6 +128,7 @@ const MERGE = {
   journals: { merge: (b: string, l: string, d: string) => mergeDoc("journals", b, l, d) },
   pages: { merge: (b: string, l: string, d: string) => mergeDoc("pages", b, l, d) },
   dayboards: { merge: (b: string, l: string, d: string) => mergeDoc("dayboards", b, l, d) },
+  itemboards: { merge: (b: string, l: string, d: string) => mergeDoc("itemboards", b, l, d) },
   desk: { merge: (b: string, l: string, d: string) => mergeDoc("desk", b, l, d) },
   // 文獻庫是 JSON，照最上層欄位合併
   drawer: { merge: (b: string, l: string, d: string) => mergeDoc("desk", b, l, d) },
@@ -181,6 +185,9 @@ function App() {
   const dayBoards = useDocs(dayBoardStore, undefined, MERGE.dayboards);
   const drawerStore = useMemo(defaultDrawerStore, []);
   const drawer = useDocs(drawerStore, undefined, MERGE.drawer);
+  // Drawer 條目的白板（drawer/boards/，鍵是條目的 id；不多，整份同步）
+  const itemBoardStore = useMemo(defaultItemBoardStore, []);
+  const itemBoards = useDocs(itemBoardStore, undefined, MERGE.itemboards);
   const now = useToday();
   const pageRef = useRef<HTMLElement>(null);
 
@@ -229,8 +236,8 @@ function App() {
   // 三個 App 互相交接（桌面版的深層連結，`shell/appLink.ts`）
   useEffect(() => installAppLinks(navigate), [navigate]);
   // 別的 App 改了資料夾裡的文件：重新讀那幾份（`shell/dataWatch.ts`）
-  const watched = useRef({ journals, pages, dayBoards, files, drawer });
-  watched.current = { journals, pages, dayBoards, files, drawer };
+  const watched = useRef({ journals, pages, dayBoards, files, drawer, itemBoards });
+  watched.current = { journals, pages, dayBoards, files, drawer, itemBoards };
   useEffect(
     () =>
       onDataChanged((docs) => {
@@ -239,6 +246,7 @@ function App() {
           if (d.kind === "journals") w.journals.refresh(d.key);
           else if (d.kind === "pages") w.pages.refresh(d.key);
           else if (d.kind === "dayboards") w.dayBoards.refresh(d.key);
+          else if (d.kind === "itemboards") w.itemBoards.refresh(d.key);
           else if (d.kind === "desk") w.files.refresh(d.key);
           else if (d.kind === "drawer") w.drawer.refresh(LIBRARY);
           else if (d.kind === "styles") reloadStyles();
@@ -515,13 +523,22 @@ function App() {
   const dayBoardSource = useDocSource(dayBoards);
   const deskSource = useDocSource(files);
   const templateSource = useDocSource(fileTemplates);
-  const allLoaded = libraryLoaded && journals.ready && pages.ready && dayBoards.ready && files.ready && fileTemplates.ready;
+  const itemBoardSource = useDocSource(itemBoards);
+  const allLoaded = libraryLoaded && journals.ready && pages.ready && dayBoards.ready && files.ready && fileTemplates.ready && itemBoards.ready;
   useEffect(() => {
     if (!allLoaded) return;
     let stop: (() => void) | null = null;
+    let offNotes: (() => void) | null = null;
     let alive = true;
-    void Promise.all([loadStyles(), storageInfo().catch(() => null)]).then(([, storage]) => {
+    // Banyan Git 的提交筆記（只有桌面版有真的儲存庫；用到才載入 Git 的模組）
+    const gitNotes = isDesktop()
+      ? import("./git/useNotes")
+          .then(async (m) => (await m.notesReady(), m))
+          .catch(() => null)
+      : Promise.resolve(null);
+    void Promise.all([loadStyles(), storageInfo().catch(() => null), gitNotes]).then(([, storage, notes]) => {
       if (!alive) return;
+      offNotes = notes?.onNotesEdited(vaultDataChanged) ?? null;
       stop = startVaultSync({
         folder: storage?.dir,
         lazy: lazy ? localStores : undefined,
@@ -533,19 +550,22 @@ function App() {
           dayboards: dayBoardSource,
           desk: deskSource,
           templates: templateSource,
+          itemboards: itemBoardSource,
           styles: { get: () => (stylesText() === null ? null : { main: stylesText()! }), set: (_key, text) => setStylesText(text) },
+          ...(notes ? { gitnotes: notes.notesSyncSource() } : {}),
         },
       });
     });
     return () => {
       alive = false;
       stop?.();
+      offNotes?.();
     };
-  }, [allLoaded, onModifyLibrary, journalSource, pageSource, dayBoardSource, deskSource, templateSource, lazy, localStores]);
+  }, [allLoaded, onModifyLibrary, journalSource, pageSource, dayBoardSource, deskSource, templateSource, itemBoardSource, lazy, localStores]);
   // 資料改了：幾秒後同步
   useEffect(() => {
     if (allLoaded) vaultDataChanged();
-  }, [allLoaded, libraryJson, journals.contents, pages.contents, dayBoards.contents, files.contents, fileTemplates.contents]);
+  }, [allLoaded, libraryJson, journals.contents, pages.contents, dayBoards.contents, files.contents, fileTemplates.contents, itemBoards.contents]);
   useEffect(() => {
     const off = subscribeStyles(vaultDataChanged);
     return () => void off();
@@ -726,6 +746,17 @@ function App() {
     window.addEventListener(OPEN_PAGE_EVENT, open);
     return () => window.removeEventListener(OPEN_PAGE_EVENT, open);
   }, [navigate]);
+  // 每天白板上文獻區段的標籤：打開那個條目的白板（`drawer/itemBoards.ts` 的 `openItemBoard`，detail 是引用鍵）
+  useEffect(() => {
+    const open = (e: Event) => {
+      const key = String((e as CustomEvent).detail ?? "");
+      const it = citeItem(`@${key}`);
+      if (it && !it.trashed) navigate(viewOfItemBoard(it.id));
+      else toast({ text: `@${key} isn't in your Drawer` });
+    };
+    window.addEventListener(ITEM_BOARD_EVENT, open);
+    return () => window.removeEventListener(ITEM_BOARD_EVENT, open);
+  }, [navigate]);
 
   // 排程：把任務加到那天日記的最後面
   const { modify } = journals;
@@ -772,7 +803,7 @@ function App() {
 
   /** 側邊欄的 Drawer（Alt+Shift+3）：回到上次看的那一頁（文獻庫、檔案庫或關聯圖） */
   const openDrawer = () => {
-    if (view.kind === "drawer") return;
+    if (view.kind === "drawer" && !view.item) return;
     navigate({ kind: "drawer", tab: drawerTabOf(loadJson<string>(DRAWER_TAB_KEY, "library", (v) => typeof v === "string")) });
   };
   /**
@@ -1087,7 +1118,15 @@ function App() {
           canForward={canForward}
           onBack={back}
           onForward={forward}
-          title={view.kind === "file" ? <FileTitle key={view.name} name={view.name} onRename={(to) => renameFile(view.name, to)} /> : undefined}
+          title={
+            view.kind === "file" ? (
+              <FileTitle key={view.name} name={view.name} onRename={(to) => renameFile(view.name, to)} />
+            ) : view.kind === "drawer" && view.item ? (
+              <span className="doc-title" title="This Drawer item's whiteboard">
+                {libraryItems.find((i) => i.id === view.item)?.title.trim() || "Untitled"}
+              </span>
+            ) : undefined
+          }
           star={target ? { on: starred, toggle: () => setFavorites((f) => toggleFavorite(f, target)) } : null}
           tabs={
             view.kind === "file" ? (
@@ -1190,7 +1229,22 @@ function App() {
                 onRename={renameFile}
               />
             )}
-            {view.kind === "drawer" && (
+            {view.kind === "drawer" && view.item && (
+              <ItemBoardView
+                id={view.item}
+                item={drawer.ready ? libraryItems.find((i) => i.id === view.item && !i.trashed) : libraryItems.find((i) => i.id === view.item)}
+                boards={itemBoards}
+                dayBoards={dayBoards}
+                pages={pages}
+                journals={journals}
+                pageNames={pageNameList}
+                now={now}
+                focus={view.card}
+                onOpen={openCardRef}
+                onDeleteRef={deleteCardRef}
+              />
+            )}
+            {view.kind === "drawer" && !view.item && (
               <DrawerView
                 json={drawer.ready ? (libraryJson ?? "") : undefined}
                 onModify={onModifyLibrary}
@@ -1201,6 +1255,7 @@ function App() {
                 focus={drawerFocus}
                 tab={view.tab}
                 onTab={(tab) => navigate({ kind: "drawer", tab })}
+                onOpenBoard={(id) => navigate(viewOfItemBoard(id))}
                 deskFiles={files.view}
                 dayBoards={dayBoards.view}
                 onOpenGraph={openGraphTarget}

@@ -1,3 +1,5 @@
+import { serverFetch, WrongServer } from "./vaultServer";
+
 /**
  * Vault 即時連線（多人同時編輯）：伺服器的 `GET /api/v1/events`（Server-Sent Events，用 fetch 讀才能帶 Authorization）。
  *
@@ -89,7 +91,7 @@ async function connect() {
   let refused = false;
   const q = new URLSearchParams({ device: t.device, name: t.name, doc });
   try {
-    const res = await fetch(`${t.url}/api/v1/events?${q}`, { headers: { Authorization: `Bearer ${t.token}` }, signal: ctl.signal });
+    const res = await serverFetch(`${t.url}/api/v1/events?${q}`, { headers: { Authorization: `Bearer ${t.token}` }, signal: ctl.signal });
     // 登出了（token 被撤銷、換了密碼）：不要一直重連；同步那邊會發現並顯示要重新登入
     refused = res.status === 401 || res.status === 403;
     if (!res.ok || !res.body) throw new Error(`events ${res.status}`);
@@ -107,7 +109,9 @@ async function connect() {
       buf = r.rest;
       for (const e of r.events) handle(e.event, e.data);
     }
-  } catch {
+  } catch (e) {
+    // 測試版連到正式的伺服器（或反過來）：不重連
+    if (e instanceof WrongServer) refused = true;
     /* 斷線、伺服器重啟、登出：下面重連 */
   }
   connected = false;
@@ -151,7 +155,7 @@ export function setVaultDoc(next: string) {
   doc = next;
   const t = target;
   if (!t || !connected) return;
-  void fetch(`${t.url}/api/v1/presence`, {
+  void serverFetch(`${t.url}/api/v1/presence`, {
     method: "POST",
     headers: { Authorization: `Bearer ${t.token}`, "content-type": "application/json" },
     body: JSON.stringify({ device: t.device, doc }),

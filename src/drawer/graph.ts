@@ -13,7 +13,7 @@
 import { creatorSummary, parseCiteName, yearOf, type Item } from "./model";
 import { extractRefs, pageKey } from "../pages/pageRef";
 import { isDateKey } from "../journal/journal";
-import { parseBoard, readingOrder, type Board } from "../desk/board";
+import { cardCites, parseBoard, readingOrder, sectionCites, type Board } from "../desk/board";
 import { isDataKind, parseFile } from "../desk/file";
 import { docLinkName, linkKey } from "../desk/docLinks";
 import { describeCard, type CardSources } from "../journal/dayBoards";
@@ -154,6 +154,8 @@ export function buildGraph(input: GraphInput): Graph {
   };
   type BoardAt = Extract<GraphTarget, { kind: "card" }>["board"];
   const cards = (where: string, board: BoardAt, b: Board, detail: string) => {
+    // 文獻區段裡的卡片也算引用那個條目（`Section.cite`）
+    const filed = sectionCites(b);
     for (const card of readingOrder(b.cards)) {
       // 引用另一天白板上的卡片：引用存在原本那張上，這張只是參照
       if (card.ref.kind === "daycard") continue;
@@ -162,7 +164,7 @@ export function buildGraph(input: GraphInput): Graph {
         cites: new Set(),
         links: new Set(),
       };
-      for (const c of card.cites ?? []) {
+      for (const c of cardCites(card, filed) ?? []) {
         const n = citeOf(`@${c}`);
         if (n) h.cites.add(n);
       }

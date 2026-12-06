@@ -17,6 +17,12 @@ export { WEB };
 
 export const DEMO = import.meta.env.VITE_DEMO === "1";
 
+/**
+ * 測試版＝開發中的 Banyan（`npm run tauri dev`、`npm run dev`／`dev:web`；打包出來的正式版不是，Vitest 也不算）。
+ * 只連測試用的 Station（`drawer/vaultServer.ts`）；桌面版的本機資料夾也分開（Rust `lib.rs` 的 `SHARED_ID` 看 `tauri::is_dev()`）。
+ */
+export const TEST_BUILD = import.meta.env.DEV && import.meta.env.MODE !== "test";
+
 /** 原生 App（Tauri：桌面版與 Android）。有 Rust 後端、asset protocol、深層連結、外掛的地方用它。 */
 export const isNativeApp = (): boolean => isTauri();
 

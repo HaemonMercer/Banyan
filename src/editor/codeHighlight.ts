@@ -98,7 +98,7 @@ function hlName(lang: string): string | null {
   return name && hljs.getLanguage(name) ? name : null;
 }
 
-const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+export const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const unescapeHtml = (s: string) =>
   s
     .replace(/&lt;/g, "<")

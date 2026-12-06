@@ -87,4 +87,63 @@ describe("Docs.refresh（別的 App 改了檔案）", () => {
     await act(() => new Promise((r) => setTimeout(r, 500)));
     expect(disk.a).toBe("base|local|theirs");
   });
+
+  /** 登入 Vault 的 Notion 模式：本機沒有就從 Vault 下載、留一份在資料夾（和 `vaultDocStore` 一樣） */
+  function lazyStore(disk: Record<string, string>, vault: Record<string, string>): DocStore {
+    const local = memStore(disk);
+    return {
+      ...local,
+      read: async (k) => {
+        if (disk[k]?.trim()) return disk[k];
+        const t = vault[k] ?? "";
+        if (t) disk[k] = t;
+        return t;
+      },
+      lazy: { digests: () => ({}), subscribe: () => () => {}, deleted: () => false, local: local.read },
+    };
+  }
+
+  it("用到才下載：這裡刪掉的文件，資料夾改了也不會從 Vault 下載回來", async () => {
+    const disk: Record<string, string> = { a: "one" };
+    const vault: Record<string, string> = { a: "one" };
+    await act(async () => root.render(<Host store={lazyStore(disk, vault)} />));
+    await tick();
+    act(() => docs.load("a"));
+    await tick();
+    act(() => docs.update("a", ""));
+    await act(() => new Promise((r) => setTimeout(r, 500)));
+    expect(disk.a).toBe("");
+    // 刪掉檔案觸發資料夾監看
+    act(() => docs.refresh("a"));
+    await tick();
+    expect(docs.contents.a).toBe("");
+    expect(disk.a).toBe("");
+    expect(docs.cleared("a")).toBe(true);
+  });
+
+  it("用到才下載：別的程式刪了檔案（不是這裡刪的）照舊從 Vault 讀", async () => {
+    const disk: Record<string, string> = { a: "one" };
+    const vault: Record<string, string> = { a: "vault" };
+    await act(async () => root.render(<Host store={lazyStore(disk, vault)} />));
+    await tick();
+    act(() => docs.load("a"));
+    await tick();
+    disk.a = "";
+    act(() => docs.refresh("a"));
+    await tick();
+    expect(docs.contents.a).toBe("vault");
+  });
+
+  it("用到才下載：資料夾裡改了的照本機的讀", async () => {
+    const disk: Record<string, string> = { a: "one" };
+    const vault: Record<string, string> = { a: "one" };
+    await act(async () => root.render(<Host store={lazyStore(disk, vault)} />));
+    await tick();
+    act(() => docs.load("a"));
+    await tick();
+    disk.a = "two";
+    act(() => docs.refresh("a"));
+    await tick();
+    expect(docs.contents.a).toBe("two");
+  });
 });

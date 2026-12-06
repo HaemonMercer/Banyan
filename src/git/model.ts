@@ -3,7 +3,7 @@
  * 格式由 `src-tauri/src/git.rs` 決定（欄位用 \x1f 分開、紀錄用 \x1e 或 NUL 分開），改一邊要一起改另一邊。
  */
 
-export type GitTab = "changes" | "history" | "tasks";
+export type GitTab = "changes" | "history" | "tasks" | "notes";
 
 /* ─── 狀態（status --porcelain=v2 -z --branch） ─── */
 

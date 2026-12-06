@@ -3,7 +3,7 @@ import { AdobeColors } from "../editor/ColorPicker";
 import { dayTitle } from "../journal/journal";
 import type { Docs } from "../journal/useJournals";
 import { newWorkbook, parseWorkbook, serializeWorkbook } from "../sheet/model";
-import { citesMarkdown, parseBoard, readingOrder, serializeBoard, type Card, type CardRef } from "./board";
+import { cardCites, citesMarkdown, parseBoard, readingOrder, sectionCites, sectionMembers, serializeBoard, type Card, type CardRef } from "./board";
 import { cardsIntoWorkbook, placeNotes } from "./bridge";
 import { sheetMarkdown } from "./boardSheet";
 import { mediaCardMarkdown } from "./boardMedia";
@@ -103,6 +103,18 @@ export function FileView(props: {
       const b = parseBoard(props.dayBoards?.contents[c.ref.date] || "{}");
       const x = b.cards.find((y) => y.id === (c.ref as { card: string }).card);
       return x && x.ref.kind !== "daycard" ? source(x) : { title: "", content: "" };
+    }
+    // 某天白板上的文獻區段：區段裡的卡片（照閱讀順序），一張一段；區段的引用也算每張卡片的
+    if (c.ref.kind === "daysection") {
+      const b = parseBoard(props.dayBoards?.contents[c.ref.date] || "{}");
+      const sec = b.sections.find((x) => x.id === (c.ref as { section: string }).section);
+      if (!sec) return { title: "", content: "" };
+      const inside = new Set(sectionMembers(b, sec.id));
+      const filed = sectionCites(b);
+      const parts = readingOrder(b.cards.filter((x) => inside.has(x.id) && x.ref.kind !== "dayboard" && x.ref.kind !== "daysection"))
+        .map((x) => source({ ...x, cites: cardCites(x, filed) }).content.trim())
+        .filter(Boolean);
+      return { title: sec.title, content: parts.join("\n\n") };
     }
     // 某天的白板：那張白板上的便利貼與頁面（照閱讀順序），一張一段
     if (c.ref.kind === "dayboard") {

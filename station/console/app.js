@@ -917,7 +917,7 @@ PAGES.devices = async (el) => {
 };
 
 /* Sync Data */
-const KINDS = [["", "All kinds"], ["journals", "Journals"], ["pages", "Pages"], ["dayboards", "Day boards"], ["desk", "Desk files"], ["templates", "Templates"], ["styles", "Styles"], ["items", "Drawer items"], ["collections", "Collections"], ["folders", "Folders"], ["files", "Drawer files"]];
+const KINDS = [["", "All kinds"], ["journals", "Journals"], ["pages", "Pages"], ["dayboards", "Day boards"], ["desk", "Desk files"], ["templates", "Templates"], ["styles", "Styles"], ["gitnotes", "Git notes"], ["itemboards", "Item boards"], ["items", "Drawer items"], ["collections", "Collections"], ["folders", "Folders"], ["files", "Drawer files"]];
 PAGES.data = async (el) => {
   const names = await userNames();
   if (!names.length) return append(el, h("div", { class: "empty" }, "No users yet"));

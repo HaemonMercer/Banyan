@@ -5,7 +5,7 @@
   "identifier": "com.banyan.drawer",
   "build": {
     "devUrl": "http://localhost:1450",
-    "beforeDevCommand": "npm run dev -- --port 1450"
+    "beforeDevCommand": "node scripts/free-port.mjs 1450 && npm run dev -- --port 1450"
   },
   "app": {
     "windows": [

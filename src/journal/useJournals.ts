@@ -21,6 +21,11 @@ export interface DocStore {
     subscribe(cb: () => void): () => void;
     /** Vault 的索引說這份已經刪掉了（清單更新時拿掉；索引裡完全沒有的才是這台新增、還沒送上去的） */
     deleted(key: string): boolean;
+    /**
+     * 只讀本機資料夾的那一份（沒有就是空字串，不去 Vault 下載）。`refresh` 用它：資料夾改了是本機的事，
+     * 這台剛刪掉的文件（檔案不見了）不能被 `read` 從 Vault 下載回來、再寫回資料夾。
+     */
+    local?(key: string): Promise<string>;
   };
 }
 
@@ -288,7 +293,12 @@ export function useDocs(
   const refresh = useCallback((key: string) => {
     const store = storeRef.current;
     if (store.lazy && !(key in contentsRef.current)) return;
-    store.read(key).then(
+    // 用到才下載：先看本機資料夾；空白而不是這裡刪的（別的程式刪了檔案）才照舊經過 read（Vault 上有就下載）
+    const local = store.lazy?.local;
+    const read = local
+      ? local(key).then((t) => (isBlank(t) && !clearedKeys.current.has(key) ? store.read(key) : t))
+      : store.read(key);
+    read.then(
       (disk) => {
         if (disk === onDisk.current.get(key) || disk === inflight.current.get(key)) return;
         const mem = contentsRef.current[key];

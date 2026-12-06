@@ -103,6 +103,15 @@ const SWALLOW_MS = 600;
 /** 輸入法結束組字後這段時間內的按鍵不拿來選字 */
 const COMMIT_KEY_MS = 250;
 
+/**
+ * 這個鍵是系統的輸入法在處理（組字中、或要開始組字）：Banyan 的倉頡／速成不要拿，選字的按鍵也照組字中處理。
+ * Chrome／WebView2 是 `key === "Process"`；Safari／macOS 的 WKWebView 的 key 是原本的字母，只有 keyCode 是 229，
+ * 而且開始組字的第一個鍵還不算 isComposing——沒認出來就會和系統的倉頡搶同一個鍵（擋下按鍵時 WebKit 會把組字中的字根直接送出，
+ * 每打一個鍵就多一串字根）。
+ */
+export const systemImeKey = (e: Pick<KeyboardEvent, "isComposing" | "key" | "keyCode">): boolean =>
+  e.isComposing || e.key === "Process" || e.keyCode === 229;
+
 export function createPredictor(t: PredictTarget): Predictor {
   let inserting = false;
   let composing = false;
@@ -198,7 +207,7 @@ export function createPredictor(t: PredictTarget): Predictor {
   /** 中文模式的按鍵；回傳 true 表示處理掉了 */
   const imeKey = (e: KeyboardEvent): boolean => {
     const mode = predictPrefs().chinese;
-    if (mode === "off" || !imeOn() || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || composing || e.key === "Process") {
+    if (mode === "off" || !imeOn() || e.ctrlKey || e.altKey || e.metaKey || systemImeKey(e) || composing) {
       if (imeCode) resetIme();
       return false;
     }
@@ -426,7 +435,7 @@ export function createPredictor(t: PredictTarget): Predictor {
     // 用輸入法自己的候選字（例如按 1 選「我」）：輸入法先送 compositionend、聯想列出現，
     // 那個鍵的 keydown 才到。剛結束組字時的按鍵是給輸入法的，不要拿來選聯想（會變成「我們」）
     if (Date.now() - committedAt < COMMIT_KEY_MS) return false;
-    const inIme = e.isComposing || composing || e.key === "Process";
+    const inIme = systemImeKey(e) || composing;
     const take = (fn: () => void, typed?: string) => {
       e.preventDefault();
       // 輸入法開著時 preventDefault 擋不住輸入法，那個鍵的字可能晚一點才送出來
@@ -508,7 +517,7 @@ export function createPredictor(t: PredictTarget): Predictor {
     },
     follow,
     keySeen: (e) => {
-      if (!e.isComposing && e.key !== "Process") composing = false;
+      if (!systemImeKey(e)) composing = false;
     },
     keyDown,
     modeChanged: () => {

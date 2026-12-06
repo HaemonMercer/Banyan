@@ -13,6 +13,7 @@
 //!   STATION_ADMIN          第一個管理員的帳號（預設 admin；STATION_PASSWORD 有設才自動建立，否則在控制台的設定精靈建立）
 //!   STATION_PASSWORD       第一個管理員的密碼
 //!   STATION_MAX_UPLOAD_MB  單一檔案上限（預設 16384）
+//!   STATION_ENV            `test` 是測試用的 Station（`/api/v1/hello` 的 `env`；開發中的 Banyan 只連它、正式版不連它）
 //!   STATION_WEB            Banyan 網頁版（`npm run build:web` 的 dist-web/，放在 `/`；預設 ../dist-web，Docker 是 /app/web；沒有就只有控制台）
 //!
 //! 命令列：`station`（啟動）、`station user add <名稱> [--admin]`、`station user passwd <名稱>`、`station healthcheck`

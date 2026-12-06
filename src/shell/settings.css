@@ -216,6 +216,9 @@
   background: var(--ed-accent);
   filter: brightness(1.08);
 }
+.set-btn.danger {
+  color: var(--ed-danger);
+}
 .set-btn:disabled {
   opacity: 0.5;
   cursor: default;

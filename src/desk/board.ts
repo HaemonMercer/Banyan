@@ -49,7 +49,12 @@ export type CardRef =
    * Drawer 條目的標註（`drawer/model.ts` 的 `Annotation`；name 是 `@引用鍵#a1`）：只是參照，
    * 畫面照標註現在的原文、評論、顏色畫，連按兩下在 Drawer 打開它。
    */
-  | { kind: "annot"; name: string };
+  | { kind: "annot"; name: string }
+  /**
+   * 某天白板上的一個文獻區段（`Section.cite`，只是參照）：條目自己的白板（`drawer/itemBoards.ts`）自動放上引用它的區段，
+   * 畫面列出區段裡的卡片，內容永遠是最新的；連按兩下打開那天的白板、選取那個區段。section 是區段的 id。
+   */
+  | { kind: "daysection"; date: string; section: string };
 
 /** 內容存在卡片自己的 text 裡（便利貼、程式碼、圖表、表格） */
 export const ownsText = (r: CardRef) => r.kind === "note" || r.kind === "code" || r.kind === "draw" || (r.kind === "sheet" && !r.doc) || r.kind === "task";
@@ -69,7 +74,7 @@ export type DocRef = Extract<CardRef, { kind: "page" | "day" }>;
 export const isDocRef = (r: CardRef): r is DocRef => r.kind === "page" || r.kind === "day";
 
 /** 指向別的東西的卡片（頁面、日記、某天的白板）：同一個東西在一張白板上只放一張 */
-export const isLinkRef = (r: CardRef) => isDocRef(r) || r.kind === "dayboard" || r.kind === "daycard" || r.kind === "annot";
+export const isLinkRef = (r: CardRef) => isDocRef(r) || r.kind === "dayboard" || r.kind === "daycard" || r.kind === "annot" || r.kind === "daysection";
 
 /** 標註卡片的預設寬度 */
 export const ANNOT_W = 300;
@@ -137,6 +142,11 @@ export interface Section {
   color: Color | null;
   /** 外觀：填色、形狀、標題粗體（和卡片同一種，沒有就是預設） */
   look?: CardLook;
+  /**
+   * 文獻區段：引用 Drawer 的一個條目（引用鍵，`[[@引用鍵]]` 的 `引用鍵`）。區段裡的卡片都算引用它（`sectionCites`），
+   * 每天白板上的文獻區段也自動出現在那個條目的白板上（`drawer/itemBoards.ts`）。
+   */
+  cite?: string;
 }
 
 export interface Board {
@@ -240,6 +250,9 @@ function parseRef(v: unknown): CardRef | null {
   if (o.kind === "daycard" && typeof o.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(o.date) && typeof o.card === "string" && o.card) {
     return { kind: "daycard", date: o.date, card: o.card };
   }
+  if (o.kind === "daysection" && typeof o.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(o.date) && typeof o.section === "string" && o.section) {
+    return { kind: "daysection", date: o.date, section: o.section };
+  }
   return null;
 }
 
@@ -295,6 +308,7 @@ export function parseBoard(json: unknown): Board {
       h: Math.max(SECTION_MIN, num(o.h, 400)),
       color: color(o.color),
       ...(parseCardLook(o.look) ? { look: parseCardLook(o.look) } : {}),
+      ...(parseCites([o.cite]) ? { cite: parseCites([o.cite])![0] } : {}),
     }));
   return { cards, edges, sections, maps: parseMaps(raw.maps) };
 }
@@ -327,7 +341,9 @@ export function boardData(b: Board) {
                         ? { kind: "daycard", date: c.ref.date, card: c.ref.card }
                         : c.ref.kind === "annot"
                           ? { kind: "annot", name: c.ref.name }
-                          : { kind: "note" },
+                          : c.ref.kind === "daysection"
+                            ? { kind: "daysection", date: c.ref.date, section: c.ref.section }
+                            : { kind: "note" },
       x: round(c.x),
       y: round(c.y),
       w: round(c.w),
@@ -347,6 +363,7 @@ export function boardData(b: Board) {
       h: round(s.h),
       color: s.color,
       ...(s.look ? { look: s.look } : {}),
+      ...(s.cite ? { cite: s.cite } : {}),
     })),
     ...(b.maps.length ? { maps: mapsData(b.maps) } : {}),
   };
@@ -364,6 +381,7 @@ export function sameRef(a: CardRef, b: CardRef): boolean {
   if (a.kind !== b.kind || !isLinkRef(a)) return false;
   if (a.kind === "daycard") return a.date === (b as typeof a).date && a.card === (b as typeof a).card;
   if (a.kind === "annot") return a.name.toLowerCase() === (b as typeof a).name.toLowerCase();
+  if (a.kind === "daysection") return a.date === (b as typeof a).date && a.section === (b as typeof a).section;
   return a.kind === "page" ? pageKey(a.name) === pageKey((b as { name: string }).name) : (a as { date: string }).date === (b as { date: string }).date;
 }
 
@@ -376,6 +394,7 @@ export function refLabel(r: CardRef): string {
   if (r.kind === "dayboard") return `${r.date} whiteboard`;
   if (r.kind === "daycard") return `${r.date} card`;
   if (r.kind === "annot") return "Annotation";
+  if (r.kind === "daysection") return `${r.date} section`;
   return r.kind === "page" ? r.name : r.kind === "day" ? r.date : "Note";
 }
 
@@ -392,7 +411,7 @@ export function addCard(b: Board, ref: CardRef, x: number, y: number): { board: 
   const had = findCard(b, ref);
   if (had) return { board: b, id: had.id, added: false };
   const sub = ref.kind === "dayboard";
-  const w = sub ? DAYBOARD_W : ref.kind === "annot" ? ANNOT_W : CARD_W;
+  const w = sub ? DAYBOARD_W : ref.kind === "annot" || ref.kind === "daysection" ? ANNOT_W : CARD_W;
   const card: Card = { id: newId(), ref, x: round(x), y: round(y), w, h: sub ? DAYBOARD_H : null, color: null, text: "" };
   return { board: { ...b, cards: [...b.cards, card] }, id: card.id, added: true };
 }
@@ -729,6 +748,26 @@ export function sectionMembers(b: Board, sectionId: string, heights: Record<stri
   for (const m of b.maps) if (inside(s, m.x, m.y)) out.push(m.id);
   return out;
 }
+
+/**
+ * 文獻區段帶來的引用：卡片 id → 包住它的文獻區段的引用鍵（中心點在區段裡，和 `sectionMembers` 一樣；
+ * 區段套區段時外層的也算）。沒有在文獻區段裡的卡片不在結果裡。
+ */
+export function sectionCites(b: Board, heights: Record<string, number> = {}): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const cited = b.sections.filter((s) => s.cite);
+  if (!cited.length) return out;
+  for (const c of b.cards) {
+    const r = cardRect(c, heights);
+    const keys = cited.filter((s) => inside(s, r.x + r.w / 2, r.y + r.h / 2)).map((s) => s.cite!);
+    const list = parseCites(keys);
+    if (list) out.set(c.id, list);
+  }
+  return out;
+}
+
+/** 卡片自己的引用＋包住它的文獻區段的（送到 Dock、關聯圖用；`filed` 是 `sectionCites` 的結果） */
+export const cardCites = (c: Card, filed: Map<string, string[]>): string[] | undefined => parseCites([...(c.cites ?? []), ...(filed.get(c.id) ?? [])]);
 
 /** 把選取的卡片包成一個區段（四周留白）。 */
 export function sectionAround(rects: Rect[], pad = 48): Rect | null {

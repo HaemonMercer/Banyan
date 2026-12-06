@@ -32,7 +32,9 @@ fn in_install_dir(dir: &Path) -> bool {
 
 /// 三個 App（Journal、Desk、Drawer，識別碼不同）共用的資料夾名稱：舊版整合版的識別碼，
 /// 所以預設資料夾與 settings.json 都還在原來的地方（`%APPDATA%\com.banyan`），不用搬。
-const SHARED_ID: &str = "com.banyan";
+/// 開發中（`npm run tauri dev`，`tauri::is_dev()`，前端的 `TEST_BUILD`）是測試版：預設資料夾、settings.json、
+/// Git 的設定檔（git.json、git-tasks.json…）都改用 `com.banyan.test`，不碰正式版的資料（它也只連測試用的 Station）。
+const SHARED_ID: &str = if tauri::is_dev() { "com.banyan.test" } else { "com.banyan" };
 
 fn settings_file(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app.path().config_dir().map_err(|e| e.to_string())?.join(SHARED_ID).join("settings.json"))
@@ -277,6 +279,21 @@ fn journal_write(app: AppHandle, date: String, content: String) -> Result<(), St
 }
 
 #[tauri::command]
+fn item_board_list(app: AppHandle) -> Result<Vec<String>, String> {
+    data::item_board_list(&data_root(&app)?)
+}
+
+#[tauri::command]
+fn item_board_read(app: AppHandle, id: String) -> Result<String, String> {
+    data::item_board_read(&data_root(&app)?, &id)
+}
+
+#[tauri::command]
+fn item_board_write(app: AppHandle, id: String, content: String) -> Result<(), String> {
+    data::item_board_write(&data_root(&app)?, &id, &content)
+}
+
+#[tauri::command]
 fn day_board_list(app: AppHandle) -> Result<Vec<String>, String> {
     data::day_board_list(&data_root(&app)?)
 }
@@ -304,6 +321,28 @@ fn page_read(app: AppHandle, name: String) -> Result<String, String> {
 #[tauri::command]
 fn page_write(app: AppHandle, name: String, content: String) -> Result<(), String> {
     data::page_write(&data_root(&app)?, &name, &content)
+}
+
+/// Banyan Git 的提交筆記（`git/notes/`）全部讀出來：`{ remote: { 遠端: 內容 }, local: { 本機路徑: 內容 } }`
+#[tauri::command]
+fn git_note_files(app: AppHandle) -> Result<serde_json::Value, String> {
+    let root = data_root(&app)?;
+    let mut remote = serde_json::Map::new();
+    for id in data::git_note_list(&root)? {
+        remote.insert(id.clone(), data::git_note_read(&root, &id)?.into());
+    }
+    let mut local = serde_json::Map::new();
+    for id in data::git_local_note_list(&root)? {
+        local.insert(id.clone(), data::git_local_note_read(&root, &id)?.into());
+    }
+    Ok(serde_json::json!({ "remote": remote, "local": local }))
+}
+
+/// 寫一個遠端（或沒有遠端的儲存庫，`local`）的提交筆記；內容是空的就刪掉檔案
+#[tauri::command]
+fn git_note_write(app: AppHandle, key: String, local: bool, content: String) -> Result<(), String> {
+    let root = data_root(&app)?;
+    if local { data::git_local_note_write(&root, &key, &content) } else { data::git_note_write(&root, &key, &content) }
 }
 
 #[tauri::command]
@@ -657,6 +696,9 @@ pub fn run() {
             day_board_list,
             day_board_read,
             day_board_write,
+            item_board_list,
+            item_board_read,
+            item_board_write,
             page_list,
             page_read,
             page_write,
@@ -739,6 +781,12 @@ pub fn run() {
             git::git_state_write,
             git::git_tasks_read,
             git::git_tasks_write,
+            git::git_notes_read,
+            git::git_notes_write,
+            git_note_files,
+            git_note_write,
+            git::git_tree_files,
+            git::git_file_at,
             git::git_github,
             git::git_task_commits,
             git::git_cli,

@@ -16,6 +16,11 @@ pub const MEDIA: &str = "media";
 pub const DESK: &str = "desk";
 pub const DESK_TEMPLATES: &str = "desk/templates";
 pub const DRAWER: &str = "drawer";
+/// Drawer 條目的白板（一個條目一個 `<條目 id>.json`）
+pub const ITEM_BOARDS: &str = "drawer/boards";
+/// Banyan Git 的提交筆記：一個遠端一個 JSON（`git/notes/<遠端>.json`），沒有遠端的儲存庫在 `local/`
+pub const GIT_NOTES: &str = "git/notes";
+pub const GIT_NOTES_LOCAL: &str = "git/notes/local";
 pub const HISTORY: &str = ".banyan/history";
 pub const STYLES: &str = ".banyan/styles";
 pub const PREDICT: &str = ".banyan/predict";
@@ -23,7 +28,7 @@ pub const PREDICT: &str = ".banyan/predict";
 pub const PREFS: &str = ".banyan/prefs.json";
 
 /// 資料夾裡屬於 Banyan 的上層資料夾（換位置時複製這些）。
-pub const DATA_SUBDIRS: [&str; 6] = [JOURNALS, PAGES, MEDIA, DESK, DRAWER, ".banyan"];
+pub const DATA_SUBDIRS: [&str; 7] = [JOURNALS, PAGES, MEDIA, DESK, DRAWER, "git", ".banyan"];
 
 /// 舊版位置 → 新位置。
 pub const MOVED_DIRS: [(&str, &str); 4] = [
@@ -625,6 +630,59 @@ pub fn desk_template_write(root: &Path, name: &str, content: &str) -> Result<(),
     write_or_remove(&root.join(DESK_TEMPLATES).join(encoded_file(name, "json")?), content)
 }
 
+// ─── Drawer 條目的白板 ──────────────────────────────────────────────
+//
+// drawer/boards/<條目 id>.json：Drawer 文獻庫的每個條目可以有一張白板（在 Drawer 連按兩下條目打開），
+// 內容是白板的 JSON（和每天的白板同一種格式，另外記著自動放上來的文獻區段 `filed`）。白板空了前端寫空字串，檔案就刪掉。
+// 用條目的 id（不會變）當檔名，引用鍵改了也找得到。
+
+/// 有白板的條目 id
+pub fn item_board_list(root: &Path) -> Result<Vec<String>, String> {
+    json_names(&root.join(ITEM_BOARDS))
+}
+
+pub fn item_board_read(root: &Path, id: &str) -> Result<String, String> {
+    read_or_empty(&root.join(ITEM_BOARDS).join(encoded_file(id, "json")?))
+}
+
+pub fn item_board_write(root: &Path, id: &str, content: &str) -> Result<(), String> {
+    write_atomic(&root.join(ITEM_BOARDS).join(encoded_file(id, "json")?), content)
+}
+
+// ─── Banyan Git 的提交筆記 ─────────────────────────────────────────
+//
+// git/notes/<遠端>.json：一個遠端（`github.com/owner/repo`，檔名 URL 編碼）一份，內容是 `{ <SHA>: [筆記…] }`，
+// 和同步的一筆紀錄（`gitnotes/<遠端>`）一樣；同一個遠端的好幾個 clone 共用。
+// git/notes/local/<路徑>.json：沒有遠端的儲存庫（鍵是本機路徑，只在這台、不同步）。
+// 本機路徑連到哪個遠端是每台電腦自己的，存在 App 設定資料夾（`git-notes.json` 的 `links`），不在這裡。
+
+/// 所有有筆記的遠端
+pub fn git_note_list(root: &Path) -> Result<Vec<String>, String> {
+    json_names(&root.join(GIT_NOTES))
+}
+
+pub fn git_note_read(root: &Path, remote: &str) -> Result<String, String> {
+    read_or_empty(&root.join(GIT_NOTES).join(encoded_file(remote, "json")?))
+}
+
+/// 寫入一個遠端的筆記；內容是空的就刪掉檔案。
+pub fn git_note_write(root: &Path, remote: &str, content: &str) -> Result<(), String> {
+    write_or_remove(&root.join(GIT_NOTES).join(encoded_file(remote, "json")?), content)
+}
+
+/// 沒有遠端的儲存庫（鍵是本機路徑）
+pub fn git_local_note_list(root: &Path) -> Result<Vec<String>, String> {
+    json_names(&root.join(GIT_NOTES_LOCAL))
+}
+
+pub fn git_local_note_read(root: &Path, repo: &str) -> Result<String, String> {
+    read_or_empty(&root.join(GIT_NOTES_LOCAL).join(encoded_file(repo, "json")?))
+}
+
+pub fn git_local_note_write(root: &Path, repo: &str, content: &str) -> Result<(), String> {
+    write_or_remove(&root.join(GIT_NOTES_LOCAL).join(encoded_file(repo, "json")?), content)
+}
+
 // ─── 版本歷史（參考 Google Docs 的 Version history） ──────────────────
 //
 // .banyan/history/<種類>/<編碼後的名稱>/ 底下：index.json（版本清單，前端管理）與每個版本一個 <id>.txt。
@@ -740,6 +798,8 @@ pub fn changed_doc(rel: &str) -> Option<ChangedDoc> {
         JOURNAL_BOARDS => doc("dayboards", journal_date(&format!("{}.md", file.strip_suffix(".json")?))?),
         PAGES => doc("pages", page_name(file)?),
         DESK => doc("desk", decoded_name(file, ".json")?),
+        GIT_NOTES => doc("gitnotes", decoded_name(file, ".json")?),
+        ITEM_BOARDS => doc("itemboards", decoded_name(file, ".json")?),
         DRAWER if file == "library.json" => doc("drawer", "library".into()),
         STYLES if file == "block-styles.json" => doc("styles", String::new()),
         ".banyan" if file == "prefs.json" => doc("prefs", String::new()),
@@ -911,6 +971,39 @@ mod tests {
     }
 
     #[test]
+    fn item_board_files() {
+        let root = std::env::temp_dir().join(format!("banyan-item-boards-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        assert!(item_board_list(&root).unwrap().is_empty());
+        item_board_write(&root, "i3k9x", "{\"cards\":[]}").unwrap();
+        assert!(root.join("drawer/boards/i3k9x.json").is_file());
+        assert_eq!(item_board_list(&root).unwrap(), vec!["i3k9x".to_string()]);
+        assert_eq!(item_board_read(&root, "i3k9x").unwrap(), "{\"cards\":[]}");
+        // 文獻庫本身不算
+        drawer_write(&root, "{}").unwrap();
+        assert_eq!(item_board_list(&root).unwrap().len(), 1);
+        item_board_write(&root, "i3k9x", "").unwrap();
+        assert!(item_board_list(&root).unwrap().is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn git_notes_files() {
+        let root = std::env::temp_dir().join(format!("banyan-git-notes-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        git_note_write(&root, "github.com/ada/banyan", "{\"a\":[]}").unwrap();
+        git_local_note_write(&root, "/users/me/x", "{}").unwrap();
+        assert!(root.join("git/notes/github.com%2Fada%2Fbanyan.json").is_file());
+        assert_eq!(git_note_list(&root).unwrap(), vec!["github.com/ada/banyan".to_string()]);
+        assert_eq!(git_local_note_list(&root).unwrap(), vec!["/users/me/x".to_string()]);
+        assert_eq!(git_note_read(&root, "github.com/ada/banyan").unwrap(), "{\"a\":[]}");
+        git_note_write(&root, "github.com/ada/banyan", "").unwrap();
+        assert!(git_note_list(&root).unwrap().is_empty());
+        assert_eq!(git_note_read(&root, "github.com/ada/banyan").unwrap(), "");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn changed_docs() {
         let d = |k: &'static str, key: &str| Some(ChangedDoc { kind: k, key: key.into() });
         assert_eq!(changed_doc("journals/2026_12_01.md"), d("journals", "2026-12-01"));
@@ -918,6 +1011,10 @@ mod tests {
         assert_eq!(changed_doc(&format!("pages/{}", page_file("A/B 頁").unwrap())), d("pages", "A/B 頁"));
         assert_eq!(changed_doc(&format!("desk/{}", encoded_file("專案", "json").unwrap())), d("desk", "專案"));
         assert_eq!(changed_doc("drawer/library.json"), d("drawer", "library"));
+        assert_eq!(changed_doc("git/notes/github.com%2Fada%2Fbanyan.json"), d("gitnotes", "github.com/ada/banyan"));
+        assert_eq!(changed_doc("drawer\\boards\\i3k9x.json"), d("itemboards", "i3k9x"));
+        assert_eq!(changed_doc("drawer/library.json"), d("drawer", "library"));
+        assert_eq!(changed_doc("git/notes/local/%2Fusers%2Fme%2Fx.json"), None);
         assert_eq!(changed_doc(".banyan/styles/block-styles.json"), d("styles", ""));
         assert_eq!(changed_doc(".banyan/prefs.json"), d("prefs", ""));
         assert_eq!(changed_doc("journals/2026_12_01.md.tmp"), None);

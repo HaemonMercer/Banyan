@@ -13,6 +13,7 @@ export const CalendarView = lazy(() => import("../bujo/CalendarView").then((m) =
 export const DeskView = lazy(() => import("../desk/DeskView").then((m) => ({ default: m.DeskView })));
 export const FileView = lazy(() => import("../desk/DeskView").then((m) => ({ default: m.FileView })));
 export const DrawerView = lazy(() => import("../drawer/DrawerView").then((m) => ({ default: m.DrawerView })));
+export const ItemBoardView = lazy(() => import("../drawer/ItemBoard").then((m) => ({ default: m.ItemBoardView })));
 export const GitView = lazy(() => import("../git/GitView").then((m) => ({ default: m.GitView })));
 export const SettingsView = lazy(() => import("./Settings").then((m) => ({ default: m.SettingsView })));
 export const VersionHistory = lazy(() => import("../history/VersionHistory").then((m) => ({ default: m.VersionHistory })));

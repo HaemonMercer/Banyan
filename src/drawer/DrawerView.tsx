@@ -20,7 +20,9 @@ import {
   SearchIcon,
   TrashIcon,
   WandIcon,
+  WhiteboardIcon,
 } from "../editor/icons";
+import { filedSections } from "./itemBoards";
 import { mediaFilePath, saveMedia } from "../editor/media";
 import { findBacklinks, type Source } from "../pages/refIndex";
 import { dayTitle } from "../journal/journal";
@@ -189,6 +191,8 @@ export function DrawerView(props: {
   /** 文獻庫或檔案庫 */
   tab: DrawerTab;
   onTab: (t: DrawerTab) => void;
+  /** 打開條目的白板（連按兩下條目；`ItemBoard.tsx`） */
+  onOpenBoard: (id: string) => void;
   /** 關聯圖用：Desk 檔案與每天白板的 JSON（鍵是檔名、日期） */
   deskFiles: Record<string, string>;
   dayBoards: Record<string, string>;
@@ -277,6 +281,15 @@ export function DrawerView(props: {
   const byId = useMemo(() => new Map(lib.items.map((i) => [i.id, i])), [lib]);
   const selected = sel.map((id) => byId.get(id)).filter((i): i is Item => !!i);
   const current = selected.length === 1 ? selected[0] : null;
+  /** 選取的條目在每天的白板上有幾個文獻區段（右欄的 Whiteboard 按鈕） */
+  const filedCount = useMemo(() => (current?.key ? filedSections(props.dayBoards, current.key).length : 0), [current?.key, props.dayBoards]);
+  /** 打開條目的第一個附件（沒有附件就開它的 DOI／網址）；右鍵選單的 Open attachment */
+  const openFirstAttachment = (it: Item) => {
+    const a = it.attachments[0];
+    if (a?.kind === "link") void openLink(a.src);
+    else if (a) setViewing({ name: a.name, src: a.src, item: it.id, att: a.id, file: a.file });
+    else if (it.url || it.doi) void openLink(it.doi ? `https://doi.org/${it.doi}` : it.url);
+  };
   const total = lib.items.filter((i) => !i.trashed).length;
 
   // 從引用點過來：選取條目（清掉搜尋與標籤篩選，範圍換成它所在的地方）
@@ -1136,12 +1149,8 @@ export function DrawerView(props: {
                 const ids = sel.includes(it.id) ? [it.id, ...sel.filter((x) => x !== it.id)] : [it.id];
                 startDrag(e, { kind: "items", ids, label: ids.length === 1 ? it.title || "Untitled" : `${ids.length} items` });
               }}
-              onDoubleClick={() => {
-                const a = it.attachments[0];
-                if (a?.kind === "link") void openLink(a.src);
-                else if (a) setViewing({ name: a.name, src: a.src, item: it.id, att: a.id, file: a.file });
-                else if (it.url || it.doi) void openLink(it.doi ? `https://doi.org/${it.doi}` : it.url);
-              }}
+              // 連按兩下打開條目的白板（像日記的白板）；附件在右鍵選單的 Open attachment
+              onDoubleClick={() => props.onOpenBoard(it.id)}
               onContextMenu={(e) => {
                 e.preventDefault();
                 if (!sel.includes(it.id)) setSel([it.id]);
@@ -1206,6 +1215,8 @@ export function DrawerView(props: {
             }}
             onView={(a, anno) => setViewing({ name: a.name, src: a.src, item: current.id, att: a.id, file: a.file, focus: anno })}
             onOpenNotes={() => props.onOpenNotes(current)}
+            onOpenBoard={() => props.onOpenBoard(current.id)}
+            filed={filedCount}
             onOpenSource={props.onOpenSource}
             onCopy={(what) =>
               what === "ref" ? copyReference([current]) : what === "intext" ? copyInText([current]) : what === "bib" ? copyBibtex([current]) : copyLink([current])
@@ -1342,6 +1353,14 @@ export function DrawerView(props: {
               <MenuRow icon={<QuoteIcon />} label="Copy in-text citation" hint="Ctrl+Shift+C" onClick={() => (setMenu(null), copyInText(selected))} />
               <MenuRow icon={<LinkIcon />} label="Copy link for notes" onClick={() => (setMenu(null), copyLink(selected))} />
               <MenuRow icon={<CopyIcon />} label="Copy BibTeX" onClick={() => (setMenu(null), copyBibtex(selected))} />
+              {current && <MenuRow icon={<WhiteboardIcon />} label="Open whiteboard" hint="Double-click" onClick={() => (setMenu(null), props.onOpenBoard(current.id))} />}
+              {current && (current.attachments.length > 0 || current.url || current.doi) && (
+                <MenuRow
+                  icon={<OpenIcon />}
+                  label={current.attachments.length ? "Open attachment" : "Open link"}
+                  onClick={() => (setMenu(null), openFirstAttachment(current))}
+                />
+              )}
               {current && <MenuRow icon={<DocIcon />} label="Open notes" onClick={() => (setMenu(null), props.onOpenNotes(current))} />}
               {lib.collections.length > 0 && (
                 <>
@@ -1741,6 +1760,9 @@ function ItemPane(props: {
   /** 打開附件；anno 是要跳到的標註 */
   onView: (a: Attachment, anno?: string) => void;
   onOpenNotes: () => void;
+  /** 打開條目的白板；filed 是每天白板上引用它的文獻區段有幾個 */
+  onOpenBoard: () => void;
+  filed: number;
   onOpenSource: (s: Source) => void;
   onCopy: (what: "ref" | "intext" | "bib" | "link") => void;
   onRemoveFromCollection: (id: string) => void;
@@ -1853,6 +1875,15 @@ function ItemPane(props: {
           ))}
           <button className="dr-notes-btn" onClick={props.onOpenNotes} title={`Open the page ${notePage(it)}`}>
             <DocIcon /> {notesExist ? "Notes" : "New note"}
+          </button>
+          <button
+            className="dr-notes-btn dr-board-btn"
+            onClick={props.onOpenBoard}
+            title={`Open this item's whiteboard (double-click the item)${props.filed ? ` · ${props.filed} journal section${props.filed === 1 ? "" : "s"} filed here` : ""}`}
+            aria-label="Open whiteboard"
+          >
+            <WhiteboardIcon />
+            {props.filed > 0 && <span className="dr-tab-n">{props.filed}</span>}
           </button>
         </div>
       </div>

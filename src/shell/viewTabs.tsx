@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { BoardIcon, CalendarIcon, CommitIcon, DeskIcon, DrawerIcon, FolderIcon, GraphIcon, ListIcon, WhiteboardIcon } from "../editor/icons";
+import { BoardIcon, CalendarIcon, CommitIcon, DeskIcon, DrawerIcon, FolderIcon, GraphIcon, ListIcon, NoteIcon, WhiteboardIcon } from "../editor/icons";
 import type { GitTab } from "../git/model";
 import { alertDialog } from "../ui/dialogs";
 
@@ -159,9 +159,9 @@ export function DrawerSwitch(props: { tab: DrawerTab; onTab: (t: DrawerTab) => v
   );
 }
 
-/* ─── Git：Changes／History／Tasks ─── */
+/* ─── Git：Changes／History／Tasks／Notes ─── */
 
-export const GIT_TABS: readonly GitTab[] = ["changes", "history", "tasks"];
+export const GIT_TABS: readonly GitTab[] = ["changes", "history", "tasks", "notes"];
 export const nextGitTab = (t: GitTab): GitTab => GIT_TABS[(GIT_TABS.indexOf(t) + 1) % GIT_TABS.length];
 
 /** Banyan Git 的變更／歷史／任務切換（和 `DrawerSwitch` 一樣只有圖示；Alt+D 輪流換） */
@@ -179,10 +179,11 @@ export function GitSwitch(props: { tab: GitTab; onTab: (t: GitTab) => void }) {
     </button>
   );
   return (
-    <div className="desk-switch" role="tablist" aria-label="Changes, History or Tasks">
+    <div className="desk-switch" role="tablist" aria-label="Changes, History, Tasks or Notes">
       {item("changes", "Changes", <ListIcon />)}
       {item("history", "History", <CommitIcon />)}
       {item("tasks", "Tasks", <BoardIcon />)}
+      {item("notes", "Notes", <NoteIcon />)}
     </div>
   );
 }

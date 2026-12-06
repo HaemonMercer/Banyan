@@ -16,7 +16,7 @@ function statusLine(s: VaultStatus): string {
 
 /**
  * 側邊欄上方的使用者（取代原本的 App 名稱）：登入 Vault 顯示帳號，沒登入是「Local」。
- * 點了打開使用者資料：帳號、Vault 位址、同步狀態、這台裝置、這個 App，以及 Sync now／Settings／Sign out（沒登入是 Sign in，打開設定）。
+ * 點了打開使用者資料：帳號、Vault 位址、同步狀態、這台裝置、這個 App，以及 Sync now／Settings／Sign out／Sign out & clear data（沒登入是 Sign in，打開設定）。
  */
 export function UserMenu(props: { onSettings: () => void }) {
   const [open, setOpen] = useState(false);
@@ -34,6 +34,11 @@ export function UserMenu(props: { onSettings: () => void }) {
   };
   // 登出就換回本機模式（Vault 的網頁版是回到登入頁）：重新載入換模式
   const signOut = () => void disconnectVault().then(() => location.reload());
+  // 登出並清除這台下載過的資料（設定畫面的模組用到才載入）
+  const signOutClear = () => {
+    setOpen(false);
+    void import("../drawer/VaultSettings").then((m) => m.signOutAndClearData());
+  };
 
   return (
     <div className="um">
@@ -80,6 +85,9 @@ export function UserMenu(props: { onSettings: () => void }) {
                 </button>
                 <button className="um-act danger" onClick={signOut}>
                   Sign out
+                </button>
+                <button className="um-act danger" onClick={signOutClear}>
+                  Sign out &amp; clear data
                 </button>
               </>
             ) : (

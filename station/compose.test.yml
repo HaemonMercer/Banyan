@@ -1,0 +1,34 @@
+# 測試用的第二個 Banyan Station：和正式的 banyan-station 同時跑、互不影響
+#
+#   cd station && docker compose -f compose.test.yml up -d --build   → http://localhost:9301/、/console/
+#   docker compose -f compose.test.yml down        停掉（資料留著）
+#   docker compose -f compose.test.yml down -v     停掉並清空測試資料
+#
+# 注意：station/.env 是正式 Station 的設定（STATION_DATA_DIR 指向真的資料），compose 會自動讀它，
+# 所以這裡一律不用 STATION_DATA_DIR／STATION_HOST_PORT，只用 STATION_TEST_* 開頭的變數。
+# 映像是 banyan-station:test，重建它不會換掉正式版用的 banyan-station:latest。
+name: banyan-station-test
+
+services:
+  station:
+    build:
+      context: ..
+      dockerfile: station/Dockerfile
+    image: banyan-station:test
+    container_name: banyan-station-test
+    restart: unless-stopped
+    ports:
+      - "${STATION_TEST_PORT:-9301}:9300"
+    environment:
+      # 標成測試用：開發中的 Banyan（npm run tauri dev 等）只連 env 是 test 的 Station，正式版反過來不連它
+      STATION_ENV: test
+      # 不設就在網頁的設定精靈建立第一個管理員
+      STATION_ADMIN: ${STATION_TEST_ADMIN:-}
+      STATION_PASSWORD: ${STATION_TEST_PASSWORD:-}
+      STATION_MAX_UPLOAD_MB: ${STATION_TEST_MAX_UPLOAD_MB:-16384}
+    volumes:
+      # 固定用自己的 Docker volume，不碰正式的資料夾
+      - station-test-data:/data
+
+volumes:
+  station-test-data:

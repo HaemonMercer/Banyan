@@ -138,10 +138,11 @@ export function resolveMedia(html: string): string {
 }
 
 /** 顯示用的 HTML 清理設定：允許影片，允許 Tauri 的 asset 網址。 */
+/** DOMPurify 的設定。`code:` 是 Git 提交筆記的程式碼引用（`git/codeRef.ts`），不留下來的話編輯一次連結就不見了 */
 export const PURIFY = {
   ADD_TAGS: ["video", "source"],
   ADD_ATTR: ["controls", "preload", "playsinline", "loop", "muted", "poster"],
-  ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|tel|asset|blob):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
+  ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|tel|asset|blob|code):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
 };
 
 const escapeAttr = (s: string) =>

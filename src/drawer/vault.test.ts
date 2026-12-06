@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { looksWiped, vaultCandidates } from "./vault";
+import { clearVaultCache, DEFAULT_URL, forgetVaultDevice, looksWiped, vaultCandidates } from "./vault";
+import { idbGet, idbSet } from "../vault/idb";
+import { idbDocStore } from "../vault/idbDocs";
 import type { Library } from "./model";
 
 describe("vaultCandidates", () => {
@@ -51,5 +53,32 @@ describe("新的（空的）資料夾不能把 Vault 上的資料刪光", () => 
   });
   it("第一次同步（什麼都不記得）不算", () => {
     expect(looksWiped({ since: 0, base: {} }, lib(0), [{}])).toBe(false);
+  });
+});
+
+// 測試環境沒有 IndexedDB、localStorage：走記憶體的退路，設定是預設的（網址 DEFAULT_URL、沒有帳號）
+describe("登出並清除資料", () => {
+  const stateKey = `banyan.vaultState:${DEFAULT_URL}|`;
+
+  it("只刪和 Vault 上一樣的，沒送上去的修改留著，再忘掉同步狀態與索引", async () => {
+    const pages = idbDocStore("pages", "clear-test");
+    await pages.write("Synced", "same as the Vault");
+    await pages.write("Edited", "changed on this device");
+    await pages.write("New", "never sent");
+    await idbSet(stateKey, {
+      since: 5,
+      folder: "",
+      base: { "pages/Synced": { rev: 1, data: { text: "same as the Vault" } }, "pages/Edited": { rev: 1, data: { text: "old" } } },
+    });
+    await idbSet(`index|${DEFAULT_URL}||`, { entries: {} });
+    await idbSet(`adopted|${DEFAULT_URL}||`, true);
+
+    expect(await clearVaultCache({ pages }, "")).toEqual({ removed: 1, kept: 2 });
+    expect((await pages.list()).sort()).toEqual(["Edited", "New"]);
+
+    await forgetVaultDevice("");
+    expect(await idbGet(stateKey)).toBeUndefined();
+    expect(await idbGet(`index|${DEFAULT_URL}||`)).toBeUndefined();
+    expect(await idbGet(`adopted|${DEFAULT_URL}||`)).toBeUndefined();
   });
 });

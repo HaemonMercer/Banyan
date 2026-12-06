@@ -33,7 +33,7 @@ import {
   GripIcon,
 } from "../editor/icons";
 import { citeItem, citeLabel, citeReference, citeRemark, citeStamp, remarkTitle, subscribeCites, suggestAnnotations, suggestCites } from "../drawer/citeRef";
-import { isAnnotation } from "../drawer/model";
+import { isAnnotation, type Item } from "../drawer/model";
 import { fetchMissingMedia, isStreamUrl, kindOf, mediaName, mediaUrl, saveMedia, streamUrl } from "../editor/media";
 import { parseDiagram } from "./draw";
 import { loadImages, pngBlob, toSvg } from "./drawExport";
@@ -110,7 +110,10 @@ import {
   withCite,
   withoutCite,
   taskRef,
+  cardCites,
+  sectionCites,
 } from "./board";
+import { openItemBoard } from "../drawer/itemBoards";
 import { TaskGlyph } from "../bujo/TaskGlyph";
 import { addTaskRow, clearDoneRows, dropDepths, indentTaskRow, moveTaskRow, removeTaskRow, setTaskRowText, setTaskTitle, taskProgress, taskRows, taskTitle, toggleTaskRow } from "./taskCard";
 import { embedUrl, fitMediaSize, mediaFromUrl, resizeKeepRatio } from "./boardMedia";
@@ -225,6 +228,13 @@ interface Props {
   desk?: DeskTarget;
   /** 打開這個檔案的 Tasks（送到 Tasks 之後按 Open） */
   onOpenTasks?: () => void;
+  /** 別處的東西（文獻區段、某天白板上的卡片）看起來和原本一模一樣，只有選取時才標出來自哪一天（Drawer 條目的白板） */
+  quietRefs?: boolean;
+  /**
+   * 使用者明確刪掉卡片（Delete 鍵、工具列的垃圾桶、右鍵的 Remove）：在接著的 `onWrite` 之前呼叫。
+   * 剪下、刪頁面時拿掉指向它的卡片不算（Drawer 條目的白板靠它決定要不要連那天白板上的原本那張一起刪）。
+   */
+  onDeleteCards?: () => void;
 }
 
 const refKey = (r: CardRef) =>
@@ -238,7 +248,9 @@ const refKey = (r: CardRef) =>
           ? `card:${r.date}:${r.card}`
           : r.kind === "annot"
             ? `annot:${r.name.toLowerCase()}`
-            : "";
+            : r.kind === "daysection"
+              ? `section:${r.date}:${r.section}`
+              : "";
 
 export function Whiteboard(props: Props) {
   const { name, pages, journals, now, json, onWrite } = props;
@@ -514,6 +526,8 @@ export function Whiteboard(props: Props) {
   const [picker, setPicker] = useState<Picker | null>(null);
   /** 引用 Drawer 文獻的搜尋框（右鍵選單的 Cite from Drawer…）：要加到哪幾張卡片 */
   const [citePick, setCitePick] = useState<{ x: number; y: number; ids: string[] } | null>(null);
+  /** 文獻區段的條目搜尋框：section 是要改引用的區段；沒有就是新增一個（at 是畫布座標，沒有＝包住選取的卡片或畫面中央） */
+  const [litPick, setLitPick] = useState<{ x: number; y: number; section?: string; at?: { x: number; y: number } } | null>(null);
   /** Insert ▸ Annotation：挑 Drawer 的標註放到 at（畫布座標）；x、y 是挑選器在畫面上的位置 */
   const [annotPick, setAnnotPick] = useState<{ x: number; y: number; at: { x: number; y: number } } | null>(null);
   // 文獻庫或引用格式改了，卡片下方的引用跟著重畫
@@ -1309,7 +1323,10 @@ export function Whiteboard(props: Props) {
       setCam(zoomAt(camRef.current, 1, v.w / 2, v.h / 2));
     } else if (e.shiftKey && e.code === "Digit1") fit();
     else if (e.key === "Delete" || e.key === "Backspace") {
-      if (selRef.current.length) apply(removeItems(boardRef.current, selRef.current));
+      if (selRef.current.length) {
+        props.onDeleteCards?.();
+        apply(removeItems(boardRef.current, selRef.current));
+      }
     } else if (e.key === "Escape") {
       select([]);
       setMenu(null);
@@ -1382,9 +1399,11 @@ export function Whiteboard(props: Props) {
     if (!focusId) return;
     const t = setTimeout(() => {
       const c = boardRef.current.cards.find((x) => x.id === focusId);
-      if (!c) return;
-      select([c.id]);
-      centerOn(rectOf(c));
+      // 也可以是區段（條目白板上的文獻區段卡片打開那天的白板）
+      const s = c ? null : boardRef.current.sections.find((x) => x.id === focusId);
+      if (!c && !s) return;
+      select([focusId]);
+      centerOn(c ? rectOf(c) : s!);
     }, 60);
     return () => clearTimeout(t);
   }, [focusId]);
@@ -1418,6 +1437,7 @@ export function Whiteboard(props: Props) {
   /** 在畫布座標 at 新增一種東西（工具列的 Insert 用畫面中央，右鍵選單用按的位置） */
   const insertAt = (kind: InsertKind, at: { x: number; y: number }) => {
     if (kind === "section") newSection({ x: at.x + 320, y: at.y + 200 });
+    else if (kind === "litsection") pickLitSection({ x: at.x + 320, y: at.y + 200 });
     else if (kind === "map") addMindMap({ x: at.x, y: at.y });
     else if (kind === "media") pickMedia(at);
     else if (kind === "code") newCode(at.x, at.y);
@@ -1608,7 +1628,8 @@ export function Whiteboard(props: Props) {
     if (cardEdit || e.target !== rootRef.current || !selRef.current.length) return;
     e.preventDefault();
     e.clipboardData.setData("text/plain", clipText(copyItems(boardRef.current, selRef.current, heightsRef.current)));
-    if (cut) removeSelected();
+    // 剪下不算刪掉（不呼叫 onDeleteCards：條目的白板上剪下貼上是搬動，不能連那天的原本那張一起刪）
+    if (cut) apply(removeItems(boardRef.current, selRef.current));
   };
   /** 貼上複製的內容：整體的中心放在 at */
   const pasteClip = (clip: Board, at: { x: number; y: number }) => {
@@ -1710,20 +1731,38 @@ export function Whiteboard(props: Props) {
     const cards = selectedCards();
     if (!cards.length) return;
     if (!props.onSend) return;
-    const title = props.onSend(cards, to);
+    // 文獻區段裡的卡片：區段的引用也算這張卡片的（送到 Dock 寫成 [[@…]]）
+    const filed = sectionCites(boardRef.current, heightsRef.current);
+    const title = props.onSend(
+      cards.map((c) => (filed.has(c.id) ? { ...c, cites: cardCites(c, filed) } : c)),
+      to,
+    );
     setSent({ title, doc: "doc" in to ? to.doc : null, n: cards.length, tasks: "tasks" in to });
     focusCanvas();
   };
 
-  const newSection = (at?: { x: number; y: number }) => {
+  const newSection = (at?: { x: number; y: number }, cite?: string) => {
     const b = boardRef.current;
     const picked = b.cards.filter((c) => selRef.current.includes(c.id)).map(rectOf);
     const c = at ?? viewCenter();
     const r = sectionAround(picked) ?? { x: c.x - 320, y: c.y - 200, w: 640, h: 400 };
-    const res = addSection(b, r);
-    apply(res.board);
+    // 文獻區段：標題先用條目的標題（之後可以改），區段裡的卡片都算引用它
+    const item = cite ? citeItem(`@${cite}`) : null;
+    const t = item?.title.trim().replace(/\s+/g, " ") || "Untitled";
+    const res = addSection(b, r, item ? (t.length > 80 ? t.slice(0, 79) + "…" : t) : "Section");
+    apply(cite ? updateSection(res.board, res.id, { cite }) : res.board);
     select([res.id]);
-    setEditTitle(res.id);
+    if (!cite) setEditTitle(res.id);
+  };
+  /**
+   * 新增文獻區段：先選 Drawer 的條目。at 是新區段的中心（畫布座標，和 `newSection` 一樣；沒有＝包住選取的卡片或畫面中央），
+   * 搜尋框開在那附近（沒有 at 就開在畫面上方）。
+   */
+  const pickLitSection = (at?: { x: number; y: number }) => {
+    const cam = camRef.current;
+    const v = viewport();
+    const p = at ? { x: (at.x - 320) * cam.zoom + cam.x, y: (at.y - 200) * cam.zoom + cam.y } : { x: v.w / 2 - 180, y: 80 };
+    setLitPick({ x: Math.min(Math.max(8, p.x), v.w - 368), y: Math.max(8, p.y), at });
   };
 
   /** 放一張心智圖（at：左上角；null＝畫面中央，或既有內容的右邊），選取它並讓畫面對準它。 */
@@ -1738,7 +1777,10 @@ export function Whiteboard(props: Props) {
     focusCanvas();
   };
 
-  const removeSelected = () => apply(removeItems(boardRef.current, selRef.current));
+  const removeSelected = () => {
+    props.onDeleteCards?.();
+    apply(removeItems(boardRef.current, selRef.current));
+  };
 
   /* ─── 畫面 ─── */
 
@@ -1747,7 +1789,7 @@ export function Whiteboard(props: Props) {
   const empty = !board.cards.length && !board.sections.length && !board.maps.length;
   /** 選取的卡片與區段（下方的樣式列用） */
   const selectedCardList = useMemo(
-    () => board.cards.filter((c) => selectedSet.has(c.id) && !fixedSize(c.ref) && c.ref.kind !== "code" && c.ref.kind !== "daycard"),
+    () => board.cards.filter((c) => selectedSet.has(c.id) && !fixedSize(c.ref) && c.ref.kind !== "code" && c.ref.kind !== "daycard" && c.ref.kind !== "daysection"),
     [board.cards, selectedSet],
   );
   const selectedSectionList = useMemo(() => board.sections.filter((s) => selectedSet.has(s.id)), [board.sections, selectedSet]);
@@ -1837,6 +1879,7 @@ export function Whiteboard(props: Props) {
           <SectionBox
             key={s.id}
             section={s}
+            cite={(s.cite && citeItem(`@${s.cite}`)) || null}
             selected={selectedSet.has(s.id)}
             editing={editTitle === s.id}
             onRename={(title) => {
@@ -2033,24 +2076,36 @@ export function Whiteboard(props: Props) {
               />
             );
           };
-          return board.cards.map((c) => {
-            if (c.ref.kind !== "daycard") return [renderCard(c, false), chips(c, c.cites)];
-            // 某天白板上的一張卡片：照那張卡片畫（位置、大小是這張的），左上角標出是哪一天的
-            const r = c.ref;
-            const src = dayCardOf(props.dayBoards?.view ?? {}, r.date, r.card);
-            const badge = (
+          // 某天白板上的東西左上角標出是哪一天的（`quietRefs`：只有選取時）
+          const sourceBadge = (c: Card, r: CardRef & { date: string }, title: string, lift = 22) =>
+            !props.quietRefs || selectedSet.has(c.id) ? (
               <button
                 key={`${c.id}:badge`}
                 className="bdc-badge board-ui"
-                style={{ left: c.x, top: c.y - 22 }}
+                style={{ left: c.x, top: c.y - lift }}
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={() => props.onOpen(r)}
-                title="Open this card on its day's whiteboard"
+                title={title}
               >
                 <WhiteboardIcon />
                 {dayTitle(r.date, now)}
               </button>
-            );
+            ) : null;
+          const dayView = props.dayBoards?.view ?? {};
+          // 舊版條目白板上的整個文獻區段（`daysection`）：那天的白板讀到了就換成裡面的卡片（`drawer/itemBoards.ts` 的 `fileSections`），之前先顯示這個
+          const sectionRef = (c: Card, r: Extract<CardRef, { kind: "daysection" }>): React.ReactNode[] => [
+            <div key={c.id} className="board-card daycard-missing" data-id={c.id} style={cardStyle({ ...c, h: c.h ?? 80 })}>
+              <div className="bm-broken">{props.dayBoards?.dates?.has(r.date) ? "Loading…" : `Section not found on ${dayTitle(r.date, now)}`}</div>
+            </div>,
+            sourceBadge(c, r, "Open this section on its day's whiteboard"),
+          ];
+          return board.cards.map((c) => {
+            if (c.ref.kind === "daysection") return sectionRef(c, c.ref);
+            if (c.ref.kind !== "daycard") return [renderCard(c, false), chips(c, c.cites)];
+            // 某天白板上的一張卡片：照那張卡片畫（位置、大小是這張的），左上角標出是哪一天的
+            const r = c.ref;
+            const src = dayCardOf(dayView, r.date, r.card);
+            const badge = sourceBadge(c, r, "Open this card on its day's whiteboard");
             if (!src || src.ref.kind === "daycard") {
               return [
                 <div key={c.id} className="board-card daycard-missing" data-id={c.id} style={cardStyle({ ...c, h: c.h ?? 80 })}>
@@ -2182,6 +2237,7 @@ export function Whiteboard(props: Props) {
                     setInsertOpen(false);
                     // 和原本的工具列一樣：區段包住選取的卡片、心智圖放在預設的位置
                     if (it.id === "section") newSection();
+                    else if (it.id === "litsection") pickLitSection();
                     else if (it.id === "map") addMindMap(null);
                     else insertAt(it.id, viewCenter());
                   }}
@@ -2365,6 +2421,27 @@ export function Whiteboard(props: Props) {
         />
       )}
 
+      {litPick && (
+        <CitePicker
+          x={litPick.x}
+          y={litPick.y}
+          section
+          cited={new Set(litPick.section ? [board.sections.find((x) => x.id === litPick.section)?.cite ?? ""].filter(Boolean) : [])}
+          many={1}
+          onPick={(key) => {
+            const id = litPick.section;
+            setLitPick(null);
+            if (id) apply(updateSection(boardRef.current, id, { cite: key }));
+            else newSection(litPick.at, key);
+            focusCanvas();
+          }}
+          onClose={() => {
+            setLitPick(null);
+            focusCanvas();
+          }}
+        />
+      )}
+
       {citePick && (
         <CitePicker
           x={citePick.x}
@@ -2462,9 +2539,19 @@ export function Whiteboard(props: Props) {
               case "auto-height":
                 return apply(updateCard(b, a.id, { h: null }));
               case "remove":
+                props.onDeleteCards?.();
                 return apply(removeItems(b, selRef.current.length ? selRef.current : [a.id]));
               case "rename":
                 return setEditTitle(a.id);
+              case "file-section":
+                return setLitPick({ x: menu.x, y: menu.y, section: a.id });
+              case "unfile-section":
+                return apply(updateSection(b, a.id, { cite: undefined }));
+              case "open-item-board": {
+                const s = b.sections.find((x) => x.id === a.id);
+                if (s?.cite) openItemBoard(s.cite);
+                return;
+              }
               case "label":
                 return setEditLabel(a.id);
               case "flip":
@@ -3226,9 +3313,10 @@ function canCopyImage(c: Card): boolean {
 
 /* ─── 新增的種類（工具列 Insert ▾ 與右鍵選單共用；便利貼、頁面另外有自己的按鈕） ─── */
 
-type InsertKind = "section" | "map" | "media" | "code" | "task" | "draw" | "table" | "annot";
+type InsertKind = "section" | "litsection" | "map" | "media" | "code" | "task" | "draw" | "table" | "annot";
 const INSERTS: { id: InsertKind; icon: React.ReactNode; label: string; hint: string }[] = [
   { id: "section", icon: <SectionIcon />, label: "Section", hint: "Group cards" },
+  { id: "litsection", icon: <QuoteIcon />, label: "Literature section", hint: "Files its cards under a Drawer item" },
   { id: "map", icon: <MindMapIcon />, label: "Mind map", hint: "Tab / Enter to grow" },
   { id: "media", icon: <ImageIcon />, label: "Image or video", hint: "Or paste one" },
   { id: "code", icon: <span className="bt-code">{"</>"}</span>, label: "Code", hint: "Or paste a ``` block" },
@@ -3475,11 +3563,12 @@ function SendMenu(props: {
 
 /* ─── 區段 ─── */
 
-function SectionBox(props: { section: Section; selected: boolean; editing: boolean; onRename: (t: string | null) => void }) {
+function SectionBox(props: { section: Section; cite: Item | null; selected: boolean; editing: boolean; onRename: (t: string | null) => void }) {
   const s = props.section;
+  const it = props.cite;
   return (
     <div
-      className={`board-section${props.selected ? " selected" : ""}${s.color ? ` c-${s.color}` : ""}${lookClass(s)}`}
+      className={`board-section${props.selected ? " selected" : ""}${s.color ? ` c-${s.color}` : ""}${s.cite ? " cited" : ""}${lookClass(s)}`}
       style={
         {
           left: s.x,
@@ -3497,6 +3586,19 @@ function SectionBox(props: { section: Section; selected: boolean; editing: boole
           s.title || "Section"
         )}
       </div>
+      {s.cite && (
+        // 文獻區段：引用的條目，點了打開條目的白板（這個區段也在那裡）
+        <button
+          className={`bs-cite board-ui${it ? "" : " missing"}`}
+          onPointerDown={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+          onClick={() => openItemBoard(s.cite!)}
+          title={it ? `${citeReference(it)}\nEverything in this section is filed under this item · click to open its whiteboard` : `@${s.cite} isn't in your Drawer`}
+        >
+          <QuoteIcon />
+          <span>{it ? citeLabel(it) : `@${s.cite}`}</span>
+        </button>
+      )}
       <span className="bs-resize" data-resize={s.id} />
     </div>
   );
@@ -3750,6 +3852,8 @@ function CitePicker(props: {
   cited: Set<string>;
   /** 要加到幾張卡片 */
   many: number;
+  /** 文獻區段：只列條目（不列備註） */
+  section?: boolean;
   /** 只列標註（Insert ▸ Annotation，放一張標註卡片；cited 是已經在白板上的） */
   annots?: boolean;
   onPick: (key: string) => void;
@@ -3758,7 +3862,10 @@ function CitePicker(props: {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const ref = useRef<HTMLDivElement>(null);
-  const items = useMemo(() => (props.annots ? suggestAnnotations(query, 30) : suggestCites(query, 30)), [query, props.annots]);
+  const items = useMemo(
+    () => (props.annots ? suggestAnnotations(query, 30) : props.section ? suggestCites(query, 60).filter((it) => !it.key.includes("#")).slice(0, 30) : suggestCites(query, 30)),
+    [query, props.annots, props.section],
+  );
   const has = (k: string) => [...props.cited].some((x) => x.toLowerCase() === k.toLowerCase());
   // 先選到還沒引用的那一筆（Enter 不會白按）
   useEffect(() => setActive(Math.max(0, items.findIndex((it) => !has(it.key)))), [items]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -3788,7 +3895,9 @@ function CitePicker(props: {
         placeholder={
           props.annots
             ? "Search annotations: quote, comment, title or author"
-            : props.many > 1
+            : props.section
+              ? "File this section under a Drawer item: title, author, year or key"
+              : props.many > 1
               ? `Cite on ${props.many} cards: search your Drawer`
               : "Search your Drawer: title, author, year, key or remark"
         }
@@ -3840,7 +3949,7 @@ function CitePicker(props: {
               <span className="label">{it.title}</span>
               {it.detail && <span className="cp-detail">{it.detail}</span>}
             </span>
-            {has(it.key) ? <span className="bp-tag">{props.annots ? "On board" : "Cited"}</span> : <span className="bp-hint">@{it.key}</span>}
+            {has(it.key) ? <span className="bp-tag">{props.annots ? "On board" : props.section ? "Filed" : "Cited"}</span> : <span className="bp-hint">@{it.key}</span>}
           </button>
         ))}
       </div>
@@ -3850,7 +3959,7 @@ function CitePicker(props: {
           <kbd>↓</kbd> choose
         </span>
         <span>
-          <kbd>Enter</kbd> {props.annots ? "place" : "cite"}
+          <kbd>Enter</kbd> {props.annots ? "place" : props.section ? "file" : "cite"}
         </span>
         <span>
           <kbd>Esc</kbd> close
@@ -3864,6 +3973,7 @@ function CitePicker(props: {
 
 type MenuAction =
   | { type: "open" | "auto-height" | "remove" | "rename" | "label" | "flip" | "send" | "delete-ref" | "copy-image" | "cite"; id: string }
+  | { type: "file-section" | "unfile-section" | "open-item-board"; id: string }
   | { type: "color"; id: string; color: Color | null }
   | { type: "group" | "fit" }
   | { type: "add-card" | "add-section" | "add-note" | "add-map" | "add-media" | "add-code" | "add-draw" | "add-table"; x: number; y: number }
@@ -3920,7 +4030,7 @@ function BoardMenu(props: {
               <OpenIcon />
             </span>
             <span className="label">
-              {c.ref.kind === "daycard"
+              {c.ref.kind === "daycard" || c.ref.kind === "daysection"
                 ? "Open on its whiteboard"
                 : c.ref.kind === "annot"
                   ? "Open in Drawer"
@@ -3981,7 +4091,7 @@ function BoardMenu(props: {
             <span className="label">Group in a section</span>
           </button>
         )}
-        {!fixedSize(c.ref) && c.ref.kind !== "code" && c.ref.kind !== "daycard" && swatches(c.id, c.color)}
+        {!fixedSize(c.ref) && c.ref.kind !== "code" && c.ref.kind !== "daycard" && c.ref.kind !== "daysection" && swatches(c.id, c.color)}
         <div className="popover-sep" />
         <button className="danger" onClick={() => act({ type: "remove", id: c.id })}>
           <span className="glyph">
@@ -4008,6 +4118,28 @@ function BoardMenu(props: {
           <span className="glyph">✎</span>
           <span className="label">Rename</span>
         </button>
+        {s.cite && (
+          <button onClick={() => act({ type: "open-item-board", id: s.id })} title={`Open the whiteboard of @${s.cite} in Drawer`}>
+            <span className="glyph">
+              <WhiteboardIcon />
+            </span>
+            <span className="label">Open item whiteboard</span>
+          </button>
+        )}
+        <button onClick={() => act({ type: "file-section", id: s.id })} title="Everything in this section counts as citing a Drawer item">
+          <span className="glyph">
+            <QuoteIcon />
+          </span>
+          <span className="label">{s.cite ? "Change Drawer item…" : "File under a Drawer item…"}</span>
+        </button>
+        {s.cite && (
+          <button onClick={() => act({ type: "unfile-section", id: s.id })}>
+            <span className="glyph">
+              <CloseIcon />
+            </span>
+            <span className="label">Stop filing under @{s.cite}</span>
+          </button>
+        )}
         <button onClick={() => act({ type: "copy-image", id: s.id })}>
           <span className="glyph">
             <ImageIcon />

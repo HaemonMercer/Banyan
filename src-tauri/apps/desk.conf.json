@@ -5,7 +5,7 @@
   "identifier": "com.banyan.desk",
   "build": {
     "devUrl": "http://localhost:1440",
-    "beforeDevCommand": "npm run dev -- --port 1440"
+    "beforeDevCommand": "node scripts/free-port.mjs 1440 && npm run dev -- --port 1440"
   },
   "app": {
     "windows": [

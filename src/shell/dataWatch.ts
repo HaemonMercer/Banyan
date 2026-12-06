@@ -6,7 +6,7 @@ import { isNativeApp } from "./platform";
  * 自己寫的也會收到，`refresh` 比對內容後略過。網頁版沒有。
  */
 
-export type ChangedKind = "journals" | "pages" | "dayboards" | "desk" | "drawer" | "styles" | "prefs";
+export type ChangedKind = "journals" | "pages" | "dayboards" | "desk" | "drawer" | "styles" | "prefs" | "gitnotes" | "itemboards";
 
 export interface ChangedDoc {
   kind: ChangedKind;

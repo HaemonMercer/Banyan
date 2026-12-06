@@ -16,6 +16,12 @@ export interface GitOut {
   stderr: string;
 }
 
+/** 資料夾 `git/notes/` 的筆記檔：遠端（`github.com/owner/repo`）與沒有遠端的儲存庫（本機路徑）→ 內容 */
+export interface NoteFiles {
+  remote: Record<string, string>;
+  local: Record<string, string>;
+}
+
 let demo: Promise<typeof import("./demoGit")> | null = null;
 
 function run<T>(cmd: string, args: Args = {}): Promise<T> {
@@ -37,6 +43,10 @@ export const gitApi = {
   status: (repo: string) => run<{ porcelain: string; op: string | null; mergeMsg: string | null }>("git_status", { repo }),
   log: (repo: string, refs: string[], skip: number, limit: number, path?: string) => run<string>("git_log", { repo, refs, skip, limit, path: path ?? null }),
   commitInfo: (repo: string, sha: string) => run<string>("git_commit_info", { repo, sha }),
+  /** 提交裡的所有檔案（`ls-tree -r -z --name-only`） */
+  treeFiles: (repo: string, sha: string) => run<string>("git_tree_files", { repo, sha }),
+  /** 提交裡某個檔案的內容（2 MB 以上回錯誤） */
+  fileAt: (repo: string, sha: string, path: string) => run<string>("git_file_at", { repo, sha, path }),
   commitFiles: (repo: string, sha: string, parent: string | null) => run<string>("git_commit_files", { repo, sha, parent }),
   diff: (repo: string, kind: "unstaged" | "staged" | "untracked" | "commit", files: string[], opts: { sha?: string; parent?: string | null; context?: number } = {}) =>
     run<string>("git_diff", { repo, kind, files, sha: opts.sha ?? null, parent: opts.parent ?? null, context: opts.context ?? null }),
@@ -99,6 +109,13 @@ export const gitApi = {
   /** 每個儲存庫的任務看板（只在這台電腦；tasks.ts 的 TasksFile） */
   tasksRead: () => run<string>("git_tasks_read"),
   tasksWrite: (text: string) => run<void>("git_tasks_write", { text }),
+  /** 提交筆記（只在這台電腦；notes.ts 的 NotesFile） */
+  notesRead: () => run<string>("git_notes_read"),
+  notesWrite: (text: string) => run<void>("git_notes_write", { text }),
+  /** 資料夾 `git/notes/` 的所有筆記檔（遠端的與沒有遠端的） */
+  noteFiles: () => run<NoteFiles>("git_note_files"),
+  /** 寫一個筆記檔（空字串＝刪掉） */
+  noteFileWrite: (key: string, local: boolean, content: string) => run<void>("git_note_write", { key, local, content }),
   /** 訊息提到 T-12 的提交（tasks.ts 的 parseTaskCommits） */
   taskCommits: (repo: string) => run<string>("git_task_commits", { repo }),
   /** GitHub REST API（只有 issues；權杖由 Rust 從認證管理員拿） */

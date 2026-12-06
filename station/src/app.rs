@@ -11,6 +11,31 @@ use crate::monitor::Monitor;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// 這台 Station 是正式的還是測試的（環境變數 `STATION_ENV=test`，`compose.test.yml` 有設）。
+/// `/api/v1/hello` 回傳它：開發中的 Banyan 只連 `test`，正式版不連 `test`（`vault.ts` 的 `serverFits`）。
+pub fn station_env() -> &'static str {
+    env_kind(std::env::var("STATION_ENV").ok().as_deref())
+}
+
+fn env_kind(v: Option<&str>) -> &'static str {
+    match v.map(|s| s.trim().to_ascii_lowercase()) {
+        Some(s) if s == "test" => "test",
+        _ => "production",
+    }
+}
+
+#[cfg(test)]
+mod env_tests {
+    #[test]
+    fn only_test_is_test() {
+        assert_eq!(super::env_kind(Some("test")), "test");
+        assert_eq!(super::env_kind(Some(" TEST ")), "test");
+        assert_eq!(super::env_kind(None), "production");
+        assert_eq!(super::env_kind(Some("")), "production");
+        assert_eq!(super::env_kind(Some("staging")), "production");
+    }
+}
+
 pub struct App {
     pub db: Db,
     pub data_dir: PathBuf,

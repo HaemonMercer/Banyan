@@ -10,6 +10,8 @@
 //!   desk/<名稱>.json                 ⇄ desk/<名稱>
 //!   desk/templates/<名稱>.json       ⇄ templates/<名稱>
 //!   .banyan/styles/block-styles.json ⇄ styles/main
+//!   git/notes/<遠端>.json            ⇄ gitnotes/<遠端>（Banyan Git 的提交筆記）
+//!   drawer/boards/<條目 id>.json     ⇄ itemboards/<條目 id>（Drawer 條目的白板）
 //!   drawer/library.json              ⇄ items、collections、folders、files 一筆一筆
 //!   media/<檔名>                     ⇄ 媒體檔（同一個資料夾，不用搬）
 
@@ -77,6 +79,8 @@ pub fn write(root: &Path, p: &MirrorPlan) -> (usize, Vec<String>) {
             "desk" => data::desk_write(root, &d.id, text),
             "templates" => data::desk_template_write(root, &d.id, text),
             "styles" if d.id == "main" => data::styles_write(root, text),
+            "gitnotes" => data::git_note_write(root, &d.id, text),
+            "itemboards" => data::item_board_write(root, &d.id, text),
             _ => continue,
         };
         match r {
@@ -130,6 +134,12 @@ pub fn scan(root: &Path) -> Result<(Vec<Value>, Vec<(String, std::path::PathBuf)
         doc("templates", &t, data::desk_template_read(root, &t)?);
     }
     doc("styles", "main", data::styles_read(root)?);
+    for r in data::git_note_list(root)? {
+        doc("gitnotes", &r, data::git_note_read(root, &r)?);
+    }
+    for i in data::item_board_list(root)? {
+        doc("itemboards", &i, data::item_board_read(root, &i)?);
+    }
     let lib = data::drawer_read(root)?;
     if !lib.trim().is_empty() {
         match serde_json::from_str::<Map<String, Value>>(&lib) {
@@ -185,12 +195,13 @@ mod tests {
                     json!({ "op": "upsert", "kind": "journals", "id": "2026-12-05", "data": { "id": "2026-12-05", "text": "# Today" } }),
                     json!({ "op": "upsert", "kind": "pages", "id": "Template/Journal", "data": { "id": "Template/Journal", "text": "- " } }),
                     json!({ "op": "upsert", "kind": "items", "id": "smith2020", "data": { "id": "smith2020", "title": "A book" } }),
+                    json!({ "op": "upsert", "kind": "gitnotes", "id": "github.com/amy/app", "data": { "id": "github.com/amy/app", "text": "{}" } }),
                 ],
             )?;
             let p = plan(c, "amy", false)?;
             let (n, errors) = write(root, &p);
             assert!(errors.is_empty(), "{errors:?}");
-            assert_eq!(n, 3);
+            assert_eq!(n, 4);
             done(c, "amy", p.top)?;
             assert!(plan(c, "amy", false)?.docs.is_empty());
             Ok(())
@@ -199,7 +210,9 @@ mod tests {
         assert_eq!(std::fs::read_to_string(root.join("journals/2026_12_05.md")).unwrap(), "# Today");
         let (ops, _, skipped) = scan(root).unwrap();
         assert!(skipped.is_empty());
-        assert_eq!(ops.len(), 3);
+        assert_eq!(ops.len(), 4);
         assert!(ops.iter().any(|o| o["id"] == "Template/Journal"));
+        assert_eq!(std::fs::read_to_string(root.join("git/notes/github.com%2Famy%2Fapp.json")).unwrap(), "{}");
+        assert!(ops.iter().any(|o| o["kind"] == "gitnotes" && o["id"] == "github.com/amy/app"));
     }
 }

@@ -1,13 +1,14 @@
 import { useMemo, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { isDesktop, isNativeApp } from "../shell/platform";
+import { isDesktop, isNativeApp, TEST_BUILD } from "../shell/platform";
 import { call, hasBackend, WEB } from "../shell/backend";
 import { MEDIA_PART, mediaUrl, mediaWriter, setMediaFetcher, setMediaStreamer } from "../editor/media";
 import { trackTransfer } from "../editor/transfers";
 import type { Library } from "./model";
-import { applyServer, emptyState, keyOf, planPush, pushedChanges, type Op, type ServerRecord, type SyncState } from "./vaultSync";
+import { applyServer, emptyState, keyOf, KINDS, planPush, pushedChanges, type Op, type ServerRecord, type SyncState } from "./vaultSync";
 import { othersOnline, startLive, stopLive } from "./vaultLive";
-import { applyDocChanges, DOC_KINDS, isDocKind, mediaRefs, planDocPush, sentTexts, type DocKind } from "./vaultDocs";
+import { serverFetch, serverFits, WrongServer } from "./vaultServer";
+import { applyDocChanges, DOC_KINDS, isDocKind, mediaRefs, OPT_IN_KINDS, planDocPush, sentTexts, type DocKind } from "./vaultDocs";
 import type { DocStore } from "../journal/useJournals";
 import { META_VERSION, docMeta, isMetaKind, type MetaKind } from "../vault/docMeta";
 import { idbAvailable, idbGet, idbSet, idbWrite, persistStorage } from "../vault/idb";
@@ -137,7 +138,8 @@ export function spacePrefix(): string {
 const CONFIG_KEY = spacePrefix() ? `banyan.vault@${spacePrefix()}` : "banyan.vault";
 const DEVICE_KEY = "banyan.vaultDevice";
 const STATE_PREFIX = "banyan.vaultState:";
-export const DEFAULT_URL = "http://localhost:9300";
+/** 測試版預設連測試用的 Station（`station/compose.test.yml` 開在 9301） */
+export const DEFAULT_URL = TEST_BUILD ? "http://localhost:9301" : "http://localhost:9300";
 const INTERVAL = 60_000;
 const AFTER_EDIT = 3_000;
 /** 有別人同時在線上時，修改要快一點送出（多人同時編輯） */
@@ -273,8 +275,14 @@ function saveState(cfg: VaultConfig, state: SyncState, folder: string) {
 
 async function request(url: string, init: RequestInit): Promise<Response> {
   try {
-    return await fetch(url, init);
-  } catch {
+    return await serverFetch(url, init);
+  } catch (e) {
+    if (e instanceof WrongServer) {
+      // 測試版連到正式的伺服器（或反過來）：這台算登出，什麼都不送
+      if (loadVaultConfig().on) saveVaultConfig({ ...loadVaultConfig(), on: false, token: "" });
+      stopLive();
+      throw e;
+    }
     throw new Error(`Couldn't reach ${new URL(url).origin}`);
   }
 }
@@ -326,10 +334,77 @@ interface ServerConflict {
   device: string;
 }
 
-/** 這一輪讀得到的文件（還沒讀完的種類不在裡面） */
+/* ─── 伺服器認得的種類 ─── */
+
+/** 伺服器 `/api/v1/hello` 的 `kinds`（讀不到是 null：不送 `OPT_IN_KINDS`）；過一陣子重新問（伺服器可能更新了） */
+let serverKinds: { url: string; at: number; kinds: Set<string> | null } | null = null;
+const KINDS_TTL = 10 * 60_000;
+
+async function loadServerKinds(cfg: VaultConfig): Promise<void> {
+  const url = base(cfg.url);
+  if (serverKinds?.url === url && serverKinds.kinds && Date.now() - serverKinds.at < KINDS_TTL) return;
+  let kinds: Set<string> | null = null;
+  try {
+    const o = await (await request(`${url}/api/v1/hello`, {})).json();
+    if (Array.isArray(o?.kinds)) kinds = new Set(o.kinds.filter((k: unknown): k is string => typeof k === "string"));
+  } catch {
+    /* 舊的伺服器或連不上：只同步大家都認得的種類 */
+  }
+  serverKinds = { url, at: Date.now(), kinds };
+}
+
+/** 這個種類這台伺服器收不收 */
+const serverTakes = (kind: DocKind) => !OPT_IN_KINDS.includes(kind) || !!serverKinds?.kinds?.has(kind);
+/** 拉變更時要哪些 `OPT_IN_KINDS`（`&with=gitnotes`） */
+const withKinds = () => {
+  const w = OPT_IN_KINDS.filter((k) => serverKinds?.kinds?.has(k));
+  return w.length ? `&with=${w.join(",")}` : "";
+};
+/**
+ * 第一次要某個 `OPT_IN_KINDS`（例如這台剛更新成認得 `gitnotes` 的版本）：伺服器以前沒給這台，
+ * 這台的 since 卻已經走過那些紀錄，所以從頭拉一次那個種類（只拉它，不動 since）。每個種類每個資料夾一次；
+ * 這一輪是從頭同步的（since 0）就不用。回傳拉到幾筆。
+ */
+async function catchUpOptIn(cfg: VaultConfig, host: VaultHost, folder: string, fromZero: boolean, apply: (changes: ServerRecord[]) => void): Promise<number> {
+  let n = 0;
+  const kinds = serverKinds?.kinds;
+  if (!kinds) return 0;
+  for (const kind of OPT_IN_KINDS) {
+    // 這台沒有這種文件（不是桌面版）或還沒讀好：下次再說
+    if (!kinds.has(kind) || !host.docs[kind]?.get()) continue;
+    const key = `caughtup|${base(cfg.url)}|${cfg.user}|${folder}|${kind}`;
+    if (fromZero) {
+      await idbSet(key, true);
+      continue;
+    }
+    if (await idbGet<boolean>(key)) continue;
+    const skip = [...kinds].filter((k) => k !== kind).join(",");
+    const got: ServerRecord[] = [];
+    let since = 0;
+    for (;;) {
+      const page = await api<{ next: number; more: boolean; changes: ServerRecord[] }>(
+        cfg,
+        `/api/v1/sync?since=${since}&skip=${encodeURIComponent(skip)}&with=${kind}&device=${encodeURIComponent(deviceId())}&name=${encodeURIComponent(deviceName())}`,
+      );
+      got.push(...page.changes.filter((c) => c.kind === kind));
+      since = page.next;
+      if (!page.more) break;
+    }
+    apply(got);
+    n += got.length;
+    await idbSet(key, true);
+  }
+  return n;
+}
+
+/** Drawer 的紀錄（其他種類——包括這一版還不認得的——不交給 `applyServer`） */
+const isLibraryKind = (k: string) => (KINDS as string[]).includes(k);
+
+/** 這一輪讀得到的文件（還沒讀完的種類、伺服器不收的種類不在裡面） */
 function docSnapshot(host: VaultHost): [DocKind, DocSource, Record<string, string>][] {
   const out: [DocKind, DocSource, Record<string, string>][] = [];
   for (const kind of DOC_KINDS) {
+    if (!serverTakes(kind)) continue;
     const src = host.docs[kind];
     const all = src?.get();
     if (src && all) out.push([kind, src, all]);
@@ -367,6 +442,7 @@ function withMeta(op: Op): Op {
 }
 
 async function syncOnce(cfg: VaultConfig, host: VaultHost): Promise<void> {
+  await loadServerKinds(cfg);
   if (host.lazy) return syncLazy(cfg, host);
   // 剛登入、App 還沒重新載入成用到才下載：不要用整份同步（會把 Vault 上的全部拉到這台），等重新載入
   if (vaultLazy()) return;
@@ -379,7 +455,7 @@ async function syncOnce(cfg: VaultConfig, host: VaultHost): Promise<void> {
   /** 套用伺服器的變更：Drawer 的進文獻庫，文件的寫回各自的來源 */
   const apply = (changes: ServerRecord[], sent?: Map<string, unknown>) => {
     if (!changes.length) return;
-    const lib = changes.filter((c) => !isDocKind(c.kind));
+    const lib = changes.filter((c) => isLibraryKind(c.kind));
     if (lib.length) {
       host.modify((l) => {
         const r = applyServer(l, state, lib, sent as Map<string, Record<string, unknown>> | undefined);
@@ -398,14 +474,15 @@ async function syncOnce(cfg: VaultConfig, host: VaultHost): Promise<void> {
   // 所有分頁拉完才一起套用：條目指向的收藏、檔案指向的資料夾可能在後面的分頁，先套用會被 `parseLibrary` 當成不存在而拿掉
   const pulledChanges: ServerRecord[] = [];
   let since = state.since;
+  const fromZero = since === 0;
   for (;;) {
-    const page = await api<{ next: number; more: boolean; changes: ServerRecord[] }>(cfg, `/api/v1/sync?since=${since}&device=${encodeURIComponent(deviceId())}&name=${encodeURIComponent(deviceName())}`);
+    const page = await api<{ next: number; more: boolean; changes: ServerRecord[] }>(cfg, `/api/v1/sync?since=${since}${withKinds()}&device=${encodeURIComponent(deviceId())}&name=${encodeURIComponent(deviceName())}`);
     pulledChanges.push(...page.changes);
     since = page.next;
     if (!page.more) break;
   }
   apply(pulledChanges);
-  const pulled = pulledChanges.length;
+  const pulled = pulledChanges.length + (await catchUpOptIn(cfg, host, folder, fromZero, apply));
   state = { ...state, since };
   saveState(cfg, state, folder);
   // 推（文件帶著索引，用到才下載的裝置不必下載內容就有索引）
@@ -563,6 +640,7 @@ export function vaultDocStore(kind: MetaKind, local: DocStore): DocStore {
     lazy: {
       digests: () => (ixLoaded ? live() : null),
       deleted: (key) => !!ix.entries[keyOf(kind, key)]?.deleted,
+      local: (key) => local.read(key),
       subscribe: (cb) => {
         ixListeners.add(cb);
         return () => void ixListeners.delete(cb);
@@ -586,7 +664,7 @@ async function syncLazy(cfg: VaultConfig, host: VaultHost): Promise<void> {
   fetchedBase.clear();
   const apply = (changes: ServerRecord[], sent?: Map<string, unknown>) => {
     if (!changes.length) return;
-    const lib = changes.filter((c) => !isDocKind(c.kind));
+    const lib = changes.filter((c) => isLibraryKind(c.kind));
     if (lib.length) {
       host.modify((l) => {
         const r = applyServer(l, state, lib, sent as Map<string, Record<string, unknown>> | undefined);
@@ -699,10 +777,11 @@ async function syncLazy(cfg: VaultConfig, host: VaultHost): Promise<void> {
   // 所有分頁拉完才一起套用（理由同 `syncOnce`：參照的收藏、資料夾可能在後面的分頁）
   const eager: ServerRecord[] = [];
   let since = state.since;
+  const fromZero = since === 0;
   for (;;) {
     const page = await api<{ next: number; more: boolean; changes: ServerRecord[] }>(
       cfg,
-      `/api/v1/sync?since=${since}&skip=${LAZY_KINDS.join(",")}&device=${encodeURIComponent(deviceId())}&name=${encodeURIComponent(deviceName())}`,
+      `/api/v1/sync?since=${since}&skip=${LAZY_KINDS.join(",")}${withKinds()}&device=${encodeURIComponent(deviceId())}&name=${encodeURIComponent(deviceName())}`,
     );
     // 不認得 skip 的伺服器：用到才下載的種類在這裡不處理（看索引）
     eager.push(...page.changes.filter((c) => !isLazyKind(c.kind)));
@@ -710,7 +789,7 @@ async function syncLazy(cfg: VaultConfig, host: VaultHost): Promise<void> {
     if (!page.more) break;
   }
   apply(eager);
-  let pulled = eager.length;
+  let pulled = eager.length + (await catchUpOptIn(cfg, host, folder, fromZero, apply));
   state = { ...state, since };
   saveState(cfg, state, folder);
   pulled += await pullIndex(cfg);
@@ -885,12 +964,13 @@ const OFFLINE_BATCH = 50;
 
 /**
  * 清掉下載過的文件（Notion 的「清除快取」）：只刪和 Vault 上一樣、這台沒改過的；還沒送上去的修改一律留著。
- * 不碰 Vault。回傳清掉幾份；之後重新載入（記憶體裡的文件也要重新讀）。
+ * 不碰 Vault。回傳清掉幾份（`removed`）、留下幾份（`kept`：有內容、和 Vault 上的不一樣）；之後重新載入（記憶體裡的文件也要重新讀）。
  */
-export async function clearVaultCache(locals: Partial<Record<MetaKind, DocStore>>, folder: string): Promise<number> {
+export async function clearVaultCache(locals: Partial<Record<MetaKind, DocStore>>, folder: string): Promise<{ removed: number; kept: number }> {
   const cfg = loadVaultConfig();
   const state = await loadState(cfg, folder);
-  let n = 0;
+  let removed = 0;
+  let kept = 0;
   for (const kind of LAZY_KINDS) {
     const local = locals[kind];
     if (!local) continue;
@@ -899,11 +979,33 @@ export async function clearVaultCache(locals: Partial<Record<MetaKind, DocStore>
       const text = await local.read(id).catch(() => null);
       if (typeof b === "string" && text === b) {
         await local.write(id, "");
-        n++;
-      }
+        removed++;
+      } else if (text?.trim()) kept++;
     }
   }
-  return n;
+  return { removed, kept };
+}
+
+/**
+ * 忘掉這台在這個 Vault＋帳號＋資料夾的同步資料（登出並清除資料用）：同步狀態（基準版有每份文件的完整內容）、索引（摘要）、
+ * 「整個資料夾送過一次」、打開時間。下次登入就像第一次登入：留下來的文件整個送一次，兩邊不一樣的留這台的版本。
+ * 要在 `disconnectVault` 之後呼叫（同步停了才不會又寫回去）；設定的網址、帳號還在，鍵才算得出來。
+ */
+export async function forgetVaultDevice(folder: string): Promise<void> {
+  const cfg = loadVaultConfig();
+  await stateWrites;
+  dirtyStates.delete(stateKey(cfg));
+  try {
+    localStorage.removeItem(stateKey(cfg));
+  } catch {
+    /* 沒有 localStorage 的舊版狀態 */
+  }
+  await idbWrite([
+    [stateKey(cfg), undefined],
+    [ixKey(cfg, folder), undefined],
+    [adoptedKey(cfg, folder), undefined],
+    [openedKey(folder), undefined],
+  ]);
 }
 
 /* ─── 媒體檔：本機 media/ ↔ Vault（同一個檔名） ─── */
@@ -1228,6 +1330,20 @@ export function syncVaultNow() {
   schedule(0);
 }
 
+/**
+ * 馬上同步一輪並等它結束（登出並清除資料前，先把還沒送的修改送上去）。成功回傳 true；
+ * 沒登入、同步還沒開始、失敗（離線）回傳 false——呼叫的人照樣可以清，沒送上去的文件 `clearVaultCache` 會留著。
+ */
+export async function flushVault(): Promise<boolean> {
+  if (!host || !loadVaultConfig().on) return false;
+  // 正在同步：等它結束再跑一輪（途中的修改可能不在這一輪裡）
+  while (running) await new Promise((r) => setTimeout(r, 100));
+  if (timer) clearTimeout(timer);
+  timer = null;
+  await run();
+  return status.phase === "idle";
+}
+
 export interface UploadAllResult {
   /** 送上去幾份 */
   uploaded: number;
@@ -1257,6 +1373,8 @@ export function uploadAllToVault(): Promise<UploadAllResult> {
 
 /** Vault 預設的埠號 */
 const VAULT_PORT = 9300;
+/** 測試用的 Station（`station/compose.test.yml`）的埠號：測試版先找它 */
+const TEST_PORT = 9301;
 
 /**
  * 可能的伺服器網址，先試的在前：上次用的 → 這台電腦 → 網頁版所在的主機（手機上開的網頁版）→ Tailscale 網路裡上線的機器
@@ -1271,6 +1389,7 @@ export function vaultCandidates(opts: { saved?: string; origin?: string; page?: 
   if (opts.saved) add(opts.saved);
   // 網頁版：這個網站本身可能就是 Vault（Vault 提供的 Banyan 網頁版）
   if (opts.origin) add(opts.origin);
+  if (TEST_BUILD) add(`http://localhost:${TEST_PORT}`);
   add(`http://localhost:${VAULT_PORT}`);
   // 家裡網路的名稱（banyan-vault 的 banyan-lan：mDNS 宣告 banyan.local、80 轉給 Vault）；https 的頁面不能連 http，略過
   const page0 = opts.page;
@@ -1295,7 +1414,9 @@ async function isVault(url: string, ms = 3000): Promise<boolean> {
   const t = setTimeout(() => ctl.abort(), ms);
   try {
     const res = await fetch(`${url}/api/v1/hello`, { signal: ctl.signal });
-    return (await res.json())?.app === "banyan-vault";
+    const o = await res.json();
+    // 測試版只找測試用的 Station，正式版略過測試用的
+    return o?.app === "banyan-vault" && serverFits(o.env, TEST_BUILD);
   } catch {
     return false;
   } finally {

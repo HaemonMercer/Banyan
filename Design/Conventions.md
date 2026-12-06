@@ -95,7 +95,7 @@
 
 1. 用瀏覽器預覽（`.claude/launch.json`，Vite port 1420）操作一次，檢查主控台沒有錯誤，淺色與深色都看過。
 2. 瀏覽器預覽沒有 Rust 後端，也看不到 WebView2 的問題（原生拖放、重畫殘影、剪貼簿）。牽涉到存檔、檔案、拖曳或剪貼簿時，要在 `npm run tauri dev` 裡再確認一次。
-3. 要跑 `npm run tauri dev` 前先停掉預覽，否則 port 1420 被佔用。
+3. `npm run tauri dev` 會自動結束佔著 port 1420 的預覽（`scripts/free-port.mjs`），預覽之後要重開。
 4. 工作紀錄裡寫清楚驗證了什麼、用什麼方式驗證（真實滑鼠、模擬事件、只有測試）。
 
 ## 9. Git

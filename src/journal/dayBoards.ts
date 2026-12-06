@@ -126,6 +126,8 @@ export function describeCard(card: Card, src: CardSources): { title: string; sni
       return { title: `${src.dayTitle(r.date)} whiteboard`, snippet: "" };
     case "daycard":
       return { title: `Card from ${src.dayTitle(r.date)}`, snippet: "" };
+    case "daysection":
+      return { title: `Section from ${src.dayTitle(r.date)}`, snippet: "" };
     case "annot": {
       // Drawer 的標註：原文當標題、評論當摘要
       const rm = citeRemark(r.name);

@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   connectVault,
   disconnectVault,
+  flushVault,
+  forgetVaultDevice,
   listConflicts,
   loadVaultConfig,
   clearVaultCache,
@@ -25,7 +27,7 @@ import { defaultPageStore } from "../pages/pages";
 import { defaultDeskStore } from "../desk/store";
 import { defaultDayBoardStore } from "../journal/dayBoards";
 import { storageInfo } from "../shell/storage";
-import { confirmDialog } from "../ui/dialogs";
+import { alertDialog, confirmDialog, toast } from "../ui/dialogs";
 
 /** 設定畫面的 Vault 區塊：登入（伺服器網址＋密碼）、同步狀態、衝突 */
 export function VaultSection() {
@@ -66,6 +68,9 @@ export function VaultSection() {
             </button>
             <button className="set-btn" onClick={() => void disconnectVault().then(signedOut)}>
               Sign out
+            </button>
+            <button className="set-btn danger" onClick={() => void signOutAndClearData()}>
+              Sign out &amp; clear data
             </button>
           </div>
           {!WEB && (
@@ -246,6 +251,50 @@ function UploadAll() {
 }
 
 /** 清掉下載過的文件（只清和 Vault 一樣的；還沒送上去的修改留著），清完重新載入 */
+/** 下載過的文件在哪裡：和 App 用的快取一樣，網頁版是瀏覽器的 IndexedDB，桌面版是資料夾 */
+async function cacheStores() {
+  const dir = (await storageInfo().catch(() => null))?.dir ?? "";
+  const scope = vaultScope();
+  const locals = WEB
+    ? { journals: idbDocStore("journals", scope), pages: idbDocStore("pages", scope), desk: idbDocStore("desk", scope), dayboards: idbDocStore("dayboards", scope) }
+    : { journals: defaultStore(), pages: defaultPageStore(), desk: defaultDeskStore(), dayboards: defaultDayBoardStore() };
+  return { dir, locals };
+}
+
+/**
+ * 登出並清除這台的資料（Notion 的 Log out：共用的電腦用）：先同步一輪把修改送上去，登出，再刪掉下載過的日記、頁面、白板、
+ * Desk 檔案與這台的同步資料（基準版、索引）。和 Vault 上一樣的才刪，送不上去的修改留著（告訴使用者），下次登入再送。
+ * 不碰 Vault；Drawer 與媒體檔照舊（桌面版登出後它們是本機模式的資料）。最後重新載入。UserMenu 動態載入這個模組來用。
+ */
+export async function signOutAndClearData(): Promise<void> {
+  const ok = await confirmDialog({
+    title: "Sign out and clear data?",
+    message:
+      "Your changes are sent to the Vault first. Then the journals, pages, whiteboards and Desk files downloaded to this device are removed. Nothing is removed from your Vault.",
+    ok: "Sign out & clear",
+    danger: true,
+  });
+  if (!ok) return;
+  const done = toast({ text: "Sending your changes to the Vault…", ms: 60_000 });
+  try {
+    await flushVault();
+    await disconnectVault();
+    const { dir, locals } = await cacheStores();
+    const { kept } = await clearVaultCache(locals, dir);
+    await forgetVaultDevice(dir);
+    done();
+    if (kept)
+      await alertDialog({
+        title: "Some notes were kept",
+        message: `${kept} ${kept === 1 ? "note has" : "notes have"} changes that couldn't be sent to the Vault, so ${kept === 1 ? "it stays" : "they stay"} on this device. ${kept === 1 ? "It's" : "They're"} sent the next time you sign in.`,
+      });
+  } catch (e) {
+    done();
+    await alertDialog({ title: "Couldn't clear all data", message: e instanceof Error ? e.message : String(e) });
+  }
+  location.reload();
+}
+
 function ClearCopies() {
   const [busy, setBusy] = useState(false);
   // 網頁版的快取在瀏覽器裡：顯示用了多少、空間不夠時會不會被清掉（桌面版的快取在資料夾，這個數字不準）
@@ -264,12 +313,7 @@ function ClearCopies() {
     if (!(await confirmDialog({ message: "Remove the notes downloaded to this device? They stay in your Vault and download again when you open them. Changes not yet synced are kept.", ok: "Remove" }))) return;
     setBusy(true);
     try {
-      const dir = (await storageInfo().catch(() => null))?.dir ?? "";
-      // 和 App 用的快取一樣：網頁版是瀏覽器的 IndexedDB，桌面版是資料夾
-      const scope = vaultScope();
-      const locals = WEB
-        ? { journals: idbDocStore("journals", scope), pages: idbDocStore("pages", scope), desk: idbDocStore("desk", scope), dayboards: idbDocStore("dayboards", scope) }
-        : { journals: defaultStore(), pages: defaultPageStore(), desk: defaultDeskStore(), dayboards: defaultDayBoardStore() };
+      const { dir, locals } = await cacheStores();
       await clearVaultCache(locals, dir);
       location.reload();
     } finally {
@@ -397,5 +441,7 @@ const kindLabel = (k: string) =>
       desk: "Desk file",
       templates: "Desk template",
       styles: "Styles",
+      gitnotes: "Git notes",
+      itemboards: "Item board",
     }) as Record<string, string>
   )[k] ?? k;

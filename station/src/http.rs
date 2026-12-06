@@ -28,12 +28,12 @@ use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
-use crate::app::{App, Shared, VERSION};
+use crate::app::{station_env, App, Shared, VERSION};
 use crate::auth::{self, Session};
 use crate::db::{log, now};
 use crate::error::{Error, R, bad, conflict, forbidden, internal, not_found};
 use crate::hub::Person;
-use crate::protocol::{is_kind, kinds, valid_media_name};
+use crate::protocol::{default_search_kinds, is_kind, kinds, pull_skip, valid_media_name};
 use crate::serve::{SendOpts, mime_of, send_file, write_body};
 use crate::{backup, files, links, storage, sync, tasks};
 
@@ -215,7 +215,7 @@ async fn healthz(State(app): State<Shared>) -> R<Json<Value>> {
 
 async fn hello(State(app): State<Shared>) -> R<Json<Value>> {
     let (name, setup, notice) = app.db.run(|c| Ok((App::server_name(c), auth::user_count(c)? == 0, crate::db::setting(c, "login_notice")?.unwrap_or_default()))).await?;
-    Ok(Json(json!({ "app": "banyan-vault", "impl": "banyan-station", "version": VERSION, "kinds": kinds(), "name": name, "setup": setup, "notice": notice })))
+    Ok(Json(json!({ "app": "banyan-vault", "impl": "banyan-station", "version": VERSION, "kinds": kinds(), "name": name, "setup": setup, "notice": notice, "env": station_env() })))
 }
 
 /// 第一次設定（像 NAS 的開機精靈）：還沒有任何使用者時建立第一個管理員
@@ -322,6 +322,9 @@ async fn revoke_my_device(State(app): State<Shared>, Auth(s): Auth, Path(id): Pa
 async fn pull(State(app): State<Shared>, Auth(s): Auth, Query(qs): Q) -> R<Json<Value>> {
     let since = qn(&qs, "since", 0);
     let skip: Vec<String> = q(&qs, "skip").split(',').filter(|x| !x.is_empty()).map(str::to_string).collect();
+    let with: Vec<String> = q(&qs, "with").split(',').filter(|x| !x.is_empty()).map(str::to_string).collect();
+    // 舊的用戶端不認得的種類（`gitnotes`）只給有要的
+    let skip = pull_skip(&skip, &with);
     let device = Some(q(&qs, "device").to_string()).filter(|d| !d.is_empty()).unwrap_or(s.device.clone());
     let name = q(&qs, "name").to_string();
     Ok(Json(
@@ -379,6 +382,8 @@ async fn search(State(app): State<Shared>, Auth(s): Auth, Query(qs): Q) -> R<Jso
     let term = q(&qs, "q").to_string();
     let limit = qn(&qs, "limit", 30);
     let kinds: Vec<String> = q(&qs, "kinds").split(',').filter(|k| !k.is_empty()).map(str::to_string).collect();
+    // 沒指定種類：不找舊的用戶端不認得的（打不開）
+    let kinds = if kinds.is_empty() { default_search_kinds() } else { kinds };
     Ok(Json(json!({ "hits": app.db.run(move |c| sync::search(c, &s.user, &term, limit, &kinds)).await? })))
 }
 

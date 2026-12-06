@@ -12,6 +12,7 @@ import {
   FolderIcon,
   ListIcon,
   MoreIcon,
+  NoteIcon,
   PlusIcon,
   RefreshIcon,
   SnapshotIcon,
@@ -47,6 +48,10 @@ import { branchFolders, groupChanges, parseSnapshots, relativeTime, remoteGroups
 import { runOp, useRepo, type RepoData } from "./useRepo";
 import { useRepoTasks } from "./useTasks";
 import { GitTerminal } from "./GitTerminal";
+import { NotesPane } from "./NotesPane";
+import { allNotes } from "./noteIndex";
+import { linkNotesRepo, useRepoNotes } from "./useNotes";
+import type { CodeRef } from "./codeRef";
 import { parseTasks } from "../desk/tasks";
 import "./git.css";
 
@@ -269,6 +274,21 @@ function RepoScreen(props: {
   const changes = data.status ? data.status.files.length : 0;
   const conflicts = data.status ? groupChanges(data.status.files).conflicted.length : 0;
   const tasks = useRepoTasks(path);
+  const repoNotes = useRepoNotes(path);
+  // 筆記跟著遠端存（同步到 Vault／Station 時每台電腦的路徑不一樣）
+  const remoteKey = data.remotes.map((r) => `${r.name}\t${r.url}`).join("\n");
+  useEffect(() => {
+    if (data.remotes.length) linkNotesRepo(path, data.remotes);
+  }, [path, remoteKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const noteCount = useMemo(() => (repoNotes ? allNotes(repoNotes).length : 0), [repoNotes]);
+  /** Notes 頁打開某個提交（有 code 就打開那段程式碼） */
+  const [jump, setJump] = useState<{ sha: string; code?: CodeRef; n: number } | null>(null);
+  const showCommit = (sha: string, code?: CodeRef) => {
+    setFilter(null);
+    setPinned(sha);
+    setJump((j) => ({ sha, code, n: (j?.n ?? 0) + 1 }));
+    props.onTab("history");
+  };
   const openTasks = useMemo(() => (tasks ? parseTasks(tasks.board).cards.filter((c) => !c.done).length : 0), [tasks?.board]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** 網路操作：工具列顯示進行中，失敗時顯示 git 的訊息 */
@@ -504,6 +524,7 @@ function RepoScreen(props: {
           data={data}
           tab={props.tab}
           openTasks={openTasks}
+          noteCount={noteCount}
           changes={changes}
           conflicts={conflicts}
           filter={props.tab === "history" ? filter : null}
@@ -539,6 +560,8 @@ function RepoScreen(props: {
         />
         {props.tab === "changes" ? (
           <ChangesPane repo={path} data={data} account={account} reload={reload} />
+        ) : props.tab === "notes" ? (
+          <NotesPane repo={path} data={data} onShowCommit={showCommit} />
         ) : props.tab === "tasks" ? (
           <Suspense fallback={<div className="gd-empty gd-loading">Loading tasks…</div>}>
             <TasksPane
@@ -565,6 +588,7 @@ function RepoScreen(props: {
             pinned={pinned}
             onPinned={setPinned}
             onRestoreSnapshot={(s, files) => void restoreSnapshot(s, files)}
+            jump={jump}
           />
         )}
       </div>
@@ -691,6 +715,8 @@ function Sidebar(props: {
   tab: GitTab;
   /** 看板上還沒完成的卡片 */
   openTasks: number;
+  /** 這個儲存庫的筆記有幾份 */
+  noteCount: number;
   /** 筆記數、每個分支被幾則筆記提到 */
   changes: number;
   conflicts: number;
@@ -776,6 +802,11 @@ function Sidebar(props: {
           <BoardIcon />
           <span>Tasks</span>
           {props.openTasks > 0 && <span className="gs-n">{props.openTasks}</span>}
+        </button>
+        <button className={`gs-item${props.tab === "notes" ? " on" : ""}`} onClick={() => props.onTab("notes")}>
+          <NoteIcon />
+          <span>Notes</span>
+          {props.noteCount > 0 && <span className="gs-n">{props.noteCount}</span>}
         </button>
       </div>
       <div className="gs-scroll">

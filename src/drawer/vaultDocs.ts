@@ -1,7 +1,7 @@
 import { keyOf, merge3, same, type Op, type Rec, type ServerRecord, type SyncState } from "./vaultSync";
 
 /**
- * Vault 同步的文件部分（純函式；I/O 在 `vault.ts`）：日記、頁面、每天的白板、Desk 檔案與範本、樣式。
+ * Vault 同步的文件部分（純函式；I/O 在 `vault.ts`）：日記、頁面、每天的白板、Desk 檔案與範本、樣式、Git 的提交筆記。
  * 伺服器上一份文件是一筆紀錄 `{ id, text }`（id 是日期、頁面名稱、檔名…），基準版和 Drawer 共用 `SyncState.base`。
  *
  * - 推：本機和基準版不同的送出（`prev` 是基準版）；本機變空白而基準版有內容＝刪除。
@@ -10,11 +10,17 @@ import { keyOf, merge3, same, type Op, type Rec, type ServerRecord, type SyncSta
  *   （設定畫面 Restore 救得回來），兩邊的內容都不會不見。
  */
 
-export type DocKind = "journals" | "pages" | "dayboards" | "desk" | "templates" | "styles";
-export const DOC_KINDS: DocKind[] = ["journals", "pages", "dayboards", "desk", "templates", "styles"];
+export type DocKind = "journals" | "pages" | "dayboards" | "desk" | "templates" | "styles" | "gitnotes" | "itemboards";
+export const DOC_KINDS: DocKind[] = ["journals", "pages", "dayboards", "desk", "templates", "styles", "gitnotes", "itemboards"];
+
+/**
+ * 舊的伺服器不認得的種類（Banyan Git 的提交筆記 `gitnotes`，`git/notes.ts`；Drawer 條目的白板 `itemboards`，`drawer/itemBoards.ts`）：伺服器的 `/api/v1/hello` 列了才送，
+ * 拉的時候用 `with=` 要（伺服器不會給沒要的用戶端，舊版 Banyan 拿到不認得的種類會出錯）。
+ */
+export const OPT_IN_KINDS: DocKind[] = ["gitnotes", "itemboards"];
 
 /** 內容是 JSON 的種類（照欄位合併） */
-const JSON_KINDS = new Set<DocKind>(["dayboards", "desk", "templates", "styles"]);
+const JSON_KINDS = new Set<DocKind>(["dayboards", "desk", "templates", "styles", "gitnotes", "itemboards"]);
 
 export const isDocKind = (k: string): k is DocKind => (DOC_KINDS as string[]).includes(k);
 
@@ -152,6 +158,36 @@ export function mergeDoc(kind: DocKind, base: string, local: string, server: str
   return mergeLines(base, local, server);
 }
 
+/**
+ * 第一次碰到（沒有基準版）時兩邊的 Git 提交筆記合在一起（`gitnotes`：`{ SHA: [{ id, title, text, updated }] }`）：
+ * 兩台電腦在第一次同步前都寫了同一個儲存庫的筆記，誰也不蓋掉誰。同一個提交的筆記都留著，一模一樣的只留一份，
+ * id 撞了換一個（和 `git/notes.ts` 的 `mergeRepoNotes` 同樣的規則；這裡不 import Git 的模組，啟動時不載入它們）。
+ * 不是物件就是 null（照一般的第一次碰到處理）。
+ */
+export function unionNotesText(local: string, server: string): string | null {
+  type Note = { id: string; title: string; text: string };
+  const [a, b] = [parseObj(local), parseObj(server)];
+  if (!a || !b) return null;
+  const out: Record<string, unknown> = { ...b };
+  for (const [sha, list] of Object.entries(a)) {
+    const theirs = Array.isArray(b[sha]) ? (b[sha] as Note[]) : null;
+    if (!theirs || !Array.isArray(list)) {
+      if (!theirs) out[sha] = list;
+      continue;
+    }
+    const cur = [...theirs];
+    for (const n of list as Note[]) {
+      if (cur.some((m) => m.title === n.title && m.text === n.text)) continue;
+      if (cur.some((m) => m.id === n.id)) {
+        const max = Math.max(0, ...cur.map((m) => Number(/^n(\d+)$/.exec(m.id)?.[1] ?? 0)));
+        cur.push({ ...n, id: `n${max + 1}` });
+      } else cur.push(n);
+    }
+    out[sha] = cur;
+  }
+  return JSON.stringify(Object.fromEntries(Object.keys(out).sort().map((k) => [k, out[k]])));
+}
+
 /* ─── 推與拉 ─── */
 
 const baseText = (state: SyncState, key: string): string | undefined => {
@@ -207,6 +243,13 @@ export function applyDocChanges(
       if (blank(local)) {
         set.set(c.id, server);
         record();
+      } else if (kind === "gitnotes" && !blank(server)) {
+        // 提交筆記：兩邊合在一起、記基準版，下一輪把合好的送上去（伺服器那份已經在裡面，不會蓋掉別台的）
+        const merged = unionNotesText(local, server);
+        if (merged !== null) {
+          set.set(c.id, merged);
+          record();
+        }
       }
     } else if (local === b) {
       set.set(c.id, server);

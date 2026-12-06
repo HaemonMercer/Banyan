@@ -10,6 +10,7 @@ import {
   viewOfCardRef,
   viewOfDay,
   viewOfGraph,
+  viewOfItemBoard,
   viewOfSearch,
   viewOfTarget,
   viewOfWidget,
@@ -102,5 +103,26 @@ describe("view details", () => {
     expect(targetOf({ kind: "file", name: "F", tab: "dock", doc: "d1" })).toEqual({ kind: "file", name: "F" });
     expect(vaultDocOf({ kind: "day", date: "2026-11-30", tab: "board" })).toBe("dayboards/2026-11-30");
     expect(describeVaultDoc("desk/Thesis", "2026-11-30")).toBe("Thesis (Desk)");
+  });
+});
+
+describe("Drawer 條目的白板", () => {
+  it("存起來讀得回來，要選取的卡片不存", () => {
+    const v = viewOfItemBoard("i1", "c1");
+    expect(v).toEqual({ kind: "drawer", tab: "library", item: "i1", card: "c1" });
+    expect(savedView(v)).toEqual({ kind: "drawer", tab: "library", item: "i1" });
+    expect(parseView(savedView(v))).toEqual({ kind: "drawer", tab: "library", item: "i1" });
+    expect(parseView({ kind: "drawer", tab: "library", item: "" })).toEqual({ kind: "drawer", tab: "library" });
+  });
+
+  it("是白板的版面、Vault 上是 itemboards", () => {
+    expect(pageClass(viewOfItemBoard("i1"))).toBe("page-board");
+    expect(pageClass({ kind: "drawer", tab: "library" })).toBe("page-drawer");
+    expect(vaultDocOf(viewOfItemBoard("i1"))).toBe("itemboards/i1");
+    expect(mainOf(viewOfItemBoard("i1"))).toBe("drawer");
+  });
+
+  it("文獻區段卡片打開那天的白板、選取那個區段", () => {
+    expect(viewOfCardRef({ kind: "daysection", date: "2026-12-01", section: "s1" })).toEqual({ kind: "day", date: "2026-12-01", tab: "board", card: "s1" });
   });
 });

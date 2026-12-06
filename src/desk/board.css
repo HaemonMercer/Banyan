@@ -310,6 +310,46 @@
   pointer-events: auto;
 }
 
+/* 文獻區段（`Section.cite`）：引用的條目像標籤一樣掛在區段的上框，點了打開條目的白板 */
+.bs-cite {
+  position: absolute;
+  right: 12px;
+  top: -12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: calc(100% - 24px);
+  height: 22px;
+  padding: 0 9px 0 7px;
+  border: 1px solid var(--ed-faint);
+  border-radius: var(--r-pill);
+  background: var(--ed-bg);
+  color: var(--ed-text-soft);
+  font: inherit;
+  font-size: var(--fs-s);
+  cursor: pointer;
+  pointer-events: auto;
+}
+.bs-cite span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bs-cite svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--ed-accent);
+}
+.bs-cite:hover {
+  border-color: var(--ed-accent);
+  color: var(--ed-accent);
+}
+.bs-cite.missing {
+  border-style: dashed;
+  color: var(--ed-muted);
+}
+
 /* ─── 連線 ─── */
 
 .board-edges {

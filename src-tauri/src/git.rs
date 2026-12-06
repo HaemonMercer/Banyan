@@ -380,6 +380,41 @@ pub async fn git_commit_files(repo: String, sha: String, parent: Option<String>)
     .await
 }
 
+/// 提交裡的所有檔案（`ls-tree -r -z --name-only`；筆記引用程式碼時挑檔案）
+#[tauri::command]
+pub async fn git_tree_files(repo: String, sha: String) -> Result<String, String> {
+    blocking(move || {
+        let dir = repo_dir(&repo)?;
+        Run::new(Some(&dir), &["ls-tree", "-r", "-z", "--name-only"]).arg(arg(&sha, "commit")?).ok()
+    })
+    .await
+}
+
+/// 提交裡某個檔案的內容（筆記的程式碼引用；太大的不讀）
+const FILE_AT_MAX: u64 = 2 * 1024 * 1024;
+
+fn blob_spec(sha: &str, path: &str) -> Result<String, String> {
+    let sha = arg(sha, "commit")?;
+    if path.is_empty() || path.chars().any(|c| c.is_control()) {
+        return Err(format!("Invalid path: {path}"));
+    }
+    Ok(format!("{sha}:{}", path.trim_start_matches("./")))
+}
+
+#[tauri::command]
+pub async fn git_file_at(repo: String, sha: String, path: String) -> Result<String, String> {
+    blocking(move || {
+        let dir = repo_dir(&repo)?;
+        let spec = blob_spec(&sha, &path)?;
+        let size: u64 = Run::new(Some(&dir), &["cat-file", "-s"]).arg(spec.clone()).ok()?.trim().parse().map_err(|_| "Couldn't read the file size".to_string())?;
+        if size > FILE_AT_MAX {
+            return Err(format!("This file is too large to show ({:.1} MB).", size as f64 / 1048576.0));
+        }
+        Run::new(Some(&dir), &["cat-file", "blob"]).arg(spec).ok()
+    })
+    .await
+}
+
 /// 差異（unified diff）。kind：unstaged、staged、untracked（新檔案整個是新增）、commit（sha 對 parent）
 #[tauri::command]
 pub async fn git_diff(
@@ -1320,6 +1355,19 @@ pub fn git_tasks_write(app: AppHandle, text: String) -> Result<(), String> {
     write_config(&app, "git-tasks.json", &text)
 }
 
+/// 提交筆記的本機設定（`src/git/notes.ts`）：本機路徑連到哪個遠端（`links`，每台電腦不一樣）。
+/// 筆記本身在 Banyan 資料夾的 `git/notes/`（`lib.rs` 的 `git_note_files`／`git_note_write`）；
+/// 舊版整份筆記都在這個檔案，前端讀到時搬過去
+#[tauri::command]
+pub fn git_notes_read(app: AppHandle) -> Result<String, String> {
+    read_config(&app, "git-notes.json")
+}
+
+#[tauri::command]
+pub fn git_notes_write(app: AppHandle, text: String) -> Result<(), String> {
+    write_config(&app, "git-notes.json", &text)
+}
+
 // ─── GitHub Issues（REST API；權杖在這裡從認證管理員拿，不經過前端） ─────────────
 
 /// GitHub 的回應：狀態碼與內容（JSON 文字）
@@ -1441,6 +1489,10 @@ mod tests {
         assert!(arg("a\nb", "branch").is_err());
         assert!(paths(&[]).is_err());
         assert!(paths(&["-weird name.txt".into()]).is_ok());
+        assert_eq!(blob_spec("abc123", "./src/a.rs").unwrap(), "abc123:src/a.rs");
+        assert!(blob_spec("--output=x", "a").is_err());
+        assert!(blob_spec("abc123", "a\nb").is_err());
+        assert!(blob_spec("abc123", "").is_err());
     }
 
     #[test]
@@ -1565,6 +1617,11 @@ mod tests {
         let log = Run::new(Some(&dir), &["log", "-z", "--format=%an%x1f%s"]).ok().unwrap();
         assert_eq!(log.trim_end_matches('\0'), "Tester\u{1f}First");
         assert!(has_head(&dir));
+        // 筆記的程式碼引用：提交裡的檔案清單與內容
+        let tree = Run::new(Some(&dir), &["ls-tree", "-r", "-z", "--name-only"]).arg("HEAD").ok().unwrap();
+        assert_eq!(tree, "日記.md\0");
+        let blob = Run::new(Some(&dir), &["cat-file", "blob"]).arg(blob_spec("HEAD", "日記.md").unwrap()).ok().unwrap();
+        assert_eq!(blob, "hello\n");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

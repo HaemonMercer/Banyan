@@ -2,7 +2,7 @@
 
 > 新增或修改任何功能前先讀這份。它規定**做出來的東西要長什麼樣、怎麼互動、資料怎麼放**。新功能必須符合；真的不符合時，先跟使用者討論，同意後改這份文件再動手。
 >
-> 分工：「怎麼寫程式、測試、提交」在 [Conventions.md](Conventions.md)；各模組的檔案、函式、資料格式在 [CLAUDE.md](../CLAUDE.md)；已實作的功能在 [Features.md](Features.md)；Office 功能對照在 [OfficeParity.md](OfficeParity.md)；手機與平板的路線在 [Mobile.md](Mobile.md)。這份只寫跨模組都要遵守的設計規則，盡量不重複上面的細節。
+> 分工：「怎麼寫程式、測試、提交」在 [Conventions.md](Conventions.md)；各模組的檔案、函式、資料格式在 [CLAUDE.md](../CLAUDE.md)；已實作的功能在 [Features.md](Features.md)；Office 功能對照在 [OfficeParity.md](OfficeParity.md)；手機與平板的路線在 [Mobile.md](Mobile.md)；行事曆接 Google 日曆的規劃在 [Calendar.md](Calendar.md)。這份只寫跨模組都要遵守的設計規則，盡量不重複上面的細節。
 >
 > 根據 2026-12-01 的程式整理（重構第 1–6 步之後，見 [RefactorAudit.md](RefactorAudit.md)）。
 
@@ -38,7 +38,7 @@
 |---|---|---|---|---|
 | Journal／行事曆 | Journal | `day`、`page`、`bujo`（行事曆） | Alt＋Shift＋1、Alt＋T 今天 | 日記：Journal／Board |
 | Desk | Desk | `desk`（首頁）、`file` | Alt＋Shift＋2 | 檔案：Board／Dock／Tasks |
-| Drawer | Drawer | `drawer` | Alt＋Shift＋3 | Library／Files／Graph |
+| Drawer | Drawer | `drawer`（有 `item`＝那個條目的白板，文獻庫連按兩下條目） | Alt＋Shift＋3 | Library／Files／Graph |
 | Card Library | Journal | `cards` | Alt＋Shift＋4 | — |
 | Git（只有桌面版） | Git | `git`（沒有 `repo`＝首頁，照 Desk 首頁；有 `repo` 是那個儲存庫） | Alt＋Shift＋5（在儲存庫裡＝回首頁） | 儲存庫：Changes／History／Tasks |
 
@@ -279,7 +279,7 @@
 3. **共用一份**：所有 Word／簡報共用的樣式在 `.banyan/styles/`；附件與檔案庫是同一筆；媒體檔名就是內容雜湊（不能改算法）。
 4. **以名稱當鍵的東西要能改名**：新增以檔名、標題當鍵的狀態，要加進改名的流程（`renameFile`、`renameDocInLinks` 等）。
 5. **顏色、樣式存名稱或固定寫法**（色盤名稱或 `#rrggbb`、`formatBlockStyle` 的白名單），畫面才換成 CSS。
-6. **同步**：新的文件種類要加進 Vault 同步（`vaultDocs.ts` 的 `DOC_KINDS`、伺服器 `db::DOC_KINDS`）、索引摘要（`docMeta.ts`）與版本歷史（`history_path`）。「看全部文件」的功能讀 `view`，要改用 `modify`；不要讓任何功能把全部文件拉到本機。
+6. **同步**：新的文件種類要加進 Vault 同步（`vaultDocs.ts` 的 `DOC_KINDS`、伺服器 `db::DOC_KINDS`；舊的用戶端不認得，要加進兩邊的 `OPT_IN_KINDS`）、索引摘要（`docMeta.ts`）與版本歷史（`history_path`）。「看全部文件」的功能讀 `view`，要改用 `modify`；不要讓任何功能把全部文件拉到本機。
 7. **大檔案一段一段處理**，不整個讀進記憶體（`mediaWriter`、`MediaHasher`）。
 8. **Drawer 存在 Banyan 的資料夾、經資料庫伺服器（Vault／Station）同步**（使用者 2026-12-05：「把所有有關Seafile都刪掉改回儲在資料庫伺服器中」）：文獻庫是 `drawer/library.json`、附件與檔案庫的檔案在 `media/`，不接 Seafile 或其他外部檔案服務。
 

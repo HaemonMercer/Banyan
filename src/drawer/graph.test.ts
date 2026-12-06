@@ -47,6 +47,16 @@ describe("buildGraph", () => {
     expect(g.edges.filter((e) => e.kind === "link")).toEqual([{ from: "p:a", to: "p:b", kind: "link" }]);
   });
 
+  it("文獻區段裡的卡片算引用那個條目", () => {
+    const day = JSON.stringify({
+      cards: [card("in", { kind: "note" }, { text: "inside", x: 50, y: 50, h: 100 }), card("out", { kind: "note" }, { text: "outside", x: 900, y: 50, h: 100 })],
+      sections: [{ id: "s", title: "Deep Roots", x: 0, y: 0, w: 400, h: 300, cite: "smith2020" }],
+    });
+    const g = buildGraph(input({ dayBoards: { "2026-12-01": day } }));
+    expect(ids(g)).toEqual(["c:d:2026-12-01/in", itemNode("a")].sort());
+    expect(g.edges).toEqual([{ from: "c:d:2026-12-01/in", to: itemNode("a"), kind: "cite" }]);
+  });
+
   it("Dock 的 Markdown 文件、Desk 白板與每天白板的卡片", () => {
     const file = JSON.stringify({
       board: { cards: [card("k1", { kind: "note" }, { text: "idea", cites: ["lee2019"] }), card("k2", { kind: "page", name: "A" }, { cites: ["smith2020#r1"] })] },

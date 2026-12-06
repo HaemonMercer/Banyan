@@ -44,6 +44,40 @@ let detached: string | null = null;
 let seq = 20;
 let state = "";
 
+/* ─── 提交筆記（History 的 Note 分頁） ─── */
+
+/** Banyan 資料夾的 `git/notes/`（遠端）與 `git/notes/local/`（沒有遠端的儲存庫） */
+const noteFiles: { remote: Record<string, string>; local: Record<string, string> } = { remote: {}, local: {} };
+
+/** App 設定資料夾的 `git-notes.json`：示範的是舊版（筆記都在這裡），打開時會搬到資料夾 */
+let notesFile = JSON.stringify({
+  repos: {
+    "c:/demo/banyan": {
+      [sha(8)]: {
+        text: "## Why we merged early\n\nThe history list was ready before the graph colors, so we merged it to unblock **T-3**.\n\n- [x] Check the list on a 1,000-commit repo\n- [ ] Ask Mei about lazy loading the authors\n",
+        updated: (now - 8 * H) * 1000,
+      },
+      [sha(7)]: [
+        {
+          id: "n1",
+          title: "Lane colors",
+          text: "Lanes reuse the palette in order; see [`src/graph.ts:3-6`](code:src/graph.ts#L3-L6).\n\nThe toolbar still uses the old accent: [`src/toolbar.tsx:11-15`](code:src/toolbar.tsx#L11-L15)\n",
+          updated: (now - 4 * H) * 1000,
+        },
+      ],
+      [sha(9)]: [
+        {
+          id: "n1",
+          title: "Toolbar review",
+          text: "- [ ] Rename `size` — [`src/toolbar.tsx:4-7`](code:src/toolbar.tsx#L4-L7)\n- [x] Keep the gap at 4px\n",
+          updated: (now - 1 * H) * 1000,
+        },
+        { id: "n2", title: "Questions", text: "Should the toolbar wrap on narrow windows?\n", updated: (now - 1 * H) * 1000 },
+      ],
+    },
+  },
+});
+
 /* ─── 任務與 GitHub issues（Tasks 分頁） ─── */
 
 let tasksFile = JSON.stringify({
@@ -299,6 +333,52 @@ function commitDiff(sha: string, p: string): string {
     : `diff --git a/${p} b/${p}\n--- a/${p}\n+++ b/${p}\n@@ -1,3 +1,3 @@\n // ${p}\n-export const size = 1;\n+export const size = 2;\n \n`;
 }
 
+/** 筆記引用程式碼時看的檔案內容（每個提交都一樣，示範用） */
+const SOURCES: Record<string, string> = {
+  "README.md": "# Banyan\n\nNotes, journals and a desk for ideas.\n\n## Develop\n\n```bash\nnpm install\nnpm run tauri dev\n```\n",
+  "src/toolbar.tsx": [
+    "// src/toolbar.tsx",
+    "export const size = 2;",
+    "",
+    "export interface ToolButton {",
+    "  id: string;",
+    "  label: string;",
+    "  onClick: () => void;",
+    "}",
+    "",
+    "/** The buttons along the top of the window */",
+    "export function Toolbar(props: { buttons: ToolButton[] }) {",
+    "  return (",
+    "    <div className=\"toolbar\" style={{ gap: size * 4 }}>",
+    "      {props.buttons.map((b) => (",
+    "        <button key={b.id} onClick={b.onClick}>",
+    "          {b.label}",
+    "        </button>",
+    "      ))}",
+    "    </div>",
+    "  );",
+    "}",
+  ].join("\n") + "\n",
+  "src/graph.ts": [
+    "// src/graph.ts",
+    "export const size = 2;",
+    "",
+    "/** Lane colors for the commit graph */",
+    "export const LANE_COLORS = [\"blue\", \"orange\", \"purple\", \"green\"];",
+    "",
+    "export function laneColor(lane: number): string {",
+    "  return LANE_COLORS[lane % LANE_COLORS.length];",
+    "}",
+    "",
+    "export function laneX(lane: number, width = 12): number {",
+    "  return 8 + lane * width;",
+    "}",
+  ].join("\n") + "\n",
+  "src/history.ts": "// Add the history list\nexport const ready = true;\n\nexport interface Row {\n  sha: string;\n  subject: string;\n}\n",
+  "src/sidebar.css": "/* src/sidebar.css */\n.sidebar {\n  width: 260px;\n  min-width: 200px;\n}\n",
+  "src/journal.ts": "// Add the journal parser\nexport const ready = true;\n\nexport function parseDay(text: string) {\n  return text.split(\"\\n\");\n}\n",
+};
+
 export function demoCall(cmd: string, a: Record<string, unknown>): unknown {
   const files_ = (a.files as string[]) ?? [];
   switch (cmd) {
@@ -367,6 +447,13 @@ export function demoCall(cmd: string, a: Record<string, unknown>): unknown {
     case "git_commit_files": {
       const c = findCommit(a.sha as string);
       return (c?.files ?? []).map(([s, p]) => `${s}\0${p}`).join("\0") + "\0";
+    }
+    case "git_tree_files":
+      return Object.keys(SOURCES).sort().join("\0") + "\0";
+    case "git_file_at": {
+      const text = SOURCES[a.path as string];
+      if (text === undefined) throw `fatal: path '${a.path}' does not exist in '${String(a.sha).slice(0, 7)}'`;
+      return text;
     }
     case "git_diff": {
       const p = files_[0];
@@ -515,6 +602,19 @@ export function demoCall(cmd: string, a: Record<string, unknown>): unknown {
     }
     case "git_tasks_read":
       return tasksFile;
+    case "git_notes_read":
+      return notesFile;
+    case "git_notes_write":
+      notesFile = a.text as string;
+      return undefined;
+    case "git_note_files":
+      return { remote: { ...noteFiles.remote }, local: { ...noteFiles.local } };
+    case "git_note_write": {
+      const box = a.local ? noteFiles.local : noteFiles.remote;
+      if (a.content) box[a.key as string] = a.content as string;
+      else delete box[a.key as string];
+      return undefined;
+    }
     case "git_tasks_write":
       tasksFile = a.text as string;
       return undefined;
