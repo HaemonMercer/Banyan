@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { codeLang, decodeText, docxHtml, looksText, pptxSlides, previewKind } from "./preview";
+import { codeLang, decodeText, docxHtml, frontMatter, looksText, pptxSlides, previewKind } from "./preview";
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const files = (o: Record<string, string>) => new Map(Object.entries(o).map(([k, v]) => [k, enc(v)]));
@@ -157,5 +157,27 @@ describe("PowerPoint（.pptx）預覽", () => {
       { title: "Kickoff", body: ["Goals"], bullet: [false] },
       { title: "", body: ["Only"] },
     ]);
+  });
+});
+
+describe("Markdown 的 front matter", () => {
+  it("沒有 front matter 就原樣", () => {
+    expect(frontMatter("# Hi\n\n---\n")).toEqual({ raw: null, props: null, body: "# Hi\n\n---\n" });
+  });
+  it("一層的鍵與值、清單、引號", () => {
+    const fm = frontMatter('---\ntitle: "A: B"\ntags: [x, \'y\']\naliases:\n  - one\n  - two\nurl: https://a.b/c\n# note\n---\n# Body\n');
+    expect(fm.props).toEqual([
+      ["title", "A: B"],
+      ["tags", "x, y"],
+      ["aliases", "one, two"],
+      ["url", "https://a.b/c"],
+    ]);
+    expect(fm.body).toBe("# Body\n");
+  });
+  it("巢狀的就留原文", () => {
+    const fm = frontMatter("---\nauthor:\n  name: Lee\n...\nText");
+    expect(fm.props).toBeNull();
+    expect(fm.raw).toBe("author:\n  name: Lee");
+    expect(fm.body).toBe("Text");
   });
 });

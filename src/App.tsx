@@ -4,9 +4,10 @@ import { countWords } from "./editor/words";
 import { CalendarButton, JournalDay } from "./journal/Journals";
 import { TasksButton } from "./bujo/TasksButton";
 import type { WidgetOrigin } from "./bujo/allTasks";
-import { DaySwitch, DeskSwitch, DrawerSwitch, drawerTabOf, FileTitle, GitSwitch, nextDayTab, nextDeskTab, nextDrawerTab, nextGitTab, type DayTab, type DeskTab, type DrawerFocus } from "./shell/viewTabs";
-import { CalendarView, CardLibrary, DayBoardView, DeskView, DrawerView, FileView, GitView, ImagePicker, ItemBoardView, SettingsView, SheetPicker, VersionHistory } from "./shell/lazyViews";
+import { CardsSwitch, DaySwitch, DeskSwitch, DrawerSwitch, drawerTabOf, FileTitle, GitSwitch, nextCardsTab, nextDayTab, nextDeskTab, nextDrawerTab, nextGitTab, type DayTab, type DeskTab, type DrawerFocus } from "./shell/viewTabs";
+import { CalendarView, CardLibrary, CatalogBoardView, CatalogsPage, DayBoardView, DeskView, DrawerView, FileView, GitView, ImagePicker, ItemBoardView, SettingsView, SheetPicker, VersionHistory } from "./shell/lazyViews";
 import { defaultItemBoardStore, ITEM_BOARD_EVENT } from "./drawer/itemBoards";
+import { CATALOG_EVENT, catalogNamed, cleanCatalogName, defaultCatalogBoardStore, listCatalogs, newCatalogContent, newCatalogId, renameCatalogText, type CatalogHost } from "./journal/catalogs";
 import type { CardPicks } from "./journal/CardLibrary";
 import { defaultDayBoardStore, pickFromDay, placeDayCards, placeJournalCards } from "./journal/dayBoards";
 import { addNote, boundsOf, cardRect, parseBoard, placeAnnots, removeItems, serializeBoard, type CardRef } from "./desk/board";
@@ -110,6 +111,7 @@ import {
   viewOfDayCard,
   viewOfGraph,
   viewOfItemBoard,
+  viewOfCatalog,
   viewOfSearch,
   viewOfTarget,
   viewOfWidget,
@@ -129,6 +131,7 @@ const MERGE = {
   pages: { merge: (b: string, l: string, d: string) => mergeDoc("pages", b, l, d) },
   dayboards: { merge: (b: string, l: string, d: string) => mergeDoc("dayboards", b, l, d) },
   itemboards: { merge: (b: string, l: string, d: string) => mergeDoc("itemboards", b, l, d) },
+  catalogboards: { merge: (b: string, l: string, d: string) => mergeDoc("catalogboards", b, l, d) },
   desk: { merge: (b: string, l: string, d: string) => mergeDoc("desk", b, l, d) },
   // 文獻庫是 JSON，照最上層欄位合併
   drawer: { merge: (b: string, l: string, d: string) => mergeDoc("desk", b, l, d) },
@@ -188,6 +191,9 @@ function App() {
   // Drawer 條目的白板（drawer/boards/，鍵是條目的 id；不多，整份同步）
   const itemBoardStore = useMemo(defaultItemBoardStore, []);
   const itemBoards = useDocs(itemBoardStore, undefined, MERGE.itemboards);
+  // 日記白板的 Catalog（journals/catalogs/，鍵是 Catalog 的 id；不多，整份同步）
+  const catalogBoardStore = useMemo(defaultCatalogBoardStore, []);
+  const catalogBoards = useDocs(catalogBoardStore, undefined, MERGE.catalogboards);
   const now = useToday();
   const pageRef = useRef<HTMLElement>(null);
 
@@ -236,8 +242,8 @@ function App() {
   // 三個 App 互相交接（桌面版的深層連結，`shell/appLink.ts`）
   useEffect(() => installAppLinks(navigate), [navigate]);
   // 別的 App 改了資料夾裡的文件：重新讀那幾份（`shell/dataWatch.ts`）
-  const watched = useRef({ journals, pages, dayBoards, files, drawer, itemBoards });
-  watched.current = { journals, pages, dayBoards, files, drawer, itemBoards };
+  const watched = useRef({ journals, pages, dayBoards, files, drawer, itemBoards, catalogBoards });
+  watched.current = { journals, pages, dayBoards, files, drawer, itemBoards, catalogBoards };
   useEffect(
     () =>
       onDataChanged((docs) => {
@@ -247,6 +253,7 @@ function App() {
           else if (d.kind === "pages") w.pages.refresh(d.key);
           else if (d.kind === "dayboards") w.dayBoards.refresh(d.key);
           else if (d.kind === "itemboards") w.itemBoards.refresh(d.key);
+          else if (d.kind === "catalogboards") w.catalogBoards.refresh(d.key);
           else if (d.kind === "desk") w.files.refresh(d.key);
           else if (d.kind === "drawer") w.drawer.refresh(LIBRARY);
           else if (d.kind === "styles") reloadStyles();
@@ -524,7 +531,9 @@ function App() {
   const deskSource = useDocSource(files);
   const templateSource = useDocSource(fileTemplates);
   const itemBoardSource = useDocSource(itemBoards);
-  const allLoaded = libraryLoaded && journals.ready && pages.ready && dayBoards.ready && files.ready && fileTemplates.ready && itemBoards.ready;
+  const catalogBoardSource = useDocSource(catalogBoards);
+  const allLoaded =
+    libraryLoaded && journals.ready && pages.ready && dayBoards.ready && files.ready && fileTemplates.ready && itemBoards.ready && catalogBoards.ready;
   useEffect(() => {
     if (!allLoaded) return;
     let stop: (() => void) | null = null;
@@ -551,6 +560,7 @@ function App() {
           desk: deskSource,
           templates: templateSource,
           itemboards: itemBoardSource,
+          catalogboards: catalogBoardSource,
           styles: { get: () => (stylesText() === null ? null : { main: stylesText()! }), set: (_key, text) => setStylesText(text) },
           ...(notes ? { gitnotes: notes.notesSyncSource() } : {}),
         },
@@ -561,11 +571,11 @@ function App() {
       stop?.();
       offNotes?.();
     };
-  }, [allLoaded, onModifyLibrary, journalSource, pageSource, dayBoardSource, deskSource, templateSource, itemBoardSource, lazy, localStores]);
+  }, [allLoaded, onModifyLibrary, journalSource, pageSource, dayBoardSource, deskSource, templateSource, itemBoardSource, catalogBoardSource, lazy, localStores]);
   // 資料改了：幾秒後同步
   useEffect(() => {
     if (allLoaded) vaultDataChanged();
-  }, [allLoaded, libraryJson, journals.contents, pages.contents, dayBoards.contents, files.contents, fileTemplates.contents, itemBoards.contents]);
+  }, [allLoaded, libraryJson, journals.contents, pages.contents, dayBoards.contents, files.contents, fileTemplates.contents, itemBoards.contents, catalogBoards.contents]);
   useEffect(() => {
     const off = subscribeStyles(vaultDataChanged);
     return () => void off();
@@ -756,6 +766,46 @@ function App() {
     };
     window.addEventListener(ITEM_BOARD_EVENT, open);
     return () => window.removeEventListener(ITEM_BOARD_EVENT, open);
+  }, [navigate]);
+
+  // Catalog（`journal/catalogs.ts`）：每天白板上 Catalog 區段的標籤打開 Catalog 的白板（detail 是 id）
+  const { update: updateCatalog, modify: modifyCatalog } = catalogBoards;
+  const catalogList = useMemo(() => listCatalogs(catalogBoards.contents), [catalogBoards.contents]);
+  const catalogIds = useRef<Set<string>>(new Set());
+  catalogIds.current = new Set([...(catalogBoards.dates ?? []), ...Object.keys(catalogBoards.contents)]);
+  /** 新增一個 Catalog（同名的就用那個），回傳 id */
+  const createCatalog = useCallback(
+    (name: string) => {
+      const same = catalogNamed(catalogList, name);
+      if (same) return same.id;
+      const id = newCatalogId(catalogIds.current);
+      catalogIds.current.add(id);
+      updateCatalog(id, newCatalogContent(name));
+      return id;
+    },
+    [catalogList, updateCatalog],
+  );
+  const catalogHost = useMemo<CatalogHost>(() => ({ list: catalogList, ready: catalogBoards.ready, create: createCatalog }), [catalogList, catalogBoards.ready, createCatalog]);
+  /** 頂端列改 Catalog 的名稱（同名的不行） */
+  const renameCatalog = useCallback(
+    async (id: string, to: string): Promise<string | null> => {
+      const name = cleanCatalogName(to);
+      if (!name) return null;
+      const same = catalogNamed(catalogList, name);
+      if (same && same.id !== id) return `There's already a catalog named “${same.name}”.`;
+      modifyCatalog(id, (t) => renameCatalogText(t, name));
+      return null;
+    },
+    [catalogList, modifyCatalog],
+  );
+  useEffect(() => {
+    const open = (e: Event) => {
+      const id = String((e as CustomEvent).detail ?? "");
+      if (catalogIds.current.has(id)) navigate(viewOfCatalog(id));
+      else toast({ text: "This catalog was deleted" });
+    };
+    window.addEventListener(CATALOG_EVENT, open);
+    return () => window.removeEventListener(CATALOG_EVENT, open);
   }, [navigate]);
 
   // 排程：把任務加到那天日記的最後面
@@ -994,6 +1044,7 @@ function App() {
         if (view.kind === "file") navigate({ kind: "file", name: view.name, tab: nextDeskTab(view.tab) });
         else if (view.kind === "day") setDayTab(view.date, nextDayTab(dayTabOf(view)));
         else if (view.kind === "drawer") navigate({ kind: "drawer", tab: nextDrawerTab(view.tab) });
+        else if (view.kind === "cards") navigate(nextCardsTab(view.tab ?? "cards") === "catalogs" ? { kind: "cards", tab: "catalogs" } : { kind: "cards" });
         else if (view.kind === "git" && view.repo) navigate({ ...view, tab: nextGitTab(view.tab) });
         return;
       case "settings":
@@ -1121,6 +1172,12 @@ function App() {
           title={
             view.kind === "file" ? (
               <FileTitle key={view.name} name={view.name} onRename={(to) => renameFile(view.name, to)} />
+            ) : view.kind === "cards" && view.catalog ? (
+              <FileTitle
+                key={view.catalog}
+                name={catalogList.find((c) => c.id === view.catalog)?.name ?? ""}
+                onRename={(to) => renameCatalog(view.catalog!, to)}
+              />
             ) : view.kind === "drawer" && view.item ? (
               <span className="doc-title" title="This Drawer item's whiteboard">
                 {libraryItems.find((i) => i.id === view.item)?.title.trim() || "Untitled"}
@@ -1131,6 +1188,8 @@ function App() {
           tabs={
             view.kind === "file" ? (
               <DeskSwitch tab={view.tab} onTab={(tab) => navigate({ kind: "file", name: view.name, tab })} />
+            ) : view.kind === "cards" ? (
+              <CardsSwitch tab={view.tab ?? "cards"} onTab={(tab) => navigate(tab === "catalogs" ? { kind: "cards", tab } : { kind: "cards" })} />
             ) : view.kind === "drawer" ? (
               <DrawerSwitch tab={view.tab} onTab={(tab) => navigate({ kind: "drawer", tab })} />
             ) : view.kind === "git" && view.repo ? (
@@ -1174,11 +1233,29 @@ function App() {
                 now={now}
                 focus={view.card}
                 desk={deskTarget(view.date)}
+                catalogs={catalogHost}
                 onOpen={openCardRef}
                 onDeleteRef={deleteCardRef}
               />
             )}
-            {view.kind === "cards" && (
+            {view.kind === "cards" && view.catalog && (
+              <CatalogBoardView
+                id={view.catalog}
+                boards={catalogBoards}
+                dayBoards={dayBoards}
+                pages={pages}
+                journals={journals}
+                pageNames={pageNameList}
+                now={now}
+                focus={view.card}
+                onOpen={openCardRef}
+                onDeleteRef={deleteCardRef}
+              />
+            )}
+            {view.kind === "cards" && view.tab === "catalogs" && !view.catalog && (
+              <CatalogsPage catalogs={catalogBoards} dayBoards={dayBoards} now={now} onOpen={(id) => navigate(viewOfCatalog(id))} onCreate={createCatalog} />
+            )}
+            {view.kind === "cards" && !view.tab && (
               <CardLibrary
                 boards={dayBoards}
                 pages={pages}

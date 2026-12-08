@@ -1,4 +1,6 @@
 import DOMPurify from "dompurify";
+import { useKeptRef } from "../ui/kept";
+import { sameGesture } from "../ui/gesture";
 import { createPortal } from "react-dom";
 import {
   useCallback,
@@ -42,6 +44,7 @@ import {
   CaptionTopIcon,
   AlignLeftIcon,
   AlignRightIcon,
+  ChevronRightIcon,
   CopyIcon,
   GripIcon,
   IndentIcon,
@@ -52,11 +55,13 @@ import {
 } from "./icons";
 import { inkCss, inkLabel, isCustomInk, marksAt, setColor, toggleMark, type Ink, type Mark, type Marks } from "./inline";
 import { ColorMenu } from "./ColorPicker";
+import { gapsAbove, hasChildren, setChildGap, unitGap } from "./childGap";
+import { foldKeys, foldsAround, hiddenStarts, loadFolds, migrateFolds, saveFolds } from "./fold";
 import { caretFromPoint } from "./caret";
 import { RichBlock, SpellCheck, textareaSurface, type Shortcut, type Surface } from "./RichBlock";
 import { highlightBlocksHtml, parseCodeBlock, setCodeLang } from "./codeHighlight";
 import { CodeTools } from "./CodeTools";
-import { decompose, type FormatSpec } from "./wysiwyg";
+import { decompose, gapBreaks, type FormatSpec } from "./wysiwyg";
 import { useFileDrop } from "../shell/fileDrop";
 import {
   PURIFY,
@@ -113,7 +118,10 @@ import {
   type Picked,
 } from "./layout";
 import { parseDoc, type Container, type ParsedDoc, type TreeNode, type Unit } from "./markdown";
-import { blockStyleClasses, blockStyleCss } from "./blockStyle";
+import { blockStyleClasses, blockStyleCss, parseBlockStyle, patchBlockStyle, setListBullet, setListLevel } from "./blockStyle";
+import { NumField } from "../ui/NumField";
+import { keepEmptyItems, relistItems } from "./listNest";
+import { BULLETS, NUM_KINDS, NUM_PUNCTS, NUMBER_LEVELS, bulletGlyph, defaultBullet, defaultFormat, formatSample, levelBullets, levelFormats, numFormat, splitFormat, type BulletKind, type NumFormat } from "./numbering";
 import {
   EMPTY_BLOCK,
   activate,
@@ -127,15 +135,18 @@ import {
   prevUnit,
   regionText,
   regionUnit,
+  blankUnit,
   splitBlock,
   turnInto,
   turnRegionInto,
   type BlockType,
   type EditorState,
+  type Region,
 } from "./ops";
 import { embedPages } from "./embed";
 import "./editor.css";
 import { usePopoverClose } from "../ui/popover";
+import { SubMenu, useMenuKeys, useSubMenu } from "../ui/Menu";
 
 // ─── 共用小工具 ────────────────────────────────────────────────
 
@@ -151,7 +162,8 @@ function clean(html: string): string {
   if (out === undefined) {
     if (sanitized.size > 2000) sanitized.clear();
     // ``` 區塊在清理之後才上色（highlight.js 的輸出已經跳脫）
-    out = linkPages(embedPages(highlightBlocksHtml(DOMPurify.sanitize(resolveMedia(html), PURIFY))));
+    // 硬換行前面放換行間距用的空元素（`gapBreaks`），編輯中與顯示的版面才一樣
+    out = gapBreaks(linkPages(embedPages(highlightBlocksHtml(DOMPurify.sanitize(resolveMedia(html), PURIFY)))));
     sanitized.set(html, out);
   }
   return out;
@@ -181,8 +193,6 @@ async function openLink(href: string) {
 /** 剪貼簿中標記「這是 Banyan 的區塊」的格式 */
 const BLOCKS_MIME = "application/x-banyan-blocks";
 
-const MARKER = /^(\s*)([-+*]|\d{1,9}[.)])[ \t]+/;
-
 interface Slash {
   pos: number;
   index: number;
@@ -209,6 +219,8 @@ interface History {
   past: EditorState[];
   future: EditorState[];
   last: number;
+  /** 拖數字欄時上次記復原點的那一次拖曳（`ui/gesture.ts`） */
+  gesture?: number;
 }
 
 export interface EditorProps {
@@ -218,6 +230,8 @@ export interface EditorProps {
   compact?: boolean;
   /** 文件是空的時候的提示 */
   placeholder?: string;
+  /** 復原歷史跟著這個鍵（Dock 文件的 id，`docOps.ts` 的 `docHistoryKey`）：換分頁再掛上還能 Ctrl＋Z；沒有就跟著元件 */
+  historyKey?: string;
   /** 編輯時浮在區塊上方的格式列；Word、簡報用固定的功能區（`editorBus`）就關掉 */
   formatBar?: boolean;
   /** 插入範本時的 `{{title}}`（頁面名稱） */
@@ -233,7 +247,6 @@ export interface EditorProps {
 // 日記一頁有好幾天，每天一個編輯器。復原、選取按鍵、剪貼簿、Ctrl＋A 這些掛在
 // window／document 上的處理，只交給最後操作的編輯器（在裡面按下滑鼠或取得焦點）。
 
-let currentEditor: object | null = null;
 
 // ─── 外部工具列（Word、簡報的功能區） ──────────────────────────
 //
@@ -259,9 +272,15 @@ export interface EditorStatus {
   box: string;
   /** 區塊套用的已存樣式名稱（沒有就是空字串） */
   boxName: string;
+  /** 編輯中（或第一個選取）的是清單項目：它在第幾層（0 起算，編號格式與項目符號一層一種，`numbering.ts`）；不是就是 -1 */
+  listLevel: number;
+  /** 編輯中（或第一個選取）的在清單裡（項目或項目裡的段落）：樣式列的 Spacing 出現清單項目之間、子物件之間的間距 */
+  inList: boolean;
+  /** 編輯中（或第一個選取）的區塊有子區塊時，它設的子區塊之間的間距（pt，沒設是 0；`childGap.ts`）；沒有子區塊是 null */
+  childGap: number | null;
   /** 編輯中的區塊裡選取了文字（沒有選取時，功能區的粗斜體、顏色作用在整段） */
   textSel: boolean;
-  /** 只選了一個嵌入的 Excel 表格時，它的嵌入名稱（`檔案/標題#^id|選項`），檢閱器的 Style 改它的樣子；沒有是空字串 */
+  /** 只選了一個嵌入的 Excel 表格時，它的嵌入名稱（`檔案/標題#^id|選項`），樣式列的表格面板改它的樣子；沒有是空字串 */
   table: string;
 }
 
@@ -273,12 +292,18 @@ export interface EditorCommands {
   color: (kind: "color" | "highlight", c: Ink | null) => void;
   /** 選取的文字套用字元樣式（`<span data-cs="名稱">`；null 是拿掉） */
   charStyle: (name: string | null) => void;
+  /** 選取的文字的字距（pt，`<span style="letter-spacing: …">`；null 或 0 是拿掉） */
+  tracking: (pt: number | null) => void;
+  /** 記住選取的文字（功能區的輸入框拿走焦點之前呼叫），回傳把選取放回去的函式 */
+  keepSel: () => () => void;
   blockBg: (c: Ink | null) => void;
   turnInto: (t: BlockType) => void;
   indent: (outdent: boolean) => void;
   align: (a: Align) => void;
   /** 改區塊樣式：fn 從區塊現在的樣式算出新的（多選時每個區塊各算各的） */
   box: (fn: (v: BoxValue) => BoxValue) => void;
+  /** 編輯中（或選取）的父區塊設定子區塊之間的間距（pt；undefined、0 是拿掉；`childGap.ts`） */
+  childGap: (pt: number | undefined) => void;
   /** 插入：編輯中的區塊或選取的區塊後面，都沒有就是文件最後 */
   insert: (kind: "image" | "video" | "table" | "hr") => void;
   /** 打開「插入圖片」對話框（`pickImages`，tab 是一開始的分頁），選好的圖片放在同一個位置 */
@@ -289,7 +314,7 @@ export interface EditorCommands {
   insertMarkdown: (md: string) => void;
   /** 改選取中的嵌入表格這個位置的樣子（`TableLook`，Excel 不變） */
   tableLook: (look: TableLook) => void;
-  /** 選取中的嵌入表格（檢閱器的平均、最適要量；拿 Excel 本來的主題） */
+  /** 選取中的嵌入表格（表格面板的平均、最適要量；拿 Excel 本來的主題） */
   tableBox: () => HTMLElement | null;
   undo: () => void;
   redo: () => void;
@@ -306,11 +331,30 @@ const NO_STATUS: EditorStatus = {
   align: "left",
   box: "",
   boxName: "",
+  listLevel: -1,
+  inList: false,
+  childGap: null,
   textSel: false,
   table: "",
 };
-const handles = new Map<object, { status: EditorStatus; cmds: EditorCommands }>();
-const busListeners = new Set<() => void>();
+/**
+ * 「最後操作的編輯器」、各編輯器給功能區的狀態與指令、訂閱者：放在 globalThis 上同一份。
+ * 開發中改了這個檔案，Vite 不能 Fast Refresh（它還匯出 `editorBus` 等非元件），會重新執行這個模組：
+ * 狀態放在模組裡的話，還掛著的編輯器用舊的一份、重新掛上的樣式列訂閱新的一份，
+ * 樣式列就一直收不到「正在編輯」，文字的樣式列整條不見（使用者：「Style Bar 消失了」），要重新載入才好。
+ */
+interface Bus {
+  current: object | null;
+  handles: Map<object, { status: EditorStatus; cmds: EditorCommands }>;
+  listeners: Set<() => void>;
+}
+const bus: Bus = ((globalThis as { __banyanEditorBus?: Bus }).__banyanEditorBus ??= {
+  current: null,
+  handles: new Map(),
+  listeners: new Set(),
+});
+const handles = bus.handles;
+const busListeners = bus.listeners;
 const notifyBus = () => busListeners.forEach((f) => f());
 
 export const editorBus = {
@@ -322,11 +366,11 @@ export const editorBus = {
   },
   /** 最後操作的編輯器的狀態（同一個狀態是同一個物件，可以給 useSyncExternalStore） */
   status(): EditorStatus {
-    return (currentEditor && handles.get(currentEditor)?.status) || NO_STATUS;
+    return (bus.current && handles.get(bus.current)?.status) || NO_STATUS;
   },
   /** 對最後操作的編輯器下指令；within 給了就只在它在 within 裡面時才做 */
   run(within: Element | null, fn: (c: EditorCommands) => void) {
-    const h = currentEditor && handles.get(currentEditor);
+    const h = bus.current && handles.get(bus.current);
     if (!h || (within && !(h.status.root && within.contains(h.status.root)))) return false;
     fn(h.cmds);
     return true;
@@ -344,8 +388,8 @@ export const editorBus = {
 };
 
 function setCurrent(me: object | null) {
-  if (currentEditor === me) return;
-  currentEditor = me;
+  if (bus.current === me) return;
+  bus.current = me;
   notifyBus();
 }
 
@@ -366,19 +410,19 @@ function nearestEditor(y: number): Element | null {
 
 // ─── 編輯器 ────────────────────────────────────────────────────
 
-export function Editor({ value, onChange, compact = false, placeholder = "Click here to start writing…", formatBar = true, title, date, spellCheck = false }: EditorProps) {
-  /** 這個編輯器的識別（比對 currentEditor 用） */
+export function Editor({ value, onChange, compact = false, placeholder = "Click here to start writing…", formatBar = true, title, date, spellCheck = false, historyKey }: EditorProps) {
+  /** 這個編輯器的識別（比對 bus.current 用） */
   const me = useRef({}).current;
   const rootRef = useRef<HTMLDivElement>(null);
   /** Drawer 的文獻庫或引用格式改變時重畫（[[@引用鍵]] 顯示成文中引用） */
   const citeVer = useSyncExternalStore(subscribeCites, citeStamp);
-  const isCurrent = () => currentEditor === me;
+  const isCurrent = () => bus.current === me;
   const rowEls = () => rootRef.current?.querySelectorAll<HTMLElement>(".row[data-start]") ?? [];
   useEffect(() => {
-    if (!currentEditor) setCurrent(me);
+    if (!bus.current) setCurrent(me);
     return () => {
       handles.delete(me);
-      if (currentEditor === me) setCurrent(null);
+      if (bus.current === me) setCurrent(null);
     };
   }, [me]);
   const [state, setStateRaw] = useState<EditorState>({ source: value, region: null, caret: 0 });
@@ -396,7 +440,7 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
     return editKeyRef.current.key;
   };
   stateRef.current = state;
-  const history = useRef<History>({ past: [], future: [], last: 0 });
+  const history = useKeptRef<History>(historyKey, () => ({ past: [], future: [], last: 0 }));
   /** 編輯中區塊的編輯面（所見即所得或原始碼文字框） */
   const surfRef = useRef<Surface | null>(null);
   /** 點擊進入編輯時的滑鼠位置：所見即所得編輯可以把游標放在點到的字上 */
@@ -465,11 +509,15 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
 
   /** 更新狀態並記錄復原點；連續打字會合併成一筆。 */
   const commit = useCallback((next: EditorState, typing = false) => {
+    // 空的子項目不能被上一段吃掉（`listNest.ts` 的 `keepEmptyItems`：只在行尾補 &nbsp;，行號、游標不變）
+    const kept = keepEmptyItems(next.source);
+    if (kept !== next.source) next = { ...next, source: kept };
     const h = history.current;
     const prev = stateRef.current;
     if (next.source !== prev.source) {
       const now = Date.now();
-      if (!typing || now - h.last > 800) {
+      // 拖數字欄（`NumField`）一次拖曳只記一筆
+      if ((!typing || now - h.last > 800) && !sameGesture(h)) {
         h.past.push(prev);
         if (h.past.length > 300) h.past.shift();
       }
@@ -496,7 +544,7 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const k = e.key.toLowerCase();
       if (k === "z" || k === "y") {
-        if (currentEditor !== me) return;
+        if (bus.current !== me) return;
         e.preventDefault();
         undo(k === "y" || e.shiftKey);
       }
@@ -555,7 +603,8 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
 
   const region = state.region;
   const editText = region ? regionText(doc.lines, region) : "";
-  const editUnit = region ? regionUnit(doc, region) : undefined;
+  // 項目裡剛按 Enter 的空段落（只有縮排）解析不出區塊：`blankUnit` 找出它在哪個項目裡（畫面往右幾層）
+  const editUnit = useMemo(() => (region ? (regionUnit(doc, region) ?? blankUnit(doc, region)) : undefined), [doc, region]);
   // 編輯中區塊的類型名稱：清單分得出項目符號、編號、待辦、任務、事件
   const editType = editUnit ? blockTypeOf(editUnit) : null;
   const editKind = BLOCK_TYPES.find((t) => t.type === editType)?.label ?? kindLabel(editUnit?.kind ?? "paragraph", editUnit?.level);
@@ -768,6 +817,20 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
     if (r) commitFormatted(r);
   };
 
+  /** 選取的文字設定（或拿掉）字距；沒有選取時讓接著打的字套用。只有所見即所得編輯有。 */
+  const applyTracking = (pt: number | null) => {
+    const surf = surfRef.current;
+    if (!surf || !stateRef.current.region || !surf.rich) return;
+    const [a, b] = surf.sel();
+    const spec: FormatSpec = { tag: "ls", pt: pt || null };
+    if (a === b) {
+      if (surf.typingStyle(spec)) refreshMarks();
+      return;
+    }
+    const r = surf.format(spec, spec.pt ? "on" : "off");
+    if (r) commitFormatted(r);
+  };
+
   /** 設定正在編輯的整個區塊的背景顏色，然後繼續編輯同一個區塊。 */
   const applyBlockBg = (color: Ink | null) => {
     const surf = surfRef.current;
@@ -899,6 +962,10 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
       pickFiles(type, map(start));
       return;
     }
+    // 清單項目換成另一種清單：拿掉「/指令」後整份清單一起換
+    const typed = applyText(s, text, slash.pos);
+    const whole = typed.region && relist(typed.source, typed.region.start, type);
+    if (whole && typed.region) return commit({ source: whole, region: typed.region, caret: Math.max(0, slash.pos + regionText(whole.split("\n"), typed.region).length - text.length) });
     commit(turnRegionInto(s, text, type));
   };
 
@@ -1215,17 +1282,9 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
     if (e.key === "Tab") {
       e.preventDefault();
       if (kind === "item") {
-        const lines = text.split("\n");
-        const prev = prevUnit(doc, s.region);
-        const width = prev?.list ? (MARKER.exec(doc.lines[prev.start])?.[0].length ?? 2) : 2;
-        if (e.shiftKey) {
-          const out = lines.map((l) => l.replace(new RegExp(`^ {1,${width}}`), ""));
-          const removed = lines[0].length - out[0].length;
-          commit(applyText(sync, out.join("\n"), Math.max(0, a - removed)));
-        } else if (prev?.list) {
-          const pad = " ".repeat(width);
-          commit(applyText(sync, lines.map((l) => (l ? pad + l : l)).join("\n"), a + width));
-        }
+        // 清單項目：Tab 成為上一個項目的子項目、Shift+Tab 回到上一層（連同它的子項目，`listNest.ts`）
+        setSlash(null);
+        shiftIndent(s.region, e.shiftKey, a);
       } else if (kind === "code" && !surf.rich) {
         commit(applyText(sync, text.slice(0, a) + "  " + text.slice(b), a + 2));
       } else {
@@ -1237,14 +1296,25 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
     }
 
     if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || a !== b) return;
+    // 收合著的項目裡面的東西跳過（不然一走進去就把它打開了）
+    const prevShown = (r: Region) => {
+      let u = prevUnit(doc, r);
+      while (u && hidden.has(u.start)) u = prevUnit(doc, u);
+      return u;
+    };
+    const nextShown = (r: Region) => {
+      let u = nextUnit(doc, r);
+      while (u && hidden.has(u.start)) u = nextUnit(doc, u);
+      return u;
+    };
     if (e.key === "ArrowUp" && surf.firstLine()) {
-      if (go(prevUnit(doc, s.region), "end")) e.preventDefault();
+      if (go(prevShown(s.region), "end")) e.preventDefault();
     } else if (e.key === "ArrowDown" && surf.lastLine()) {
-      if (go(nextUnit(doc, s.region), 0)) e.preventDefault();
+      if (go(nextShown(s.region), 0)) e.preventDefault();
     } else if (e.key === "ArrowLeft" && surf.atStart()) {
-      if (go(prevUnit(doc, s.region), "end")) e.preventDefault();
+      if (go(prevShown(s.region), "end")) e.preventDefault();
     } else if (e.key === "ArrowRight" && surf.atEnd()) {
-      if (go(nextUnit(doc, s.region), 0)) e.preventDefault();
+      if (go(nextShown(s.region), 0)) e.preventDefault();
     }
   };
 
@@ -1423,7 +1493,7 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
     const openLook = (anchor: HTMLElement, section: LookSection, cell?: { r: number; c: number }) => {
       const box = anchor.closest<HTMLElement>(".sheet-embed");
       if (!box) return;
-      // Word、簡報：樞紐分析的欄位清單在右邊的 Format（Pivot 分頁），像 Excel 的欄位窗格
+      // Word、簡報：樞紐分析的欄位清單在樣式列的 Pivot 面板，像 Excel 的欄位窗格
       if (section === "pivot" && anchor.closest(".paper-content, .slide-content")) {
         setMenu(null);
         if (!picked) select([unit.start], unit.start, unit.start);
@@ -1581,11 +1651,29 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
     commit(insertEmptyAfter(s, last ? last.end : 0));
   };
 
+  /**
+   * 清單項目換成另一種清單（編號↔項目符號）：整份清單一起換，子清單不動（`listNest.ts` 的 `relistItems`）。
+   * 不是這種情況（換成段落、標題、待辦，或本來就是待辦、任務）回傳 null，照舊只換這一個區塊。
+   */
+  const relist = (source: string, start: number, type: BlockType): string | null => {
+    if (type !== "bullet" && type !== "ordered") return null;
+    const u = parseDoc(source).blocks.find((b) => b.start === start);
+    if (!u || blockTypeOf(u) !== (type === "bullet" ? "ordered" : "bullet")) return null;
+    return relistItems(source, start, type === "ordered");
+  };
+
   /** 格式列的「Turn into」：正在編輯的區塊換類型，繼續編輯，游標留在同一段文字上。 */
   const turnEditingInto = (type: BlockType) => {
     const s = stateRef.current;
     if (!s.region) return;
     const text = regionText(s.source.split("\n"), s.region);
+    const whole = relist(s.source, s.region.start, type);
+    if (whole !== null) {
+      // 行數不變：編輯區照舊，游標跟著標記變寬變窄
+      const after = regionText(whole.split("\n"), s.region);
+      commit({ source: whole, region: s.region, caret: Math.max(0, Math.min(after.length, after.length - (text.length - s.caret))) });
+      return;
+    }
     const t = turnInto(text, type);
     if (t.text === text) return;
     // 換掉的是開頭的標記，游標到結尾的距離不變；程式碼框先拿掉前後的圍欄再算
@@ -1604,6 +1692,8 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
   const turnUnitInto = (unit: Unit, type: BlockType) => {
     setMenu(null);
     const s = stateRef.current;
+    const whole = relist(s.source, unit.start, type);
+    if (whole !== null) return commit({ source: whole, region: null, caret: 0 });
     const t = turnInto(regionText(doc.lines, unit), type);
     const next = applyText({ source: s.source, region: { start: unit.start, end: unit.end }, caret: 0 }, t.text, 0);
     commit({ ...next, region: null });
@@ -1620,7 +1710,7 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
       if (start === fromStart) return true;
       if (ranges.some((r) => start >= r.start && start < r.end)) return false;
       const t = cur.blocks.find((u) => u.start === start);
-      // 不能放進自己的子區塊；有子區塊的區塊不能放進縮排
+      // 不能放進自己的子區塊
       return t ? many.every((m) => canDrop(cur, m, t)) : false;
     });
     let best: HTMLElement | null = null;
@@ -1786,7 +1876,7 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
     if (!res) return false;
     const target = { start: res.start, end: res.start + (r.end - r.start) };
     const next = { source: res.source, region: null, caret: 0 };
-    commit(caret === null ? next : activate(next, target, caret));
+    commit(caret === null ? next : activate(next, target, Math.max(0, caret + (res.shift ?? 0))));
     return true;
   };
 
@@ -1821,10 +1911,24 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
   const turnSelectedInto = (type: BlockType) => {
     const xs = selectedBlocks();
     let source = stateRef.current.source;
+    // 編號↔項目符號：整份清單一起換（行數不變，先做；同一份清單裡選了好幾項只換一次）
+    const relisted = new Set<number>();
+    for (const x of xs) {
+      if (x.whole) continue;
+      const whole = relist(source, x.start, type);
+      if (whole === null) continue;
+      source = whole;
+      relisted.add(x.start);
+    }
     const texts: string[] = [];
     for (const x of [...xs].reverse()) {
       if (x.whole) continue; // 多欄本身不能轉換類型
       const lines = source.split("\n");
+      const now = parseDoc(source).blocks.find((b) => b.start === x.start);
+      if (relisted.has(x.start) || (now && blockTypeOf(now) === type && (type === "bullet" || type === "ordered"))) {
+        texts.unshift(lines.slice(x.start, x.end).join("\n"));
+        continue;
+      }
       const t = turnInto(lines.slice(x.start, x.end).join("\n"), type);
       texts.unshift(t.text);
       lines.splice(x.start, x.end - x.start, ...t.text.split("\n"));
@@ -1911,7 +2015,11 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
       case "ArrowUp":
       case "ArrowDown": {
         e.preventDefault();
-        const ni = Math.min(Math.max(fi + (e.key === "ArrowDown" ? 1 : -1), 0), blocks.length - 1);
+        // 收合著的項目裡面的東西跳過
+        const d = e.key === "ArrowDown" ? 1 : -1;
+        let ni = fi + d;
+        while (ni >= 0 && ni < blocks.length && hiddenRef.current.has(blocks[ni].start)) ni += d;
+        if (ni < 0 || ni >= blocks.length) ni = fi;
         const next = blocks[ni];
         if (!next) return;
         if (e.shiftKey) {
@@ -2038,15 +2146,66 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
     };
   }, []);
 
-  // 畫面上要標示為選取的區塊：選取的區塊加上它們的子區塊
+  // 畫面上要標示為選取的區塊：選取的區塊加上它們的子區塊。
+  // 子區塊連成一整塊（使用者：「希望父物件和子物件是一個整體」）：記住比父區塊深幾層（往左補底色）、是不是最後一個、父區塊下面有沒有子區塊
   const shownSelected = useMemo(() => {
-    const set = new Set<number>();
+    const map = new Map<number, SelPart>();
     for (const st of selected) {
       const g = groupOf(doc, { start: st, end: st + 1 });
-      for (const b of doc.blocks) if (b.start >= g.start && b.start < g.end) set.add(b.start);
+      const inside = doc.blocks.filter((b) => b.start >= g.start && b.start < g.end);
+      const root = inside[0]?.nest ?? 0;
+      inside.forEach((b, i) => {
+        if (map.has(b.start)) return;
+        map.set(b.start, { in: i ? Math.max(0, (b.nest ?? 0) - root) : 0, child: i > 0, more: i < inside.length - 1 });
+      });
     }
-    return set;
+    return map;
   }, [selected, doc]);
+
+  // ─── 收合清單項目的子項目（`fold.ts`）：只是畫面，記在 localStorage，一份文件一組 ───
+  // 父區塊設的子區塊間距：第二個子區塊起的列上面多空的距離（`childGap.ts`）
+  const gaps = useMemo(() => gapsAbove(doc), [doc]);
+  const foldDoc = historyKey ?? (date ? `day:${date}` : title ? `page:${title}` : null);
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => loadFolds(foldDoc));
+  useEffect(() => setFolded(loadFolds(foldDoc)), [foldDoc]);
+  const foldKeyMap = useMemo(() => foldKeys(doc), [doc]);
+  const hidden = useMemo(() => hiddenStarts(doc, foldKeyMap, folded), [doc, foldKeyMap, folded]);
+  /** 掛在 window 上的處理（選取時的方向鍵）也要看得到最新的 */
+  const hiddenRef = useRef(hidden);
+  hiddenRef.current = hidden;
+  const changeFolds = (next: ReadonlySet<string>) => {
+    setFolded(next);
+    saveFolds(foldDoc, next);
+  };
+  // 改了收合著的項目自己的文字：收合跟著換鍵
+  const prevFoldKeys = useRef(foldKeyMap);
+  useEffect(() => {
+    const before = prevFoldKeys.current;
+    prevFoldKeys.current = foldKeyMap;
+    const next = migrateFolds(before, foldKeyMap, folded);
+    if (next !== folded) changeFolds(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [foldKeyMap]);
+  // 編輯或選到藏起來的區塊（鍵盤移過去、搜尋）：打開包著它的項目
+  useEffect(() => {
+    const at = region?.start ?? (selected.length === 1 ? selected[0] : null);
+    if (at === null || !hidden.has(at)) return;
+    const open = new Set(foldsAround(doc, foldKeyMap, folded, at));
+    changeFolds(new Set([...folded].filter((k) => !open.has(k))));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [region?.start, selected, hidden]);
+  const toggleFold = (u: Unit) => {
+    const k = foldKeyMap.get(u.start);
+    if (!k) return;
+    const next = new Set(folded);
+    if (next.has(k)) next.delete(k);
+    else next.add(k);
+    changeFolds(next);
+  };
+  const foldOf = (u: Unit | undefined): FoldState => {
+    const k = u && foldKeyMap.get(u.start);
+    return k ? (folded.has(k) ? "closed" : "open") : null;
+  };
 
   // ─── 畫面 ──────────────────────────────────────────────────
 
@@ -2054,7 +2213,10 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
     <div
       className={`row editing ${shape ? "wysiwyg" : "raw"} kind-${editUnit?.kind ?? "paragraph"}${editUnit && isTitle(editUnit, doc) ? " is-title" : ""}`}
       key={`edit:${editKeyOf(region.start)}`}
+      // 原始碼編輯時前面的空白已經是縮排，不再往右移
+      {...(shape ? depthAttrs(editUnit, 0, editUnit && gaps.get(editUnit.start)) : {})}
     >
+      {editUnit && <FoldButton state={foldOf(editUnit)} onToggle={() => toggleFold(editUnit)} />}
       {/* 編輯中的區塊也有把手（拖曳、區塊選單）：按下去不會先結束編輯，拖動或放開時才由 onHandlePointerDown 結束 */}
       <div className="gutter">
         {editUnit && (
@@ -2184,6 +2346,8 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
     mark: (m) => applyMark(m),
     color: (kind, c) => applyColor(kind, c),
     charStyle: (n) => applyCharStyle(n),
+    tracking: (pt) => applyTracking(pt),
+    keepSel: () => (stateRef.current.region && surfRef.current ? surfRef.current.saveSel() : () => {}),
     blockBg: (c) => {
       if (stateRef.current.region) applyBlockBg(c);
       else if (selRef.current.length) applyMany(setBlocksBg(stateRef.current.source, selectedBlocks(), c));
@@ -2223,6 +2387,27 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
         pendingSel.current = sel;
         commit(activate({ source: res.source, region: null, caret: 0 }, { start: res.start, end: res.start + len }, sel[1]));
       } else if (selRef.current.length) applyMany(setBlocksBox(s.source, selectedBlocks(), fn));
+    },
+    childGap: (pt) => {
+      const s = stateRef.current;
+      const doc = parseDoc(s.source);
+      if (s.region) {
+        // 只改父區塊最後一行的行尾（編輯時是區塊語法的結尾），行號不變：繼續編輯同一個區塊
+        const u = doc.units.find((x) => x.start === s.region!.start);
+        if (!u || !hasChildren(doc, u)) return;
+        const source = setChildGap(s.source, u, pt);
+        if (source === s.source) return;
+        const surf = surfRef.current;
+        pendingSel.current = surf ? surf.sel() : [s.caret, s.caret];
+        commit({ ...s, source });
+      } else if (selRef.current.length) {
+        let source = s.source;
+        for (const st of selRef.current) {
+          const u = doc.units.find((x) => x.start === st);
+          if (u && hasChildren(doc, u)) source = setChildGap(source, u, pt);
+        }
+        applyMany({ source, starts: selRef.current });
+      }
     },
     insert: (kind) => {
       const s = stateRef.current;
@@ -2271,6 +2456,8 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
   const statusBg = region ? ((blockBg(doc, region) as Ink | null) ?? null) : null;
   const selType = !region && selected.length ? (doc.units.find((u) => u.start === selected[0]) ?? null) : null;
   const statusType = editType ?? (selType ? blockTypeOf(selType) : null);
+  const statusUnit = region ? doc.units.find((u) => u.start === region.start) : selType;
+  const statusLevel = statusUnit?.list ? Math.min(statusUnit.list.depth, NUMBER_LEVELS - 1) : -1;
   /** 只選了一個區塊、而且它是嵌入的 Excel 表格：那個嵌入（文件裡的元素） */
   function selectedTable(): HTMLElement | null {
     const sel = selRef.current;
@@ -2290,6 +2477,9 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
       align: statusAlign,
       box: boxNow.css,
       boxName: boxNow.name ?? "",
+      listLevel: statusLevel,
+      inList: !!statusUnit && (!!statusUnit.list || statusUnit.inList !== undefined),
+      childGap: statusUnit && hasChildren(doc, statusUnit) ? (unitGap(doc, statusUnit) ?? 0) : null,
       textSel: !!region && textSel,
       table: selectedTable()?.dataset.page ?? "",
     };
@@ -2302,11 +2492,14 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
         mark: (m) => cmdRef.current.mark(m),
         color: (k, c) => cmdRef.current.color(k, c),
         charStyle: (n) => cmdRef.current.charStyle(n),
+        tracking: (pt) => cmdRef.current.tracking(pt),
+        keepSel: () => cmdRef.current.keepSel(),
         blockBg: (c) => cmdRef.current.blockBg(c),
         turnInto: (t) => cmdRef.current.turnInto(t),
         indent: (o) => cmdRef.current.indent(o),
         align: (a) => cmdRef.current.align(a),
         box: (fn) => cmdRef.current.box(fn),
+        childGap: (pt) => cmdRef.current.childGap(pt),
         insert: (k) => cmdRef.current.insert(k),
         insertImage: (t) => cmdRef.current.insertImage(t),
         insertSheet: () => cmdRef.current.insertSheet(),
@@ -2317,7 +2510,7 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
         redo: () => cmdRef.current.redo(),
       },
     });
-    if (!same && currentEditor === me) notifyBus();
+    if (!same && bus.current === me) notifyBus();
   });
 
   const renderNodes = (nodes: TreeNode[]): ReactNode[] =>
@@ -2325,14 +2518,19 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
       if (n.type === "leaf") {
         const u = n.unit;
         if (u === view.self) return editorRow;
+        // 收合著的項目裡面的東西
+        if (hidden.has(u.start)) return null;
         return (
           <UnitRow
             key={`${u.start}:${u.kind}`}
             unit={u}
             doc={doc}
+            fold={foldOf(u)}
+            onFold={() => toggleFold(u)}
+            gap={gaps.get(u.start)}
             drop={drag?.drop?.start === u.start ? drag.drop.pos : null}
             dragging={dragRanges.some((r) => u.start >= r.start && u.start < r.end)}
-            selected={shownSelected.has(u.start)}
+            selected={shownSelected.get(u.start) ?? null}
             onMouseDown={(e) => onUnitMouseDown(e, u)}
             onAdd={() => addAfter(u)}
             onHandlePointerDown={(e) => onHandlePointerDown(e, u)}
@@ -2536,16 +2734,51 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
       {menu && menuDoc && (() => {
         const many = selected.length > 1 && selected.includes(menu.unit.start);
         const targets = many ? topLevel(menuDoc, selected.map((st) => ({ start: st, end: st + 1 }))) : [menu.unit];
-        const noItems = targets.every((t) => t.kind !== "item");
         return (
           <BlockMenu
             x={menu.x}
             y={menu.y}
             count={targets.length}
             current={many ? null : blockTypeOf(menu.unit)}
-            canIndent={noItems && targets.some((t) => canIndent(menuDoc, t))}
-            canOutdent={noItems && targets.some((t) => canOutdent(menuDoc, t))}
+            canIndent={targets.some((t) => canIndent(menuDoc, t))}
+            canOutdent={targets.some((t) => canOutdent(menuDoc, t))}
             bg={many ? null : ((blockBg(menuDoc, menu.unit) as Ink | null) ?? null)}
+            numbering={!many && menu.unit.list?.ordered ? listNumbering(menuDoc, menu.unit) : null}
+            onNumbering={(f) => {
+              setMenu(null);
+              // 只改這一層（區塊樣式包住整份清單，一層一個 --ol-N；子清單不動）
+              const level = Math.min(menu.unit.list?.depth ?? 0, NUMBER_LEVELS - 1);
+              applyMany(setBlocksBox(state.source, [menu.unit], (v) => ({ ...v, css: setListLevel(v.css, level, f) })));
+            }}
+            bullet={!many && blockTypeOf(menu.unit) === "bullet" ? listBullet(menuDoc, menu.unit) : null}
+            onBullet={(b) => {
+              setMenu(null);
+              // 只改這一層的符號（同編號格式）
+              const level = Math.min(menu.unit.list?.depth ?? 0, NUMBER_LEVELS - 1);
+              applyMany(setBlocksBox(state.source, [menu.unit], (v) => ({ ...v, css: setListBullet(v.css, level, b) })));
+            }}
+            gaps={(() => {
+              if (many) return null;
+              const u = menu.unit;
+              const item = u.list || u.inList !== undefined ? parseBlockStyle(blockBox(menuDoc, u).css).itemGap : null;
+              const child = hasChildren(menuDoc, u) ? unitGap(menuDoc, u) : null;
+              return item === null && child === null ? null : { item, child };
+            })()}
+            onItemGap={(itemGap) => {
+              // 選單不關：拖著數字欄一直改（整次拖曳一個復原點，`sameGesture`）。
+              // 第一次設會在清單前面加區塊樣式的標籤，行號跟著變：選單換成改完後的那個區塊，下一次才改得到同一份清單
+              const res = setBlocksBox(stateRef.current.source, [menu.unit], (v) => ({ ...v, css: patchBlockStyle(v.css, { itemGap }) }));
+              applyMany(res);
+              const unit = parseDoc(res.source).blocks.find((b) => b.start === res.starts[0]);
+              if (unit) setMenu((m) => (m ? { ...m, unit } : m));
+            }}
+            onChildGap={(pt) => {
+              // 只改這個區塊最後一行的行尾，行號不變
+              const src = stateRef.current.source;
+              const unit = parseDoc(src).units.find((u) => u.start === menu.unit.start);
+              if (!unit) return;
+              applyMany({ source: setChildGap(src, unit, pt), starts: [unit.start] });
+            }}
             onBg={(color) => {
               setMenu(null);
               applyMany(setBlocksBg(state.source, targets, color));
@@ -2623,7 +2856,13 @@ interface UnitRowProps {
   doc: ParsedDoc;
   drop: DropPos | null;
   dragging: boolean;
-  selected: boolean;
+  /** 有子項目的項目：收合著或打開（左邊的三角形）；沒有子項目是 null */
+  fold: FoldState;
+  onFold: () => void;
+  /** 上面多空的距離（pt；父區塊設的子區塊間距，`childGap.ts`） */
+  gap?: number;
+  /** 選取了（父區塊選了，子區塊也算）；null 是沒選 */
+  selected: SelPart | null;
   onMouseDown: (e: MouseEvent<HTMLDivElement>) => void;
   onAdd: () => void;
   onHandlePointerDown: (e: ReactPointerEvent<HTMLButtonElement>) => void;
@@ -2785,7 +3024,51 @@ function MediaMenu(props: {
   );
 }
 
-function UnitRow({ unit, doc, drop, dragging, selected, align, caption, captionPos, size, task, ...on }: UnitRowProps) {
+/** 清單裡的區塊（子清單的項目、項目裡的段落）：整列往右移（把手跟著移），層數寫在 data-depth（項目符號的樣式照層數） */
+/** 選取的區塊在一整塊選取裡的位置（`shownSelected`） */
+interface SelPart {
+  /** 比選取的父區塊深幾層：底色往左補這麼多 */
+  in: number;
+  /** 是跟著父區塊選的子區塊 */
+  child: boolean;
+  /** 下面還有同一塊的區塊（底部不圓角） */
+  more: boolean;
+}
+
+function depthAttrs(unit: Unit | undefined, selIn = 0, gap?: number) {
+  const d = unit?.nest ?? 0;
+  const style: Record<string, number | string> = {};
+  if (d) style["--depth"] = d;
+  if (selIn) style["--sel-in"] = selIn;
+  // 父區塊設的子區塊間距（editor.css 的 .row[data-gap]）
+  if (gap) style["--gap-above"] = `${gap}pt`;
+  return { ...(d ? { "data-depth": d } : {}), ...(gap ? { "data-gap": "" } : {}), ...(Object.keys(style).length ? { style } : {}) };
+}
+
+type FoldState = "open" | "closed" | null;
+
+/** 有子項目的項目左邊的三角形：點了收合或打開（`fold.ts`）；收合著的一直看得到，打開的滑過才出現 */
+function FoldButton(props: { state: FoldState; onToggle: () => void }) {
+  if (!props.state) return null;
+  const closed = props.state === "closed";
+  return (
+    <button
+      className={`fold${closed ? " closed" : ""}`}
+      title={closed ? "Expand" : "Collapse"}
+      aria-label={closed ? "Expand" : "Collapse"}
+      aria-expanded={!closed}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={(e) => {
+        e.stopPropagation();
+        props.onToggle();
+      }}
+    >
+      <ChevronRightIcon />
+    </button>
+  );
+}
+
+function UnitRow({ unit, doc, drop, dragging, selected, fold, gap, align, caption, captionPos, size, task, ...on }: UnitRowProps) {
   let body: ReactNode;
   const html = { __html: clean(task ? taskHtml(unit) : unit.html) };
   if (unit.kind === "item" && unit.list) {
@@ -2818,9 +3101,11 @@ function UnitRow({ unit, doc, drop, dragging, selected, align, caption, captionP
   }
   return (
     <div
-      className={`row kind-${unit.kind}${isTitle(unit, doc) ? " is-title" : ""}${dragging ? " dragging" : ""}${selected ? " selected" : ""}`}
+      className={`row kind-${unit.kind}${isTitle(unit, doc) ? " is-title" : ""}${dragging ? " dragging" : ""}${selected ? " selected" : ""}${selected?.child ? " sel-child" : ""}${selected?.more ? " sel-more" : ""}${fold === "closed" ? " folded" : ""}`}
       data-start={unit.start}
+      {...depthAttrs(unit, selected?.in, gap)}
     >
+      <FoldButton state={fold} onToggle={on.onFold} />
       {drop && <div className={`drop-indicator ${drop}`} />}
       <div className="gutter">
         <button className="add" title="Add a block below" onMouseDown={(e) => e.preventDefault()} onClick={on.onAdd}>
@@ -3367,6 +3652,110 @@ function SlashMenu(props: {
   );
 }
 
+/** 有編號清單某一層的編號格式（區塊選單、樣式列的 Layout 面板用） */
+export interface ListLevelNumbering {
+  /** 第幾層（0 起算） */
+  level: number;
+  format: NumFormat;
+  /** 這一層有自己設定（不是預設） */
+  custom: boolean;
+}
+
+/** 清單項目所在那一層目前的編號格式 */
+function listNumbering(doc: ParsedDoc, u: Unit): ListLevelNumbering {
+  const level = Math.min(u.list?.depth ?? 0, NUMBER_LEVELS - 1);
+  const style = parseBlockStyle(blockBox(doc, u).css);
+  const format = levelFormats(style)[level];
+  return { level, format, custom: format !== defaultFormat(level) };
+}
+
+/** 編號格式的選項：種類（數字、英文字母、羅馬數字、中文數字）＋標點（1.、1)、(1)、1、）；只改這一層 */
+export function NumberingChoices(props: { value: ListLevelNumbering; onPick: (f: NumFormat | undefined) => void }) {
+  const cur = splitFormat(props.value.format)!;
+  return (
+    <>
+      <div className="popover-title">Level {props.value.level + 1} format</div>
+      {NUM_KINDS.map((k) => (
+        <button
+          key={k.id}
+          role="menuitemradio"
+          aria-checked={k.id === cur.kind}
+          className={k.id === cur.kind ? "current" : ""}
+          onClick={() => props.onPick(numFormat(k.id, cur.punct))}
+        >
+          <span className="tile small num-tile">{formatSample(numFormat(k.id, cur.punct))}</span>
+          <span className="label">{k.label}</span>
+          {k.id === cur.kind && <span className="check">✓</span>}
+        </button>
+      ))}
+      <div className="popover-title">Punctuation</div>
+      {NUM_PUNCTS.map((p) => (
+        <button
+          key={p.id}
+          role="menuitemradio"
+          aria-checked={p.id === cur.punct}
+          className={p.id === cur.punct ? "current" : ""}
+          onClick={() => props.onPick(numFormat(cur.kind, p.id))}
+        >
+          <span className="label">{formatSample(numFormat(cur.kind, p.id))}</span>
+          {p.id === cur.punct && <span className="check">✓</span>}
+        </button>
+      ))}
+      {props.value.custom && (
+        <>
+          <div className="popover-sep" />
+          <button onClick={() => props.onPick(undefined)}>
+            <span className="label">Reset to default</span>
+          </button>
+        </>
+      )}
+    </>
+  );
+}
+
+/** 項目符號清單某一層的符號 */
+export interface ListLevelBullet {
+  level: number;
+  kind: BulletKind;
+  custom: boolean;
+}
+
+function listBullet(doc: ParsedDoc, u: Unit): ListLevelBullet {
+  const level = Math.min(u.list?.depth ?? 0, NUMBER_LEVELS - 1);
+  const kind = levelBullets(parseBlockStyle(blockBox(doc, u).css))[level];
+  return { level, kind, custom: kind !== defaultBullet(level) };
+}
+
+/** 項目符號的選項（實心圓、空心圓、方塊、菱形…）；只改這一層 */
+export function BulletChoices(props: { value: ListLevelBullet; onPick: (b: BulletKind | undefined) => void }) {
+  return (
+    <>
+      <div className="popover-title">Level {props.value.level + 1} bullet</div>
+      {BULLETS.map((b) => (
+        <button
+          key={b.id}
+          role="menuitemradio"
+          aria-checked={b.id === props.value.kind}
+          className={b.id === props.value.kind ? "current" : ""}
+          onClick={() => props.onPick(b.id)}
+        >
+          <span className="tile small num-tile">{b.glyph}</span>
+          <span className="label">{b.label}</span>
+          {b.id === props.value.kind && <span className="check">✓</span>}
+        </button>
+      ))}
+      {props.value.custom && (
+        <>
+          <div className="popover-sep" />
+          <button onClick={() => props.onPick(undefined)}>
+            <span className="label">Reset to default</span>
+          </button>
+        </>
+      )}
+    </>
+  );
+}
+
 function BlockMenu(props: {
   x: number;
   y: number;
@@ -3375,6 +3764,20 @@ function BlockMenu(props: {
   canIndent: boolean;
   canOutdent: boolean;
   bg: Ink | null;
+  /** 有編號的清單項目：目前的編號樣式（不是就是 null，不顯示） */
+  numbering: ListLevelNumbering | null;
+  /** 這一層換成某個格式（undefined：回到預設） */
+  onNumbering: (f: NumFormat | undefined) => void;
+  /** 項目符號清單的項目：這一層目前的符號（不是就是 null，不顯示） */
+  bullet: ListLevelBullet | null;
+  onBullet: (b: BulletKind | undefined) => void;
+  /**
+   * 間距：`item` 清單項目之間（包住清單的區塊樣式；不在清單裡是 null）、`child` 這個區塊自己的子區塊之間
+   * （`childGap.ts`；沒有子區塊是 null）；兩個都沒有就是 null，不顯示
+   */
+  gaps: { item: number | undefined | null; child: number | undefined | null } | null;
+  onItemGap: (pt: number | undefined) => void;
+  onChildGap: (pt: number | undefined) => void;
   onBg: (c: Ink | null) => void;
   onClose: () => void;
   onTurn: (t: BlockType) => void;
@@ -3395,23 +3798,95 @@ function BlockMenu(props: {
     const left = Math.min(props.x, window.innerWidth - r.width - 8);
     setPos({ left: Math.max(8, left), top });
   }, [props.x, props.y]);
+  const sub = useSubMenu();
+  useMenuKeys(ref, sub);
+  const turn = BLOCK_TYPES.find((t) => t.type === props.current);
+  const numbering = props.numbering;
   return (
-    <div className="popover block-menu" ref={ref} style={pos} onMouseDown={(e) => e.preventDefault()}>
+    <div
+      className="popover block-menu scroll-menu"
+      role="menu"
+      ref={ref}
+      style={pos}
+      onMouseDown={(e) => e.preventDefault()}
+      onMouseOver={sub.over}
+    >
       {props.count > 1 && <div className="popover-count">{props.count} blocks selected</div>}
-      <div className="popover-title">Turn into</div>
-      {BLOCK_TYPES.filter((t) => !INSERT_ONLY.has(t.type)).map((t) => (
-        <button
-          key={t.type}
-          className={t.type === props.current ? "current" : ""}
-          onClick={() => props.onTurn(t.type)}
+      <SubMenu ctl={sub} id="turn" icon={<span className="tile small">{turn?.icon ?? "Aa"}</span>} label="Turn into" hint={turn?.label}>
+        {BLOCK_TYPES.filter((t) => !INSERT_ONLY.has(t.type)).map((t) => (
+          <button
+            key={t.type}
+            role="menuitemradio"
+            aria-checked={t.type === props.current}
+            className={t.type === props.current ? "current" : ""}
+            onClick={() => props.onTurn(t.type)}
+          >
+            <span className="tile small">{t.icon}</span>
+            <span className={`label look look-${t.type}`}>{t.label}</span>
+            {t.hint && <kbd className="hint">{t.hint}</kbd>}
+            {t.type === props.current && <span className="check">✓</span>}
+          </button>
+        ))}
+      </SubMenu>
+      {numbering && (
+        <SubMenu ctl={sub} id="numbering" icon={<span className="tile small">1.</span>} label="Numbering" hint={formatSample(numbering.format)} className="num-sub">
+          <NumberingChoices value={numbering} onPick={props.onNumbering} />
+        </SubMenu>
+      )}
+      {props.bullet && (
+        <SubMenu ctl={sub} id="bullet" icon={<span className="tile small">{bulletGlyph(props.bullet.kind)}</span>} label="Bullet style" className="num-sub">
+          <BulletChoices value={props.bullet} onPick={props.onBullet} />
+        </SubMenu>
+      )}
+      {props.gaps && (
+        <SubMenu
+          ctl={sub}
+          id="gaps"
+          icon={<span className="tile small">↕</span>}
+          label="Spacing"
+          hint={[props.gaps.item, props.gaps.child].some(Boolean) ? [props.gaps.item, props.gaps.child].filter((x) => x !== null).map((x) => x ?? 0).join(" / ") + " pt" : undefined}
+          className="gap-sub"
         >
-          <span className="tile small">{t.icon}</span>
-          <span className={`label look look-${t.type}`}>{t.label}</span>
-          {t.type === props.current && <span className="check">✓</span>}
-        </button>
-      ))}
-      <div className="popover-title">Background color</div>
-      <Swatches kind="bg" value={props.bg} onPick={props.onBg} />
+          {/* 清單項目之間（整份清單，使用者：「可以調整子物件之間的間隔 列表如是」）與這個父區塊自己的子區塊之間
+              （「父物件 可以調整其子物件們之間的間距」，`childGap.ts`）；Word、簡報的 Spacing 選單是 DocChrome 的 ListGapFields */}
+          <div className="gap-fields">
+            {props.gaps.item !== null && (
+              <NumField
+                label="Items"
+                title="Space between the items of this list"
+                value={props.gaps.item}
+                min={0}
+                max={200}
+                unit="pt"
+                empty
+                onSet={(pt) => props.onItemGap(pt || undefined)}
+              />
+            )}
+            {props.gaps.child !== null && (
+              <NumField
+                label="Children"
+                title="Space between this block's own children (its sub-items and paragraphs, or its indented blocks)"
+                value={props.gaps.child}
+                min={0}
+                max={200}
+                unit="pt"
+                empty
+                onSet={(pt) => props.onChildGap(pt || undefined)}
+              />
+            )}
+          </div>
+        </SubMenu>
+      )}
+      <SubMenu
+        ctl={sub}
+        id="bg"
+        icon={<span className={`bg-dot${props.bg ? "" : " none"}`} style={props.bg ? { background: inkCss("bg", props.bg) } : undefined} />}
+        label="Background color"
+        hint={props.bg ? inkLabel(props.bg) : undefined}
+        className="bg-sub"
+      >
+        <Swatches kind="bg" value={props.bg} onPick={props.onBg} />
+      </SubMenu>
       <div className="popover-sep" />
       {props.canIndent && (
         <button onClick={() => props.onIndent(false)}>

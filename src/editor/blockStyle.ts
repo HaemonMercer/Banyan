@@ -1,4 +1,19 @@
 import { BLOCK_TYPES } from "./blockTypes";
+import {
+  NUMBER_LEVELS,
+  bulletCss,
+  bulletOfCss,
+  defaultBullet,
+  defaultFormat,
+  formatCss,
+  formatOfCss,
+  levelFormats,
+  numberingOf,
+  numberingVars,
+  type BulletKind,
+  type NumFormat,
+  type NumberingId,
+} from "./numbering";
 import type { BlockType } from "./ops";
 
 /**
@@ -42,6 +57,19 @@ export interface BlockStyle {
   tracking?: number;
   /** 首行縮排（pt；整段的第一行往右縮，`text-indent`） */
   firstLine?: number;
+  /** 換行處多空的距離（pt；區塊裡手動換行（Shift+Enter）的地方，自動折行不變；自訂屬性 `--br-gap`，畫面靠 `wysiwyg.ts` 的 `BREAK_GAP`） */
+  breakGap?: number;
+  /**
+   * 清單項目之間多空的距離（pt；包住整份清單，同一份清單頂層的項目之間；自訂屬性 `--item-gap`，editor.css 用它）。
+   * 使用者：「可以調整子物件之間的間隔 列表如是」；子物件之間是父物件自己設的（「父物件 可以調整其子物件們之間的間距」，`childGap.ts`）
+   */
+  itemGap?: number;
+  /** 舊版：有編號清單整份一組的編號樣式（`numbering.ts` 的 `NUMBERINGS`，自訂屬性 `--numbering`）；新的設定寫在 `ol` */
+  numbering?: NumberingId;
+  /** 有編號清單某一層自己的編號格式（包住整份清單；`numbering.ts`，一層一個自訂屬性 `--ol-1: bn-lower-alpha-paren`） */
+  ol?: Partial<Record<number, NumFormat>>;
+  /** 項目符號清單某一層自己的符號（一層一個自訂屬性 `--ul-1: bn-ul-diamond`） */
+  ul?: Partial<Record<number, BulletKind>>;
 }
 
 /** 文字顏色（跟文字顏色選單同一組，沒有「預設」：拿掉就是預設） */
@@ -132,9 +160,26 @@ export function parseBlockStyle(css: string): BlockStyle {
     } else if (key === "letter-spacing") {
       const m = /^(-?\d+(?:\.\d+)?)pt$/.exec(val);
       if (m) out.tracking = clamp(Number(m[1]), -5, 20);
+    } else if (key === "--numbering") {
+      const n = numberingOf(val);
+      if (n && n.id !== "default") out.numbering = n.id;
+    } else if (/^--ol-\d$/.test(key)) {
+      const level = Number(key.slice(5));
+      const f = formatOfCss(val);
+      if (f && level < NUMBER_LEVELS) out.ol = { ...out.ol, [level]: f };
+    } else if (/^--ul-\d$/.test(key)) {
+      const level = Number(key.slice(5));
+      const b = bulletOfCss(val);
+      if (b && level < NUMBER_LEVELS) out.ul = { ...out.ul, [level]: b };
     } else if (key === "text-indent") {
       const m = /^(\d+(?:\.\d+)?)pt$/.exec(val);
       if (m) out.firstLine = clamp(Number(m[1]), 0, LIMIT.space);
+    } else if (key === "--br-gap") {
+      const m = /^(\d+(?:\.\d+)?)pt$/.exec(val);
+      if (m) out.breakGap = clamp(Number(m[1]), 0, LIMIT.space);
+    } else if (key === "--item-gap") {
+      const m = /^(\d+(?:\.\d+)?)pt$/.exec(val);
+      if (m) out.itemGap = clamp(Number(m[1]), 0, LIMIT.space);
     }
   }
   return clean(out);
@@ -160,6 +205,13 @@ export function clean(s: BlockStyle): BlockStyle {
   if (s.color) out.color = s.color;
   if (s.tracking) out.tracking = s.tracking;
   if (s.firstLine) out.firstLine = s.firstLine;
+  if (s.breakGap) out.breakGap = s.breakGap;
+  if (s.itemGap) out.itemGap = s.itemGap;
+  if (s.numbering && s.numbering !== "default") out.numbering = s.numbering;
+  const ol = Object.entries(s.ol ?? {}).filter(([, f]) => f);
+  if (ol.length) out.ol = Object.fromEntries(ol.sort(([a], [b]) => Number(a) - Number(b)));
+  const ul = Object.entries(s.ul ?? {}).filter(([, b]) => b);
+  if (ul.length) out.ul = Object.fromEntries(ul.sort(([a], [b]) => Number(a) - Number(b)));
   return out;
 }
 
@@ -183,6 +235,11 @@ export function formatBlockStyle(s: BlockStyle): string {
   if (c.color) out.push(`color: ${textColorCss(c.color)}`);
   if (c.tracking) out.push(`letter-spacing: ${fmt(c.tracking)}pt`);
   if (c.firstLine) out.push(`text-indent: ${fmt(c.firstLine)}pt`);
+  if (c.breakGap) out.push(`--br-gap: ${fmt(c.breakGap)}pt`);
+  if (c.itemGap) out.push(`--item-gap: ${fmt(c.itemGap)}pt`);
+  if (c.numbering) out.push(`--numbering: ${c.numbering}`);
+  for (const [level, f] of Object.entries(c.ol ?? {})) out.push(`--ol-${level}: ${formatCss(f!)}`);
+  for (const [level, b] of Object.entries(c.ul ?? {})) out.push(`--ul-${level}: ${bulletCss(b!)}`);
   return out.join("; ");
 }
 
@@ -191,15 +248,47 @@ export function patchBlockStyle(css: string, patch: Partial<BlockStyle>): string
   return formatBlockStyle({ ...parseBlockStyle(css), ...patch });
 }
 
+/**
+ * 有編號清單第 level 層的編號格式（undefined＝回到預設）：只改那一層，子清單不動。
+ * 跟預設一樣的不寫。
+ */
+export function setListLevel(css: string, level: number, f: NumFormat | undefined): string {
+  const s = parseBlockStyle(css);
+  // 舊版整份一組（`--numbering`）：先換成各層自己的設定，畫面不變
+  const ol: Partial<Record<number, NumFormat>> = {};
+  levelFormats(s).forEach((x, i) => {
+    if (x !== defaultFormat(i)) ol[i] = x;
+  });
+  if (f && f !== defaultFormat(level)) ol[level] = f;
+  else delete ol[level];
+  return formatBlockStyle({ ...s, numbering: undefined, ol });
+}
+
+/** 項目符號清單第 level 層的符號（undefined＝回到預設）：只改那一層，子清單不動；跟預設一樣的不寫 */
+export function setListBullet(css: string, level: number, b: BulletKind | undefined): string {
+  const s = parseBlockStyle(css);
+  const ul = { ...s.ul };
+  if (b && b !== defaultBullet(level)) ul[level] = b;
+  else delete ul[level];
+  return formatBlockStyle({ ...s, ul });
+}
+
 /** 畫面上用的 React style；`--box-inset` 是左內距＋框線，CSS 用它把區塊把手移到框外 */
 export function blockStyleCss(css: string): Record<string, string> {
   const s = parseBlockStyle(css);
   const out: Record<string, string> = {};
   const inset = (s.padding?.[3] ?? 0) + (s.border ?? 0);
   if (inset) out["--box-inset"] = `${fmt(inset)}pt`;
+  // 編號樣式：各層寫成 CSS 變數，editor.css 依列的層數拿來用
+  Object.assign(out, numberingVars(s));
+  for (const [level, b] of Object.entries(s.ul ?? {})) out[`--ul-${level}`] = bulletCss(b!);
+  // 換行處的間距：editor.css 用 [style*="--br-gap"] 找有設的區塊
+  if (s.breakGap) out["--br-gap"] = `${fmt(s.breakGap)}pt`;
+  // 清單項目之間：editor.css 用 [style*="--item-gap"] 找有設的清單（子區塊之間是父區塊自己設的，`childGap.ts`）
+  if (s.itemGap) out["--item-gap"] = `${fmt(s.itemGap)}pt`;
   for (const part of formatBlockStyle(s).split("; ")) {
     const i = part.indexOf(":");
-    if (i < 0) continue;
+    if (i < 0 || part.startsWith("--")) continue;
     const key = part.slice(0, i).replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase());
     out[key] = part.slice(i + 1).trim();
   }

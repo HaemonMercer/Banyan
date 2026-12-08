@@ -224,6 +224,50 @@ export function removeDocs(f: DeskFile, ids: Iterable<string>): DeskFile {
 }
 
 /**
+ * 復原刪除：把刪掉的文件 `docs` 與資料夾 `folders` 從 `before`（刪除前的檔案）放回原本的位置
+ * （排在原本前一份還在的後面），中間別的修改照留。刪除給 Undo 用（Dock 清單、資料夾）。
+ */
+export function restoreDocs(f: DeskFile, before: DeskFile, docs: Iterable<string>, folders: Iterable<string> = []): DeskFile {
+  const wantDocs = new Set(docs);
+  const wantFolders = new Set(folders);
+  const outFolders = [...(f.folders ?? [])];
+  const haveFolder = new Set(outFolders.map((x) => x.id));
+  (before.folders ?? []).forEach((x, i) => {
+    if (haveFolder.has(x.id) || !wantFolders.has(x.id)) return;
+    const prev = before.folders!.slice(0, i).reverse().find((y) => haveFolder.has(y.id));
+    outFolders.splice(prev ? outFolders.findIndex((y) => y.id === prev.id) + 1 : 0, 0, x);
+    haveFolder.add(x.id);
+  });
+  const outDocs = [...f.docs];
+  const have = new Set(outDocs.map((d) => d.id));
+  before.docs.forEach((d, i) => {
+    if (have.has(d.id) || !wantDocs.has(d.id)) return;
+    const prev = before.docs.slice(0, i).reverse().find((y) => have.has(y.id));
+    outDocs.splice(prev ? outDocs.findIndex((y) => y.id === prev.id) + 1 : 0, 0, d);
+    have.add(d.id);
+  });
+  return cleanFolders({ ...f, docs: outDocs, ...(outFolders.length ? { folders: outFolders } : {}) });
+}
+
+/**
+ * 製作副本：每份文件複製一份（新 id、標題加「copy」不重複），排在原本那份後面、同一個資料夾。
+ * 回傳新檔案與副本的 id（照原本的順序）。
+ */
+export function duplicateDocs(f: DeskFile, ids: Iterable<string>): { file: DeskFile; ids: string[] } {
+  const want = new Set(ids);
+  let out: DeskFile = f;
+  const made: string[] = [];
+  for (const d of f.docs) {
+    if (!want.has(d.id)) continue;
+    const copy: DockDoc = { ...structuredClone(d), id: newId(), title: freeTitle(out, `${d.title} copy`) };
+    const at = out.docs.findIndex((x) => x.id === d.id);
+    out = { ...out, docs: [...out.docs.slice(0, at + 1), copy, ...out.docs.slice(at + 1)] };
+    made.push(copy.id);
+  }
+  return { file: out, ids: made };
+}
+
+/**
  * 把一組項目（照原本的順序）搬到原本第 before 個項目前面（before = 長度就是最後面）。
  * 回傳新的順序；文件清單與投影片共用。
  */

@@ -504,8 +504,8 @@ function ColumnMenu(props: {
 
 /**
  * 嵌入表格這個位置的樣子：顏色、交錯列、字的大小、列高、欄寬列高的平均／最適／還原、回到 Excel 的樣子。
- * Word、簡報放在右邊 Format 的 Style 分頁（使用者：「把表格的樣式完全搬到Style中」，像 Pages 選了表格時的檢閱器），
- * 沒有檢閱器的地方（Note、日記、頁面）在浮動工具列的 Style 選單。外層 `.xe-panel` 讓兩個地方用同一套樣式。
+ * Word、簡報放在樣式列的 Style 面板（`DocStyleBar.tsx` 的 `EmbedTableBar`；使用者：「把表格的樣式完全搬到Style中」），
+ * 其他地方（Note、日記、頁面）在浮動工具列的 Style 選單。外層 `.xe-panel` 讓兩個地方用同一套樣式。
  */
 export function TableStyleControls(props: {
   look: TableLook;
@@ -514,7 +514,7 @@ export function TableStyleControls(props: {
   table: () => HTMLTableElement | null;
   onChange: (look: TableLook) => void;
   /**
-   * 只畫哪一部分（使用者：「表格的Format 分成Sytle Text Layout」，檢閱器的三個分頁）：
+   * 只畫哪一部分（使用者：「表格的Format 分成Sytle Text Layout」，樣式列的三個面板）：
    * style 是顏色、交錯列、回到 Excel 的樣子；text 是字的大小；layout 是列高與欄寬列高的平均／最適／還原。沒有就是全部（浮動選單）。
    */
   part?: TablePart;
@@ -692,7 +692,7 @@ function TableTextControls(props: { look: TableLook; onChange: (look: TableLook)
   );
 }
 
-/** 檢閱器裡表格樣子的分頁 */
+/** 樣式列裡表格樣子的面板 */
 export type TablePart = "style" | "text" | "layout";
 
 const SECTION_TITLE: Record<Exclude<LookSection, "column">, string> = { filter: "Filter", sort: "Sort", props: "Properties", style: "Style", pivot: "Pivot table" };

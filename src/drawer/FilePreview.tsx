@@ -9,10 +9,11 @@ import { newWorkbook, serializeWorkbook } from "../sheet/model";
 import { SheetView } from "../sheet/SheetView";
 import { decodeTableText } from "../sheet/formats";
 import { docParasHtml, docText, odpSlides, odtHtml, rtfHtml } from "../desk/docImport";
+import { anchorTarget } from "../editor/gfm";
 import { VideoPlayer } from "../ui/VideoPlayer";
 import { BookView } from "./BookView";
 import { readBook, sniffImage, type Book } from "./ebook";
-import { codeLang, decodeText, docxHtml, docxImages, looksBig5, looksText, pptxSlides, previewKind, type SlideText } from "./preview";
+import { codeLang, decodeText, docxHtml, docxImages, frontMatter, looksBig5, looksText, pptxSlides, previewKind, type SlideText } from "./preview";
 
 /**
  * Drawer 的檔案檢視：依種類顯示（`preview.ts`）。
@@ -30,7 +31,8 @@ type Loaded =
   | { kind: "loading" }
   | { kind: "error"; message: string }
   | { kind: "text"; text: string; lang: string; cut: boolean }
-  | { kind: "markdown"; html: string; cut: boolean }
+  /** `meta`：開頭的 front matter（`preview.ts` 的 `frontMatter`） */
+  | { kind: "markdown"; html: string; cut: boolean; meta: ReturnType<typeof frontMatter> | null }
   | { kind: "html"; html: string }
   | { kind: "sheet"; json: string }
   | { kind: "slides"; slides: SlideText[] }
@@ -66,8 +68,10 @@ async function load(name: string, src: string, urls: string[]): Promise<Loaded> 
   };
   switch (kind) {
     case "markdown": {
+      // 外來的 Markdown 檔案：GitHub 的表格、刪除線、網址也渲染；front matter 另外顯示
       const t = text();
-      return { kind: "markdown", html: renderEmbedded(t.text), cut: t.cut };
+      const fm = frontMatter(t.text);
+      return { kind: "markdown", html: renderEmbedded(fm.body, { gfm: true }), cut: t.cut, meta: fm.raw === null ? null : fm };
     }
     case "code": {
       const t = text();
@@ -150,6 +154,8 @@ function catchLinks(onLink: (href: string) => void) {
     e.preventDefault();
     const href = a.getAttribute("href") ?? "";
     if (/^(https?:|mailto:)/i.test(href)) onLink(href);
+    // 頁內連結（標題、註腳）：在預覽裡捲過去
+    else anchorTarget(e.currentTarget, href)?.scrollIntoView({ block: "start", behavior: "smooth" });
   };
 }
 
@@ -220,10 +226,18 @@ export function FilePreview(props: {
         </div>
       );
     case "markdown":
+      return (
+        <div className="dr-pv-scroll">
+          <Notice cut={loaded.cut} />
+          <div className="dr-pv-page content" onClick={catchLinks(props.onLink)}>
+            {loaded.meta && <FrontMatter meta={loaded.meta} />}
+            <div className="dr-pv-md" dangerouslySetInnerHTML={{ __html: loaded.html }} />
+          </div>
+        </div>
+      );
     case "html":
       return (
         <div className="dr-pv-scroll">
-          {loaded.kind === "markdown" && <Notice cut={loaded.cut} />}
           <div className="dr-pv-page content" onClick={catchLinks(props.onLink)} dangerouslySetInnerHTML={{ __html: loaded.html }} />
         </div>
       );
@@ -274,6 +288,23 @@ export function FilePreview(props: {
         </div>
       );
   }
+}
+
+/** Markdown 檔案開頭的 front matter：簡單的「鍵: 值」是屬性表，其他照原文顯示。 */
+function FrontMatter(props: { meta: ReturnType<typeof frontMatter> }) {
+  const { raw, props: rows } = props.meta;
+  if (!rows) return <pre className="dr-pv-fm raw">{raw}</pre>;
+  if (!rows.length) return null;
+  return (
+    <dl className="dr-pv-fm">
+      {rows.map(([k, v], i) => (
+        <div key={i}>
+          <dt>{k}</dt>
+          <dd>{v}</dd>
+        </div>
+      ))}
+    </dl>
+  );
 }
 
 /**

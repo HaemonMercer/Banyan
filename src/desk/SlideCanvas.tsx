@@ -10,6 +10,10 @@ import { renderMarkdown } from "../editor/markdown";
 import { PURIFY, mediaUrl, resolveMedia } from "../editor/media";
 import { pickImages, type ImageTab } from "../drawer/drawerImages";
 import { ColorWell, Field, Section, Seg, SegBtn } from "./DocChrome";
+import { ColorMenu } from "../editor/ColorPicker";
+import { BarBtn, BarPop, BarSep } from "./DocStyleBar";
+import { NumField } from "../ui/NumField";
+import { usePopup } from "./MindMapStyle";
 import { sameSlide } from "./file";
 import {
   alignFrames,
@@ -47,7 +51,7 @@ import { baseFrame, masterOf, PLACEHOLDER_MD, type SlideMaster } from "./slideMa
  *   圖片、形狀點了選取、拖曳搬移；選取後八個控制點改大小（圖片的角保持比例）；空白處拖曳框選；
  *   搬移與改大小用 `src/align` 的輔助對齊（對齊其他物件與投影片的邊、中線）。
  *   選了物件（沒在編輯文字）：Delete 刪除、方向鍵移動（Shift 一次 10）、Ctrl＋D 複製、Esc 取消選取。
- * - `BoxFormat`：檢閱器裡物件的樣式與排列。
+ * - `BoxFormat`：樣式列 Style、Arrange 面板裡物件的樣式與排列。
  *
  * 座標都是投影片的設計尺寸 960×540；畫面上整張投影片用 transform 縮放。
  *
@@ -711,39 +715,15 @@ function TextEditor(props: { value: string; onChange: (t: string) => void; place
   );
 }
 
-/* ─── 檢閱器：物件的樣式與排列 ─── */
+/* ─── 樣式列的 Style、Arrange 面板：物件的樣式與排列 ─── */
 
-function NumField(props: { label: string; value: number; onSet: (v: number) => void }) {
-  const [v, setV] = useState(String(Math.round(props.value)));
-  useEffect(() => setV(String(Math.round(props.value))), [props.value]);
-  const done = () => {
-    const n = Number(v);
-    if (Number.isFinite(n) && Math.round(n) !== Math.round(props.value)) props.onSet(Math.round(n));
-    else setV(String(Math.round(props.value)));
-  };
-  return (
-    <label className="dc-num">
-      <input
-        value={v}
-        inputMode="numeric"
-        onChange={(e) => setV(e.target.value)}
-        onBlur={done}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-          if (e.key === "Escape") {
-            setV(String(Math.round(props.value)));
-            (e.target as HTMLInputElement).blur();
-          }
-        }}
-        aria-label={props.label}
-      />
-      <span>{props.label}</span>
-    </label>
-  );
+/** 不透明度（10–100%，100 是不寫） */
+function OpacityField(props: { value: number | undefined; onSet: (v: number | undefined) => void }) {
+  return <NumField label="Opacity" unit="%" value={props.value ?? 100} min={10} max={100} digits={0} onSet={(v) => props.onSet(v === undefined || v >= 100 ? undefined : v)} />;
 }
 
 /**
- * 選取的物件的檢閱器：part 是 Format 的哪一個分頁——
+ * 選取的物件的設定面板（`BoxBar` 的 Style、Arrange）：part 是哪一個——
  * Style：填色、框線、圖片的縮放、刪除；Arrange：位置與大小、旋轉、對齊、上下層。
  */
 export function BoxFormat(props: {
@@ -844,11 +824,7 @@ export function BoxFormat(props: {
                   ))}
                 </Seg>
               </Field>
-              <Field label="Width">
-                <div className="sl-lw">
-                  <NumField label="pt" value={first.lw ?? DEFAULT_LW} onSet={(v) => patch({ lw: Math.min(40, Math.max(1, v)) === DEFAULT_LW ? undefined : Math.min(40, Math.max(1, v)) })} />
-                </div>
-              </Field>
+              <NumField label="Width" unit="pt" value={first.lw ?? DEFAULT_LW} min={1} max={40} digits={0} onSet={(v) => patch({ lw: v === DEFAULT_LW ? undefined : v })} />
             </>
           )}
         </Section>
@@ -858,23 +834,7 @@ export function BoxFormat(props: {
           <label className="dc-check" style={{ marginTop: 0 }}>
             <input type="checkbox" checked={!!first.shadow} onChange={(e) => patch({ shadow: e.target.checked ? true : undefined })} /> Shadow
           </label>
-          <Field label="Opacity">
-            <div className="sl-opacity">
-              <input
-                type="range"
-                min={10}
-                max={100}
-                step={5}
-                value={first.opacity ?? 100}
-                aria-label="Opacity"
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  patch({ opacity: v >= 100 ? undefined : v });
-                }}
-              />
-              <span>{first.opacity ?? 100}%</span>
-            </div>
-          </Field>
+          <OpacityField value={first.opacity} onSet={(opacity) => patch({ opacity })} />
         </Section>
       )}
       {!(props.layout && ids.length === 1 && ids[0] === MAIN) && (
@@ -898,10 +858,10 @@ export function BoxFormat(props: {
       <Section title={ids.length > 1 ? `Arrange · ${ids.length} objects` : "Position & Size"}>
         {ids.length === 1 && (
           <div className="dc-nums">
-            <NumField label="X" value={f.x} onSet={(x) => setFrames(new Map([[f.id, { ...f, x }]]))} />
-            <NumField label="Y" value={f.y} onSet={(y) => setFrames(new Map([[f.id, { ...f, y }]]))} />
-            <NumField label="Width" value={f.w} onSet={(w) => setFrames(new Map([[f.id, { ...f, w: Math.max(20, w) }]]))} />
-            <NumField label="Height" value={f.h} onSet={(h) => setFrames(new Map([[f.id, { ...f, h: Math.max(20, h) }]]))} />
+            <NumField label="X" value={f.x} digits={0} onSet={(x) => x !== undefined && setFrames(new Map([[f.id, { ...f, x }]]))} />
+            <NumField label="Y" value={f.y} digits={0} onSet={(y) => y !== undefined && setFrames(new Map([[f.id, { ...f, y }]]))} />
+            <NumField label="Width" value={f.w} digits={0} min={20} onSet={(w) => w !== undefined && setFrames(new Map([[f.id, { ...f, w }]]))} />
+            <NumField label="Height" value={f.h} digits={0} min={20} onSet={(h) => h !== undefined && setFrames(new Map([[f.id, { ...f, h }]]))} />
           </div>
         )}
         {ids.includes(MAIN) && ids.length === 1 && (
@@ -911,7 +871,7 @@ export function BoxFormat(props: {
         )}
         {one && (
           <div className="dc-row sl-rot-row">
-            <NumField label="Rotate °" value={one.rot ?? 0} onSet={(r) => patch({ rot: ((Math.round(r) % 360) + 360) % 360 || undefined })} />
+            <NumField label="Rotate" unit="°" value={one.rot ?? 0} digits={0} onSet={(r) => patch({ rot: (((r ?? 0) % 360) + 360) % 360 || undefined })} />
             <Seg label="Rotate">
               <SegBtn title="Rotate left 90°" onClick={() => patch({ rot: (((one.rot ?? 0) - 90) % 360 + 360) % 360 || undefined })}>
                 ⟲
@@ -959,12 +919,146 @@ export function BoxFormat(props: {
   );
 }
 
-/** 物件的顏色：跟 Word 的檢閱器一樣的顏色按鈕，點了打開顏色選單 */
+/**
+ * 選了投影片上的物件時下方的樣式列（`DocStyleBar.tsx`，像 Sketch）：形狀、填色、框線、圖片的 Fit／Fill、效果、
+ * Style 面板（`BoxFormat` 的 style：所有外觀設定）、Arrange 面板（位置與大小的數字、旋轉、對齊、上下層）、刪除。
+ * 改的都是 `SlideAnim.boxes`，經過 onMeta 記復原。
+ */
+export function BoxBar(props: {
+  meta: SlideAnim;
+  sel: string[];
+  onMeta: (fn: (m: SlideAnim) => SlideAnim) => void;
+  onSel: (ids: string[]) => void;
+  onDeleteBody: (objs: string[]) => void;
+  /** 主文字方塊沒搬過的位置（母片的） */
+  base?: Frame;
+  /** 編輯母片：主文字方塊是範例，不能刪 */
+  layout?: boolean;
+}) {
+  const { meta, onMeta } = props;
+  const [open, setOpen] = usePopup<"shape" | "fill" | "line" | "effects" | "style" | "arrange">();
+  const close = () => setOpen(null);
+  const boxes = meta.boxes ?? [];
+  const ids = props.sel.filter((id) => id === MAIN || boxes.some((b) => b.id === id));
+  if (!ids.length) return null;
+  const objs = boxes.filter((b) => ids.includes(b.id));
+  const one = ids.length === 1 ? (ids[0] === MAIN ? null : objs[0]) : null;
+  const patch = (p: Partial<SlideBox>) => onMeta((m) => ({ ...m, boxes: updateBoxes(m.boxes ?? [], objs.map((b) => b.id), (b) => ({ ...b, ...p })) }));
+  const kinds = new Set(objs.map((b) => b.kind));
+  const first = objs[0];
+  const onlyShapes = objs.length > 0 && kinds.size === 1 && kinds.has("shape");
+  const lines = onlyShapes && objs.every((b) => b.shape === "line");
+  const fillable = (kinds.has("shape") || kinds.has("text")) && !kinds.has("image") && !lines;
+  const fillKind = kinds.has("shape") ? "color" : "bg";
+  const fill = first?.fill === undefined ? (kinds.has("shape") ? "blue" : null) : (first.fill ?? null);
+  const label = ids.length > 1 ? `${ids.length} objects` : ids[0] === MAIN ? "Body Text" : one?.kind === "image" ? "Image" : one?.kind === "shape" ? "Shape" : "Text Box";
+  const lw = first?.lw ?? DEFAULT_LW;
+  const format = (part: "style" | "arrange") => (
+    <BoxFormat part={part} meta={meta} sel={props.sel} onMeta={onMeta} onSel={props.onSel} onDeleteBody={props.onDeleteBody} base={props.base} layout={props.layout} />
+  );
+  return (
+    <>
+      <span className="mmb-count">{label}</span>
+      {onlyShapes && (
+        <BarPop id="shape" open={open} setOpen={setOpen} title="Shape" icon={<ShapeGlyph shape={first.shape ?? "rect"} />}>
+          <div className="sl-shape-grid" role="group" aria-label="Shape">
+            {SHAPES.map((sh) => (
+              <button
+                key={sh.id}
+                className={objs.every((b) => (b.shape ?? "rect") === sh.id) ? "on" : ""}
+                title={sh.label}
+                aria-label={sh.label}
+                onClick={() => (close(), onMeta((m) => ({ ...m, boxes: updateBoxes(m.boxes ?? [], objs.map((b) => b.id), (b) => withShape(b, sh.id)) })))}
+              >
+                <ShapeGlyph shape={sh.id} />
+              </button>
+            ))}
+          </div>
+        </BarPop>
+      )}
+      {fillable && (
+        <BarPop id="fill" open={open} setOpen={setOpen} title="Fill" icon={<span className={`mmb-dot${fill ? "" : " none"}`} style={fill ? { background: inkCss(fillKind === "color" ? "tc" : "bg", fill) } : undefined} />}>
+          <ColorMenu kind={fillKind} value={fill} noneLabel="No fill" onPick={(c) => (close(), patch({ fill: c }))} />
+        </BarPop>
+      )}
+      {objs.length > 0 && (
+        <BarPop
+          id="line"
+          open={open}
+          setOpen={setOpen}
+          title={lines ? "Line" : "Border"}
+          icon={<span className={`mmb-ring${first.line ? "" : " none"}`} style={first.line ? { borderColor: inkCss("tc", first.line) } : undefined} />}
+        >
+          <ColorMenu kind="color" value={first.line ?? null} noneLabel="No border" onPick={(c) => patch(c ? { line: c } : { line: null })} />
+          {objs.some((b) => b.line) && (
+            <div className="mmb-line-opts">
+              <Seg label="Line style">
+                {LINE_DASHES.map((d) => (
+                  <SegBtn key={d.label} title={d.label} on={(first.dash ?? null) === d.id} onClick={() => patch({ dash: d.id ?? undefined })}>
+                    <DashGlyph dash={d.id} />
+                  </SegBtn>
+                ))}
+              </Seg>
+              <Seg label="Line width">
+                <SegBtn title="Thinner" onClick={() => patch({ lw: Math.max(1, lw - 1) === DEFAULT_LW ? undefined : Math.max(1, lw - 1) })}>
+                  −
+                </SegBtn>
+                <span className="mmb-lw">{lw} pt</span>
+                <SegBtn title="Thicker" onClick={() => patch({ lw: Math.min(40, lw + 1) === DEFAULT_LW ? undefined : Math.min(40, lw + 1) })}>
+                  +
+                </SegBtn>
+              </Seg>
+            </div>
+          )}
+        </BarPop>
+      )}
+      {kinds.size === 1 && kinds.has("image") && (
+        <div className="mmb-group">
+          <BarBtn title="Fit the whole image in the box" wide on={(first.fit ?? "contain") === "contain"} onClick={() => patch({ fit: "contain" })}>
+            <span className="mmb-text">Fit</span>
+          </BarBtn>
+          <BarBtn title="Fill the box, cropping the image" wide on={first.fit === "cover"} onClick={() => patch({ fit: "cover" })}>
+            <span className="mmb-text">Fill</span>
+          </BarBtn>
+        </div>
+      )}
+      {objs.length > 0 && (
+        <BarPop id="effects" open={open} setOpen={setOpen} title="Effects" wide icon={<span className="mmb-text">{first.opacity ?? 100}%</span>}>
+          <label className="dc-check" style={{ marginTop: 0 }}>
+            <input type="checkbox" checked={!!first.shadow} onChange={(e) => patch({ shadow: e.target.checked ? true : undefined })} /> Shadow
+          </label>
+          <OpacityField value={first.opacity} onSet={(opacity) => patch({ opacity })} />
+        </BarPop>
+      )}
+      <BarSep />
+      <BarPop id="style" open={open} setOpen={setOpen} panel wide title={`Style · ${label}`} icon={<span className="mmb-text">Style</span>}>
+        {format("style")}
+      </BarPop>
+      <BarPop id="arrange" open={open} setOpen={setOpen} panel wide title={`Arrange · ${label}`} icon={<><FrontIcon /><span className="mmb-text bar-opt1">Arrange</span></>}>
+        {format("arrange")}
+      </BarPop>
+      {!(props.layout && ids.length === 1 && ids[0] === MAIN) && (
+        <BarBtn
+          title={ids.length === 1 ? "Delete object (Delete)" : `Delete ${ids.length} objects (Delete)`}
+          onClick={() => {
+            if (ids.includes(MAIN) && !props.layout) props.onDeleteBody(objs.map((b) => b.id));
+            else onMeta((m) => ({ ...m, boxes: removeBoxes(m.boxes ?? [], objs.map((b) => b.id)) }));
+            props.onSel([]);
+          }}
+        >
+          <TrashIcon />
+        </BarBtn>
+      )}
+    </>
+  );
+}
+
+/** 物件的顏色：跟其他面板一樣的顏色按鈕，點了打開顏色選單 */
 function ColorPick(props: { kind: "color" | "bg"; value: Ink | null; title: string; onPick: (c: Ink | null) => void }) {
   return <ColorWell kind={props.kind} value={props.value} title={props.title} glyph={props.title === "Fill color" ? "fill" : "line"} pill onPick={props.onPick} />;
 }
 
-/** 形狀的小圖（工具列的 Shape 選單、檢閱器的形狀） */
+/** 形狀的小圖（工具列的 Shape 選單、樣式列的形狀） */
 export function ShapeGlyph(props: { shape: ShapeKind }) {
   return (
     <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>

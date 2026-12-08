@@ -89,13 +89,22 @@ describe("縮排", () => {
     expect(r.source.split("\n")[r.start]).toBe("c");
   });
 
-  it("縮排只有一層：已縮排的區塊不能再縮", () => {
-    const src = 'a\n\n<div class="indent">\n\nb\n\n</div>\n';
+  it("子區塊可以再有子區塊：每次只比上方同層的區塊深一層", () => {
+    const src = 'a\n\n<div class="indent">\n\nb\n\nc\n\n</div>\n';
+    // 縮排裡的第一個區塊上方沒有同層的區塊
     expect(canIndent(parseDoc(src), find(src, "b"))).toBe(false);
     expect(indentBlock(src, find(src, "b"))).toBeNull();
+    const r = indentBlock(src, find(src, "c"))!;
+    expect(r.source).toBe('a\n\n<div class="indent">\n\nb\n\n<div class="indent">\n\nc\n\n</div>\n\n</div>\n');
+    expect(r.source.split("\n")[r.start]).toBe("c");
+    // 再下一層
+    const deep = 'a\n\n<div class="indent">\n\nb\n\n<div class="indent">\n\nc\n\nd\n\n</div>\n\n</div>\n';
+    const r2 = indentBlock(deep, find(deep, "d"))!;
+    expect(r2.source).toContain('c\n\n<div class="indent">\n\nd\n\n</div>');
+    expect(parseDoc(r2.source).tree).toHaveLength(2);
   });
 
-  it("舊文件裡的巢狀縮排在下次整理時攤平成一層", () => {
+  it("沒有父區塊的巢狀縮排在下次整理時攤平", () => {
     const src = 'a\n\n<div class="indent">\n\n<div class="indent">\n\nb\n\n</div>\n\n</div>\n\nz\n';
     expect(deleteBlock(src, find(src, "z"))).toBe('a\n\n<div class="indent">\n\nb\n\n</div>\n');
   });
@@ -116,10 +125,30 @@ describe("縮排", () => {
     expect(left.state.source).toBe('a\n\n<div class="indent">\n\n&nbsp;\n\n</div>\n');
   });
 
-  it("有子區塊的區塊縮排時，子區塊一起移進來成為同層", () => {
+  it("有子區塊的區塊縮排時，子區塊跟著走、還是它的子區塊", () => {
     const src = 'a\n\nP\n\n<div class="indent">\n\nc\n\n</div>\n';
     const r = indentBlock(src, find(src, "P"))!;
-    expect(r.source).toBe('a\n\n<div class="indent">\n\nP\n\nc\n\n</div>\n');
+    expect(r.source).toBe('a\n\n<div class="indent">\n\nP\n\n<div class="indent">\n\nc\n\n</div>\n\n</div>\n');
+    expect(r.source.split("\n")[r.start]).toBe("P");
+    // 上方已經有子區塊：接在它們後面
+    const two = 'a\n\n<div class="indent">\n\nb\n\n</div>\n\nP\n\n<div class="indent">\n\nc\n\n</div>\n';
+    expect(indentBlock(two, find(two, "P"))!.source).toBe(
+      'a\n\n<div class="indent">\n\nb\n\nP\n\n<div class="indent">\n\nc\n\n</div>\n\n</div>\n',
+    );
+  });
+
+  it("Shift+Tab：有子區塊的區塊連同子區塊移出，下面的兄弟接在子區塊後面", () => {
+    const src = 'a\n\n<div class="indent">\n\nb\n\nP\n\n<div class="indent">\n\nc\n\n</div>\n\nd\n\n</div>\n';
+    const r = outdentBlock(src, find(src, "P"))!;
+    expect(r.source).toBe(
+      'a\n\n<div class="indent">\n\nb\n\n</div>\n\nP\n\n<div class="indent">\n\nc\n\nd\n\n</div>\n',
+    );
+    expect(r.source.split("\n")[r.start]).toBe("P");
+  });
+
+  it("第三層的區塊減少縮排回到第二層", () => {
+    const src = 'a\n\n<div class="indent">\n\nb\n\n<div class="indent">\n\nc\n\n</div>\n\n</div>\n';
+    expect(outdentBlock(src, find(src, "c"))!.source).toBe('a\n\n<div class="indent">\n\nb\n\nc\n\n</div>\n');
   });
 
   it("Shift+Tab：唯一的區塊移出後拿掉縮排", () => {
@@ -239,12 +268,15 @@ describe("子區塊", () => {
     );
   });
 
-  it("有子區塊的區塊不能放進縮排，也不能放進自己的子區塊", () => {
+  it("不能放進自己的子區塊；有子區塊的區塊可以放進別的縮排，子區塊跟著走", () => {
     const doc = parseDoc(SRC);
     expect(canDrop(doc, find(SRC, "P"), find(SRC, "c"))).toBe(false);
     expect(moveBlock(SRC, find(SRC, "P"), find(SRC, "c"), "after")).toBe(SRC);
     const two = SRC.replace("Q\n", "Q\n\n<div class=\"indent\">\n\nq\n\n</div>\n");
-    expect(canDrop(parseDoc(two), find(two, "P"), find(two, "q"))).toBe(false);
+    expect(canDrop(parseDoc(two), find(two, "P"), find(two, "q"))).toBe(true);
+    expect(moveBlock(two, find(two, "P"), find(two, "q"), "after")).toBe(
+      'X\n\nQ\n\n<div class="indent">\n\nq\n\nP\n\n<div class="indent">\n\nc\n\n</div>\n\n</div>\n',
+    );
   });
 
   it("刪除父區塊連同子區塊", () => {

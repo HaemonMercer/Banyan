@@ -37,6 +37,22 @@ export function styleInk(style: string | null | undefined, name: "span" | "mark"
   return m ? (m[1].toLowerCase() as Ink) : null;
 }
 
+/** 行內文字的字距（pt）：`<span style="letter-spacing: 2pt">`，跟整段的字距（區塊樣式的 `letter-spacing`）同樣的範圍 */
+export const TRACKING_MIN = -5;
+export const TRACKING_MAX = 20;
+/** 字距的固定寫法（小數點後兩位；比較、存檔都用它） */
+export const trackingText = (pt: number) => String(Math.round(Math.min(TRACKING_MAX, Math.max(TRACKING_MIN, pt)) * 100) / 100);
+/** 行內 HTML 的開始標籤 */
+export const trackingTag = (pt: number) => `<span style="letter-spacing: ${trackingText(pt)}pt">`;
+/** 標籤屬性（或元素的 style 屬性文字）裡的字距（pt）；沒有、或不是 pt 的不認 */
+export function styleTracking(style: string | null | undefined): number | null {
+  if (!style) return null;
+  const m = /(?:^|;)\s*letter-spacing:\s*(-?\d+(?:\.\d+)?)pt\s*(?:;|$)/i.exec(style);
+  if (!m) return null;
+  const n = Number(trackingText(Number(m[1])));
+  return n || null;
+}
+
 export const COLOR_LABELS: Record<Color, string> = {
   gray: "Gray",
   brown: "Brown",
@@ -66,6 +82,8 @@ export interface Marks {
   highlight: Ink | null;
   /** 字元樣式（已存的樣式名稱，`<span data-cs>`；只有所見即所得編輯看得到） */
   charStyle: string | null;
+  /** 字距（pt，`<span style="letter-spacing: …">`；沒有是 null） */
+  tracking: number | null;
 }
 
 const NONE: Marks = {
@@ -80,13 +98,14 @@ const NONE: Marks = {
   color: null,
   highlight: null,
   charStyle: null,
+  tracking: null,
 };
 const A = "\uE000";
 const B = "\uE001";
 
 const isColor = (c: string | undefined): c is Color => !!c && (COLORS as readonly string[]).includes(c);
 
-type Entry = { mark: Exclude<Mark, "code"> | "color" | "highlight"; tag?: string; value?: Ink | null };
+type Entry = { mark: Exclude<Mark, "code"> | "color" | "highlight" | "tracking"; tag?: string; value?: Ink | null; pt?: number };
 
 const HTML_TAG = /^<(\/?)([a-z]+)\b([^>]*)>$/i;
 const CLASS = /\bclass="([^"]*)"/;
@@ -113,8 +132,11 @@ function htmlEntry(name: string, attrs: string): Entry | null {
     case "i":
     case "em":
       return { mark: "italic", tag: name };
-    case "span":
+    case "span": {
+      const pt = cls ? null : styleTracking(/\bstyle="([^"]*)"/.exec(attrs)?.[1]);
+      if (pt !== null) return { mark: "tracking", tag: name, pt };
       return { mark: "color", tag: name, value: cls ?? null };
+    }
     case "mark":
       return { mark: "highlight", tag: name, value: cls ?? "yellow" };
     default:
@@ -189,6 +211,7 @@ function toMarks(stack: Entry[], code: boolean): Marks {
     color: last("color"),
     highlight: last("highlight"),
     charStyle: null,
+    tracking: [...stack].reverse().find((e) => e.mark === "tracking")?.pt ?? null,
   };
 }
 
@@ -211,6 +234,7 @@ export function marksAt(text: string, a: number, b: number): Marks {
     color: start.color === end.color ? start.color : null,
     highlight: start.highlight === end.highlight ? start.highlight : null,
     charStyle: null,
+    tracking: start.tracking === end.tracking ? start.tracking : null,
   };
 }
 

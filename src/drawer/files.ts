@@ -275,6 +275,12 @@ export function addFiles(
   return { lib: { ...lib, files: [...lib.files, ...added] }, ids: added.map((f) => f.id) };
 }
 
+/** 檔名的副檔名從哪裡開始（`.bashrc` 這種開頭的點不算）；沒有是 -1。 */
+export function stemEnd(name: string): number {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 && dot < name.length - 1 ? dot : -1;
+}
+
 /** 改名（檔案或資料夾）；空的不改，資料夾和同一層的撞名時加 (2)。 */
 export function renameEntry(lib: Library, id: string, name: string, now = Date.now()): Library {
   const n = cleanName(name);

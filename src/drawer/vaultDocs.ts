@@ -10,17 +10,18 @@ import { keyOf, merge3, same, type Op, type Rec, type ServerRecord, type SyncSta
  *   （設定畫面 Restore 救得回來），兩邊的內容都不會不見。
  */
 
-export type DocKind = "journals" | "pages" | "dayboards" | "desk" | "templates" | "styles" | "gitnotes" | "itemboards";
-export const DOC_KINDS: DocKind[] = ["journals", "pages", "dayboards", "desk", "templates", "styles", "gitnotes", "itemboards"];
+export type DocKind = "journals" | "pages" | "dayboards" | "desk" | "templates" | "styles" | "gitnotes" | "itemboards" | "catalogboards";
+export const DOC_KINDS: DocKind[] = ["journals", "pages", "dayboards", "desk", "templates", "styles", "gitnotes", "itemboards", "catalogboards"];
 
 /**
- * 舊的伺服器不認得的種類（Banyan Git 的提交筆記 `gitnotes`，`git/notes.ts`；Drawer 條目的白板 `itemboards`，`drawer/itemBoards.ts`）：伺服器的 `/api/v1/hello` 列了才送，
+ * 舊的伺服器不認得的種類（Banyan Git 的提交筆記 `gitnotes`，`git/notes.ts`；Drawer 條目的白板 `itemboards`，`drawer/itemBoards.ts`；
+ * 日記白板的 Catalog `catalogboards`，`journal/catalogs.ts`）：伺服器的 `/api/v1/hello` 列了才送，
  * 拉的時候用 `with=` 要（伺服器不會給沒要的用戶端，舊版 Banyan 拿到不認得的種類會出錯）。
  */
-export const OPT_IN_KINDS: DocKind[] = ["gitnotes", "itemboards"];
+export const OPT_IN_KINDS: DocKind[] = ["gitnotes", "itemboards", "catalogboards"];
 
 /** 內容是 JSON 的種類（照欄位合併） */
-const JSON_KINDS = new Set<DocKind>(["dayboards", "desk", "templates", "styles", "gitnotes", "itemboards"]);
+const JSON_KINDS = new Set<DocKind>(["dayboards", "desk", "templates", "styles", "gitnotes", "itemboards", "catalogboards"]);
 
 export const isDocKind = (k: string): k is DocKind => (DOC_KINDS as string[]).includes(k);
 

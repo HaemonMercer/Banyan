@@ -1,10 +1,11 @@
 import DOMPurify from "dompurify";
 import { PURIFY, resolveMedia } from "./media";
-import { COLORS, inkTag, isCustomInk, styleInk, type Color, type Ink, type Marks } from "./inline";
+import { COLORS, inkTag, isCustomInk, styleInk, styleTracking, trackingTag, trackingText, type Color, type Ink, type Marks } from "./inline";
 import { md, type UnitKind } from "./markdown";
 import { linkPages } from "../pages/pageRef";
 import { isCheckLine, lineTask, type TaskState } from "../bujo/tasks";
 import { contentWhen, type TaskTime } from "../bujo/time";
+import { gapTail } from "./childGap";
 
 /**
  * 所見即所得（WYSIWYG）編輯的核心：
@@ -57,12 +58,18 @@ const UNKNOWN_HTML = /<(?!\/?(?:s|u|sup|sub|span|mark|strong|em|b|i|br)\b)[a-zA-
  * 其他（巢狀清單、多段落、程式碼…）回傳 null，改用原始碼編輯。
  */
 export function decompose(text: string, kind: UnitKind | undefined): Shape | null {
+  // 父區塊設的子區塊間距（行尾的 `<!-- gap: 6pt -->`，`childGap.ts`）也算區塊語法：放在 suffix 最後，打字碰不到
+  const gap = gapTail(text);
+  if (gap) text = text.slice(0, text.length - gap.length);
   const lines = text.split("\n");
   let shape: Shape | null = null;
   switch (kind ?? "paragraph") {
-    case "paragraph":
-      shape = { kind: "paragraph", prefixes: lines.map(() => ""), cont: "", suffix: "", content: text };
+    case "paragraph": {
+      // 行首的空白算前綴（清單項目裡的段落靠它留在項目裡；CommonMark 本來就不顯示段落行首的空白）
+      const prefixes = lines.map((l) => /^[ \t]*/.exec(l)![0]);
+      shape = { kind: "paragraph", prefixes, cont: prefixes[0], suffix: "", content: lines.map((l, i) => l.slice(prefixes[i].length)).join("\n") };
       break;
+    }
     case "heading": {
       if (lines.length !== 1) return null;
       const m = /^ {0,3}#{1,6}(?:[ \t]+|$)/.exec(lines[0]);
@@ -75,7 +82,9 @@ export function decompose(text: string, kind: UnitKind | undefined): Shape | nul
       break;
     }
     case "item": {
-      const m = /^( {0,3}(?:[-+*]|\d{1,9}[.)]))([ \t]{1,4}|$)/.exec(lines[0]);
+      // 巢狀的項目行首有父項目內容欄的縮排（第三層的編號清單是 6 格）：多少格都算前綴，
+      // 不然第三層起拆不開、改用原始碼編輯（綠框的文字框；使用者：「為什麼列表多於三層時 編輯時會出現綠色的框」）
+      const m = /^([ \t]*(?:[-+*]|\d{1,9}[.)]))([ \t]{1,4}|$)/.exec(lines[0]);
       if (!m) return null;
       const indent = " ".repeat(Math.max((m[1] + m[2]).length, m[1].length + 1));
       // 子彈筆記的任務標記（`[ ] `、`[x] `…）也算區塊語法，畫面上改用符號
@@ -99,6 +108,8 @@ export function decompose(text: string, kind: UnitKind | undefined): Shape | nul
         body[0] = body[0].slice(w.timeLen, body[0].length - w.dateLen);
         when = { date: w.date, time: w.time };
       }
+      // 空的子項目存成 `1. &nbsp;`（`listNest.ts` 的 `keepEmptyItems`）：編輯時是空的
+      if (body.length === 1 && body[0].trim() === "&nbsp;") body[0] = "";
       shape = { kind: "item", prefixes, cont: indent, suffix, content: body.join("\n"), task: task?.state, check: isCheckLine(lines[0]) || undefined, when };
       break;
     }
@@ -118,6 +129,7 @@ export function decompose(text: string, kind: UnitKind | undefined): Shape | nul
       return null;
   }
   if (!inlineOnly(shape.content) || UNKNOWN_HTML.test(shape.content)) return null;
+  if (gap) shape.suffix += gap;
   return shape;
 }
 
@@ -174,6 +186,65 @@ export function regionToContent(shape: Shape, content: string, off: number): num
 
 // ─── Markdown → HTML ────────────────────────────────────────────
 
+/**
+ * 換行處的間距（區塊樣式的 `--br-gap`）：每個硬換行前面放一個空的 span，有設間距時
+ * editor.css 讓它的行高多出那段距離、靠上對齊，撐開換行前那一行的下方（`<br>` 本身不能設樣式）。
+ * 它沒有內容，DOM→Markdown 時被當成不認得的空元素拿掉；游標與刪除也看不到它。
+ */
+export const BREAK_GAP = '<span class="br-gap"></span>';
+
+/** 渲染好的 HTML：每個 `<br>` 前面加上 `BREAK_GAP` */
+export function gapBreaks(html: string): string {
+  return html.includes("<br") ? html.replace(/<br\s*\/?>/g, BREAK_GAP + "<br>") : html;
+}
+
+/**
+ * 編輯中（打字、Shift+Enter、刪除之後）把 `BREAK_GAP` 對齊目前的換行：每個後面還有東西的換行
+ * （`<br>`，或 Shift+Enter 在 pre-wrap 裡插入的換行字元）前面剛好一個，其他的拿掉。
+ * 只在有設換行間距的區塊裡做（`[style*="--br-gap"]`，跟 editor.css 同一個條件）；
+ * 只增刪空元素、切開文字節點，選取（Range 會跟著 DOM 調整）不動。
+ */
+export function syncBreakGaps(root: HTMLElement): void {
+  if (!root.closest('[style*="--br-gap"]')) return;
+  const doc = root.ownerDocument;
+  const isGap = (n: Node | null): n is HTMLElement =>
+    !!n && n.nodeType === Node.ELEMENT_NODE && (n as Element).classList.contains("br-gap");
+  const isBreak = (n: Node | null) =>
+    !!n && ((n.nodeType === Node.ELEMENT_NODE && (n as Element).tagName === "BR") || (n.nodeType === Node.TEXT_NODE && (n as Text).data.startsWith("\n")));
+  // 文字裡的換行字元切到自己的文字節點開頭，前面才放得進空元素
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const texts: Text[] = [];
+  while (walker.nextNode()) texts.push(walker.currentNode as Text);
+  for (let t of texts) {
+    for (let i = t.data.indexOf("\n", 1); i > 0; i = t.data.indexOf("\n", 1)) t = t.splitText(i);
+  }
+  for (const g of root.querySelectorAll(".br-gap")) {
+    if (g.textContent) g.replaceWith(...g.childNodes); // 有人打字打進去了：字留著
+    else if (!isBreak(g.nextSibling)) g.remove();
+  }
+  const breaks: Node[] = [];
+  const all = doc.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  while (all.nextNode()) if (isBreak(all.currentNode)) breaks.push(all.currentNode);
+  breaks.forEach((br, i) => {
+    // 最後面的換行（空的最後一行的佔位）沒有下一行，不加
+    let real = i < breaks.length - 1;
+    if (!real) {
+      const r = doc.createRange();
+      if (br.nodeType === Node.TEXT_NODE) r.setStart(br, 1);
+      else r.setStartAfter(br);
+      r.setEnd(root, root.childNodes.length);
+      const rest = r.cloneContents();
+      real = !!visible(rest).replace(/\n/g, "") || !!rest.querySelector("img");
+    }
+    const prev = br.previousSibling;
+    if (real && !isGap(prev)) {
+      const g = doc.createElement("span");
+      g.className = "br-gap";
+      br.parentNode!.insertBefore(g, br);
+    } else if (!real && isGap(prev)) prev.remove();
+  });
+}
+
 /** 渲染行內內容（給可編輯元素用）。軟換行保留成換行字元，硬換行後面不多一個換行。 */
 export function contentHtml(content: string, env: Record<string, unknown> = {}): string {
   // 軟換行在 CommonMark 渲染成空白，編輯時也顯示成空白（所見即所得）；硬換行是 <br>
@@ -181,7 +252,7 @@ export function contentHtml(content: string, env: Record<string, unknown> = {}):
     .renderInline(content, env)
     .replace(/<br\s*\/?>\n/g, "<br>")
     .replace(/\n/g, " ");
-  return linkPages(DOMPurify.sanitize(resolveMedia(html), PURIFY) as string, true);
+  return gapBreaks(linkPages(DOMPurify.sanitize(resolveMedia(html), PURIFY) as string, true));
 }
 
 /**
@@ -207,11 +278,21 @@ const colorClass = (el: Element): Ink | null =>
   (el.tagName === "SPAN" || el.tagName === "MARK" ? styleInk(el.getAttribute("style"), el.tagName === "SPAN" ? "span" : "mark") : null);
 /** 字元樣式（已存的樣式名稱，`<span data-cs="名稱">`；樣子由共用的樣式表決定） */
 const charStyleOf = (el: Element) => (el.tagName === "SPAN" ? el.getAttribute("data-cs") || null : null);
+/** 字距（pt，`<span style="letter-spacing: 2pt">`；字元樣式、顏色的 span 不算） */
+const trackingOf = (el: Element) => (el.tagName === "SPAN" && !charStyleOf(el) && !colorClass(el) ? styleTracking(el.getAttribute("style")) : null);
 
 /** 有「值」的格式（顏色、螢光、字元樣式）：元素的值，跟 spec 的值比較用 */
-const specValue = (spec: FormatSpec): string | null => (spec.tag === "span" || spec.tag === "mark" ? spec.color : spec.tag === "cs" ? spec.name : null);
-const elValue = (el: Element, spec: FormatSpec): string | null => (spec.tag === "cs" ? charStyleOf(el) : colorClass(el));
-const valued = (spec: FormatSpec) => spec.tag === "span" || spec.tag === "mark" || spec.tag === "cs";
+const specValue = (spec: FormatSpec): string | null =>
+  spec.tag === "span" || spec.tag === "mark" ? spec.color : spec.tag === "cs" ? spec.name : spec.tag === "ls" ? (spec.pt ? trackingText(spec.pt) : null) : null;
+const elValue = (el: Element, spec: FormatSpec): string | null => {
+  if (spec.tag === "cs") return charStyleOf(el);
+  if (spec.tag === "ls") {
+    const pt = trackingOf(el);
+    return pt === null ? null : trackingText(pt);
+  }
+  return colorClass(el);
+};
+const valued = (spec: FormatSpec) => spec.tag === "span" || spec.tag === "mark" || spec.tag === "cs" || spec.tag === "ls";
 
 /** 元素代表的格式；相同格式的相鄰元素會合併。 */
 function formatKey(el: Element): FormatKey {
@@ -240,7 +321,8 @@ function formatKey(el: Element): FormatKey {
       return "a:" + (el.getAttribute("href") ?? "");
     case "SPAN":
       if (charStyleOf(el)) return "cs:" + charStyleOf(el);
-      return colorClass(el) ? "span:" + colorClass(el) : null;
+      if (colorClass(el)) return "span:" + colorClass(el);
+      return trackingOf(el) !== null ? "ls:" + trackingText(trackingOf(el)!) : null;
     case "MARK":
       return "mark:" + (colorClass(el) ?? "yellow");
     default:
@@ -387,7 +469,9 @@ function serializeNode(node: Node, o: SerOptions): string {
       const cs = charStyleOf(el);
       if (cs) return wrap(inner(), `<span data-cs="${cs.replace(/["<>&]/g, "")}">`, "</span>");
       const c = colorClass(el);
-      return c ? wrap(inner(), inkTag("span", c), "</span>") : inner();
+      if (c) return wrap(inner(), inkTag("span", c), "</span>");
+      const pt = trackingOf(el);
+      return pt !== null ? wrap(inner(), trackingTag(pt), "</span>") : inner();
     }
     case "MARK": {
       const c = colorClass(el) ?? "yellow";
@@ -617,6 +701,7 @@ export function domMarks(root: HTMLElement): Marks | null {
     color: null,
     highlight: null,
     charStyle: null,
+    tracking: null,
   };
   for (let n: Node | null = node; n && n !== root; n = n.parentNode) {
     if (n.nodeType !== Node.ELEMENT_NODE) continue;
@@ -633,6 +718,7 @@ export function domMarks(root: HTMLElement): Marks | null {
     else if (key.startsWith("span:") && !m.color) m.color = key.slice(5) as Ink;
     else if (key.startsWith("mark:") && !m.highlight) m.highlight = key.slice(5) as Ink;
     else if (key.startsWith("cs:") && !m.charStyle) m.charStyle = key.slice(3);
+    else if (key.startsWith("ls:") && m.tracking === null) m.tracking = Number(key.slice(3));
   }
   return m;
 }
@@ -644,6 +730,8 @@ export type FormatSpec =
   | { tag: "span" | "mark"; color: Ink | null }
   /** 字元樣式（`<span data-cs="名稱">`；name 是 null 表示拿掉） */
   | { tag: "cs"; name: string | null }
+  /** 字距（`<span style="letter-spacing: 2pt">`；pt 是 null 或 0 表示拿掉） */
+  | { tag: "ls"; pt: number | null }
   | { tag: "a"; href: string };
 
 function matches(el: Element, spec: FormatSpec): boolean {
@@ -664,6 +752,8 @@ function matches(el: Element, spec: FormatSpec): boolean {
       return key.startsWith("span:");
     case "cs":
       return key.startsWith("cs:");
+    case "ls":
+      return key.startsWith("ls:");
     case "mark":
       return key.startsWith("mark:");
     case "a":
@@ -676,6 +766,11 @@ function makeEl(doc: Document, spec: FormatSpec): HTMLElement | null {
   if (spec.tag === "cs") {
     const el = doc.createElement("span");
     el.setAttribute("data-cs", spec.name!);
+    return el;
+  }
+  if (spec.tag === "ls") {
+    const el = doc.createElement("span");
+    el.setAttribute("style", `letter-spacing: ${trackingText(spec.pt!)}pt`);
     return el;
   }
   const el = doc.createElement(spec.tag);
@@ -1068,7 +1163,7 @@ export function selectionMarks(root: HTMLElement): Marks | null {
   }
   if (!segs.length) return domMarks(root);
   const each = segs.map((t) => {
-    const m: Marks = { bold: false, italic: false, strike: false, underline: false, sup: false, sub: false, code: false, link: false, color: null, highlight: null, charStyle: null };
+    const m: Marks = { bold: false, italic: false, strike: false, underline: false, sup: false, sub: false, code: false, link: false, color: null, highlight: null, charStyle: null, tracking: null };
     for (let n: Node | null = t.parentNode; n && n !== root; n = n.parentNode) {
       if (n.nodeType !== Node.ELEMENT_NODE) continue;
       const key = formatKey(n as Element);
@@ -1084,6 +1179,7 @@ export function selectionMarks(root: HTMLElement): Marks | null {
       else if (key.startsWith("span:") && !m.color) m.color = key.slice(5) as Ink;
       else if (key.startsWith("mark:") && !m.highlight) m.highlight = key.slice(5) as Ink;
       else if (key.startsWith("cs:") && !m.charStyle) m.charStyle = key.slice(3);
+      else if (key.startsWith("ls:") && m.tracking === null) m.tracking = Number(key.slice(3));
     }
     return m;
   });
@@ -1100,5 +1196,6 @@ export function selectionMarks(root: HTMLElement): Marks | null {
     color: each.every((m) => m.color === first.color) ? first.color : null,
     highlight: each.every((m) => m.highlight === first.highlight) ? first.highlight : null,
     charStyle: each.every((m) => m.charStyle === first.charStyle) ? first.charStyle : null,
+    tracking: each.every((m) => m.tracking === first.tracking) ? first.tracking : null,
   };
 }

@@ -71,3 +71,19 @@ describe("![[名稱]] 嵌入", () => {
     setDocLinks([]);
   });
 });
+
+describe("外來的 Markdown 檔案（gfm）", () => {
+  const table = "| a | b |\n| - | -: |\n| 1 | ~~2~~ |\n\nhttps://example.com";
+  it("編輯器的 CommonMark 不認表格", () => {
+    expect(renderEmbedded(table)).not.toContain("<table");
+  });
+  it("gfm 渲染表格、刪除線、網址", () => {
+    const html = renderEmbedded(table, { gfm: true });
+    expect(html).toContain("<table");
+    expect(html).toContain('<td style="text-align:right"><s>2</s></td>');
+    expect(html).toContain('<a href="https://example.com">');
+  });
+  it("任務標記照樣換成符號", () => {
+    expect(renderEmbedded("- [x] done", { gfm: true })).toContain("pe-check on");
+  });
+});

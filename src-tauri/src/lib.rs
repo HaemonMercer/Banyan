@@ -294,6 +294,21 @@ fn item_board_write(app: AppHandle, id: String, content: String) -> Result<(), S
 }
 
 #[tauri::command]
+fn catalog_board_list(app: AppHandle) -> Result<Vec<String>, String> {
+    data::catalog_board_list(&data_root(&app)?)
+}
+
+#[tauri::command]
+fn catalog_board_read(app: AppHandle, id: String) -> Result<String, String> {
+    data::catalog_board_read(&data_root(&app)?, &id)
+}
+
+#[tauri::command]
+fn catalog_board_write(app: AppHandle, id: String, content: String) -> Result<(), String> {
+    data::catalog_board_write(&data_root(&app)?, &id, &content)
+}
+
+#[tauri::command]
 fn day_board_list(app: AppHandle) -> Result<Vec<String>, String> {
     data::day_board_list(&data_root(&app)?)
 }
@@ -699,6 +714,9 @@ pub fn run() {
             item_board_list,
             item_board_read,
             item_board_write,
+            catalog_board_list,
+            catalog_board_read,
+            catalog_board_write,
             page_list,
             page_read,
             page_write,

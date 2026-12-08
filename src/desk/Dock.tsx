@@ -1,11 +1,12 @@
 import { restyleBoxes } from "../editor/layout";
-import { CollapseBtn, PaperColors, usePanel, type StyleLib } from "./DocChrome";
+import { CollapseBtn, PaperColors, useEditorRun, useEditorStatus, usePanel, type ParaStyle, type StyleLib } from "./DocChrome";
+import { DocStyleBar, TextBar, showTextBar } from "./DocStyleBar";
 import { adoptStyles, changeStyles, useSavedStyles } from "./styleLibrary";
-import { printPaper, printSheet, printSlides } from "./print";
+import { printDiagram, printNote, printPaper, printSheet, printSlides } from "./print";
 import { activeTableId } from "../sheet/SheetView";
 import { toCsv } from "../sheet/xlsx";
 import { DeckContext, isDefaultDeck } from "./deckSetup";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Editor } from "../editor/Editor";
 import { Calc } from "../sheet/calc";
@@ -15,6 +16,7 @@ import { toXlsx } from "../sheet/xlsx";
 import {
   ChevronRightIcon,
   CloseIcon,
+  CopyIcon,
   SidebarIcon,
   DocIcon,
   DrawIcon,
@@ -50,6 +52,7 @@ import {
   dockOrder,
   dockOutline,
   DOCK_KINDS,
+  duplicateDocs,
   folderOf,
   freeTitle,
   kindLabel,
@@ -58,6 +61,7 @@ import {
   removeDocs,
   removeFolder,
   renameFolder,
+  restoreDocs,
   splitSlides,
   updateDoc,
   type DeskFile,
@@ -69,7 +73,9 @@ import { DOCK_IMPORT, importAsDoc, saveImported } from "./docImport";
 import { loadCollapsed, loadDockDoc, loadPanes, saveCollapsed, saveDockDoc, savePanes } from "./store";
 import { newId } from "./board";
 import { useWheelZoom } from "./wheelZoom";
-import { confirmDialog } from "../ui/dialogs";
+import { DocCommandContext, docHistoryKey, useDocCommandRouter, useDocZoom, useKeptRef, zoomStep, type DocCommands } from "./docOps";
+import { DocFind } from "./DocFind";
+import { toast } from "../ui/dialogs";
 import { useMenuPosition, usePopoverClose } from "../ui/popover";
 
 /** Dock 比這個窄時文件清單自動收起（1280px 視窗＋側邊欄約 1030px） */
@@ -325,31 +331,63 @@ export function Dock(props: {
     onChange((f) => addFolder(f, undefined, ids ?? [], id).file);
     setRenaming(id);
   };
-  const deleteDocs = async (ids: string[]) => {
+  /* 刪除一律不問、給 Undo（DesignGuide 6.3：能復原就不問）；內容還在刪除前的 `before` 裡 */
+  const deleteDocs = (ids: string[]) => {
     const gone = file.docs.filter((d) => ids.includes(d.id));
     if (!gone.length) return;
-    const what = gone.length === 1 ? `“${gone[0].title}”` : `${gone.length} documents`;
-    if (!(await confirmDialog({ message: `Delete ${what} from the Dock? This can't be undone.`, ok: "Delete", danger: true }))) return;
+    const before = file;
+    const was = doc?.id ?? null;
     onChange((f) => removeDocs(f, ids));
     setPick(noPick());
-    if (doc && ids.includes(doc.id)) props.onActive(file.docs.find((d) => !ids.includes(d.id))?.id ?? null);
+    if (was && ids.includes(was)) props.onActive(file.docs.find((d) => !ids.includes(d.id))?.id ?? null);
+    toast({
+      text: gone.length === 1 ? `Deleted “${gone[0].title}”` : `Deleted ${gone.length} documents`,
+      action: {
+        label: "Undo",
+        run: () => {
+          onChange((f) => restoreDocs(f, before, ids));
+          if (was && ids.includes(was)) props.onActive(was);
+        },
+      },
+    });
   };
-  /** 刪掉資料夾：預設把文件搬出來；withDocs 連文件一起刪（要確認） */
-  const deleteFolder = async (id: string, withDocs: boolean) => {
+  /** 刪掉資料夾：預設把文件搬出來；withDocs 連文件一起刪。都給 Undo */
+  const deleteFolder = (id: string, withDocs: boolean) => {
     const folder = file.folders?.find((x) => x.id === id);
     if (!folder) return;
-    const inside = file.docs.filter((d) => d.folder === id);
-    const n = inside.length;
-    const docs = `${n} ${n === 1 ? "document" : "documents"}`;
-    if (withDocs) {
-      if (!(await confirmDialog({ message: `Delete the folder “${folder.name}” and its ${docs}? This can't be undone.`, ok: "Delete", danger: true }))) return;
-    } else if (n && !(await confirmDialog({ message: `Delete the folder “${folder.name}”? Its ${docs} will move out of the folder.`, ok: "Delete" }))) return;
+    const before = file;
+    const inside = file.docs.filter((d) => d.folder === id).map((d) => d.id);
+    const was = doc?.id ?? null;
     onChange((f) => removeFolder(f, id, withDocs));
     if (withDocs) {
-      const ids = inside.map((d) => d.id);
       setPick(noPick());
-      if (doc && ids.includes(doc.id)) props.onActive(file.docs.find((d) => !ids.includes(d.id))?.id ?? null);
+      if (was && inside.includes(was)) props.onActive(file.docs.find((d) => !inside.includes(d.id))?.id ?? null);
     }
+    const n = inside.length;
+    toast({
+      text: withDocs && n ? `Deleted “${folder.name}” and ${n} ${n === 1 ? "document" : "documents"}` : `Deleted the folder “${folder.name}”`,
+      action: {
+        label: "Undo",
+        run: () => {
+          // 文件搬出來的：放回資料夾；一起刪掉的：放回原本的位置
+          onChange((f) => (withDocs ? restoreDocs(f, before, inside, [id]) : placeDocs(restoreDocs(f, before, [], [id]), inside, id, null)));
+          toggle(id, true);
+          if (was && inside.includes(was)) props.onActive(was);
+        },
+      },
+    });
+  };
+  /** 製作副本：排在原本後面；一份就打開它（固定分頁），好幾份就選取副本 */
+  const duplicate = (ids: string[]) => {
+    // 先用目前的檔案做出副本（id 固定），再放進最新的檔案（`restoreDocs` 照位置插回去）
+    const r = duplicateDocs(file, ids);
+    if (!r.ids.length) return;
+    onChange((f) => restoreDocs(f, r.file, r.ids));
+    if (r.ids.length === 1) {
+      setPick({ sel: [r.ids[0]], anchor: r.ids[0] });
+      pinNext.current = r.ids[0];
+      props.onActive(r.ids[0]);
+    } else setPick({ sel: r.ids, anchor: r.ids[0] });
   };
   /** 左邊的文件清單收起來（所有檔案共用，記在 localStorage） */
   const [side, setSide] = usePanel<"off">("dock-list", null);
@@ -442,6 +480,7 @@ export function Dock(props: {
           open={tabCount(panes) > 1 ? openDocs(panes) : undefined}
           paneDrag={paneDrag}
           onDelete={deleteDocs}
+          onDuplicate={duplicate}
           onDeleteFolder={deleteFolder}
           onNewFolder={newFolder}
           collapsed={collapsed}
@@ -539,6 +578,7 @@ function DocList(props: {
   /** 把文件拖進分割視窗（`over` 回傳指標是不是在分割視窗上，`drop` 回傳有沒有放進去） */
   paneDrag?: { over: (x: number, y: number) => boolean; drop: (id: string) => boolean };
   onDelete: (ids: string[]) => void;
+  onDuplicate: (ids: string[]) => void;
   onDeleteFolder: (id: string, withDocs: boolean) => void;
   /** 新增資料夾（可以把文件一起放進去），然後改名 */
   onNewFolder: (ids?: string[]) => void;
@@ -675,6 +715,7 @@ function DocList(props: {
       }
     } else if (e.key === "ArrowLeft" && folder) focusRow(folder);
     else if (ctrl && e.key.toLowerCase() === "a") onPick({ sel: order, anchor: order[0] ?? null });
+    else if (ctrl && e.key.toLowerCase() === "d") props.onDuplicate(pick.sel.length ? pick.sel : [d.id]);
     else if (e.key === "Delete" || e.key === "Backspace") props.onDelete(pick.sel.length ? pick.sel : [d.id]);
     else if (e.key === "Escape") onPick({ sel: [], anchor: null });
     else if (e.key === "F2") onRenaming(d.id);
@@ -828,6 +869,9 @@ function DocList(props: {
         <div className="dl-bar">
           <span>{pick.sel.length} selected</span>
           <span className="dp-gap" />
+          <button onClick={() => props.onDuplicate(pick.sel)} title="Duplicate the selected documents (Ctrl+D)">
+            <CopyIcon /> Duplicate
+          </button>
           <button onClick={() => props.onDelete(pick.sel)} title="Delete the selected documents">
             <TrashIcon /> Delete
           </button>
@@ -856,6 +900,7 @@ function DocList(props: {
               props.onOpen(id);
             },
             rename: onRenaming,
+            duplicate: props.onDuplicate,
             moveTo: (ids, folder) => {
               onChange((f) => placeDocs(f, ids, folder, null));
               if (folder) props.onToggle(folder, true);
@@ -880,6 +925,7 @@ function ListMenu(props: {
     open: (id: string) => void;
     openSide?: (id: string) => void;
     rename: (id: string) => void;
+    duplicate: (ids: string[]) => void;
     moveTo: (ids: string[], folder: string | null) => void;
     newFolder: (ids?: string[]) => void;
     deleteDocs: (ids: string[]) => void;
@@ -921,6 +967,7 @@ function ListMenu(props: {
         {!many && item("Open", <OpenIcon />, () => act.open(ids[0]), { hint: "Enter" })}
         {!many && act.openSide && item("Open to the side", <SplitIcon />, () => act.openSide!(ids[0]), { hint: "Alt+click" })}
         {!many && item("Rename", <PencilIcon />, () => act.rename(ids[0]), { hint: "F2" })}
+        {item(many ? `Duplicate ${ids.length} documents` : "Duplicate", <CopyIcon />, () => act.duplicate(ids), { hint: "Ctrl+D" })}
         <div className="popover-sep" />
         <div className="popover-title">Move to</div>
         {(file.folders ?? []).map((x) =>
@@ -985,8 +1032,16 @@ function DocPane(props: {
   onSendNotes: (texts: string[]) => void;
 }) {
   const { doc, onChange } = props;
-  /** 簡報：目前編輯的投影片 */
-  const [current, setCurrent] = useState(0);
+  /** 簡報：目前編輯的投影片（跟著文件，換分頁回來還在同一張） */
+  const keptSlide = useKeptRef(docHistoryKey(doc.id, "slide"), () => 0);
+  const [current, setCurrentRaw] = useState(keptSlide.current);
+  const setCurrent = useCallback(
+    (i: number) => {
+      keptSlide.current = i;
+      setCurrentRaw(i);
+    },
+    [keptSlide],
+  );
   const [present, setPresent] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -1014,10 +1069,27 @@ function DocPane(props: {
 
   const [exportMenu, setExportMenu] = useState(false);
   const body = useRef<HTMLDivElement>(null);
-  // 筆記的 Ctrl＋滾輪縮放：只改畫面（文字與頁寬一起放大），每份文件各自、不存；換文件回到 100%
-  const [noteZoom, setNoteZoom] = useState({ id: doc.id, z: 1 });
-  const zoom = noteZoom.id === doc.id ? noteZoom.z : 1;
-  useWheelZoom(body, zoom, (z) => setNoteZoom({ id: doc.id, z }), () => body.current?.querySelector<HTMLElement>(".dp-write") ?? null, doc.kind === "note");
+  /* 共同操作（`docOps.ts`）：Ctrl＋F／H／P、縮放的按鍵在這裡統一接，只交給焦點所在的這份文件；
+     裡面的文件畫面用 `useDocCommands` 登記自己怎麼做 */
+  const root = useRef<HTMLDivElement>(null);
+  const cmds = useRef<DocCommands>({});
+  useDocCommandRouter(root, cmds);
+  // 筆記的縮放：只改畫面（文字與頁寬一起放大），每份文件記住自己的（`useDocZoom`）
+  const [noteZoom, setNoteZoom] = useDocZoom(doc.kind === "note" ? doc.id : undefined);
+  const zoom = doc.kind === "note" ? noteZoom : 1;
+  useWheelZoom(body, zoom, setNoteZoom, () => body.current?.querySelector<HTMLElement>(".dp-write") ?? null, doc.kind === "note");
+  // 筆記的尋找與取代（跟 Word 同一個 `DocFind`）
+  const [find, setFind] = useState<{ replace: boolean; n: number } | null>(null);
+  const openFind = (replace: boolean) => setFind((f) => ({ replace: replace || !!f?.replace, n: (f?.n ?? 0) + 1 }));
+  if (doc.kind === "note") {
+    cmds.current.find = () => openFind(false);
+    cmds.current.replace = () => openFind(true);
+    cmds.current.zoomIn = () => setNoteZoom(zoomStep(zoom, 1));
+    cmds.current.zoomOut = () => setNoteZoom(zoomStep(zoom, -1));
+    cmds.current.zoomReset = () => setNoteZoom(1);
+  }
+  // 每種文件都能列印（Ctrl＋P）
+  cmds.current.print = () => void exportDoc("print");
   const exportDoc = async (format?: ExportFormat) => {
     setExportMenu(false);
     // 列印／存成 PDF：系統的列印對話框
@@ -1027,6 +1099,11 @@ function DocPane(props: {
       if (doc.kind === "word") printPaper(el);
       else if (doc.kind === "slides") printSlides(el);
       else if (doc.kind === "sheet") printSheet(el);
+      else if (doc.kind === "note") printNote(el);
+      else {
+        const d = parseDiagram(doc.content);
+        printDiagram(toSvg(d, await loadImages(d)));
+      }
       return;
     }
     setBusy(true);
@@ -1060,6 +1137,9 @@ function DocPane(props: {
           f === "png"
             ? await toPng(d)
             : new TextEncoder().encode(f === "html" ? toHtml(d, base, images) : f === "svg" ? toSvg(d, images).svg : toDrawio(d, base, images));
+      } else if (doc.kind === "note" && format === "docx") {
+        name = `${base}.docx`;
+        bytes = await toDocx(doc.content);
       } else if (doc.kind === "sheet") {
         name = `${base}.xlsx`;
         const wb = parseWorkbook(doc.content);
@@ -1079,18 +1159,13 @@ function DocPane(props: {
   };
 
   return (
-    <div className={`doc-pane kind-${doc.kind}`}>
+    <DocCommandContext.Provider value={cmds}>
+    <div className={`doc-pane kind-${doc.kind}`} ref={root}>
       {props.slot &&
         createPortal(
           <div className="dp-actions editor-ui">
             {doc.kind === "note" && <LookMenu look={doc.look} onLook={(look) => onChange({ look: isDefaultLook(look) ? undefined : look })} />}
-            {EXPORTS[doc.kind] ? (
-              <ExportMenu items={EXPORTS[doc.kind]!} open={exportMenu} busy={busy} onToggle={() => setExportMenu((v) => !v)} onClose={() => setExportMenu(false)} onPick={exportDoc} />
-            ) : (
-              <button className="dp-btn" onClick={() => exportDoc()} disabled={busy} title="Save as Markdown to your Downloads folder">
-                <ExportIcon /> {busy ? "Exporting…" : "Export"}
-              </button>
-            )}
+            <ExportMenu items={EXPORTS[doc.kind]} open={exportMenu} busy={busy} onToggle={() => setExportMenu((v) => !v)} onClose={() => setExportMenu(false)} onPick={exportDoc} />
           </div>,
           props.slot,
         )}
@@ -1105,11 +1180,12 @@ function DocPane(props: {
         style={doc.kind === "note" && doc.look?.color ? { ["--paper-bg" as string]: paperColorOf(doc.look.color) } : undefined}
       >
         {doc.kind === "sheet" ? (
-          <SheetView json={doc.content} onModify={props.onModifySheet} onSendNotes={props.onSendNotes} />
+          <SheetView docId={doc.id} json={doc.content} onModify={props.onModifySheet} onSendNotes={props.onSendNotes} />
         ) : doc.kind === "draw" || doc.kind === "sketch" ? (
           <DrawView key={doc.kind} docId={doc.id} title={doc.title} value={doc.content} onChange={onContent} mode={doc.kind} />
         ) : doc.kind === "word" ? (
           <WordView
+            docId={doc.id}
             value={doc.content}
             onChange={onContent}
             page={doc.page}
@@ -1118,6 +1194,7 @@ function DocPane(props: {
           />
         ) : doc.kind === "slides" ? (
           <SlideDeck
+            docId={doc.id}
             content={doc.content}
             slides={slides}
             current={Math.min(current, slides.length - 1)}
@@ -1134,46 +1211,89 @@ function DocPane(props: {
             className="dp-write"
             style={{ ...(doc.look?.size ? { ["--note-size" as string]: `${doc.look.size}px` } : {}), ...(zoom !== 1 ? { ["--note-zoom" as string]: String(zoom) } : {}) }}
           >
-            <Editor value={doc.content} onChange={onContent} placeholder="Start writing…" />
+            <Editor value={doc.content} onChange={onContent} placeholder="Start writing…" historyKey={docHistoryKey(doc.id, "text")} formatBar={false} />
           </div>
         )}
       </div>
+      {doc.kind === "note" && <NoteStyleBar scope={root} lib={styleLib} />}
+      {doc.kind === "note" && find && (
+        <DocFind
+          focus={find.n}
+          root={() => body.current?.querySelector<HTMLElement>(".dp-write") ?? null}
+          source={doc.content}
+          onReplace={onContent}
+          replace={find.replace}
+          onClose={() => setFind(null)}
+        />
+      )}
       {present !== null && slides.length > 0 && (
         <DeckContext.Provider value={doc.deck ?? {}}>
           <Presenter slides={slides} anim={doc.anim ?? []} start={present} onClose={() => setPresent(null)} />
         </DeckContext.Provider>
       )}
     </div>
+    </DocCommandContext.Provider>
+  );
+}
+
+/** 筆記的段落樣式（下方樣式列的第一個選單；清單在清單選單） */
+const NOTE_STYLES: ParaStyle[] = [
+  { type: "h1", label: "Heading 1", cls: "s-title" },
+  { type: "h2", label: "Heading 2", cls: "s-h2" },
+  { type: "h3", label: "Heading 3", cls: "s-h3" },
+  { type: "paragraph", label: "Text", cls: "s-body" },
+  { type: "quote", label: "Quote", cls: "s-quote" },
+  { type: "code", label: "Code", cls: "s-code" },
+];
+
+/** 筆記下方的樣式列（`DocStyleBar.tsx`，和 Word、簡報的文字同一套）：編輯或選了段落時出現 */
+function NoteStyleBar(props: { scope: RefObject<HTMLDivElement | null>; lib: StyleLib }) {
+  const st = useEditorStatus(props.scope);
+  const run = useEditorRun(props.scope);
+  if (!showTextBar(st)) return null;
+  return (
+    <DocStyleBar label="Text style">
+      <TextBar st={st} run={run} styles={NOTE_STYLES} lib={props.lib} checklist />
+    </DocStyleBar>
   );
 }
 
 type ExportFormat = "html" | "png" | "svg" | "drawio" | "docx" | "md" | "pptx" | "xlsx" | "csv" | "print";
 
 /** 各種文件的匯出選項（Word、Google 文件都有：下載成各種格式、列印／PDF） */
-const EXPORTS: Partial<Record<DockKind, { id: ExportFormat; label: string; hint: string }[]>> = {
+const PRINT = { id: "print", label: "Print or Save as PDF…", hint: "Ctrl+P" } as const;
+/** 各種文件的匯出選項：每一種都有列印／存成 PDF（Ctrl＋P），放在最後 */
+const EXPORTS: Record<DockKind, { id: ExportFormat; label: string; hint: string }[]> = {
+  note: [
+    { id: "md", label: "Markdown", hint: ".md" },
+    { id: "docx", label: "Word document", hint: ".docx" },
+    PRINT,
+  ],
   word: [
     { id: "docx", label: "Word document", hint: ".docx" },
     { id: "md", label: "Markdown", hint: ".md" },
-    { id: "print", label: "Print or Save as PDF…", hint: "PDF" },
+    PRINT,
   ],
   slides: [
     { id: "pptx", label: "PowerPoint", hint: ".pptx" },
-    { id: "print", label: "Print or Save as PDF…", hint: "PDF" },
+    PRINT,
   ],
   sheet: [
     { id: "xlsx", label: "Excel workbook", hint: ".xlsx" },
     { id: "csv", label: "CSV (selected table)", hint: ".csv" },
-    { id: "print", label: "Print or Save as PDF…", hint: "PDF" },
+    PRINT,
   ],
   draw: [
     { id: "png", label: "PNG image", hint: ".png" },
     { id: "svg", label: "SVG vector", hint: ".svg" },
     { id: "drawio", label: "draw.io file", hint: ".drawio" },
+    PRINT,
   ],
   sketch: [
     { id: "html", label: "Web page (one section per frame)", hint: ".html" },
     { id: "png", label: "PNG image", hint: ".png" },
     { id: "svg", label: "SVG vector", hint: ".svg" },
+    PRINT,
   ],
 };
 

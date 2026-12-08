@@ -7,6 +7,7 @@ import {
   recompose,
   regionToContent,
   renderInto,
+  placeCaret,
   sameLook,
   serialize,
   backBy,
@@ -14,6 +15,7 @@ import {
   formatSelection,
   selectionMarks,
   splitAt,
+  syncBreakGaps,
   toggleAtCaret,
 } from "./wysiwyg";
 
@@ -30,6 +32,15 @@ const roundTrip = (content: string) => {
 };
 
 describe("拆開區塊語法", () => {
+  it("巢狀很深的清單項目：行首縮排多少都算前綴（第三層起原本拆不開、變成綠框的原始碼編輯）", () => {
+    const ol = decompose("      1. 第三層\n         第二行", "item")!;
+    expect([ol.prefixes[0], ol.content]).toEqual(["      1. ", "第三層\n第二行"]);
+    expect(recompose(ol, "改過\n第二行")).toBe("      1. 改過\n         第二行");
+    const ul = decompose("        - 第五層", "item")!;
+    expect(ul.content).toBe("第五層");
+    const empty = decompose("      2. ", "item")!;
+    expect(empty.content).toBe("");
+  });
   it("段落、標題、清單項目、引用", () => {
     expect(decompose("一段文字", "paragraph")?.content).toBe("一段文字");
     const h = decompose("## 標題 ##", "heading")!;
@@ -187,6 +198,74 @@ describe("換行", () => {
   });
 });
 
+describe("換行處的間距（每個硬換行前面一個空的 .br-gap）", () => {
+  const gaps = () => [...el.childNodes].map((n) => (n.nodeType === 3 ? (n as Text).data : (n as Element).tagName === "BR" ? "BR" : "gap"));
+
+  it("渲染時放在每個換行前面，轉回 Markdown 時不見", () => {
+    renderInto(el, "一\\\n**二**\\\n三", null);
+    expect(el.querySelectorAll(".br-gap")).toHaveLength(2);
+    expect(el.querySelector(".br-gap")!.nextSibling!.nodeName).toBe("BR");
+    expect(serialize(el).content).toBe("一\\\n**二**\\\n三");
+    expect(sameLook(el, "一\\\n**二**\\\n三")).toBe(true);
+  });
+
+  it("選取位置不受影響", () => {
+    renderInto(el, "ab\\\ncd", [4, 5]);
+    const r = serialize(el);
+    expect([r.a, r.b]).toEqual([4, 5]);
+  });
+
+  /** 放進有設換行間距的區塊裡（沒設的區塊不動 DOM） */
+  const inBox = () => {
+    document.body.innerHTML = '<div class="box" style="--br-gap: 6pt"><p id="ed" contenteditable="true"></p></div>';
+    el = document.getElementById("ed")!;
+  };
+
+  it("沒設換行間距的區塊：編輯中不動 DOM", () => {
+    el.innerHTML = "a<br>b";
+    syncBreakGaps(el);
+    expect(el.innerHTML).toBe("a<br>b");
+  });
+
+  it("Shift+Enter 插入的換行字元：切開，前面放空元素", () => {
+    inBox();
+    el.textContent = "第一行\n第二行\n第三行";
+    const t = el.firstChild as Text;
+    placeCaret(el, [t, 5]);
+    syncBreakGaps(el);
+    expect(gaps()).toEqual(["第一行", "gap", "\n第二行", "gap", "\n第三行"]);
+    expect(serialize(el).content).toBe("第一行\\\n第二行\\\n第三行");
+    // 游標還在「第二行」的「二」後面
+    const r = document.getSelection()!.getRangeAt(0);
+    expect((r.startContainer as Text).data.slice(0, r.startOffset)).toBe("\n第");
+  });
+
+  it("編輯後對齊：新換行補上、刪掉換行後留下的拿掉、最後面的佔位換行不加", () => {
+    inBox();
+    el.innerHTML = 'a<span class="br-gap"></span>b<br>c<br><br>';
+    syncBreakGaps(el);
+    expect(gaps()).toEqual(["a", "b", "gap", "BR", "c", "gap", "BR", "BR"]);
+  });
+
+  it("游標跟著原本的字", () => {
+    inBox();
+    el.innerHTML = "ab<br>cd";
+    const t = el.lastChild as Text;
+    placeCaret(el, [t, 1]);
+    syncBreakGaps(el);
+    const r = document.getSelection()!.getRangeAt(0);
+    expect([r.startContainer, r.startOffset]).toEqual([t, 1]);
+  });
+
+  it("打進去的字留下來，搬出來", () => {
+    inBox();
+    el.innerHTML = 'a<span class="br-gap">x</span><br>b';
+    syncBreakGaps(el);
+    expect(el.textContent).toBe("axb");
+    expect(gaps()).toEqual(["a", "x", "gap", "BR", "b"]);
+  });
+});
+
 describe("硬換行後的強調", () => {
   it("換行後的粗體仍用 ** 寫", () => {
     el.innerHTML = "項目\n第二行<strong>粗</strong>";
@@ -271,6 +350,33 @@ describe("有選取時切換格式（以畫面上的字為準）", () => {
     expect(formatSelection(el, { tag: "cs", name: "Term" }, "on")!.content).toBe('abc <span data-cs="Term">def</span> ghi');
     select([span.firstChild!, 0], [span.firstChild!, 3]);
     expect(formatSelection(el, { tag: "cs", name: null }, "off")!.content).toBe("abc def ghi");
+  });
+
+  it("字距：選取的字包上 <span style=letter-spacing>，讀得到值；改值、拿掉；跟顏色疊在一起", () => {
+    renderInto(el, "abc def ghi", null);
+    const t = el.firstChild!;
+    select([t, 4], [t, 7]);
+    const r = formatSelection(el, { tag: "ls", pt: 1.5 }, "on")!;
+    expect(r.content).toBe('abc <span style="letter-spacing: 1.5pt">def</span> ghi');
+    expect(roundTrip(r.content)).toBe(r.content);
+    const span = el.querySelector("span")!;
+    select([span.firstChild!, 0], [span.firstChild!, 3]);
+    expect(selectionMarks(el)!.tracking).toBe(1.5);
+    expect(selectionMarks(el)!.color).toBeNull();
+    expect(formatSelection(el, { tag: "ls", pt: 3 }, "on")!.content).toBe('abc <span style="letter-spacing: 3pt">def</span> ghi');
+    select([span.firstChild!, 0], [span.firstChild!, 3]);
+    expect(formatSelection(el, { tag: "ls", pt: null }, "off")!.content).toBe("abc def ghi");
+    // 一部分有字距：讀不到一個值
+    select([el.firstChild!, 0], [span.firstChild!, 3]);
+    expect(selectionMarks(el)!.tracking).toBeNull();
+    // 有顏色的字再加字距：兩個標籤都留著
+    renderInto(el, 'a <span class="red">bc</span> d', null);
+    const red = el.querySelector("span.red")!;
+    select([red.firstChild!, 0], [red.firstChild!, 2]);
+    const both = formatSelection(el, { tag: "ls", pt: 2 }, "on")!.content;
+    expect(renderMarkdown(both)).toMatch(/letter-spacing: 2pt/);
+    expect(renderMarkdown(both)).toMatch(/class="red"/);
+    expect(roundTrip(both)).toBe(both);
   });
 
   it("選取有顏色的字，選「預設」拿掉顏色", () => {

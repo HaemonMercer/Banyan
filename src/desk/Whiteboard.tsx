@@ -27,6 +27,7 @@ import {
   WhiteboardIcon,
   DeskIcon,
   QuoteIcon,
+  CatalogIcon,
   BrushIcon,
   ArchiveIcon,
   CheckboxIcon,
@@ -114,6 +115,8 @@ import {
   sectionCites,
 } from "./board";
 import { openItemBoard } from "../drawer/itemBoards";
+import { openCatalog, type Catalog, type CatalogHost } from "../journal/catalogs";
+import { CatalogPicker } from "../journal/CatalogPicker";
 import { TaskGlyph } from "../bujo/TaskGlyph";
 import { addTaskRow, clearDoneRows, dropDepths, indentTaskRow, moveTaskRow, removeTaskRow, setTaskRowText, setTaskTitle, taskProgress, taskRows, taskTitle, toggleTaskRow } from "./taskCard";
 import { embedUrl, fitMediaSize, mediaFromUrl, resizeKeepRatio } from "./boardMedia";
@@ -235,6 +238,11 @@ interface Props {
    * 剪下、刪頁面時拿掉指向它的卡片不算（Drawer 條目的白板靠它決定要不要連那天白板上的原本那張一起刪）。
    */
   onDeleteCards?: () => void;
+  /**
+   * 日記的白板：可以把區段歸到 Catalog（`journal/catalogs.ts`；Insert ▾ → Catalog section、區段右鍵）。
+   * 沒有就沒有 Catalog 的選項（Desk 檔案、條目與 Catalog 自己的白板），已經歸到 Catalog 的區段只顯示標籤。
+   */
+  catalogs?: CatalogHost;
 }
 
 const refKey = (r: CardRef) =>
@@ -528,6 +536,12 @@ export function Whiteboard(props: Props) {
   const [citePick, setCitePick] = useState<{ x: number; y: number; ids: string[] } | null>(null);
   /** 文獻區段的條目搜尋框：section 是要改引用的區段；沒有就是新增一個（at 是畫布座標，沒有＝包住選取的卡片或畫面中央） */
   const [litPick, setLitPick] = useState<{ x: number; y: number; section?: string; at?: { x: number; y: number } } | null>(null);
+  /** 選 Catalog（新增 Catalog 區段，或把 section 歸到 Catalog） */
+  const [catPick, setCatPick] = useState<{ x: number; y: number; section?: string; at?: { x: number; y: number } } | null>(null);
+  const catalogs = props.catalogs;
+  const catalogOf = (id: string | undefined): Catalog | null => (id && catalogs?.list.find((c) => c.id === id)) || null;
+  /** 這張白板的 Insert 種類（Catalog 區段只有日記的白板有） */
+  const inserts = catalogs ? INSERTS : INSERTS.filter((it) => it.id !== "catsection");
   /** Insert ▸ Annotation：挑 Drawer 的標註放到 at（畫布座標）；x、y 是挑選器在畫面上的位置 */
   const [annotPick, setAnnotPick] = useState<{ x: number; y: number; at: { x: number; y: number } } | null>(null);
   // 文獻庫或引用格式改了，卡片下方的引用跟著重畫
@@ -1438,6 +1452,7 @@ export function Whiteboard(props: Props) {
   const insertAt = (kind: InsertKind, at: { x: number; y: number }) => {
     if (kind === "section") newSection({ x: at.x + 320, y: at.y + 200 });
     else if (kind === "litsection") pickLitSection({ x: at.x + 320, y: at.y + 200 });
+    else if (kind === "catsection") pickCatSection({ x: at.x + 320, y: at.y + 200 });
     else if (kind === "map") addMindMap({ x: at.x, y: at.y });
     else if (kind === "media") pickMedia(at);
     else if (kind === "code") newCode(at.x, at.y);
@@ -1741,18 +1756,32 @@ export function Whiteboard(props: Props) {
     focusCanvas();
   };
 
-  const newSection = (at?: { x: number; y: number }, cite?: string) => {
+  const newSection = (at?: { x: number; y: number }, cite?: string, catalog?: Catalog) => {
     const b = boardRef.current;
     const picked = b.cards.filter((c) => selRef.current.includes(c.id)).map(rectOf);
     const c = at ?? viewCenter();
     const r = sectionAround(picked) ?? { x: c.x - 320, y: c.y - 200, w: 640, h: 400 };
-    // 文獻區段：標題先用條目的標題（之後可以改），區段裡的卡片都算引用它
+    // 文獻區段：標題先用條目的標題（之後可以改），區段裡的卡片都算引用它；Catalog 區段的標題先用 Catalog 的名稱
     const item = cite ? citeItem(`@${cite}`) : null;
     const t = item?.title.trim().replace(/\s+/g, " ") || "Untitled";
-    const res = addSection(b, r, item ? (t.length > 80 ? t.slice(0, 79) + "…" : t) : "Section");
-    apply(cite ? updateSection(res.board, res.id, { cite }) : res.board);
+    const res = addSection(b, r, item ? (t.length > 80 ? t.slice(0, 79) + "…" : t) : catalog ? catalog.name : "Section");
+    apply(cite ? updateSection(res.board, res.id, { cite }) : catalog ? updateSection(res.board, res.id, { catalog: catalog.id }) : res.board);
     select([res.id]);
-    if (!cite) setEditTitle(res.id);
+    if (!cite && !catalog) setEditTitle(res.id);
+  };
+  /** 新增 Catalog 區段：先選 Catalog（和 `pickLitSection` 一樣，at 是新區段的中心） */
+  const pickCatSection = (at?: { x: number; y: number }) => {
+    const cam = camRef.current;
+    const v = viewport();
+    const p = at ? { x: (at.x - 320) * cam.zoom + cam.x, y: (at.y - 200) * cam.zoom + cam.y } : { x: v.w / 2 - 170, y: 80 };
+    setCatPick({ x: Math.min(Math.max(8, p.x), v.w - 348), y: Math.max(8, p.y), at });
+  };
+  /** 選好 Catalog（id）或新增一個（name）：放新的區段，或把那個區段歸過去 */
+  const pickedCatalog = (pick: { x: number; y: number; section?: string; at?: { x: number; y: number } }, chosen: { id: string } | { name: string }) => {
+    if (!catalogs) return;
+    const cat: Catalog = "id" in chosen ? (catalogOf(chosen.id) ?? { id: chosen.id, name: "" }) : { id: catalogs.create(chosen.name), name: chosen.name };
+    if (pick.section) apply(updateSection(boardRef.current, pick.section, { catalog: cat.id }));
+    else newSection(pick.at, undefined, cat);
   };
   /**
    * 新增文獻區段：先選 Drawer 的條目。at 是新區段的中心（畫布座標，和 `newSection` 一樣；沒有＝包住選取的卡片或畫面中央），
@@ -1853,10 +1882,10 @@ export function Whiteboard(props: Props) {
       onCut={own((e: React.ClipboardEvent) => onCopy(e, true))}
       onFocus={own((e: React.FocusEvent) => {
         const t = e.target as HTMLElement;
-        setCardFocus(t.closest?.(".bc-body") ? "body" : t.closest?.(".bm-live, .sv-cellbar, .sv-boardpanel") ? "live" : null);
+        setCardFocus(t.closest?.(".bc-body") ? "body" : t.closest?.(".bm-live, .sv-cellbar") ? "live" : null);
       })}
       onBlur={own((e: React.FocusEvent) => {
-        if (!(e.relatedTarget as HTMLElement | null)?.closest?.(".bc-body, .bm-live, .sv-cellbar, .sv-boardpanel")) setCardFocus(null);
+        if (!(e.relatedTarget as HTMLElement | null)?.closest?.(".bc-body, .bm-live, .sv-cellbar")) setCardFocus(null);
       })}
       // 畫布是 overflow: hidden，聚焦到主題的文字框時瀏覽器會把它捲過去；一律捲回來（畫面位置只由 cam 決定）
       onScroll={(e) => {
@@ -1880,6 +1909,7 @@ export function Whiteboard(props: Props) {
             key={s.id}
             section={s}
             cite={(s.cite && citeItem(`@${s.cite}`)) || null}
+            catalog={s.catalog ? (catalogOf(s.catalog)?.name ?? (catalogs?.ready ? null : "")) : undefined}
             selected={selectedSet.has(s.id)}
             editing={editTitle === s.id}
             onRename={(title) => {
@@ -2228,7 +2258,7 @@ export function Whiteboard(props: Props) {
           </button>
           {insertOpen && (
             <div className="popover block-menu board-insert" role="menu">
-              {INSERTS.map((it) => (
+              {inserts.map((it) => (
                 <button
                   key={it.id}
                   role="menuitem"
@@ -2238,6 +2268,7 @@ export function Whiteboard(props: Props) {
                     // 和原本的工具列一樣：區段包住選取的卡片、心智圖放在預設的位置
                     if (it.id === "section") newSection();
                     else if (it.id === "litsection") pickLitSection();
+                    else if (it.id === "catsection") pickCatSection();
                     else if (it.id === "map") addMindMap(null);
                     else insertAt(it.id, viewCenter());
                   }}
@@ -2421,6 +2452,29 @@ export function Whiteboard(props: Props) {
         />
       )}
 
+      {catPick && catalogs && (
+        <CatalogPicker
+          x={catPick.x}
+          y={catPick.y}
+          catalogs={catalogs.list}
+          current={catPick.section ? board.sections.find((x) => x.id === catPick.section)?.catalog : undefined}
+          onPick={(id) => {
+            setCatPick(null);
+            pickedCatalog(catPick, { id });
+            focusCanvas();
+          }}
+          onCreate={(name) => {
+            setCatPick(null);
+            pickedCatalog(catPick, { name });
+            focusCanvas();
+          }}
+          onClose={() => {
+            setCatPick(null);
+            focusCanvas();
+          }}
+        />
+      )}
+
       {litPick && (
         <CitePicker
           x={litPick.x}
@@ -2496,6 +2550,7 @@ export function Whiteboard(props: Props) {
           canDeleteRef={!!props.onDeleteRef}
           canSend={!!props.onSend}
           canAddDesk={!props.onSend && !!props.desk}
+          catalogName={catalogs ? (id) => catalogOf(id)?.name ?? (catalogs.ready ? null : "") : undefined}
           onClose={() => setMenu(null)}
           act={(a) => {
             setMenu(null);
@@ -2550,6 +2605,15 @@ export function Whiteboard(props: Props) {
               case "open-item-board": {
                 const s = b.sections.find((x) => x.id === a.id);
                 if (s?.cite) openItemBoard(s.cite);
+                return;
+              }
+              case "catalog-section":
+                return setCatPick({ x: menu.x, y: menu.y, section: a.id });
+              case "uncatalog-section":
+                return apply(updateSection(b, a.id, { catalog: undefined }));
+              case "open-catalog": {
+                const s = b.sections.find((x) => x.id === a.id);
+                if (s?.catalog) openCatalog(s.catalog);
                 return;
               }
               case "label":
@@ -3313,10 +3377,11 @@ function canCopyImage(c: Card): boolean {
 
 /* ─── 新增的種類（工具列 Insert ▾ 與右鍵選單共用；便利貼、頁面另外有自己的按鈕） ─── */
 
-type InsertKind = "section" | "litsection" | "map" | "media" | "code" | "task" | "draw" | "table" | "annot";
+type InsertKind = "section" | "litsection" | "catsection" | "map" | "media" | "code" | "task" | "draw" | "table" | "annot";
 const INSERTS: { id: InsertKind; icon: React.ReactNode; label: string; hint: string }[] = [
   { id: "section", icon: <SectionIcon />, label: "Section", hint: "Group cards" },
   { id: "litsection", icon: <QuoteIcon />, label: "Literature section", hint: "Files its cards under a Drawer item" },
+  { id: "catsection", icon: <CatalogIcon />, label: "Catalog section", hint: "Files its cards under a catalog" },
   { id: "map", icon: <MindMapIcon />, label: "Mind map", hint: "Tab / Enter to grow" },
   { id: "media", icon: <ImageIcon />, label: "Image or video", hint: "Or paste one" },
   { id: "code", icon: <span className="bt-code">{"</>"}</span>, label: "Code", hint: "Or paste a ``` block" },
@@ -3563,7 +3628,15 @@ function SendMenu(props: {
 
 /* ─── 區段 ─── */
 
-function SectionBox(props: { section: Section; cite: Item | null; selected: boolean; editing: boolean; onRename: (t: string | null) => void }) {
+function SectionBox(props: {
+  section: Section;
+  cite: Item | null;
+  /** Catalog 區段：Catalog 的名稱（null＝找不到，已經刪掉；空字串＝這張白板不管 Catalog，只標出來） */
+  catalog?: string | null;
+  selected: boolean;
+  editing: boolean;
+  onRename: (t: string | null) => void;
+}) {
   const s = props.section;
   const it = props.cite;
   return (
@@ -3586,18 +3659,36 @@ function SectionBox(props: { section: Section; cite: Item | null; selected: bool
           s.title || "Section"
         )}
       </div>
-      {s.cite && (
-        // 文獻區段：引用的條目，點了打開條目的白板（這個區段也在那裡）
-        <button
-          className={`bs-cite board-ui${it ? "" : " missing"}`}
-          onPointerDown={(e) => e.stopPropagation()}
-          onDoubleClick={(e) => e.stopPropagation()}
-          onClick={() => openItemBoard(s.cite!)}
-          title={it ? `${citeReference(it)}\nEverything in this section is filed under this item · click to open its whiteboard` : `@${s.cite} isn't in your Drawer`}
-        >
-          <QuoteIcon />
-          <span>{it ? citeLabel(it) : `@${s.cite}`}</span>
-        </button>
+      {(s.cite || (s.catalog && props.catalog !== undefined)) && (
+        // 區段上框的標籤：文獻、Catalog
+        <div className="bs-tags">
+          {s.cite && (
+            // 文獻區段：引用的條目，點了打開條目的白板（這個區段也在那裡）
+            <button
+              className={`bs-cite board-ui${it ? "" : " missing"}`}
+              onPointerDown={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              onClick={() => openItemBoard(s.cite!)}
+              title={it ? `${citeReference(it)}\nEverything in this section is filed under this item · click to open its whiteboard` : `@${s.cite} isn't in your Drawer`}
+            >
+              <QuoteIcon />
+              <span>{it ? citeLabel(it) : `@${s.cite}`}</span>
+            </button>
+          )}
+          {s.catalog && props.catalog !== undefined && (
+            // Catalog 區段：Catalog 的名稱，點了打開 Catalog 的白板（這個區段的卡片也在那裡）
+            <button
+              className={`bs-cite bs-catalog board-ui${props.catalog === null ? " missing" : ""}`}
+              onPointerDown={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              onClick={() => props.catalog !== null && openCatalog(s.catalog!)}
+              title={props.catalog === null ? "This catalog was deleted" : `Everything in this section is filed under the catalog “${props.catalog || "…"}” · click to open its whiteboard`}
+            >
+              <CatalogIcon />
+              <span>{props.catalog === null ? "Deleted catalog" : props.catalog || "Catalog"}</span>
+            </button>
+          )}
+        </div>
       )}
       <span className="bs-resize" data-resize={s.id} />
     </div>
@@ -3973,7 +4064,7 @@ function CitePicker(props: {
 
 type MenuAction =
   | { type: "open" | "auto-height" | "remove" | "rename" | "label" | "flip" | "send" | "delete-ref" | "copy-image" | "cite"; id: string }
-  | { type: "file-section" | "unfile-section" | "open-item-board"; id: string }
+  | { type: "file-section" | "unfile-section" | "open-item-board" | "catalog-section" | "uncatalog-section" | "open-catalog"; id: string }
   | { type: "color"; id: string; color: Color | null }
   | { type: "group" | "fit" }
   | { type: "add-card" | "add-section" | "add-note" | "add-map" | "add-media" | "add-code" | "add-draw" | "add-table"; x: number; y: number }
@@ -3992,6 +4083,8 @@ function BoardMenu(props: {
   canSend: boolean;
   /** 有「Add to Desk」（日記的白板） */
   canAddDesk: boolean;
+  /** 可以歸到 Catalog（日記的白板）：Catalog 的名稱（找不到是 null） */
+  catalogName?: (id: string) => string | null;
   onClose: () => void;
   act: (a: MenuAction) => void;
 }) {
@@ -4140,6 +4233,33 @@ function BoardMenu(props: {
             <span className="label">Stop filing under @{s.cite}</span>
           </button>
         )}
+        {props.catalogName && (
+          <>
+            <div className="popover-sep" />
+            {s.catalog && props.catalogName(s.catalog) !== null && (
+              <button onClick={() => act({ type: "open-catalog", id: s.id })} title="Open this catalog's whiteboard in Card Library">
+                <span className="glyph">
+                  <WhiteboardIcon />
+                </span>
+                <span className="label">Open catalog whiteboard</span>
+              </button>
+            )}
+            <button onClick={() => act({ type: "catalog-section", id: s.id })} title="Everything in this section also shows up on the catalog's whiteboard">
+              <span className="glyph">
+                <CatalogIcon />
+              </span>
+              <span className="label">{s.catalog ? "Change catalog…" : "File under a catalog…"}</span>
+            </button>
+            {s.catalog && (
+              <button onClick={() => act({ type: "uncatalog-section", id: s.id })}>
+                <span className="glyph">
+                  <CloseIcon />
+                </span>
+                <span className="label">Stop filing under {props.catalogName(s.catalog) || "the catalog"}</span>
+              </button>
+            )}
+          </>
+        )}
         <button onClick={() => act({ type: "copy-image", id: s.id })}>
           <span className="glyph">
             <ImageIcon />
@@ -4251,7 +4371,7 @@ function BoardMenu(props: {
           <span className="label">Add page or journal here</span>
         </button>
         <div className="board-menu-tiles" role="group" aria-label="Add here">
-          {INSERTS.map((it) => (
+          {INSERTS.filter((it) => it.id !== "catsection" || props.catalogName).map((it) => (
             <button key={it.id} title={`Add ${it.label.toLowerCase()} here`} aria-label={`Add ${it.label.toLowerCase()} here`} onClick={() => act({ type: "add-kind", kind: it.id, x: menu.wx, y: menu.wy })}>
               {it.icon}
             </button>

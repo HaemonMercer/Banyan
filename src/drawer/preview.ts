@@ -2,7 +2,8 @@
  * Drawer 的檔案預覽：判斷怎麼顯示，並把簡單的文件轉成可以顯示的東西（純函式，只用 DOMParser）。
  *
  * - 圖片、影片、音訊、PDF、HTML：交給瀏覽器（`<img>`、`<video>`、`<audio>`、`<iframe>`）。
- * - Markdown：照編輯器的樣子渲染；程式碼與純文字：上色（`codeLang` 從副檔名判斷語言）。
+ * - Markdown：照編輯器的樣子渲染，另外認 GitHub 的表格、刪除線、網址（`renderEmbedded` 的 `gfm`）；
+ *   開頭的 YAML front matter 變成屬性表（`frontMatter`）。程式碼與純文字：上色（`codeLang` 從副檔名判斷語言）。
  * - CSV／TSV、Excel（.xlsx）：轉成試算表，用 `SheetView` 顯示（公式照算）。
  * - Word（.docx）：`docxHtml` 讀 `word/document.xml`，保留標題、段落、粗體斜體底線刪除線、清單、表格、連結。
  * - PowerPoint（.pptx）：`pptxSlides` 讀每張投影片的文字（標題＋內文）。
@@ -111,6 +112,38 @@ export function decodeText(bytes: Uint8Array): string {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes.subarray(2));
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes.subarray(2));
   return new TextDecoder("utf-8").decode(bytes).replace(/^﻿/, "");
+}
+
+/* ─── Markdown 的 front matter ─── */
+
+/**
+ * 拆開 Markdown 檔案開頭的 YAML front matter（`---` 到 `---` 或 `...`，Obsidian、Jekyll、Hugo 常用）。
+ * `props` 是一層的「鍵: 值」，清單（`- a` 或 `[a, b]`）用逗號接起來、引號拿掉；
+ * 不是這種簡單格式（巢狀物件等）就是 null，`raw` 留著原文給畫面顯示成程式碼。沒有 front matter 時 `raw` 是 null。
+ */
+export function frontMatter(text: string): { raw: string | null; props: [string, string][] | null; body: string } {
+  const m = /^---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(text);
+  if (!m) return { raw: null, props: null, body: text };
+  const raw = m[1];
+  const body = text.slice(m[0].length);
+  const unquote = (v: string) => v.trim().replace(/^(["'])(.*)\1$/, "$2");
+  /** 鍵、值；`list`：值空著，下面接著的 `- 項目` 是它的 */
+  const props: { key: string; vals: string[]; list: boolean }[] = [];
+  for (const line of raw.split(/\r?\n/)) {
+    if (!line.trim() || /^\s*#/.test(line)) continue;
+    const last = props[props.length - 1];
+    const item = /^\s*-\s+(.*)$/.exec(line);
+    if (item && last?.list) {
+      last.vals.push(unquote(item[1]));
+      continue;
+    }
+    const kv = /^([^\s:#-][^:]*):(?:\s+(.*))?$/.exec(line);
+    if (!kv) return { raw, props: null, body };
+    const v = (kv[2] ?? "").trim();
+    const vals = /^\[.*\]$/.test(v) ? v.slice(1, -1).split(",").map(unquote).filter(Boolean) : v ? [unquote(v)] : [];
+    props.push({ key: kv[1].trim(), vals, list: !v });
+  }
+  return { raw, props: props.map((p) => [p.key, p.vals.join(", ")] as [string, string]), body };
 }
 
 /* ─── Word（.docx） ─── */

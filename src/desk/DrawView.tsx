@@ -1,4 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { docHistoryKey, useKeptRef } from "./docOps";
+import { sameGesture } from "../ui/gesture";
 import {
   BackIcon,
   ComponentIcon,
@@ -212,7 +214,8 @@ export function DrawView(props: { docId: string; title: string; value: string; o
   const [diagram, setDiagramState] = useState<Diagram>(() => parseDiagram(props.value));
   const dRef = useRef(diagram);
   const lastJson = useRef(props.value);
-  const history = useRef<{ past: Diagram[]; future: Diagram[] }>({ past: [], future: [] });
+  // 復原歷史跟著文件（`docOps.ts`）：換 Dock 分頁回來還能 Ctrl＋Z
+  const history = useKeptRef<{ past: Diagram[]; future: Diagram[]; gesture?: number }>(docHistoryKey(docId, "diagram"), () => ({ past: [], future: [] }));
   useEffect(() => {
     if (props.value !== lastJson.current) {
       lastJson.current = props.value;
@@ -233,6 +236,8 @@ export function DrawView(props: { docId: string; title: string; value: string; o
   );
   const checkpoint = () => {
     const h = history.current;
+    // 拖數字欄（`NumField`）一次拖曳只記一筆
+    if (sameGesture(h)) return;
     h.past.push(dRef.current);
     if (h.past.length > 200) h.past.shift();
     h.future = [];

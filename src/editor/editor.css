@@ -155,6 +155,57 @@ kbd {
   touch-action: none;
 }
 
+/*
+ * 有子項目的項目左邊的三角形（`fold.ts`、Editor 的 FoldButton）：在把手的左邊，滑過才出現，
+ * 收合著（.folded）一直看得到；打開時往下指。
+ */
+.row .fold {
+  position: absolute;
+  left: -76px;
+  top: 4px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--r-s);
+  padding: 0;
+  background: transparent;
+  color: var(--ed-muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease, background 0.1s, color 0.1s;
+}
+.row .fold svg {
+  width: 14px;
+  height: 14px;
+  transform: rotate(90deg);
+  transition: transform 0.12s ease;
+}
+.row .fold.closed svg {
+  transform: none;
+}
+.row:hover > .fold,
+.row .fold.closed,
+.row .fold:focus-visible {
+  opacity: 1;
+}
+.row .fold:hover {
+  background: var(--ed-hover);
+  color: var(--ed-text-soft);
+}
+/* 收合著：項目後面一個小記號，看得出下面還有東西 */
+.row.folded .content li > p:first-child::after,
+.row.folded .content li:not(:has(> p))::after {
+  content: "…";
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: var(--r-s);
+  background: var(--ed-hover);
+  color: var(--ed-muted);
+  font-size: 0.85em;
+}
+
 .row .content {
   position: relative;
   flex: 1;
@@ -253,6 +304,9 @@ kbd {
 .column .row .gutter .add {
   display: none;
 }
+.column .row .fold {
+  left: -40px;
+}
 /* 手機：左邊空間不夠放「＋」與把手（打 / 一樣能加區塊），只留把手，頁面左邊距跟著縮（App.css 的 .page） */
 @media (max-width: 560px) {
   .row .gutter {
@@ -260,6 +314,13 @@ kbd {
     width: 20px;
   }
   .row .gutter .add {
+    display: none;
+  }
+  /* 手機只有一個把手的位置：三角形放同一個地方，把手出現（編輯中、選取）時讓開 */
+  .row .fold {
+    left: -24px;
+  }
+  .row:is(.editing, .selected) .fold {
     display: none;
   }
 }
@@ -372,17 +433,240 @@ kbd {
 .content li > ol {
   margin-top: 2px;
 }
-.content ul ul {
-  list-style-type: circle;
+/*
+ * 項目符號照層數換：預設 ● → ○ → ■（再往下都是 ■）。跟編號一樣是 CSS 變數 --ul-0…--ul-8，
+ * 清單某一層選了別的符號時由區塊樣式（`numbering.ts` 的 BULLETS、`blockStyleCss`）寫在包住清單的 .block-box 上。
+ * 自己一列的項目看 data-depth；整個項目用原始碼編輯時，裡面的子清單看外面有幾層清單。
+ */
+.row .content > ul {
+  list-style-type: var(--ul-0, disc);
 }
-.content ul ul ul {
-  list-style-type: square;
+.content li ul,
+.row[data-depth="1"] .content > ul {
+  list-style-type: var(--ul-1, circle);
+}
+.content li li ul,
+.row[data-depth="2"] .content > ul {
+  list-style-type: var(--ul-2, square);
+}
+.content li li li ul,
+.row[data-depth="3"] .content > ul {
+  list-style-type: var(--ul-3, square);
+}
+.row[data-depth="4"] .content > ul {
+  list-style-type: var(--ul-4, square);
+}
+.row[data-depth="5"] .content > ul {
+  list-style-type: var(--ul-5, square);
+}
+.row[data-depth="6"] .content > ul {
+  list-style-type: var(--ul-6, square);
+}
+.row[data-depth="7"] .content > ul {
+  list-style-type: var(--ul-7, square);
+}
+.row[data-depth="8"] .content > ul {
+  list-style-type: var(--ul-8, square);
+}
+/* 項目符號（`numbering.ts` 的 BULLETS；實心圓、空心圓、實心方塊用 CSS 內建的） */
+@counter-style bn-ul-hollow-square {
+  system: cyclic;
+  symbols: "□";
+  suffix: " ";
+}
+@counter-style bn-ul-diamond {
+  system: cyclic;
+  symbols: "◆";
+  suffix: " ";
+}
+@counter-style bn-ul-hollow-diamond {
+  system: cyclic;
+  symbols: "◇";
+  suffix: " ";
+}
+@counter-style bn-ul-dash {
+  system: cyclic;
+  symbols: "–";
+  suffix: " ";
+}
+@counter-style bn-ul-arrow {
+  system: cyclic;
+  symbols: "➤";
+  suffix: " ";
+}
+@counter-style bn-ul-check {
+  system: cyclic;
+  symbols: "✓";
+  suffix: " ";
+}
+@counter-style bn-ul-star {
+  system: cyclic;
+  symbols: "★";
+  suffix: " ";
 }
 .content li::marker {
   color: var(--ed-text-soft);
 }
+/* 空的清單項目（`2. `）也要有一行，理由同 `.rich[data-empty]` 的提示字 */
+.content li:empty::before {
+  content: "\200b";
+}
 .row.kind-item {
   margin: 0;
+}
+/* 清單裡的區塊（子清單的項目、項目裡的段落，`Unit.nest`）：往右移到父項目內容的位置 */
+.row[data-depth] {
+  margin-left: calc(var(--depth) * 1.75em);
+}
+/*
+ * 有編號的清單照層數換編號：預設 1. → a. → i.，再往下重複（像 Notion、Google 文件、Word）。
+ * 各層的樣式是 CSS 變數 --ol-0…--ol-8：預設寫在 .md-editor，清單自己選了編號樣式時由區塊樣式（`numbering.ts`、
+ * `blockStyleCss`）寫在包住清單的 .block-box 上。只改畫面，原始碼還是 Markdown 的 1. 2.。
+ * 自己一列的項目看 data-depth；整個項目用原始碼編輯時，裡面的子清單看外面有幾層清單。
+ */
+.md-editor {
+  --ol-0: decimal;
+  --ol-1: lower-alpha;
+  --ol-2: lower-roman;
+  --ol-3: decimal;
+  --ol-4: lower-alpha;
+  --ol-5: lower-roman;
+  --ol-6: decimal;
+  --ol-7: lower-alpha;
+  --ol-8: lower-roman;
+}
+.row .content > ol {
+  list-style-type: var(--ol-0, decimal);
+}
+.content li ol,
+.row[data-depth="1"] .content > ol {
+  list-style-type: var(--ol-1, lower-alpha);
+}
+.content li li ol,
+.row[data-depth="2"] .content > ol {
+  list-style-type: var(--ol-2, lower-roman);
+}
+.content li li li ol,
+.row[data-depth="3"] .content > ol {
+  list-style-type: var(--ol-3, decimal);
+}
+.row[data-depth="4"] .content > ol {
+  list-style-type: var(--ol-4, lower-alpha);
+}
+.row[data-depth="5"] .content > ol {
+  list-style-type: var(--ol-5, lower-roman);
+}
+.row[data-depth="6"] .content > ol {
+  list-style-type: var(--ol-6, decimal);
+}
+.row[data-depth="7"] .content > ol {
+  list-style-type: var(--ol-7, lower-alpha);
+}
+.row[data-depth="8"] .content > ol {
+  list-style-type: var(--ol-8, lower-roman);
+}
+/* 編號格式（`numbering.ts`：種類×標點，`bn-種類-標點`）；清單的區塊樣式把某一層的 --ol-N 設成它們 */
+@counter-style bn-decimal-dot {
+  system: extends decimal;
+  suffix: ". ";
+}
+@counter-style bn-decimal-paren {
+  system: extends decimal;
+  suffix: ") ";
+}
+@counter-style bn-decimal-parens {
+  system: extends decimal;
+  prefix: "(";
+  suffix: ") ";
+}
+@counter-style bn-decimal-comma {
+  system: extends decimal;
+  suffix: "、";
+}
+@counter-style bn-lower-alpha-dot {
+  system: extends lower-alpha;
+  suffix: ". ";
+}
+@counter-style bn-lower-alpha-paren {
+  system: extends lower-alpha;
+  suffix: ") ";
+}
+@counter-style bn-lower-alpha-parens {
+  system: extends lower-alpha;
+  prefix: "(";
+  suffix: ") ";
+}
+@counter-style bn-lower-alpha-comma {
+  system: extends lower-alpha;
+  suffix: "、";
+}
+@counter-style bn-upper-alpha-dot {
+  system: extends upper-alpha;
+  suffix: ". ";
+}
+@counter-style bn-upper-alpha-paren {
+  system: extends upper-alpha;
+  suffix: ") ";
+}
+@counter-style bn-upper-alpha-parens {
+  system: extends upper-alpha;
+  prefix: "(";
+  suffix: ") ";
+}
+@counter-style bn-upper-alpha-comma {
+  system: extends upper-alpha;
+  suffix: "、";
+}
+@counter-style bn-lower-roman-dot {
+  system: extends lower-roman;
+  suffix: ". ";
+}
+@counter-style bn-lower-roman-paren {
+  system: extends lower-roman;
+  suffix: ") ";
+}
+@counter-style bn-lower-roman-parens {
+  system: extends lower-roman;
+  prefix: "(";
+  suffix: ") ";
+}
+@counter-style bn-lower-roman-comma {
+  system: extends lower-roman;
+  suffix: "、";
+}
+@counter-style bn-upper-roman-dot {
+  system: extends upper-roman;
+  suffix: ". ";
+}
+@counter-style bn-upper-roman-paren {
+  system: extends upper-roman;
+  suffix: ") ";
+}
+@counter-style bn-upper-roman-parens {
+  system: extends upper-roman;
+  prefix: "(";
+  suffix: ") ";
+}
+@counter-style bn-upper-roman-comma {
+  system: extends upper-roman;
+  suffix: "、";
+}
+@counter-style bn-cjk-dot {
+  system: extends trad-chinese-informal;
+  suffix: ". ";
+}
+@counter-style bn-cjk-paren {
+  system: extends trad-chinese-informal;
+  suffix: ") ";
+}
+@counter-style bn-cjk-parens {
+  system: extends trad-chinese-informal;
+  prefix: "(";
+  suffix: ") ";
+}
+@counter-style bn-cjk-comma {
+  system: extends trad-chinese-informal;
+  suffix: "、";
 }
 
 .content blockquote {
@@ -655,6 +939,65 @@ kbd {
   color: var(--ed-accent);
   font-size: var(--fs-m);
 }
+/* 長的選單（區塊選單與它的子選單，`ui/Menu.tsx` 的 `SubMenu`）：比視窗高就自己捲動，捲到底不帶著後面的頁面捲 */
+.scroll-menu {
+  box-sizing: border-box;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.popover button.sub-row.open,
+.popover button[data-kb] {
+  background: var(--ed-hover);
+}
+.popover .sub-row .hint {
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ed-muted);
+  font-size: var(--fs-s);
+}
+.popover .sub-arrow {
+  flex: none;
+  margin-left: -4px;
+  color: var(--ed-muted);
+  font-size: var(--fs-l);
+  line-height: 1;
+}
+.sub-menu {
+  z-index: var(--z-popover);
+}
+.block-menu .bg-dot {
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--ed-faint);
+  border-radius: 50%;
+}
+.block-menu .bg-dot.none {
+  background: linear-gradient(135deg, transparent 45%, var(--ed-danger) 45% 55%, transparent 55%);
+}
+.popover .tile.num-tile {
+  width: auto;
+  min-width: 30px;
+  padding: 0 4px;
+  font-weight: 500;
+}
+.block-menu.num-sub {
+  width: 200px;
+}
+.block-menu.bg-sub {
+  width: 250px;
+}
+/* 區塊選單的 List spacing ▸：兩個數字欄（項目之間、子物件之間） */
+.block-menu.gap-sub {
+  width: 220px;
+}
+.block-menu .gap-fields {
+  display: grid;
+  gap: 6px;
+  padding: 6px 8px;
+}
 .block-menu button.danger:hover {
   background: var(--ed-danger-soft);
   color: var(--ed-danger);
@@ -703,6 +1046,81 @@ kbd {
 .row.selected + .row.selected .content {
   border-top-left-radius: 0;
   border-top-right-radius: 0;
+}
+/*
+ * 選了父區塊（清單項目連同子項目、項目裡的段落）：整塊連成一片（使用者：「希望父物件和子物件是一個整體」）。
+ * 子區塊往右縮了 --sel-in 層，底色往左補回父區塊的位置（::before）；列與列之間的空隙（.row 的 margin）
+ * 換成內距，底色才連得起來、版面不動（底色是半透明的，不能用重疊的陰影補）；只有整塊的外圍是圓角。
+ */
+.row.selected.sel-more {
+  margin-bottom: 0;
+}
+.row.selected.sel-child {
+  margin-top: 0;
+}
+.row.selected.sel-child:not(.kind-item) .content,
+.row.selected.sel-more:not(.kind-item) + .row.selected.sel-child .content {
+  padding-top: 4px;
+}
+.row.selected.sel-more .content {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.row.selected.sel-child .content {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.row.selected.sel-child[style*="--sel-in"] .content::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 100%;
+  bottom: 0;
+  width: calc(var(--sel-in) * 1.75em);
+  background: var(--ed-accent-soft);
+  pointer-events: none;
+}
+.row.selected.sel-child[style*="--sel-in"]:not(.sel-more) .content {
+  border-bottom-left-radius: 0;
+}
+.row.selected.sel-child:not(.sel-more) .content::before {
+  border-bottom-left-radius: var(--r-s);
+}
+/*
+ * 列上面多空的距離 --gap-above：
+ * - 清單項目之間（區塊樣式的 --item-gap，包住整份清單；使用者：「可以調整子物件之間的間隔 列表如是」）：同一份清單頂層的第二項起
+ * - 子區塊之間（父區塊自己設的，行尾的 `<!-- gap: 6pt -->`，`childGap.ts`；使用者：「父物件 可以調整其子物件們之間的間距」）：
+ *   Editor 在第二個子區塊起的列寫 data-gap 與 --gap-above
+ * 選取父區塊時那段空隙也塗滿（改成 .content 的上內距），選取還是一整塊、文字不動。
+ */
+.block-box[style*="--item-gap"] .row.kind-item:not([data-depth]) ~ .row.kind-item:not([data-depth]) {
+  --gap-above: var(--item-gap);
+}
+:is(
+    .block-box[style*="--item-gap"] .row.kind-item:not([data-depth]) ~ .row.kind-item:not([data-depth]),
+    .row[data-gap]
+  ) {
+  margin-top: var(--gap-above);
+}
+:is(
+    .block-box[style*="--item-gap"] .row.kind-item:not([data-depth]) ~ .row.kind-item:not([data-depth]),
+    .row[data-gap]
+  ).selected.sel-child {
+  margin-top: 0;
+}
+:is(
+    .block-box[style*="--item-gap"] .row.kind-item:not([data-depth]) ~ .row.kind-item:not([data-depth]),
+    .row[data-gap]
+  ).selected.sel-child
+  .content {
+  padding-top: var(--gap-above);
+}
+:is(
+    .block-box[style*="--item-gap"] .row.kind-item:not([data-depth]) ~ .row.kind-item:not([data-depth]),
+    .row[data-gap]
+  ).selected.sel-child
+  > :is(.gutter, .fold) {
+  top: calc(4px + var(--gap-above));
 }
 .select-box {
   position: fixed;
@@ -1212,11 +1630,22 @@ kbd {
   min-height: 1.7em;
   min-height: 1lh;
 }
+/* 提示字放在這一行裡（零寬、往右溢出），不用 position: absolute：空的區塊要有一行字，
+   清單符號才有基準線可以對齊——沒有的話 WebKit（macOS 的 Tauri）游標每閃一次就重畫，
+   空的清單項目的編號跟著閃（使用者：「數字2為什麼閃爍」） */
 .rich[data-empty="1"]::before {
   content: attr(data-placeholder);
   color: var(--ed-muted);
   pointer-events: none;
-  position: absolute;
+  display: inline-block;
+  width: 0;
+  white-space: nowrap;
+}
+/* 換行處的間距（區塊樣式的 --br-gap）：硬換行前面的空 span（wysiwyg.ts 的 BREAK_GAP）行高多出那段、靠上對齊，
+   撐開換行前那一行的下方；自動折行不受影響。沒設的區塊什麼都不做（<br> 本身不能設樣式） */
+[style*="--br-gap"] .br-gap {
+  line-height: calc(1lh + var(--br-gap));
+  vertical-align: top;
 }
 /* 所見即所得時編輯中的區塊跟一般區塊長得一樣，只有很淡的底色 */
 .row.editing.wysiwyg .content {
@@ -3157,6 +3586,15 @@ body:has(.board.has-mm-bar .board-zoom) .ime-badge {
   align-items: center;
   gap: 4px;
   min-width: 0;
+}
+/* 名稱在左、數值在右，左右拖改數值（scrub.ts） */
+.adobe-color .ac-num {
+  cursor: ew-resize;
+  user-select: none;
+  touch-action: pan-y;
+}
+.adobe-color .ac-num input:not(:focus) {
+  cursor: ew-resize;
 }
 .adobe-color .ac-num-label {
   flex: none;

@@ -219,7 +219,7 @@ export function pivotTable(t: Table, calc: Calc, body: number[], spec: PivotSpec
     if (v.fn === "count") return undefined;
     const r = rows.find((x) => t.cells[key(x, v.col)]?.s) ?? t.hr;
     const s = t.cells[key(r, v.col)]?.s;
-    return s ? { fmt: s.fmt, dec: s.dec, cur: s.cur, sep: s.sep } : undefined;
+    return s ? { fmt: s.fmt, dec: s.dec, cur: s.cur, sep: s.sep, neg: s.neg, df: s.df, tf: s.tf } : undefined;
   };
   const shown = (line: Line, ck: string, v: PivotValue): number | null => {
     const n = agg(line.src, ck, v);

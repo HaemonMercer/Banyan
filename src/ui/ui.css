@@ -188,3 +188,82 @@
   background: var(--ed-accent);
   transition: width 0.2s;
 }
+
+/* ─── 數值欄（NumField.tsx）：左邊名稱、右邊數值，左右拖改數值 ─── */
+.num-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  cursor: ew-resize;
+  user-select: none;
+  /* 觸控：左右拖給數值，上下照樣捲動面板 */
+  touch-action: pan-y;
+}
+.num-field-box {
+  display: flex;
+  align-items: center;
+  flex: none;
+  width: 64px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--ed-faint);
+  border-radius: var(--r-s);
+  background: var(--ed-bg);
+  box-sizing: border-box;
+}
+.num-field-box:focus-within {
+  border-color: var(--ed-accent);
+}
+.num-field input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ed-text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+  cursor: ew-resize;
+}
+.num-field input:focus {
+  cursor: text;
+}
+.num-field input::placeholder {
+  color: var(--ed-muted);
+}
+.num-field-box em {
+  flex: none;
+  margin-left: 2px;
+  color: var(--ed-muted);
+  font-size: var(--fs-xs);
+  font-style: normal;
+}
+/* 名稱放不下就換成兩行（不要截掉） */
+.num-field-name {
+  flex: 1;
+  min-width: 0;
+  color: var(--ed-text-soft);
+  font-size: var(--fs-s);
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+.num-field:hover .num-field-name {
+  color: var(--ed-text);
+}
+.num-field.disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.num-field.disabled input {
+  cursor: default;
+}
+/* 拖曳中：游標不管移到哪都是左右箭頭、不選字 */
+body.num-scrubbing,
+body.num-scrubbing * {
+  cursor: ew-resize !important;
+  user-select: none !important;
+}

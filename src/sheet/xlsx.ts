@@ -61,11 +61,20 @@ class Styles {
     const fmt = s?.fmt ?? "auto";
     const kind = fmt === "auto" ? (v.hint === "date" ? "date" : v.hint === "pct" ? "percent" : v.hint === "cur" ? "currency" : "number") : fmt;
     const decs = (d: number) => (d > 0 ? "." + "0".repeat(d) : "");
+    // 負數的寫法（和 `calc.ts` 的 `show` 一樣：沒有設定時明確選了 Currency 是紅色）
+    const neg = s?.neg ?? (fmt === "currency" ? "red" : "minus");
+    const signed = (pos: string) =>
+      neg === "red" ? `${pos};[Red]-${pos}` : neg === "paren" ? `${pos};(${pos})` : neg === "redparen" ? `${pos};[Red](${pos})` : pos;
     let code: string | null = null;
-    if (kind === "date") code = Number.isInteger(v.n) ? "mmm d, yyyy" : "mmm d, yyyy h:mm";
-    else if (kind === "percent") code = `0${decs(s?.dec ?? 0)}%`;
-    else if (kind === "currency") code = `"${(s?.cur ?? "$").replace(/"/g, "")}"#,##0${decs(s?.dec ?? 2)}`;
-    else if (kind === "number" && (s?.dec !== undefined || s?.sep)) code = `${s?.sep ? "#,##0" : "0"}${decs(s?.dec ?? 0)}`;
+    if (kind === "date") code = dateCode(s?.df, s?.tf, Number.isInteger(v.n));
+    else if (kind === "percent") code = signed(`${s?.sep ? "#,##0" : "0"}${decs(s?.dec ?? 0)}%`);
+    else if (kind === "currency") code = signed(`"${(s?.cur ?? "$").replace(/"/g, "")}"${s?.sep ?? true ? "#,##0" : "0"}${decs(s?.dec ?? 2)}`);
+    else if ((kind === "number" || kind === "slider" || kind === "stepper") && (s?.dec !== undefined || s?.sep || neg !== "minus"))
+      code = signed(`${s?.sep ? "#,##0" : "0"}${decs(s?.dec ?? 0)}`);
+    else if (kind === "fraction") code = FRAC_CODE[s?.frac ?? "1d"];
+    else if (kind === "scientific") code = `0${decs(s?.dec ?? 2)}E+00`;
+    // 時間長度：Excel 只有時分秒（[h] 讓小時超過 24）；數系 Excel 沒有，照數字存
+    else if (kind === "duration") code = s?.dmin === "s" || (s?.dur === "clock" && !s?.dmin) ? "[h]:mm:ss" : "[h]:mm";
     if (!code) return 0;
     const builtin: Record<string, number> = { "0": 1, "0.00": 2, "#,##0": 3, "#,##0.00": 4, "0%": 9, "0.00%": 10 };
     if (builtin[code]) return builtin[code];
@@ -161,6 +170,28 @@ function sheetNames(wb: Workbook): string[] {
       out.push(name);
     }
   return out;
+}
+
+/** 分數的 Excel 格式碼（`fractionText` 的對照） */
+const FRAC_CODE: Record<NonNullable<Style["frac"]>, string> = {
+  "1d": "# ?/?",
+  "2d": "# ??/??",
+  "3d": "# ???/???",
+  "2": "# ?/2",
+  "4": "# ?/4",
+  "8": "# ?/8",
+  "16": "# ??/16",
+  "10": "# ?/10",
+  "100": "# ??/100",
+};
+
+/** 日期的 Excel 格式碼（`dateText` 的對照） */
+function dateCode(df: Style["df"], tf: Style["tf"], whole: boolean): string {
+  const date = { medium: "mmm d, yyyy", short: "mmm d", long: "dddd, mmmm d, yyyy", iso: "yyyy-mm-dd", us: "m/d/yyyy", eu: "d/m/yyyy", time: "" }[df ?? "medium"];
+  const time = tf === "12" ? "h:mm AM/PM" : "h:mm";
+  const withTime = df === "time" || tf === "24" || tf === "12" || (!tf && !whole);
+  if (!withTime || (tf === "none" && df !== "time")) return date;
+  return date ? `${date} ${time}` : time;
 }
 
 export function toXlsx(wb: Workbook, calc: Calc): Uint8Array {

@@ -1,5 +1,8 @@
 import type { Token } from "markdown-it";
 import { md } from "../editor/markdown";
+import { styleTracking } from "../editor/inline";
+import { parseBlockStyle } from "../editor/blockStyle";
+import { formatsKey, hasBullets, hasNumbering, levelBullets, levelFormats } from "../editor/numbering";
 
 /**
  * 匯出 Word、PowerPoint 用的中間格式：把 Markdown 拆成段落與一段段有格式的文字。
@@ -17,6 +20,8 @@ export interface Run {
   sub?: boolean;
   code?: boolean;
   highlight?: boolean;
+  /** 字距（pt，`<span style="letter-spacing: …">`） */
+  spacing?: number;
   link?: string;
   /** 換行（Shift＋Enter） */
   br?: boolean;
@@ -32,6 +37,10 @@ export interface ListInfo {
   id: number;
   /** 清單項目的第二段以後：沒有項目符號、只縮排 */
   cont: boolean;
+  /** 各層的編號格式（`numbering.ts` 的 `formatsKey`；包住清單的區塊樣式設了才有，沒有是預設） */
+  numbering?: string;
+  /** 各層的項目符號（`numbering.ts` 的 BulletKind，逗號分開；包住清單的區塊樣式設了才有，沒有是預設） */
+  bullets?: string;
 }
 
 export type MdBlock =
@@ -54,6 +63,8 @@ function inlineRuns(children: Token[]): Run[] {
   const runs: Run[] = [];
   const st = { bold: 0, italic: 0, strike: 0, underline: 0, sup: 0, sub: 0, highlight: 0 };
   const links: string[] = [];
+  /** 開著的 <span>：字距的記著值，其他（顏色、字元樣式）是 null */
+  const spans: (number | null)[] = [];
   const push = (text: string, extra: Partial<Run> = {}) => {
     if (!text && !extra.br) return;
     const r: Run = { text };
@@ -64,6 +75,8 @@ function inlineRuns(children: Token[]): Run[] {
     if (st.sup) r.sup = true;
     if (st.sub) r.sub = true;
     if (st.highlight) r.highlight = true;
+    const spacing = spans.reduce<number | null>((v, x) => x ?? v, null);
+    if (spacing) r.spacing = spacing;
     if (links.length) r.link = links[links.length - 1];
     runs.push({ ...r, ...extra });
   };
@@ -103,9 +116,14 @@ function inlineRuns(children: Token[]): Run[] {
         push(t.content || "");
         break;
       case "html_inline": {
-        const m = /^<(\/?)(s|del|strike|u|sup|sub|mark|br)\b[^>]*>$/i.exec(t.content.trim());
+        const m = /^<(\/?)(s|del|strike|u|sup|sub|mark|br|span)\b([^>]*)>$/i.exec(t.content.trim());
         if (!m) break;
         const tag = m[2].toLowerCase();
+        if (tag === "span") {
+          if (m[1]) spans.pop();
+          else spans.push(styleTracking(/\bstyle="([^"]*)"/.exec(m[3])?.[1]));
+          break;
+        }
         if (tag === "br") {
           push("", { br: true });
           break;
@@ -153,10 +171,16 @@ const stripTags = (html: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
+/** 包住清單的區塊樣式設的編號格式、項目符號（ListInfo 的 `numbering`、`bullets`） */
+type ListLook = Pick<ListInfo, "numbering" | "bullets">;
+
 export function mdBlocks(source: string): MdBlock[] {
   const tokens = md.parse(source, {});
   const out: MdBlock[] = [];
-  const lists: { ordered: boolean; start: number; id: number }[] = [];
+  const lists: { ordered: boolean; start: number; id: number; look?: ListLook }[] = [];
+  /** 外面的 <div>：區塊樣式選了編號樣式時記著（裡面的清單用它） */
+  const divs: (ListLook | undefined)[] = [];
+  const look = () => lists[0]?.look ?? divs[divs.length - 1];
   /** 每層清單項目裡已經有幾個段落 */
   const itemParas: number[] = [];
   let quote = 0;
@@ -172,7 +196,7 @@ export function mdBlocks(source: string): MdBlock[] {
       }
       case "bullet_list_open":
       case "ordered_list_open":
-        lists.push({ ordered: t.type === "ordered_list_open", start: Number(t.attrGet("start") ?? 1), id: listCount++ });
+        lists.push({ ordered: t.type === "ordered_list_open", start: Number(t.attrGet("start") ?? 1), id: listCount++, look: look() });
         break;
       case "bullet_list_close":
       case "ordered_list_close":
@@ -204,7 +228,7 @@ export function mdBlocks(source: string): MdBlock[] {
         if (lists.length && itemParas.length) {
           const l = lists[lists.length - 1];
           const n = itemParas[itemParas.length - 1]++;
-          list = { ordered: l.ordered, level: lists.length - 1, start: l.start, id: l.id, cont: n > 0 };
+          list = { ordered: l.ordered, level: lists.length - 1, start: l.start, id: l.id, cont: n > 0, ...l.look };
           if (n === 0) runs = taskGlyph(runs);
         }
         out.push({ type: "para", runs, list, quote });
@@ -223,7 +247,20 @@ export function mdBlocks(source: string): MdBlock[] {
           out.push({ type: "pagebreak" });
           break;
         }
-        if (/^\s*<\/?div\b[^>]*>\s*$/i.test(t.content)) break;
+        if (/^\s*<div\b[^>]*>\s*$/i.test(t.content)) {
+          // 區塊樣式設了編號格式：記下各層的格式（裡面的清單用它）
+          const style = parseBlockStyle(/style="([^"]*)"/.exec(t.content)?.[1] ?? "");
+          const own: ListLook = {
+            ...(hasNumbering(style) ? { numbering: formatsKey(levelFormats(style)) } : {}),
+            ...(hasBullets(style) ? { bullets: levelBullets(style).join(",") } : {}),
+          };
+          divs.push(Object.keys(own).length ? own : divs[divs.length - 1]);
+          break;
+        }
+        if (/^\s*<\/div>\s*$/i.test(t.content)) {
+          divs.pop();
+          break;
+        }
         const text = stripTags(t.content);
         if (text) out.push({ type: "para", runs: [{ text }], quote });
         break;

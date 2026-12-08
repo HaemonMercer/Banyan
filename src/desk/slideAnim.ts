@@ -21,7 +21,7 @@ export interface SlideAnim {
   main?: Frame;
   /** 文字方塊、圖片、形狀（陣列順序＝上下層） */
   boxes?: SlideBox[];
-  /** 主文字方塊刪掉了（內容也清空；檢閱器的 Add Body Text 加回來） */
+  /** 主文字方塊刪掉了（內容也清空；樣式列 Slide 面板的 Add Body Text 加回來） */
   noBody?: true;
   /** 這張的背景色（沒有是主題的背景） */
   bg?: string;

@@ -85,3 +85,38 @@ export function printSheet(scope: HTMLElement) {
   box.appendChild(copy);
   printPages([box], "A4 landscape");
 }
+
+/** 筆記：編輯器的內容排在 A4 直式的紙上，讓瀏覽器自己分頁（筆記沒有自己的版面設定） */
+export function printNote(scope: HTMLElement) {
+  const page = scope.querySelector<HTMLElement>(".dp-write .md-editor");
+  if (!page) return;
+  const copy = page.cloneNode(true) as HTMLElement;
+  copy.querySelectorAll("[contenteditable]").forEach((el) => el.removeAttribute("contenteditable"));
+  copy.querySelectorAll(".gutter, .grip, .tail, .code-tools").forEach((el) => el.remove());
+  const box = document.createElement("div");
+  box.className = "print-note";
+  // 紙固定是白底黑字（深色主題也一樣）
+  box.style.cssText = "width:794px;padding:56px 64px;box-sizing:border-box;background:#fff;color:#1f1f1f;font-size:15px;";
+  box.appendChild(copy);
+  printPages([box], "A4");
+}
+
+/** Draw／Sketch：整張圖（`toSvg` 的淺色版本）縮到一頁，橫的圖橫印、直的直印 */
+export function printDiagram(pic: { svg: string; w: number; h: number }) {
+  const box = document.createElement("div");
+  // 自己產生的 SVG（`drawExport.ts` 的 `toSvg`，文字都跳脫過）
+  box.innerHTML = pic.svg;
+  const el = box.querySelector("svg");
+  if (!el) return;
+  const w = pic.w || 800;
+  const h = pic.h || 600;
+  const landscape = w > h;
+  // A4 的 CSS 像素（96dpi），留 32px 邊
+  const W = (landscape ? 1123 : 794) - 64;
+  const H = (landscape ? 794 : 1123) - 64;
+  const k = Math.min(1, W / w, H / h);
+  el.setAttribute("width", String(Math.round(w * k)));
+  el.setAttribute("height", String(Math.round(h * k)));
+  box.style.cssText = "padding:32px;background:#fff;";
+  printPages([box], `A4 ${landscape ? "landscape" : "portrait"}`);
+}

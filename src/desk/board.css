@@ -310,15 +310,22 @@
   pointer-events: auto;
 }
 
-/* 文獻區段（`Section.cite`）：引用的條目像標籤一樣掛在區段的上框，點了打開條目的白板 */
-.bs-cite {
+/* 文獻區段（`Section.cite`）、Catalog 區段（`Section.catalog`）：引用的條目、Catalog 像標籤一樣掛在區段的上框，點了打開它的白板 */
+.bs-tags {
   position: absolute;
   right: 12px;
   top: -12px;
+  display: flex;
+  gap: 6px;
+  max-width: calc(100% - 24px);
+  pointer-events: none;
+}
+.bs-cite {
   display: inline-flex;
+  flex: 0 1 auto;
   align-items: center;
   gap: 5px;
-  max-width: calc(100% - 24px);
+  min-width: 0;
   height: 22px;
   padding: 0 9px 0 7px;
   border: 1px solid var(--ed-faint);
@@ -1442,6 +1449,20 @@
   font-size: var(--fs-m);
   transform: translateX(-50%);
 }
+/* 放不下時一層一層精簡（`barFit.ts` 量好寫 data-tight，Dock 的樣式列與 Excel 的格子列）：
+   0 只藏說明（bar-opt0），1 再藏 bar-opt1，2 再藏 bar-opt2，3 再藏 bar-opt3（Excel 資料格式的設定，最後才藏） */
+.mm-bar[data-tight] .bar-opt0,
+.mm-bar:is([data-tight="1"], [data-tight="2"], [data-tight="3"]) .bar-opt1,
+.mm-bar:is([data-tight="2"], [data-tight="3"]) .bar-opt2,
+.mm-bar[data-tight="3"] .bar-opt3 {
+  display: none;
+}
+/* 面板裡和樣式列重複的設定（`bar-dup1`／`bar-dup2`／`bar-dup3`）：樣式列把同一層的 bar-opt 藏起來時才出現，平常不重複 */
+.mm-bar:not([data-tight="1"], [data-tight="2"], [data-tight="3"]) .bar-dup1,
+.mm-bar:not([data-tight="2"], [data-tight="3"]) .bar-dup2,
+.mm-bar:not([data-tight="3"]) .bar-dup3 {
+  display: none;
+}
 .mmb-group {
   display: flex;
   align-items: center;
@@ -1570,10 +1591,23 @@
 }
 /* 白板上表格的 Excel 樣式列：往上打開的清單選單（Insert、Formula、Chart、資料格式、框線、字級） */
 .mm-bar .mmb-pop.mmb-list {
+  /* 照內容的寬度：從窄的按鈕往上打開，auto 會縮到最小、說明被切掉 */
+  width: max-content;
   min-width: 180px;
+  max-width: min(360px, calc(100vw - 24px));
   max-height: 60vh;
   overflow-y: auto;
   padding: 4px 6px 6px;
+}
+.mmb-list button .label,
+.mmb-list button .hint {
+  white-space: nowrap;
+}
+.mmb-list button .hint {
+  margin-left: auto;
+  padding-left: 12px;
+  color: var(--ed-muted);
+  font-size: var(--fs-s);
 }
 .mmb-list button:disabled {
   opacity: 0.4;
@@ -1585,27 +1619,44 @@
   color: var(--ed-accent);
   font-size: var(--fs-s);
 }
-/* 白板上浮在右邊的 Excel 檢閱器（Format、Organize） */
-.sv-boardpanel {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  /* 讓出右下角的縮放鈕（有樣式列時在 bottom: 60px） */
-  bottom: 108px;
-  z-index: 7;
+/* 樣式列的設定面板（DocStyleBar.tsx 的 BarPop panel；以前右邊檢閱器的內容，Section／Field 照舊排）：
+   不是 .popover（那裡的按鈕規則會把檢閱器的控制項拉成整列）；高度由 BarPop 量好寫在 max-height */
+.mm-bar .mmb-pop.doc-bar-panel {
   display: flex;
-  border-radius: var(--r-xl);
-  background: var(--ed-chrome);
+  flex-direction: column;
+  width: min(300px, calc(100vw - 24px));
+  max-height: 70vh;
+  padding: 0;
+  border: 1px solid var(--ed-faint);
+  border-radius: var(--r-l);
+  background: var(--ed-popover);
   box-shadow: var(--ed-shadow);
-  overflow: hidden;
+  color: var(--ed-text);
+  font-size: var(--fs-m);
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
   cursor: default;
+  user-select: none;
+  animation: pop-in 0.12s ease-out;
 }
-.sv-boardpanel .dc-insp {
-  border-left: 0;
-  max-height: 100%;
+.doc-bar-panel-title {
+  flex: none;
+  padding: 9px 16px 7px;
+  border-bottom: 1px solid var(--ed-faint);
+  font-weight: 600;
 }
-.sv-boardpanel .dc-insp-body {
+.doc-bar-panel-body {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
+}
+.doc-bar-panel-body > .dc-sec:last-child {
+  border-bottom: 0;
+}
+.doc-bar-panel input,
+.doc-bar-panel textarea {
+  user-select: text;
 }
 .mmb-tables {
   display: grid;

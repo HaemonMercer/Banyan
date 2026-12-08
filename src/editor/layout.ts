@@ -9,6 +9,19 @@ import {
   type TreeNode,
   type Unit,
 } from "./markdown";
+import {
+  canNestBlock,
+  canNestItem,
+  canUnnestBlock,
+  canUnnestItem,
+  dedentLines,
+  indentLines,
+  itemLead,
+  nestBlock,
+  nestItem,
+  unnestBlock,
+  unnestItem,
+} from "./listNest";
 
 /**
  * 版面操作：縮排、多欄、搬移、刪除。
@@ -125,8 +138,8 @@ function unwrapLines(c: Container): number[] {
  * 找出第一個需要清理的地方，回傳要刪掉的行。
  * keep：這些行雖然是空白，但正在編輯，所在的容器不能當成空的刪掉。
  */
-function findFix(nodes: TreeNode[], keep: number[], parent: Container | null, inIndent: boolean): number[] | null {
-  for (const n of nodes) {
+function findFix(nodes: TreeNode[], keep: number[], parent: Container | null): number[] | null {
+  for (const [i, n] of nodes.entries()) {
     if (n.type !== "container") continue;
     const kept = keep.some((l) => l > n.open.start && l < n.close.start);
     // 空容器：整段刪掉
@@ -142,23 +155,28 @@ function findFix(nodes: TreeNode[], keep: number[], parent: Container | null, in
     }
     // 欄位不在多欄裡：拿掉標籤
     if (n.kind === "column" && parent?.kind !== "columns") return unwrapLines(n);
-    // 縮排只有一層：縮排裡的縮排拿掉標籤
-    if (n.kind === "indent" && inIndent) return unwrapLines(n);
-    const inner = findFix(n.children, keep, n, inIndent || n.kind === "indent");
+    if (n.kind === "indent") {
+      // 縮排區是上一個區塊的子區塊：縮排區最前面的縮排區沒有父區塊，拿掉標籤（舊文件的巢狀縮排也是這樣攤平）
+      if (parent?.kind === "indent" && i === 0) return unwrapLines(n);
+      // 相鄰的兩個縮排區（例如減少縮排後，自己的子區塊與接過來的兄弟）：併成一個
+      const next = nodes[i + 1];
+      if (next?.type === "container" && next.kind === "indent") return [n.close.start, n.close.start + 1, next.open.start, next.open.start + 1];
+    }
+    const inner = findFix(n.children, keep, n);
     if (inner) return inner;
   }
   return null;
 }
 
 /**
- * 清掉空的容器、只剩一欄的多欄、第二層以上的縮排，直到沒有可清的。
+ * 清掉空的容器、只剩一欄的多欄、沒有父區塊的縮排、相鄰的縮排，直到沒有可清的。
  * keepIds：正在編輯的空白行（LineBuf 的行識別碼），不要因為它們是空的就刪掉所在容器。
  */
 export function normalize(buf: LineBuf, keepIds: number[] = []): void {
   for (let guard = 0; guard < 200; guard++) {
     const doc = parseDoc(buf.source);
     const keep = keepIds.map((id) => buf.indexOfId(id)).filter((l) => l >= 0);
-    const fix = findFix(doc.tree, keep, null, false);
+    const fix = findFix(doc.tree, keep, null);
     if (!fix) return;
     // 只刪空白行或標籤行，避免誤刪內容；也不刪正在編輯的行
     const rows = [...new Set(fix)]
@@ -229,19 +247,33 @@ export function parentOf(doc: ParsedDoc, r: Range): Container | null {
   return s?.ancestors[s.ancestors.length - 1] ?? null;
 }
 
-/** 區塊是不是在縮排裡（也就是某個區塊的子區塊）。 */
-export function isIndented(doc: ParsedDoc, r: Range): boolean {
-  return !!slot(doc, r)?.ancestors.some((a) => a.kind === "indent");
-}
-
 export function canOutdent(doc: ParsedDoc, r: Range): boolean {
+  const p = inItem(doc, r);
+  if (p) return canUnnestBlock(p);
+  const u = itemOf(doc, r);
+  // 清單項目：子清單的項目回到上一層；頂層清單的項目移動整份清單
+  if (u) return canUnnestItem(u) || parentOf(doc, wholeBlock(doc, r))?.kind === "indent";
   return parentOf(doc, r)?.kind === "indent";
 }
 
-/** 可以增加縮排：不在縮排裡、上方有可以當父區塊的區塊。 */
+/** r 開頭的清單項目 */
+const itemOf = (doc: ParsedDoc, r: Range) => doc.units.find((u) => u.start === r.start && u.list);
+/** 項目裡的段落等等（不是項目）：縮排是在項目之間移動（`listNest.ts`），不包縮排區（會把清單拆開） */
+const inItem = (doc: ParsedDoc, r: Range) => doc.units.find((u) => u.start === r.start && u.inList !== undefined);
+
+/** 可以增加縮排：同一層的上方有可以當父區塊的區塊（縮排裡也可以，子區塊可以再有子區塊）。 */
 export function canIndent(doc: ParsedDoc, r: Range): boolean {
+  const p = inItem(doc, r);
+  if (p) return canNestBlock(doc, p);
+  const u = itemOf(doc, r);
+  if (u) {
+    // 清單項目：成為上一個項目的子項目；頂層清單的第一項縮排整份清單
+    if (canNestItem(doc, u)) return true;
+    if (u.list!.depth > 0) return false;
+    r = wholeBlock(doc, r);
+  }
   const s = slot(doc, r);
-  if (!s || s.ancestors.some((a) => a.kind === "indent")) return false;
+  if (!s) return false;
   const prev = s.siblings[s.index - 1];
   if (!prev) return false;
   if (prev.type === "container") return prev.kind === "indent" || prev.kind === "bg" || prev.kind === "box";
@@ -249,7 +281,7 @@ export function canIndent(doc: ParsedDoc, r: Range): boolean {
 }
 
 /** 區塊的子區塊：緊接在它（或它的背景色容器）後面的縮排區。 */
-function childrenOf(doc: ParsedDoc, r: Range): Container | null {
+export function childrenOf(doc: ParsedDoc, r: Range): Container | null {
   const s = slot(doc, r);
   const next = s?.siblings[s.index + 1];
   return next?.type === "container" && next.kind === "indent" ? next : null;
@@ -257,6 +289,9 @@ function childrenOf(doc: ParsedDoc, r: Range): Container | null {
 
 /** 區塊連同背景色與子區塊所佔的行範圍（搬移、刪除、複製都以此為單位）。 */
 export function groupOf(doc: ParsedDoc, r: Range): Range {
+  // 清單項目連同子清單
+  const u = itemOf(doc, r);
+  if (u && u.list!.group > r.end) r = { start: r.start, end: u.list!.group };
   const s = slot(doc, r);
   const base = s?.range ?? { start: r.start, end: r.end };
   const kids = childrenOf(doc, r);
@@ -304,9 +339,10 @@ export function blockSize(doc: ParsedDoc, r: Range): MediaSize | null {
 /** 清單項目當作整份清單（欄位、縮排、背景色只能包整份清單）。 */
 function wholeBlock(doc: ParsedDoc, r: Range): Range {
   const u = doc.units.find((x) => x.start === r.start);
-  if (!u?.list) return r;
-  const items = doc.units.filter((x) => x.list?.listStart === u.list!.listStart);
-  return { start: items[0].start, end: items[items.length - 1].end };
+  const top = u?.list?.top ?? u?.inList;
+  if (top === undefined) return r;
+  const items = doc.units.filter((x) => x.list?.top === top);
+  return { start: items[0].start, end: Math.max(...items.map((x) => x.list!.group)) };
 }
 
 // ─── 縮排 ───────────────────────────────────────────────────────
@@ -315,32 +351,31 @@ export interface Moved {
   source: string;
   /** 區塊搬移後第一行的位置 */
   start: number;
+  /** 清單項目改了縮排與標記：第一行的內容往右移了多少字元（游標跟著移） */
+  shift?: number;
 }
 
 /**
- * 增加縮排：成為上方區塊的子區塊（併入上方區塊的子區塊，或包一層 `<div class="indent">`）。
- * 縮排只有一層：已經縮排的區塊不能再縮；區塊自己的子區塊一起移進來，變成同層。
+ * 增加縮排：成為上方同層區塊的子區塊（併入它的子區塊最後面，或包一層 `<div class="indent">`）。
+ * 每次只深一層；區塊自己的子區塊跟著一起移（還是它的子區塊）。
  */
 export function indentBlock(source: string, r: Range): Moved | null {
   const doc = parseDoc(source);
   if (!canIndent(doc, r)) return null;
-  const s = slot(doc, r)!;
-
-  // 自己有子區塊：先拿掉子區塊的縮排標籤，連同子區塊一起縮排
-  const kids = childrenOf(doc, r);
-  if (kids) {
-    if (s.wrapper) return null; // 有背景色又有子區塊：先不處理
-    const buf = new LineBuf(source);
-    const lastLeaf = Math.max(...kids.children.map((c) => (c.type === "leaf" ? c.unit.end : c.close.end)));
-    const rows = unwrapLines(kids)
-      .filter((l) => isBlank(buf.lines[l]) || l === kids.open.start || l === kids.close.start)
-      .sort((a, b) => b - a);
-    for (const l of rows) buf.splice(l, 1);
-    const end = buf.map(lastLeaf - 1) + 1;
-    return indentBlock(buf.source, { start: r.start, end });
+  if (inItem(doc, r)) return nestBlock(source, r.start);
+  const item = itemOf(doc, r);
+  if (item) {
+    // 清單項目：清單巢狀（不包縮排區，那會把清單拆開）；第一項縮排整份清單
+    if (canNestItem(doc, item)) return nestItem(source, item.start);
+    const whole = wholeBlock(doc, r);
+    if (whole.start !== r.start || whole.end !== r.end) {
+      const res = indentBlock(source, whole);
+      return res && { source: res.source, start: res.start + (r.start - whole.start) };
+    }
   }
-
-  const R = s.range;
+  const s = slot(doc, r)!;
+  const kids = childrenOf(doc, r);
+  const R = kids ? { start: s.range.start, end: kids.close.end } : s.range;
   const offsetInBlock = r.start - R.start;
   const buf = new LineBuf(source);
   const prev = s.siblings[s.index - 1];
@@ -364,27 +399,40 @@ export function indentBlock(source: string, r: Range): Moved | null {
     buf.splice(R.start, R.end - R.start, ...wrapped);
     line = R.start + offset;
   }
-  const keep = buf.ids.slice(line, line + count);
+  // 只保護區塊自己的行（正在編輯的空白區塊）；子區塊的標籤行要讓 normalize 能整理
+  const keep = buf.ids.slice(line, line + Math.min(count, s.range.end - s.range.start));
   const id = buf.ids[line + offsetInBlock];
   normalize(buf, keep);
   return { source: buf.source, start: buf.indexOfId(id) };
 }
 
 /**
- * 減少縮排：把區塊移到縮排區外面，接在父區塊（與前面的兄弟）後面；
- * 原本在它下面的兄弟區塊變成它的子區塊。
+ * 減少縮排：把區塊（連同它的子區塊）移到縮排區外面，接在父區塊（與前面的兄弟）後面；
+ * 原本在它下面的兄弟區塊變成它的子區塊（接在它原有的子區塊後面）。
  */
 export function outdentBlock(source: string, r: Range): Moved | null {
   const doc = parseDoc(source);
+  if (inItem(doc, r)) return unnestBlock(source, r.start);
+  const item = itemOf(doc, r);
+  if (item) {
+    if (canUnnestItem(item)) return unnestItem(source, item.start);
+    // 頂層清單的項目移動整份清單（已經是整份清單就照一般區塊處理）
+    const whole = wholeBlock(doc, r);
+    if (whole.start !== r.start || whole.end !== r.end) {
+      const res = outdentBlock(source, whole);
+      return res && { source: res.source, start: res.start + (r.start - whole.start) };
+    }
+  }
   const s = slot(doc, r);
   const parent = s?.ancestors[s.ancestors.length - 1];
   if (!s || parent?.kind !== "indent") return null;
-  const R = s.range;
+  const kids = childrenOf(doc, r);
+  const R = kids ? { start: s.range.start, end: kids.close.end } : s.range;
   const buf = new LineBuf(source);
   const text = buf.lines.slice(R.start, R.end);
   buf.splice(R.start, R.end - R.start, "</div>", "", ...text, "", doc.lines[parent.open.start]);
   const id = buf.ids[R.start + 2 + (r.start - R.start)];
-  const kept = buf.ids.slice(R.start + 2, R.start + 2 + text.length);
+  const kept = buf.ids.slice(R.start + 2, R.start + 2 + (s.range.end - s.range.start));
   normalize(buf, kept);
   return { source: buf.source, start: buf.indexOfId(id) };
 }
@@ -535,14 +583,13 @@ export type DropPos = "before" | "after" | "left" | "right";
 const inside = (r: Range, line: number) => line >= r.start && line < r.end;
 
 /**
- * 能不能把 x 放到 target 旁邊：不能放進自己的子區塊裡；
- * 有子區塊的區塊不能放進縮排裡（縮排只有一層）。
+ * 能不能把 x 放到 target 旁邊：不能放進自己的子區塊裡（有子區塊的區塊可以放進別的縮排，子區塊跟著走）。
  */
 export function canDrop(doc: ParsedDoc, x: Range, target: Range): boolean {
   if (inside(rangeOf(doc, x), target.start)) return false;
   // 整組多欄不能放進欄位裡（不做巢狀多欄）
   if ((x as Picked).whole) return !inColumn(doc, target);
-  return !(childrenOf(doc, x) && isIndented(doc, target));
+  return true;
 }
 
 function inColumn(doc: ParsedDoc, r: Range): boolean {
@@ -645,7 +692,11 @@ function cutMany(
   xs: Unit[],
 ): { texts: string[][]; tight: boolean; pairs: boolean[] } {
   const groups = xs.map((x) => rangeOf(doc, x));
-  const texts = groups.map((g) => buf.lines.slice(g.start, g.end));
+  // 子清單的項目移到第 0 欄（放下去時再補上目的地的縮排）
+  const texts = groups.map((g, i) => {
+    const t = buf.lines.slice(g.start, g.end);
+    return xs[i].kind === "item" || xs[i].nest ? dedentLines(t) : t;
+  });
   for (const g of [...groups].reverse()) cut(buf, g);
   return { texts, tight: xs.every((x) => x.kind === "item"), pairs: tightPairs(doc, xs) };
 }
@@ -681,7 +732,13 @@ export function moveBlocks(
   const dest = target && pos === "after" ? groupOf(doc, target) : target;
   const buf = new LineBuf(source);
   const { texts, tight, pairs } = cutMany(buf, doc, xs);
-  const joined = joinTexts(texts, tight && target?.kind === "item", pairs);
+  // 放在清單項目旁邊：搬過去的項目跟它同一層（補上它的縮排）
+  const lead = target?.kind === "item" && tight ? itemLead(doc.lines[target.start]) : 0;
+  const joined = joinTexts(
+    texts.map((t) => indentLines(t, lead)),
+    tight && target?.kind === "item",
+    pairs,
+  );
   let at: number;
   if (!target || !dest) {
     let end = buf.lines.length;
@@ -807,21 +864,38 @@ export function pasteAfter(source: string, after: Range | null, markdown: string
   return { source: buf.source, starts: pasted.map((b) => b.start) };
 }
 
-/** 對多個區塊依序（由後往前，前面的行號不受影響）縮排或減少縮排；不能縮的跳過。 */
+/**
+ * 對多個區塊縮排或減少縮排；不能縮的跳過。
+ * 縮排由前往後：同層相鄰的幾個一起變成上方區塊的子區塊（還是同層，不會一個接一個變成彼此的子區塊）；
+ * 減少縮排由後往前（全是清單項目時由前往後）。每次操作後用內容找回下一個區塊的位置。
+ */
 export function indentBlocks(source: string, units: Range[], outdent: boolean): MovedMany {
-  let doc = parseDoc(source);
-  const xs = topLevel(doc, units).filter((x) => !x.whole);
+  const doc0 = parseDoc(source);
+  const xs = topLevel(doc0, units).filter((x) => !x.whole);
   // 用內容追蹤選取：每次操作後依序找回這些區塊
-  const texts = xs.map((x) => doc.lines.slice(x.start, x.end).join("\n"));
+  const texts = xs.map((x) => doc0.lines.slice(x.start, x.end).join("\n"));
   let out = source;
-  for (const x of [...xs].reverse()) {
-    doc = parseDoc(out);
-    const cur = doc.blocks.find((b) => b.start === x.start) ?? x;
+  const order = xs.map((_, i) => i);
+  // 清單項目由前往後回到上一層：下面選取的項目先變成它的子項目，輪到時再接在它後面（編號才會連續）
+  if (outdent && !xs.every((x) => x.kind === "item")) order.reverse();
+  for (const i of order) {
+    const doc = parseDoc(out);
+    const at = reselect(out, texts)[i] ?? xs[i].start;
+    const cur = doc.blocks.find((b) => b.start === at);
+    if (!cur) continue;
     const res = outdent ? outdentBlock(out, cur) : indentBlock(out, cur);
     if (res) out = res.source;
   }
   return { source: out, starts: reselect(out, texts) };
 }
+
+/** 找回區塊時比對的內容：清單項目改了縮排或編號（巢狀）也找得到 */
+const blockKey = (text: string) =>
+  text
+    .split("\n")
+    .map((l) => l.trimStart())
+    .join("\n")
+    .replace(/^\d{1,9}([.)])/, "#$1");
 
 /** 依內容依序找回區塊的位置（操作後保留選取用）。 */
 export function reselect(source: string, texts: string[]): number[] {
@@ -830,7 +904,7 @@ export function reselect(source: string, texts: string[]): number[] {
   let i = 0;
   for (const b of doc.blocks) {
     if (i >= texts.length) break;
-    if (doc.lines.slice(b.start, b.end).join("\n") === texts[i]) {
+    if (blockKey(doc.lines.slice(b.start, b.end).join("\n")) === blockKey(texts[i])) {
       starts.push(b.start);
       i++;
     }

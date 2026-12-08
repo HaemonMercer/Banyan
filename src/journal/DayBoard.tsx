@@ -1,6 +1,7 @@
 import { useCallback, useEffect } from "react";
 import { Whiteboard, type DeskTarget } from "../desk/Whiteboard";
 import type { CardRef } from "../desk/board";
+import type { CatalogHost } from "./catalogs";
 import { dayBoardContent, dayBoardName } from "./dayBoards";
 import type { Docs } from "./useJournals";
 
@@ -21,6 +22,8 @@ export function DayBoardView(props: {
   focus?: string;
   /** 選取的卡片放到 Desk 檔案的白板 */
   desk?: DeskTarget;
+  /** Catalog 區段（`journal/catalogs.ts`） */
+  catalogs?: CatalogHost;
   onOpen: (ref: CardRef) => void;
   onDeleteRef?: (ref: CardRef) => boolean | Promise<boolean>;
 }) {
@@ -50,6 +53,7 @@ export function DayBoardView(props: {
       dayBoards={boards}
       focus={props.focus}
       desk={props.desk}
+      catalogs={props.catalogs}
     />
   );
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { marksAt, setColor, toggleMark } from "./inline";
+import { marksAt, setColor, styleTracking, toggleMark, trackingTag } from "./inline";
 import { renderMarkdown } from "./markdown";
 
 const at = (text: string, i: number, j = i) => marksAt(text, i, j);
@@ -182,5 +182,19 @@ describe("上標、下標", () => {
     const down = toggleMark("H2O", 1, 2, "sub");
     expect(down.text).toBe("H<sub>2</sub>O");
     expect(marksAt(down.text, down.a, down.b)).toMatchObject({ sub: true, sup: false });
+  });
+});
+
+describe("字距（行內 <span style=letter-spacing>）", () => {
+  it("判斷狀態；固定寫法、範圍", () => {
+    const text = 'a <span style="letter-spacing: 2pt">bc</span> d';
+    expect(marksAt(text, 37, 37).tracking).toBe(2);
+    expect(marksAt(text, 0, 0).tracking).toBeNull();
+    expect(marksAt(text, 37, 37).color).toBeNull();
+    expect(trackingTag(1.234)).toBe('<span style="letter-spacing: 1.23pt">');
+    expect(trackingTag(99)).toBe('<span style="letter-spacing: 20pt">');
+    expect(styleTracking("color: #ff0000")).toBeNull();
+    expect(styleTracking("letter-spacing: 3px")).toBeNull();
+    expect(styleTracking("letter-spacing: 0pt")).toBeNull();
   });
 });

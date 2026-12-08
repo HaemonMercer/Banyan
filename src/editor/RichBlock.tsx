@@ -34,6 +34,7 @@ import {
   toggleAtCaret,
   type FormatSpec,
   type Shape,
+  syncBreakGaps,
 } from "./wysiwyg";
 
 /**
@@ -339,6 +340,7 @@ export const RichBlock = forwardRef<Surface, Props>(function RichBlock(p, ref) {
         if (pend.spec.tag === "span") return { ...m, color: pend.on ? pend.spec.color : null };
         if (pend.spec.tag === "mark") return { ...m, highlight: pend.on ? pend.spec.color : null };
         if (pend.spec.tag === "cs") return { ...m, charStyle: pend.on ? pend.spec.name : null };
+        if (pend.spec.tag === "ls") return { ...m, tracking: pend.on ? pend.spec.pt : null };
         return { ...m, [MARK_OF[pend.spec.tag]]: pend.on };
       },
       format: (spec, mode) => {
@@ -370,6 +372,7 @@ export const RichBlock = forwardRef<Surface, Props>(function RichBlock(p, ref) {
         let on: boolean;
         if (spec.tag === "span" || spec.tag === "mark") on = spec.color !== null;
         else if (spec.tag === "cs") on = spec.name !== null;
+        else if (spec.tag === "ls") on = !!spec.pt;
         else {
           const cur = pending.current && pending.current.spec.tag === spec.tag ? pending.current.on : m[MARK_OF[spec.tag]];
           on = !cur;
@@ -398,6 +401,8 @@ export const RichBlock = forwardRef<Surface, Props>(function RichBlock(p, ref) {
     if (pending.current && ne && !ne.isComposing && ne.inputType?.startsWith("insert") && ne.data) {
       applyPending(ne.data.length);
     }
+    // 換行處間距的空元素跟著換行（Shift+Enter 新增的、刪掉換行後留下的）；組字中不動 DOM
+    if (!ne?.isComposing) syncBreakGaps(el);
     markEmpty();
     const r = current();
     // 段落或清單項目開頭打 `[] `、`[x] `、`[o] `…（中文輸入法的「」【】、全形空白也算）：

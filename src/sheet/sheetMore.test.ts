@@ -16,7 +16,6 @@ import {
   setBorders,
   setCell,
   setHidden,
-  setNote,
   styleRange,
   unmergeCells,
   type Workbook,
@@ -150,16 +149,15 @@ describe("合併、藏起來、框線、附註", () => {
     expect(table(wb).cells[key(0, 0)]).toBeUndefined();
   });
 
-  it("附註、下拉選單、字級、刪除線存檔讀回來", () => {
+  it("下拉選單、字級、刪除線存檔讀回來；舊版的附註不留", () => {
     let { wb, tid } = book({ A1: "x" });
-    wb = setNote(wb, tid, 0, 0, "check this");
     wb = styleRange(wb, tid, { r0: 0, c0: 0, r1: 0, c1: 0 }, { fmt: "popup", opts: ["Yes", "No"], fs: 18, st: true, wrap: true, va: "top" });
     const back = parseWorkbook(serializeWorkbook(wb)).sheets[0].tables[0].cells[key(0, 0)];
-    expect(back.n).toBe("check this");
     expect(back.s).toMatchObject({ fmt: "popup", opts: ["Yes", "No"], fs: 18, st: true, wrap: true, va: "top" });
     expect(show({ t: "s", s: "Yes" }, back.s).popup).toBe(true);
-    wb = setNote(wb, tid, 0, 0, "");
-    expect(table(wb).cells[key(0, 0)].n).toBeUndefined();
+    const old = JSON.parse(serializeWorkbook(wb));
+    old.sheets[0].tables[0].cells[key(0, 0)].n = "check this";
+    expect("n" in parseWorkbook(JSON.stringify(old)).sheets[0].tables[0].cells[key(0, 0)]).toBe(false);
   });
 
   it("移除重複的列", () => {

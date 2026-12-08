@@ -443,5 +443,6 @@ const kindLabel = (k: string) =>
       styles: "Styles",
       gitnotes: "Git notes",
       itemboards: "Item board",
+      catalogboards: "Catalog",
     }) as Record<string, string>
   )[k] ?? k;

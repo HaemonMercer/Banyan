@@ -15,6 +15,28 @@ describe("區塊樣式 blockStyle", () => {
     expect(parseBlockStyle(css).line).toBe(1.5);
   });
 
+  it("換行處的間距：自訂屬性 --br-gap，0 不寫、負的與太大的夾住", () => {
+    const css = formatBlockStyle({ line: 1.5, breakGap: 6 });
+    expect(css).toBe("line-height: 1.8; --br-gap: 6pt");
+    expect(parseBlockStyle(css)).toEqual({ line: 1.5, breakGap: 6 });
+    expect(formatBlockStyle({ breakGap: 0 })).toBe("");
+    expect(parseBlockStyle("--br-gap: 999pt").breakGap).toBe(200);
+    expect(parseBlockStyle("--br-gap: -3pt; --br-gap: 4px")).toEqual({});
+    expect(patchBlockStyle(css, { breakGap: undefined })).toBe("line-height: 1.8");
+    expect(blockStyleCss(css)).toEqual({ "--br-gap": "6pt", lineHeight: "1.8" });
+  });
+
+  it("清單項目之間的間距：--item-gap，0 不寫、太大的夾住", () => {
+    const css = formatBlockStyle({ line: 1.5, itemGap: 6 });
+    expect(css).toBe("line-height: 1.8; --item-gap: 6pt");
+    expect(parseBlockStyle(css)).toEqual({ line: 1.5, itemGap: 6 });
+    expect(formatBlockStyle({ itemGap: 0 })).toBe("");
+    expect(parseBlockStyle("--item-gap: 999pt").itemGap).toBe(200);
+    expect(parseBlockStyle("--item-gap: -2pt; --item-gap: 4px")).toEqual({});
+    expect(patchBlockStyle(css, { itemGap: undefined })).toBe("line-height: 1.8");
+    expect(blockStyleCss(css)).toEqual({ "--item-gap": "6pt", lineHeight: "1.8" });
+  });
+
   it("不認得的屬性、值丟掉；預設值（全 0、沒有框線）不寫", () => {
     expect(parseBlockStyle("color: red; margin: 4pt; font-family: Comic Sans; padding: 0pt; position: fixed")).toEqual({ margin: [4, 4, 4, 4] });
     expect(parseBlockStyle("margin: 4px; font-size: 12em; border: 1pt dashed red")).toEqual({});

@@ -1,5 +1,5 @@
 import { DECK_THEMES, DeckContext, SLIDE_BGS, themeOf, type DeckSetup } from "./deckSetup";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { editorBus } from "../editor/Editor";
 import {
@@ -17,7 +17,7 @@ import {
   ImportIcon,
   NoteIcon,
   DocIcon,
-  PanelRightIcon,
+  SlidesIcon,
   ShowIcon,
   ShapesIcon,
   TextIcon,
@@ -27,14 +27,18 @@ import {
   PasteIcon,
   PlayIcon,
   PlusIcon,
-  SearchIcon,
   TrashIcon,
 } from "../editor/icons";
 import { importSlides, saveImported, SLIDES_IMPORT, withImportedSlides } from "./docImport";
 import { duplicateSlides, insertSlide, insertSlides, joinSlides, moveGroup, moveSlides, removeSlides, sameSlide, setSlide, splitSlides } from "./file";
 import { clickPick, keepPick, noPick, stepPick, type Picked } from "./selection";
 import { clampZoom, useWheelZoom } from "./wheelZoom";
-import { BoxFormat, pickImageBoxes, ShapeGlyph, SlideCanvas, SlideView } from "./SlideCanvas";
+import { docHistoryKey, useDocCommands, useDocZoom, useKeptRef, zoomStep } from "./docOps";
+import { sameGesture } from "../ui/gesture";
+import { DocFind } from "./DocFind";
+import { BoxBar, pickImageBoxes, ShapeGlyph, SlideCanvas, SlideView } from "./SlideCanvas";
+import { BarBtn, BarItem, BarPop, BarSep, DocStyleBar, EmbedTableBar, TextBar, showTextBar, type TablePop } from "./DocStyleBar";
+import { usePopup } from "./MindMapStyle";
 import { MAIN, MAIN_FRAME, newShapeBox, newTextBox, removeBoxes, SHAPES, type SlideBox } from "./slideBoxes";
 import {
   duplicateMaster,
@@ -55,22 +59,16 @@ import {
 } from "./slideMasters";
 import {
   Field,
-  FormatInspector,
-  Inspector,
   MenuItem,
-  LayoutFormat,
   Section,
   TBtn,
   PIVOT_PANEL_EVENT,
-  TableFormat,
-  TextFormat,
   TMenu,
   Toolbar,
+  ZoomMenu,
   useEditorRun,
   useEditorStatus,
-  useFormatTab,
   usePanel,
-  InspectorClose,
   CollapseBtn,
   type StyleLib,
   ImageMenuItems,
@@ -106,7 +104,7 @@ import { useMenuPosition, usePopoverClose } from "../ui/popover";
  * 並用 `onEdit(fn)` 拿最新的內容改。
  *
  * 母片（View ▸ Edit Slide Masters，`slideMasters.ts`）：左邊換成母片清單、中間編輯母片（同一個 `SlideCanvas`，`layout`），
- * 改的是 `DeckSetup.masters`（`setMasters`，有自己的復原 `mhist`）；投影片在 Format ▸ Style 的 Slide Layout 選母片。
+ * 改的是 `DeckSetup.masters`（`setMasters`，有自己的復原 `mhist`）；投影片在樣式列的母片選單或 Slide 面板選母片。
  */
 
 /** 設計尺寸 960×540；畫面上用 transform 縮放 */
@@ -208,6 +206,8 @@ let clip: { text: string; anim: SlideAnim[] } | null = null;
 type Step = { before: Deck; after: Deck; at: [number, number[]]; to: [number, number[]] };
 
 export function SlideDeck(props: {
+  /** Dock 文件的 id：復原歷史、縮放跟著文件（`docOps.ts`） */
+  docId?: string;
   content: string;
   slides: string[];
   anim: SlideAnim[];
@@ -228,21 +228,12 @@ export function SlideDeck(props: {
   const scope = useRef<HTMLDivElement>(null);
   const st = useEditorStatus(scope);
   const run = useEditorRun(scope);
-  const [panel, setPanel] = usePanel<"format" | "animate" | "document">("slides", "format");
-  const [fmtTab, setFmtTab] = useFormatTab("slides");
-  // 選了嵌入的表格：換到 Style 分頁（表格的樣子在那裡）；樞紐分析表換到 Pivot 分頁（欄位清單）
+  // 選了嵌入的表格：樣式列是表格的（`EmbedTableBar`）
   const tablePicked = st.active && !!st.table;
-  const pivotPicked = tablePicked && /\b(prow|pval):/.test(st.table);
+  const [tablePop, setTablePop] = usePopup<TablePop>();
+  // 浮動工具列的 Pivot、樞紐分析表的標題：打開樣式列的 Pivot 面板（欄位清單）
   useEffect(() => {
-    if (tablePicked) setFmtTab(pivotPicked ? "pivot" : "style");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tablePicked]);
-  // 浮動工具列的 Pivot、樞紐分析表的標題：打開右邊的 Pivot 分頁
-  useEffect(() => {
-    const open = () => {
-      setPanel("format");
-      setFmtTab("pivot");
-    };
+    const open = () => setTablePop("pivot");
     window.addEventListener(PIVOT_PANEL_EVENT, open);
     return () => window.removeEventListener(PIVOT_PANEL_EVENT, open);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -251,14 +242,21 @@ export function SlideDeck(props: {
   const [strip, setStrip] = usePanel<"off">("slides-strip", null);
   /** 投影片符合中間區域的寬度；scale 是在這之上的縮放（Ctrl＋滾輪、Zoom 選單，1＝符合視窗） */
   const [fitW, setFitW] = useState(720);
-  const [scale, setScale] = useState(1);
+  /** 縮放（1＝符合畫面）：每份文件記住自己的（`docOps.ts`） */
+  const [scale, setScale] = useDocZoom(props.docId);
+  /** 尋找與取代（跟 Word 同一個 `DocFind`）：在所有投影片的縮圖裡找，取代改原始碼、可以復原 */
+  const [find, setFind] = useState<{ replace: boolean; n: number } | null>(null);
+  const openFind = (replace: boolean) => {
+    if (view !== "navigator") setView("navigator");
+    setFind((f) => ({ replace: replace || !!f?.replace, n: (f?.n ?? 0) + 1 }));
+  };
   const width = Math.round(fitW * scale);
   const order = useMemo(() => slides.map((_s, i) => i), [slides]);
   const [pickRaw, setPick] = useState<Picked<number>>(noPick);
   // 投影片變少了（刪除、編輯時重新分張）：去掉不在的
   const pick = keepPick(order, pickRaw);
   /** 結構操作（新增、刪除、複製、搬移、貼上、動畫）的復原與重做；打字的復原交給編輯器 */
-  const history = useRef<{ undo: Step[]; redo: Step[] }>({ undo: [], redo: [] });
+  const history = useKeptRef<{ undo: Step[]; redo: Step[]; gesture?: number }>(props.docId && docHistoryKey(props.docId, "deck"), () => ({ undo: [], redo: [] }));
   const [toast, setToast] = useState<{ text: string; key: number } | null>(null);
   useEffect(() => {
     if (!toast) return;
@@ -285,6 +283,18 @@ export function SlideDeck(props: {
 
   // Ctrl＋滾輪縮放投影片，游標下的那一點不動
   useWheelZoom(stage, scale, setScale, () => stage.current?.querySelector<HTMLElement>(".deck-canvas-wrap") ?? null);
+  /** 縮放選單、Ctrl＋=／−／0 用畫面上的百分比（100%＝960px 寬的投影片原本的大小），存的是相對於符合畫面的 scale */
+  const pickZoom = (z: number) => setScale(clampZoom((z * SLIDE_W) / fitW));
+  const stepZoom = (d: 1 | -1) => pickZoom(zoomStep(width / SLIDE_W, d));
+  // 共同操作（`docOps.ts`）：由 Dock 統一接、只給焦點所在的文件
+  useDocCommands({
+    find: () => openFind(false),
+    replace: () => openFind(true),
+    zoomIn: () => stepZoom(1),
+    zoomOut: () => stepZoom(-1),
+    zoomReset: () => pickZoom(1),
+    zoomFit: () => setScale(1),
+  });
 
   /** 對第 i 張的操作要處理哪些投影片：它在多選裡就是整組 */
   const targets = (i: number) => (pick.sel.length > 1 && pick.sel.includes(i) ? pick.sel : [i]);
@@ -297,9 +307,15 @@ export function SlideDeck(props: {
   const commit = (fn: (d: Deck) => Deck, cur: number, sel: number[], say?: string) => {
     const before: Deck = { content: props.content, anim };
     const after = fn(before);
-    history.current.undo.push({ before, after, at: [current, pick.sel.length ? pick.sel : [current]], to: [cur, sel] });
-    if (history.current.undo.length > 100) history.current.undo.shift();
-    history.current.redo = [];
+    const h = history.current;
+    const top = h.undo[h.undo.length - 1];
+    // 拖數字欄（`NumField`）一次拖曳只記一筆：同一次拖曳的後續只改最上面那筆的結果
+    if (sameGesture(h) && top) top.after = after;
+    else {
+      h.undo.push({ before, after, at: [current, pick.sel.length ? pick.sel : [current]], to: [cur, sel] });
+      if (h.undo.length > 100) h.undo.shift();
+    }
+    h.redo = [];
     onEdit(() => after);
     show(cur, sel);
     setToast(say ? { text: say, key: Date.now() } : null);
@@ -445,14 +461,22 @@ export function SlideDeck(props: {
   const deckRef = useRef(props.deck);
   deckRef.current = props.deck;
   /** 母片的復原與重做（整份設定的前後） */
-  const mhist = useRef<{ undo: { before: DeckSetup; after: DeckSetup }[]; redo: { before: DeckSetup; after: DeckSetup }[] }>({ undo: [], redo: [] });
+  const mhist = useKeptRef<{ undo: { before: DeckSetup; after: DeckSetup }[]; redo: { before: DeckSetup; after: DeckSetup }[]; gesture?: number }>(
+    props.docId && docHistoryKey(props.docId, "masters"),
+    () => ({ undo: [], redo: [] }),
+  );
   const setDeck = (fn: (d: DeckSetup) => DeckSetup, history = true) => {
     const before = deckRef.current;
     const after = fn(before);
     if (history) {
-      mhist.current.undo.push({ before, after });
-      if (mhist.current.undo.length > 100) mhist.current.undo.shift();
-      mhist.current.redo = [];
+      const h = mhist.current;
+      const top = h.undo[h.undo.length - 1];
+      if (sameGesture(h) && top) top.after = after;
+      else {
+        h.undo.push({ before, after });
+        if (h.undo.length > 100) h.undo.shift();
+      }
+      h.redo = [];
     }
     deckRef.current = after;
     props.onDeck(after);
@@ -520,7 +544,7 @@ export function SlideDeck(props: {
       key: Date.now(),
     });
   };
-  /** 改正在編輯的母片的物件（畫布、檢閱器用跟投影片一樣的介面） */
+  /** 改正在編輯的母片的物件（畫布、樣式列用跟投影片一樣的介面） */
   const editMasterMeta = (fn: (m: SlideAnim) => SlideAnim, history = true) => {
     const id = editing?.id;
     if (!id) return;
@@ -635,9 +659,150 @@ export function SlideDeck(props: {
     </button>
   );
 
+  // 樣式列的面板（以前右邊的檢閱器）：這張投影片（Add Body Text、母片的縮圖、背景的自訂顏色、跳過）、Animate、Document
+  const slidePanel = (
+    <>
+      {meta.noBody && !(slides[current] ?? "").trim() && (
+        <Section title="Slide Layout">
+          <button className="dp-btn" onClick={addBody}>
+            <TextIcon /> Add Body Text
+          </button>
+        </Section>
+      )}
+      <Section title={many ? `Slide Master · ${group.length} slides` : "Slide Master"}>
+        {masters.length > 0 && (
+          <div className="deck-layouts">
+            {masters.map((m) => (
+              <button
+                key={m.id}
+                className={`deck-layout${masterOf(masters, cur)?.id === m.id ? " on" : ""}`}
+                title={`Use the “${m.name}” master`}
+                onClick={() => setSlideMeta({ master: m.id })}
+              >
+                <SlideView source="" meta={masterAsMeta(m)} layout={m} width={98} />
+                <span>{m.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        <button className="dp-btn" onClick={editMasters} title="Design the backgrounds, logos and layouts that slides share">
+          Edit Slide Masters…
+        </button>
+      </Section>
+      <Section title={many ? `Slide Background · ${group.length} slides` : "Slide Background"}>
+        <Field label="Background">
+          <ColorPill
+            title="Slide background"
+            css={cur.bg ?? themeOf(props.deck).c.bg}
+            custom={cur.bg ?? null}
+            onCustom={(bg) => setSlideMeta({ bg })}
+            swatches={
+              <div className="deck-bgs">
+                <button className={`deck-bg theme${!cur.bg ? " on" : ""}`} title="Theme background" style={{ background: themeOf(props.deck).c.bg }} onClick={() => setSlideMeta({ bg: undefined })} />
+                {SLIDE_BGS.map((b) => (
+                  <button key={b.id} className={`deck-bg${cur.bg === b.id ? " on" : ""}`} title={b.label} style={{ background: b.id }} onClick={() => setSlideMeta({ bg: b.id })} />
+                ))}
+              </div>
+            }
+          />
+        </Field>
+        <label className="dc-check">
+          <input type="checkbox" checked={!!cur.skip} onChange={(e) => setSlideMeta({ skip: e.target.checked ? true : undefined })} /> Skip slide when presenting
+        </label>
+      </Section>
+    </>
+  );
+  const animatePanel = (
+    <>
+      <Section title={many ? `Transition · ${group.length} slides` : "Slide Transition"}>
+        <div className="dc-fx-grid">
+          {TRANSITIONS.map((t) => tile(cur.transition === t.id, t.label, t.id, `${t.label} transition`, () => animate({ transition: t.id })))}
+        </div>
+      </Section>
+      <Section title={many ? `Build In · ${group.length} slides` : "Build In"}>
+        <div className="dc-fx-grid">
+          {BUILDS.map((b) =>
+            tile(cur.build === b.id, b.label, `b-${b.id}`, b.id === "none" ? "Show the whole slide at once" : `${b.label}: one block per click`, () => animate({ build: b.id })),
+          )}
+        </div>
+        <Field label="Delivery">
+          <span className="dc-static">{cur.build === "none" ? "All at once" : "By paragraph"}</span>
+        </Field>
+        <p className="dc-note">When presenting, each block and list item comes in on a click. The opening heading is there from the start.</p>
+      </Section>
+      <Section>
+        <div className="dc-btns">
+          <button className="dp-btn" disabled={!isAnimated(cur)} onClick={() => setPreview((p) => p + 1)}>
+            <PlayIcon /> Preview
+          </button>
+          <button className="dp-btn" onClick={() => animate({ transition: cur.transition, build: cur.build }, true)} title="Use this transition and build on every slide">
+            Apply to All Slides
+          </button>
+        </div>
+      </Section>
+    </>
+  );
+  const documentPanel = (
+    <>
+      <Section title="Presentation">
+        <Field label="Slide Size">
+          <span className="dc-static">Widescreen 16:9</span>
+        </Field>
+        <Field label="Slides">
+          <span className="dc-static">{slides.length}</span>
+        </Field>
+      </Section>
+      <Section title="Theme">
+        <div className="deck-themes">
+          {DECK_THEMES.map((t) => (
+            <button
+              key={t.id}
+              className={`deck-theme${themeOf(props.deck).id === t.id ? " on" : ""}`}
+              title={t.label}
+              onClick={() => props.onDeck({ ...props.deck, theme: t.id === "white" ? undefined : t.id })}
+            >
+              <span className="deck-theme-swatch" style={{ background: t.c.bg, color: t.c.text }}>
+                <b>Aa</b>
+                <i style={{ background: t.c.accent }} />
+              </span>
+              <span>{t.label}</span>
+            </button>
+          ))}
+        </div>
+      </Section>
+      <Section title="Slide Numbers & Footer">
+        <label className="dc-check" style={{ marginTop: 0 }}>
+          <input type="checkbox" checked={!!props.deck.numbers} onChange={(e) => props.onDeck({ ...props.deck, numbers: e.target.checked || undefined })} /> Slide numbers
+        </label>
+        <input
+          className="dc-input"
+          style={{ marginTop: 10 }}
+          key={props.deck.footer ?? ""}
+          defaultValue={props.deck.footer ?? ""}
+          placeholder="Footer text"
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === "Enter") e.currentTarget.blur();
+          }}
+          onBlur={(e) => e.target.value !== (props.deck.footer ?? "") && props.onDeck({ ...props.deck, footer: e.target.value.trim() || undefined })}
+        />
+      </Section>
+      <Section title="Play">
+        <div className="dc-btns">
+          <button className="dp-btn" onClick={() => props.onPresent(0)}>
+            <ShowIcon /> From Beginning
+          </button>
+          <button className="dp-btn" onClick={() => props.onPresent(current)}>
+            <PlayIcon /> From This Slide
+          </button>
+        </div>
+        <p className="dc-note">← → or Space to move on, Esc to stop.</p>
+      </Section>
+    </>
+  );
+
   return (
     <DeckContext.Provider value={props.deck}>
-    <InspectorClose.Provider value={() => setPanel(null)}>
     <div className="office deck-office" ref={scope}>
       <Toolbar>
         <TMenu icon={<GalleryIcon />} label="View" title="Navigator or Light Table">
@@ -652,17 +817,7 @@ export function SlideDeck(props: {
           )}
         </TMenu>
         {view !== "table" && (
-          <TMenu icon={<SearchIcon />} label={`${Math.round((width / SLIDE_W) * 100)}%`} title="Zoom (or Ctrl + scroll wheel)">
-            {(close) => (
-              <>
-                <MenuItem label="Fit" current={scale === 1} onClick={() => (close(), setScale(1))} />
-                <div className="popover-sep" />
-                {[0.5, 0.75, 1, 1.5, 2].map((z) => (
-                  <MenuItem key={z} label={`${z * 100}%`} current={scale !== 1 && Math.abs(width - z * SLIDE_W) < 2} onClick={() => (close(), setScale(clampZoom((z * SLIDE_W) / fitW)))} />
-                ))}
-              </>
-            )}
-          </TMenu>
+          <ZoomMenu percent={width / SLIDE_W} pick={pickZoom} step={stepZoom} fit={{ label: "Fit", on: scale === 1, run: () => setScale(1) }} />
         )}
         {editing ? (
           <>
@@ -731,10 +886,6 @@ export function SlideDeck(props: {
         />
           </>
         )}
-        <span className="dc-gap" />
-        <TBtn icon={<PanelRightIcon />} label="Format" title="Show or hide the Format inspector" on={panel === "format"} onClick={() => setPanel(panel === "format" ? null : "format")} />
-        <TBtn icon={<AnimIcon />} label="Animate" title="Show or hide the Animate inspector" on={panel === "animate"} onClick={() => setPanel(panel === "animate" ? null : "animate")} />
-        <TBtn icon={<DocIcon />} label="Document" title="Show or hide the Document inspector" on={panel === "document"} onClick={() => setPanel(panel === "document" ? null : "document")} />
       </Toolbar>
       <div className="deck">
         {view === "table" && (
@@ -761,6 +912,7 @@ export function SlideDeck(props: {
               onMove={(id, before) => setMasters((ms) => moveMaster(ms, id, before))}
               onAdd={() => addMaster("blank")}
             />
+            <div className="deck-stage-wrap">
             <div className="deck-stage" ref={stage}>
               <div className="deck-master-bar">
                 Editing slide master <b>{editing.name}</b>. What you add here appears behind the content of every slide that uses it.
@@ -792,6 +944,27 @@ export function SlideDeck(props: {
                 )}
               </div>
             </div>
+            {/* 編輯母片的樣式列：文字、物件，或這個母片（名稱、背景、頁碼頁尾、預設、複製、刪除） */}
+            <DocStyleBar label={showTextBar(st) ? "Text style" : boxSel.length ? "Object style" : "Slide master"}>
+              {showTextBar(st) ? (
+                <TextBar st={st} run={run} styles={SLIDE_STYLES} lib={props.styles} />
+              ) : boxSel.length ? (
+                <BoxBar meta={masterMeta} sel={boxSel} onMeta={(fn) => editMasterMeta(fn)} onSel={setBoxSel} onDeleteBody={() => {}} layout />
+              ) : (
+                <MasterBar name={editing.name}>
+                  <MasterFormat
+                    master={editing}
+                    index={masters.indexOf(editing)}
+                    themeBg={themeOf(props.deck).c.bg}
+                    onPatch={patchMaster}
+                    onDefault={() => setMasters((ms) => makeDefault(ms, editing.id))}
+                    onDuplicate={() => dupMaster(editing.id)}
+                    onDelete={() => delMaster(editing.id)}
+                  />
+                </MasterBar>
+              )}
+            </DocStyleBar>
+            </div>
           </>
         )}
         {view === "navigator" && (
@@ -819,6 +992,7 @@ export function SlideDeck(props: {
             present: (i) => props.onPresent(i),
           }}
         />}
+        <div className="deck-stage-wrap">
         <div className="deck-stage" ref={stage}>
           <div className="deck-canvas-wrap" style={{ width }}>
             <SlideCanvas
@@ -879,196 +1053,50 @@ export function SlideDeck(props: {
             )}
           </div>
         </div>
-        </>
-        )}
-        {panel === "format" && (
-          // 分頁：Style（物件或投影片的外觀）、Text（段落樣式、字元樣式、字型）、Layout；選了物件才有 Arrange
-          <FormatInspector tabs={tablePicked ? ["style", "text", "layout", "pivot"] : boxSel.length ? ["style", "text", "layout", "arrange"] : ["style", "text", "layout"]} tab={fmtTab} onTab={setFmtTab}>
-            {(t) =>
-              tablePicked && t !== "arrange" ? (
-                // 選了嵌入的表格：Style／Text／Layout 都是表格的
-                <TableFormat st={st} run={run} part={t === "text" ? "text" : t === "layout" ? "layout" : t === "pivot" ? "pivot" : "style"} />
-              ) : t === "text" ? (
-                <TextFormat st={st} run={run} styles={SLIDE_STYLES} lib={props.styles} hint={TEXT_HINT} />
-              ) : t === "layout" ? (
-                <LayoutFormat st={st} run={run} hint={TEXT_HINT} />
-              ) : editing && masterMeta ? (
-                t === "arrange" ? (
-                  <BoxFormat part="arrange" meta={masterMeta} sel={boxSel} onMeta={(fn) => editMasterMeta(fn)} onSel={setBoxSel} onDeleteBody={() => {}} layout />
-                ) : (
-                  <>
-                    <BoxFormat part="style" meta={masterMeta} sel={boxSel} onMeta={(fn) => editMasterMeta(fn)} onSel={setBoxSel} onDeleteBody={() => {}} layout />
-                    {!boxSel.length && (
-                      <MasterFormat
-                        master={editing}
-                        index={masters.indexOf(editing)}
-                        themeBg={themeOf(props.deck).c.bg}
-                        onPatch={patchMaster}
-                        onDefault={() => setMasters((ms) => makeDefault(ms, editing.id))}
-                        onDuplicate={() => dupMaster(editing.id)}
-                        onDelete={() => delMaster(editing.id)}
-                      />
-                    )}
-                  </>
-                )
-              ) : t === "arrange" ? (
-                <BoxFormat part="arrange" meta={meta} sel={boxSel} onMeta={(fn) => editMeta(fn)} onSel={setBoxSel} onDeleteBody={deleteBody} base={masterOf(masters, meta)?.main ?? MAIN_FRAME} />
-              ) : (
-          <>
-            {meta.noBody && !boxSel.length && !(slides[current] ?? "").trim() && (
-              <Section title="Slide Layout">
-                <button className="dp-btn" onClick={addBody}>
-                  <TextIcon /> Add Body Text
-                </button>
-              </Section>
-            )}
-            <BoxFormat part="style" meta={meta} sel={boxSel} onMeta={(fn) => editMeta(fn)} onSel={setBoxSel} onDeleteBody={deleteBody} base={masterOf(masters, meta)?.main ?? MAIN_FRAME} />
-            {!boxSel.length && (
-              <Section title={many ? `Slide Master · ${group.length} slides` : "Slide Master"}>
-                {masters.length > 0 && (
-                  <div className="deck-layouts">
-                    {masters.map((m) => (
-                      <button
-                        key={m.id}
-                        className={`deck-layout${masterOf(masters, cur)?.id === m.id ? " on" : ""}`}
-                        title={`Use the “${m.name}” master`}
-                        onClick={() => setSlideMeta({ master: m.id })}
-                      >
-                        <SlideView source="" meta={masterAsMeta(m)} layout={m} width={98} />
-                        <span>{m.name}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <button className="dp-btn" onClick={editMasters} title="Design the backgrounds, logos and layouts that slides share">
-                  Edit Slide Masters…
-                </button>
-              </Section>
-            )}
-            {!boxSel.length && (
-              <Section title={many ? `Slide Background · ${group.length} slides` : "Slide Background"}>
-                <Field label="Background">
-                  <ColorPill
-                    title="Slide background"
-                    css={cur.bg ?? themeOf(props.deck).c.bg}
-                    custom={cur.bg ?? null}
-                    onCustom={(bg) => setSlideMeta({ bg })}
-                    swatches={
-                      <div className="deck-bgs">
-                        <button className={`deck-bg theme${!cur.bg ? " on" : ""}`} title="Theme background" style={{ background: themeOf(props.deck).c.bg }} onClick={() => setSlideMeta({ bg: undefined })} />
-                        {SLIDE_BGS.map((b) => (
-                          <button key={b.id} className={`deck-bg${cur.bg === b.id ? " on" : ""}`} title={b.label} style={{ background: b.id }} onClick={() => setSlideMeta({ bg: b.id })} />
-                        ))}
-                      </div>
-                    }
-                  />
-                </Field>
-                <label className="dc-check">
-                  <input type="checkbox" checked={!!cur.skip} onChange={(e) => setSlideMeta({ skip: e.target.checked ? true : undefined })} /> Skip slide when presenting
-                </label>
-              </Section>
-            )}
-          </>
-              )
-            }
-          </FormatInspector>
-        )}
-        {panel === "animate" && (
-          <Inspector title="Animate">
-            <Section title={many ? `Transition · ${group.length} slides` : "Slide Transition"}>
-              <div className="dc-fx-grid">
-                {TRANSITIONS.map((t) => tile(cur.transition === t.id, t.label, t.id, `${t.label} transition`, () => animate({ transition: t.id })))}
-              </div>
-            </Section>
-            <Section title={many ? `Build In · ${group.length} slides` : "Build In"}>
-              <div className="dc-fx-grid">
-                {BUILDS.map((b) =>
-                  tile(cur.build === b.id, b.label, `b-${b.id}`, b.id === "none" ? "Show the whole slide at once" : `${b.label}: one block per click`, () => animate({ build: b.id })),
-                )}
-              </div>
-              <Field label="Delivery">
-                <span className="dc-static">{cur.build === "none" ? "All at once" : "By paragraph"}</span>
-              </Field>
-              <p className="dc-note">When presenting, each block and list item comes in on a click. The opening heading is there from the start.</p>
-            </Section>
-            <Section>
-              <div className="dc-btns">
-                <button className="dp-btn" disabled={!isAnimated(cur)} onClick={() => setPreview((p) => p + 1)}>
-                  <PlayIcon /> Preview
-                </button>
-                <button className="dp-btn" onClick={() => animate({ transition: cur.transition, build: cur.build }, true)} title="Use this transition and build on every slide">
-                  Apply to All Slides
-                </button>
-              </div>
-            </Section>
-          </Inspector>
-        )}
-        {panel === "document" && (
-          <Inspector title="Document">
-            <Section title="Presentation">
-              <Field label="Slide Size">
-                <span className="dc-static">Widescreen 16:9</span>
-              </Field>
-              <Field label="Slides">
-                <span className="dc-static">{slides.length}</span>
-              </Field>
-            </Section>
-            <Section title="Theme">
-              <div className="deck-themes">
-                {DECK_THEMES.map((t) => (
-                  <button
-                    key={t.id}
-                    className={`deck-theme${themeOf(props.deck).id === t.id ? " on" : ""}`}
-                    title={t.label}
-                    onClick={() => props.onDeck({ ...props.deck, theme: t.id === "white" ? undefined : t.id })}
-                  >
-                    <span className="deck-theme-swatch" style={{ background: t.c.bg, color: t.c.text }}>
-                      <b>Aa</b>
-                      <i style={{ background: t.c.accent }} />
-                    </span>
-                    <span>{t.label}</span>
-                  </button>
-                ))}
-              </div>
-            </Section>
-            <Section title="Slide Numbers & Footer">
-              <label className="dc-check" style={{ marginTop: 0 }}>
-                <input type="checkbox" checked={!!props.deck.numbers} onChange={(e) => props.onDeck({ ...props.deck, numbers: e.target.checked || undefined })} /> Slide numbers
-              </label>
-              <input
-                className="dc-input"
-                style={{ marginTop: 10 }}
-                key={props.deck.footer ?? ""}
-                defaultValue={props.deck.footer ?? ""}
-                placeholder="Footer text"
-                onKeyDown={(e) => {
-                  e.stopPropagation();
-                  if (e.key === "Enter") e.currentTarget.blur();
-                }}
-                onBlur={(e) => e.target.value !== (props.deck.footer ?? "") && props.onDeck({ ...props.deck, footer: e.target.value.trim() || undefined })}
+          {find && (
+            <DocFind
+              focus={find.n}
+              root={() => scope.current?.querySelector<HTMLElement>(".deck-strip:not(.deck-master-strip)") ?? scope.current?.querySelector<HTMLElement>(".deck-canvas-wrap") ?? null}
+              source={props.content}
+              onReplace={(next) => commit((d) => ({ ...d, content: next }), current, [current])}
+              replace={find.replace}
+              onClose={() => setFind(null)}
+            />
+          )}
+          {/* 下方的樣式列（像 Sketch）：編輯文字是文字的樣式，選了表格是表格，選了物件是物件，都沒有是這張投影片 */}
+          <DocStyleBar label={tablePicked ? "Table style" : showTextBar(st) ? "Text style" : boxSel.length ? "Object style" : "Slide"}>
+            {tablePicked ? (
+              <EmbedTableBar st={st} run={run} open={tablePop} setOpen={setTablePop} />
+            ) : showTextBar(st) ? (
+              <TextBar st={st} run={run} styles={SLIDE_STYLES} lib={props.styles} />
+            ) : boxSel.length ? (
+              <BoxBar meta={meta} sel={boxSel} onMeta={(fn) => editMeta(fn)} onSel={setBoxSel} onDeleteBody={deleteBody} base={masterOf(masters, meta)?.main ?? MAIN_FRAME} />
+            ) : (
+              <SlideBar
+                cur={cur}
+                count={group.length}
+                masters={masters}
+                master={masterOf(masters, cur)}
+                themeBg={themeOf(props.deck).c.bg}
+                onMeta={setSlideMeta}
+                onTransition={(id) => animate({ transition: id })}
+                onEditMasters={editMasters}
+                slide={slidePanel}
+                animate={animatePanel}
+                document={documentPanel}
               />
-            </Section>
-            <Section title="Play">
-              <div className="dc-btns">
-                <button className="dp-btn" onClick={() => props.onPresent(0)}>
-                  <ShowIcon /> From Beginning
-                </button>
-                <button className="dp-btn" onClick={() => props.onPresent(current)}>
-                  <PlayIcon /> From This Slide
-                </button>
-              </div>
-              <p className="dc-note">← → or Space to move on, Esc to stop.</p>
-            </Section>
-          </Inspector>
+            )}
+          </DocStyleBar>
+        </div>
+        </>
         )}
       </div>
     </div>
-    </InspectorClose.Provider>
     </DeckContext.Provider>
   );
 }
 
-/** 檢閱器：正在編輯的母片（名稱、背景、頁碼頁尾、預設、複製、刪除） */
+/** 母片的面板（編輯母片時樣式列的 `MasterBar`）：名稱、背景、頁碼頁尾、預設、複製、刪除 */
 function MasterFormat(props: {
   master: SlideMaster;
   index: number;
@@ -1097,7 +1125,7 @@ function MasterFormat(props: {
         <label className="dc-check">
           <input type="checkbox" checked={!m.noFoot} onChange={(e) => props.onPatch({ noFoot: e.target.checked ? undefined : true })} /> Show slide numbers & footer
         </label>
-        <p className="dc-note">Turn slide numbers and the footer on in the Document inspector.</p>
+        <p className="dc-note">Turn slide numbers and the footer on in the Document panel (on the slide bar, outside master editing).</p>
       </Section>
       <Section title="Background">
         <Field label="Background">
@@ -1116,7 +1144,7 @@ function MasterFormat(props: {
             }
           />
         </Field>
-        <p className="dc-note">A slide’s own background (Format ▸ Style) wins over the master’s.</p>
+        <p className="dc-note">A slide’s own background (the slide bar’s background or Slide panel) wins over the master’s.</p>
       </Section>
       <Section>
         <div className="dc-btns">
@@ -1270,8 +1298,77 @@ function LightTable(props: { slides: string[]; anim: SlideAnim[]; current: numbe
   );
 }
 
-/** 簡報的 Text、Paragraph 分頁沒有在編輯文字時的提示 */
-const TEXT_HINT = "Click in the slide’s text, or double-click a text box, to format it.";
+/** 沒選物件、沒在編輯文字時的樣式列：這張（或選取的幾張）投影片的母片、背景、轉場、跳過，最後是 Slide、Animate、Document 面板 */
+function SlideBar(props: {
+  cur: SlideAnim;
+  count: number;
+  masters: SlideMaster[];
+  master: SlideMaster | undefined;
+  themeBg: string;
+  onMeta: (patch: Partial<SlideAnim>) => void;
+  onTransition: (id: SlideAnim["transition"]) => void;
+  onEditMasters: () => void;
+  /** 面板：這張投影片（版面、背景的自訂顏色）、Animate、Document（SlideDeck 組好） */
+  slide: ReactNode;
+  animate: ReactNode;
+  document: ReactNode;
+}) {
+  const { cur } = props;
+  const [open, setOpen] = usePopup<"master" | "bg" | "fx" | "slide" | "animate" | "document">();
+  const close = () => setOpen(null);
+  const fx = TRANSITIONS.find((t) => t.id === cur.transition) ?? TRANSITIONS[0];
+  return (
+    <>
+      <span className="mmb-count">{props.count > 1 ? `${props.count} slides` : "Slide"}</span>
+      <BarPop id="master" open={open} setOpen={setOpen} title="Slide master" wide list icon={<span className="mmb-text">{props.master?.name ?? "Master"}</span>}>
+        {props.masters.map((m) => (
+          <BarItem key={m.id} label={m.name} on={props.master?.id === m.id} onClick={() => (close(), props.onMeta({ master: m.id }))} />
+        ))}
+        {props.masters.length > 0 && <div className="popover-sep" />}
+        <BarItem label="Edit Slide Masters…" onClick={() => (close(), props.onEditMasters())} />
+      </BarPop>
+      <BarPop id="bg" open={open} setOpen={setOpen} title="Slide background" icon={<span className="mmb-dot" style={{ background: cur.bg ?? props.themeBg }} />}>
+        <div className="deck-bgs">
+          <button className={`deck-bg theme${!cur.bg ? " on" : ""}`} title="Theme background" style={{ background: props.themeBg }} onClick={() => (close(), props.onMeta({ bg: undefined }))} />
+          {SLIDE_BGS.map((b) => (
+            <button key={b.id} className={`deck-bg${cur.bg === b.id ? " on" : ""}`} title={b.label} style={{ background: b.id }} onClick={() => (close(), props.onMeta({ bg: b.id }))} />
+          ))}
+        </div>
+      </BarPop>
+      <BarPop id="fx" open={open} setOpen={setOpen} title="Transition" wide list icon={<span className="mmb-text">{fx.label}</span>}>
+        {TRANSITIONS.map((t) => (
+          <BarItem key={t.id} label={t.label} on={t.id === fx.id} onClick={() => (close(), props.onTransition(t.id))} />
+        ))}
+      </BarPop>
+      <BarBtn title="Skip this slide when presenting" on={!!cur.skip} wide onClick={() => props.onMeta({ skip: cur.skip ? undefined : true })}>
+        <span className="mmb-text">Skip</span>
+      </BarBtn>
+      <BarSep />
+      <BarPop id="slide" open={open} setOpen={setOpen} panel wide title={props.count > 1 ? `Slide · ${props.count} slides` : "Slide"} icon={<><SlidesIcon /><span className="mmb-text bar-opt1">Slide</span></>}>
+        {props.slide}
+      </BarPop>
+      <BarPop id="animate" open={open} setOpen={setOpen} panel wide title="Animate" icon={<><AnimIcon /><span className="mmb-text bar-opt1">Animate</span></>}>
+        {props.animate}
+      </BarPop>
+      <BarPop id="document" open={open} setOpen={setOpen} panel wide title="Document" icon={<><DocIcon /><span className="mmb-text bar-opt1">Document</span></>}>
+        {props.document}
+      </BarPop>
+    </>
+  );
+}
+
+/** 編輯母片、什麼都沒選時的樣式列：這個母片的設定（`MasterFormat`）在面板裡 */
+function MasterBar(props: { name: string; children: ReactNode }) {
+  const [open, setOpen] = usePopup<"master">();
+  return (
+    <>
+      <span className="mmb-count">Master</span>
+      <BarPop id="master" open={open} setOpen={setOpen} panel wide title={`Slide master · ${props.name}`} icon={<span className="mmb-text">{props.name}</span>}>
+        {props.children}
+      </BarPop>
+    </>
+  );
+}
 
 const SLIDE_STYLES: ParaStyle[] = [
   { type: "h1", label: "Title", cls: "s-title" },

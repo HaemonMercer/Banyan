@@ -90,13 +90,21 @@ function sectionIn(b: Board, date: string, section: Section): FiledSection {
 export function filedSections(dayBoards: Record<string, string>, key: string): FiledSection[] {
   const k = key.trim().toLowerCase();
   if (!k) return [];
+  // 沒有文獻區段的白板不用解析
+  return sectionsWhere(dayBoards, '"cite"', (s) => s.cite?.toLowerCase() === k);
+}
+
+/**
+ * 所有每天的白板上符合 match 的區段（文獻區段、Catalog 區段共用）：舊的在前，同一天由上往下。
+ * hint 是白板 JSON 裡一定會有的字（沒有就不用解析）。
+ */
+export function sectionsWhere(dayBoards: Record<string, string>, hint: string, match: (s: Section) => boolean): FiledSection[] {
   const out: FiledSection[] = [];
   for (const date of Object.keys(dayBoards).sort()) {
     const json = dayBoards[date];
-    // 沒有文獻區段的白板不用解析
-    if (!json || !json.includes('"cite"')) continue;
+    if (!json || !json.includes(hint)) continue;
     const b = parseBoard(json);
-    const secs = b.sections.filter((s) => s.cite?.toLowerCase() === k).sort((a, c) => a.y - c.y || a.x - c.x);
+    const secs = b.sections.filter(match).sort((a, c) => a.y - c.y || a.x - c.x);
     for (const s of secs) out.push(sectionIn(b, date, s));
   }
   return out;

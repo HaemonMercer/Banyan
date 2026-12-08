@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { isDesktop, isMobileApp } from "../shell/platform";
 import { alertDialog } from "../ui/dialogs";
 import { fetchMedia } from "../editor/media";
+import { bulletGlyph, defaultFormat, formatsKey, wordLevel, type BulletKind, type NumFormat } from "../editor/numbering";
 import { splitSlides } from "./file";
 import { DEFAULT_PAGE, docxPage, type PageSetup } from "./pageSetup";
 import { animAt, type SlideAnim, type Transition } from "./slideAnim";
@@ -91,6 +92,7 @@ export async function toDocx(source: string, setup: PageSetup = DEFAULT_PAGE): P
       color: r.link ? "0563C1" : undefined,
       font: r.code ? MONO : undefined,
       highlight: r.highlight ? "yellow" : undefined,
+      characterSpacing: r.spacing ? Math.round(r.spacing * 20) : undefined, // Word 的單位是 1/20 pt
       break: r.br ? 1 : undefined,
       size: style?.size,
     });
@@ -111,6 +113,21 @@ export async function toDocx(source: string, setup: PageSetup = DEFAULT_PAGE): P
     d.HeadingLevel.HEADING_6,
   ];
 
+  // 編號清單：同樣的各層格式共用一組編號定義（`numbering.ts`；沒設定的是預設的 1. → a. → i.）
+  const DEFAULT_KEY = formatsKey(Array.from({ length: 9 }, (_, i) => defaultFormat(i)));
+  const numberingKeys = [DEFAULT_KEY];
+  const numberingRef = (key: string | undefined) => {
+    const k = key ?? DEFAULT_KEY;
+    if (!numberingKeys.includes(k)) numberingKeys.push(k);
+    return `ordered-${numberingKeys.indexOf(k)}`;
+  };
+
+  const bulletKeys: string[] = [];
+  const bulletRef = (key: string) => {
+    if (!bulletKeys.includes(key)) bulletKeys.push(key);
+    return `bullets-${bulletKeys.indexOf(key)}`;
+  };
+
   const paras: InstanceType<typeof d.Paragraph>[] = [];
   for (const b of blocks) {
     if (b.type === "heading") {
@@ -120,9 +137,14 @@ export async function toDocx(source: string, setup: PageSetup = DEFAULT_PAGE): P
       paras.push(
         new d.Paragraph({
           children: children(b.runs),
-          bullet: b.list && !b.list.cont && !b.list.ordered ? { level: b.list.level } : undefined,
+          // 項目符號：沒選過符號的用 Word 預設的項目符號，選過的用自己的一組（各層的符號）
+          bullet: b.list && !b.list.cont && !b.list.ordered && !b.list.bullets ? { level: b.list.level } : undefined,
           numbering:
-            b.list && !b.list.cont && b.list.ordered ? { reference: "ordered", level: b.list.level, instance: b.list.id + 1 } : undefined,
+            b.list && !b.list.cont && b.list.ordered
+              ? { reference: numberingRef(b.list.numbering), level: b.list.level, instance: b.list.id + 1 }
+              : b.list && !b.list.cont && b.list.bullets
+                ? { reference: bulletRef(b.list.bullets), level: b.list.level }
+                : undefined,
           indent: indent ? { left: indent } : undefined,
           border: b.quote ? { left: { style: d.BorderStyle.SINGLE, size: 12, color: "BFBFBF", space: 8 } } : undefined,
         }),
@@ -168,19 +190,36 @@ export async function toDocx(source: string, setup: PageSetup = DEFAULT_PAGE): P
             ? new d.TextRun({ children: [d.PageNumber.TOTAL_PAGES] })
             : new d.TextRun(part),
       );
-  const levels = Array.from({ length: 9 }, (_, level) => ({
-    level,
-    format: d.LevelFormat.DECIMAL,
-    text: `%${level + 1}.`,
-    alignment: d.AlignmentType.START,
-    style: { paragraph: { indent: { left: 720 * (level + 1), hanging: 360 } } },
+  const numberingConfig = numberingKeys.map((key, i) => ({
+    reference: `ordered-${i}`,
+    levels: (key.split(",") as NumFormat[]).map((f, level) => {
+      const w = wordLevel(f);
+      return {
+        level,
+        format: d.LevelFormat[w.format],
+        text: w.text.replace("%1", `%${level + 1}`),
+        alignment: d.AlignmentType.START,
+        style: { paragraph: { indent: { left: 720 * (level + 1), hanging: 360 } } },
+      };
+    }),
+  }));
+  // 選過符號的項目符號清單：一組各層的符號（Word 的 LevelFormat.BULLET，文字就是符號）
+  const bulletConfig = bulletKeys.map((key, i) => ({
+    reference: `bullets-${i}`,
+    levels: (key.split(",") as BulletKind[]).map((b, level) => ({
+      level,
+      format: d.LevelFormat.BULLET,
+      text: bulletGlyph(b),
+      alignment: d.AlignmentType.START,
+      style: { paragraph: { indent: { left: 720 * (level + 1), hanging: 360 } } },
+    })),
   }));
   const doc = new d.Document({
     creator: "Banyan",
     // 頁面顏色（Word 的 Design → Page Color；docx 會一起寫 displayBackgroundShape，Word 打開就看得到）
     ...(pg.background ? { background: { color: pg.background } } : {}),
     styles: { default: { document: { run: { font: pg.font, size: pg.size }, paragraph: { spacing: { line: pg.line } } } } },
-    numbering: { config: [{ reference: "ordered", levels }] },
+    numbering: { config: [...numberingConfig, ...bulletConfig] },
     sections: [
       {
         properties: {
@@ -246,6 +285,7 @@ export async function toPptx(source: string, title: string, anim: SlideAnim[] = 
     underline: r.underline || r.link ? { style: "sng" } : undefined,
     fontFace: r.code ? MONO : undefined,
     highlight: r.highlight ? "FFF59D" : undefined,
+    charSpacing: r.spacing || undefined,
     hyperlink: r.link && /^(https?:|mailto:)/i.test(r.link) ? { url: r.link } : undefined,
     breakLine: r.br || undefined,
   });
@@ -260,7 +300,10 @@ export async function toPptx(source: string, title: string, anim: SlideAnim[] = 
         if (!para.length) para.push({ text: "" });
         const first = para[0].options ?? {};
         if (b.list && !b.list.cont) {
-          para[0].options = { ...first, bullet: b.list.ordered ? { type: "number" } : true, indentLevel: b.list.level };
+          // 選過符號的項目符號：PowerPoint 的符號碼（`characterCode`，十六進位）
+          const glyph = !b.list.ordered && b.list.bullets ? bulletGlyph(b.list.bullets.split(",")[b.list.level] as BulletKind) : "";
+          const bullet = b.list.ordered ? { type: "number" } : glyph ? { characterCode: glyph.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0") } : true;
+          para[0].options = { ...first, bullet, indentLevel: b.list.level };
         } else if (b.list?.cont) para[0].options = { ...first, indentLevel: b.list.level + 1 };
         if (b.quote) para.forEach((p) => (p.options = { ...p.options, italic: true, color: "666666" }));
       } else if (b.type === "heading") {

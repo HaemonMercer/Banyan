@@ -113,10 +113,40 @@ describe("Enter", () => {
     expect(s.caret).toBe(3);
   });
 
-  it("空項目按 Enter 離開清單", () => {
+  it("空項目按 Enter：先變成上一個項目裡的一段（對齊它的文字），再按一次才離開清單", () => {
     const s = splitBlock(st("- a\n- \n", 1, 2), 2)!;
-    expect(s.source).toBe("- a\n\n\n");
+    expect(s.source).toBe("- a\n\n  \n");
     expect(s.region).toEqual({ start: 2, end: 3 });
+    expect(s.caret).toBe(2);
+    // 離開編輯時是項目裡的空段落
+    expect(parseDoc(s.source.replace("\n  \n", "\n  &nbsp;\n")).blocks[1]).toMatchObject({ kind: "paragraph", nest: 1 });
+    const t = splitBlock(s, 2)!;
+    expect(t.source).toBe("- a\n\n\n");
+    expect(t.region).toEqual({ start: 2, end: 3 });
+    expect(t.caret).toBe(0);
+  });
+
+  it("空項目按 Enter：有編號的對齊文字，後面的項目照樣在同一份清單、往前補號", () => {
+    const s = splitBlock(st("1. a\n2. \n3. c\n", 1, 2), 3)!;
+    expect(s.source).toBe("1. a\n\n   \n\n2. c\n");
+    expect(s.caret).toBe(3);
+    const done = s.source.replace("\n   \n", "\n   &nbsp;\n");
+    expect(parseDoc(done).blocks.map((b) => [b.kind, b.nest ?? 0])).toEqual([
+      ["item", 0],
+      ["paragraph", 1],
+      ["item", 0],
+    ]);
+  });
+
+  it("第一個空項目上面沒有項目：照舊離開清單", () => {
+    expect(splitBlock(st("- \n", 0, 1), 2)!.source).toBe("\n");
+  });
+
+  it("子項目裡的空段落按 Enter：往外一層，到父項目裡", () => {
+    const src = "- a\n  - b\n\n    \n";
+    const s = splitBlock(st(src, 3, 4, 4), 4)!;
+    expect(s.source).toBe("- a\n  - b\n\n  \n");
+    expect(s.caret).toBe(2);
   });
 
   it("程式碼區塊交給 textarea 換行", () => {
@@ -196,3 +226,4 @@ describe("remapRegion（多人同時編輯：別人的修改進來時編輯區�
     expect(remapRegion(s, ["x", "", "b!"].join("\n"), { start: 1, end: 2 })).toBeNull();
   });
 });
+

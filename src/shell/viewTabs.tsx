@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { BoardIcon, CalendarIcon, CommitIcon, DeskIcon, DrawerIcon, FolderIcon, GraphIcon, ListIcon, NoteIcon, WhiteboardIcon } from "../editor/icons";
+import { BoardIcon, CalendarIcon, CatalogIcon, CommitIcon, DeskIcon, DrawerIcon, FolderIcon, GalleryIcon, GraphIcon, ListIcon, NoteIcon, WhiteboardIcon } from "../editor/icons";
 import type { GitTab } from "../git/model";
 import { alertDialog } from "../ui/dialogs";
 
@@ -35,6 +35,34 @@ export function DaySwitch(props: { tab: DayTab; onTab: (t: DayTab) => void }) {
     <div className="desk-switch" role="tablist" aria-label="Journal or Whiteboard">
       {item("journal", "Journal", <CalendarIcon />)}
       {item("board", "Whiteboard", <WhiteboardIcon />)}
+    </div>
+  );
+}
+
+/* ─── Card Library：Cards／Catalogs ─── */
+
+/** Card Library 的兩頁：所有卡片、所有 Catalog（`{ kind: "cards", tab }`；Catalog 的白板算在 Catalogs） */
+export type CardsTab = "cards" | "catalogs";
+export const nextCardsTab = (t: CardsTab): CardsTab => (t === "cards" ? "catalogs" : "cards");
+
+/** Cards／Catalogs 切換（和 `DaySwitch` 一樣只有圖示；Alt+D 輪流換） */
+export function CardsSwitch(props: { tab: CardsTab; onTab: (t: CardsTab) => void }) {
+  const item = (t: CardsTab, label: string, icon: ReactNode) => (
+    <button
+      className={props.tab === t ? "on" : ""}
+      role="tab"
+      aria-selected={props.tab === t}
+      aria-label={label}
+      title={`${label} (Alt+D to switch)`}
+      onClick={() => props.onTab(t)}
+    >
+      {icon}
+    </button>
+  );
+  return (
+    <div className="desk-switch" role="tablist" aria-label="Cards or Catalogs">
+      {item("cards", "Cards", <GalleryIcon />)}
+      {item("catalogs", "Catalogs", <CatalogIcon />)}
     </div>
   );
 }

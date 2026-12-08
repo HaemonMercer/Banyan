@@ -11,8 +11,8 @@
 import type { ReactElement } from "react";
 import { refsChanged } from "../drawer/citeRef";
 import { Calc, show, sortKey } from "./calc";
-import { chartData } from "./chart";
-import { Plot } from "./ChartView";
+import { CHART_LABEL, chartData } from "./chart";
+import { chartBgClass, Plot } from "./ChartView";
 import { COND_LABEL, filteredOut, hiddenRows, LOOK_STYLE, NO_VALUE, ruleLooks } from "./features";
 import { colName } from "./formula";
 import { defaultPivot, fieldItems, isNumericField, isPivot, PIVOT_FN_LABEL, PIVOT_FNS, pivotTable, SHOW_AS, type PivotFn, type PivotSpec, type ShowAs } from "./pivot";
@@ -28,9 +28,7 @@ export interface SheetObject {
   sheet: string;
 }
 
-const CHART_LABEL: Record<Chart["type"], string> = { column: "Column chart", bar: "Bar chart", line: "Line chart", area: "Area chart", pie: "Pie chart" };
-
-export const chartName = (ch: Chart) => ch.title.trim() || CHART_LABEL[ch.type];
+export const chartName = (ch: Chart) => ch.title.trim() || `${CHART_LABEL[ch.type]} chart`;
 
 /** 活頁簿裡可以嵌入的東西：照工作表的順序，每張工作表先表格後圖表。 */
 export function sheetObjects(wb: Workbook): SheetObject[] {
@@ -562,7 +560,7 @@ export function tableElement(t: Table, calc: Calc, look: TableLook = {}): HTMLEl
       if (s?.i) td.style.fontStyle = "italic";
       const deco = [s?.u && "underline", s?.st && "line-through"].filter(Boolean).join(" ");
       if (deco) td.style.textDecoration = deco;
-      const color = ls?.color ?? s?.color ?? (sh.error || (sh.negative && s?.fmt === "currency") ? "var(--ed-danger)" : undefined);
+      const color = ls?.color ?? s?.color ?? (sh.error || sh.red ? "var(--ed-danger)" : undefined);
       if (color) td.style.color = color;
       const fill = ls?.fill ?? s?.fill;
       if (fill) td.style.background = fill;
@@ -659,7 +657,7 @@ export function pivotFields(json: string, id: string, look: TableLook): { numeri
 /** 圖表：跟試算表同一個 SVG，寬度跟著文件縮放 */
 export function chartElement(ch: Chart, table: Table | null, calc: Calc): HTMLElement {
   const box = document.createElement("div");
-  box.className = "xl-embed xl-chart";
+  box.className = `xl-embed xl-chart${chartBgClass(ch)}`;
   box.style.maxWidth = `${ch.w}px`;
   if (ch.title) {
     const title = document.createElement("div");
@@ -686,7 +684,7 @@ export function chartElement(ch: Chart, table: Table | null, calc: Calc): HTMLEl
     return box;
   }
   const inner = document.createElement("div");
-  inner.innerHTML = render(<Plot data={data} type={ch.type} w={ch.w} h={plotH} legend={ch.legend} />);
+  inner.innerHTML = render(<Plot data={data} chart={ch} w={ch.w} h={plotH} />);
   const svg = inner.querySelector("svg");
   if (svg) {
     // 固定的寬高換成 viewBox：跟著文件的寬度縮放

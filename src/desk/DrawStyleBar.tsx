@@ -1,5 +1,5 @@
 import { CustomColor } from "../editor/ColorPicker";
-import { useEffect, useState } from "react";
+import { NumField as ValueField } from "../ui/NumField";
 import { COLORS, COLOR_LABELS } from "../editor/inline";
 import {
   AlignBottomIcon,
@@ -398,17 +398,8 @@ export function DrawStyleBar(props: {
                     </button>
                   ))}
                 </div>
-                <div className="popover-title">Opacity</div>
-                <div className="dwb-row">
-                  <input
-                    type="range"
-                    className="dwb-range"
-                    min={0}
-                    max={100}
-                    value={Math.round(s0.style.opacity * 100)}
-                    onChange={(e) => shapeStyle({ opacity: Number(e.target.value) / 100 })}
-                  />
-                  <NumField label="" value={Math.round(s0.style.opacity * 100)} min={0} max={100} suffix="%" onChange={(v) => shapeStyle({ opacity: v / 100 })} />
+                <div className="dwb-grid">
+                  <NumField label="Opacity" value={Math.round(s0.style.opacity * 100)} min={0} max={100} suffix="%" onChange={(v) => shapeStyle({ opacity: v / 100 })} />
                 </div>
               </div>
             )}
@@ -637,7 +628,7 @@ export function DrawStyleBar(props: {
 
 /* ─── 輸入欄位 ─── */
 
-/** 數字欄位：Enter 或離開時才套用；↑↓ 加減（Shift 十倍）。 */
+/** 數字欄位：共用的 `NumField`（左邊名稱、右邊數值，左右拖改數值；打字是 Enter 或離開時才套用） */
 function NumField(props: {
   label: string;
   value: number;
@@ -649,47 +640,18 @@ function NumField(props: {
   title?: string;
   disabled?: boolean;
 }) {
-  const fmt = (v: number) => String(Math.round(v * 100) / 100);
-  const [v, setV] = useState(fmt(props.value));
-  useEffect(() => setV(fmt(props.value)), [props.value]);
-  const clamp = (n: number) => {
-    if (props.min !== undefined) n = Math.max(props.min, n);
-    if (props.max !== undefined) n = Math.min(props.max, n);
-    return Math.round(n * 100) / 100;
-  };
-  const commit = () => {
-    const n = Number(v);
-    if (!v.trim() || !Number.isFinite(n)) return setV(fmt(props.value));
-    const c = clamp(n);
-    setV(fmt(c));
-    if (c !== props.value) props.onChange(c);
-  };
   return (
-    <label className={`dwb-field${props.disabled ? " disabled" : ""}`} title={props.title}>
-      {props.label && <span>{props.label}</span>}
-      <input
-        value={props.disabled ? "–" : v}
-        disabled={props.disabled}
-        inputMode="decimal"
-        onChange={(e) => setV(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          e.stopPropagation();
-          if (e.key === "Enter") e.currentTarget.blur();
-          else if (e.key === "Escape") {
-            setV(fmt(props.value));
-            e.currentTarget.blur();
-          } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-            e.preventDefault();
-            const step = (props.step ?? 1) * (e.shiftKey ? 10 : 1);
-            const c = clamp((Number(v) || 0) + (e.key === "ArrowUp" ? step : -step));
-            setV(fmt(c));
-            props.onChange(c);
-          }
-        }}
-      />
-      {props.suffix && <em>{props.suffix}</em>}
-    </label>
+    <ValueField
+      label={props.label}
+      value={props.value}
+      min={props.min}
+      max={props.max}
+      step={props.step}
+      unit={props.suffix}
+      title={props.title}
+      disabled={props.disabled}
+      onSet={(v) => v !== undefined && props.onChange(v)}
+    />
   );
 }
 

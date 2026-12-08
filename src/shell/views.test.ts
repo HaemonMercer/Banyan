@@ -8,6 +8,7 @@ import {
   targetOf,
   vaultDocOf,
   viewOfCardRef,
+  viewOfCatalog,
   viewOfDay,
   viewOfGraph,
   viewOfItemBoard,
@@ -124,5 +125,25 @@ describe("Drawer 條目的白板", () => {
 
   it("文獻區段卡片打開那天的白板、選取那個區段", () => {
     expect(viewOfCardRef({ kind: "daysection", date: "2026-12-01", section: "s1" })).toEqual({ kind: "day", date: "2026-12-01", tab: "board", card: "s1" });
+  });
+});
+
+describe("Card Library 的 Catalogs 與 Catalog 的白板", () => {
+  it("分頁、Catalog 的白板存起來讀得回來，要選取的卡片不存", () => {
+    expect(parseView({ kind: "cards" })).toEqual({ kind: "cards" });
+    expect(parseView({ kind: "cards", tab: "catalogs" })).toEqual({ kind: "cards", tab: "catalogs" });
+    expect(parseView({ kind: "cards", tab: "nope" })).toEqual({ kind: "cards" });
+    const v = viewOfCatalog("c1", "k1");
+    expect(v).toEqual({ kind: "cards", tab: "catalogs", catalog: "c1", card: "k1" });
+    expect(parseView(savedView(v))).toEqual({ kind: "cards", tab: "catalogs", catalog: "c1" });
+  });
+
+  it("Catalog 的白板是白板的版面、Vault 上是 catalogboards；Catalogs 頁照舊是 Card Library", () => {
+    expect(pageClass(viewOfCatalog("c1"))).toBe("page-board");
+    expect(pageClass({ kind: "cards", tab: "catalogs" })).toBe("page-cards");
+    expect(vaultDocOf(viewOfCatalog("c1"))).toBe("catalogboards/c1");
+    expect(vaultDocOf({ kind: "cards" })).toBe("");
+    expect(mainOf(viewOfCatalog("c1"))).toBe("cards");
+    expect(describeVaultDoc("catalogboards/c1", "2026-12-08")).toBe("Catalog whiteboard");
   });
 });

@@ -1373,25 +1373,101 @@
   flex: 1;
   min-height: 0;
 }
-/* 只是預覽：藏起編輯用的工具列、檢閱器、新增工作表與狀態列（改了也不會存） */
+/* 只是預覽：藏起編輯用的工具列、樣式列、新增工作表與狀態列（改了也不會存） */
 .dr-pv-sheet .dc-toolbar,
-.dr-pv-sheet .dc-insp,
+.dr-pv-sheet .sv-cellbar,
 .dr-pv-sheet .sv-tab-add,
 .dr-pv-sheet .sv-status {
   display: none;
 }
-/* Markdown 與 Word 的段落間距（編輯器的間距是靠區塊外框，這裡沒有） */
-.dr-pv-page > * {
+/* Markdown 與 Word 的段落間距（編輯器的間距是靠區塊外框，這裡沒有）；Markdown 的內文在 .dr-pv-md 裡 */
+:is(.dr-pv-page, .dr-pv-md) > * {
   margin-top: 0;
   margin-bottom: 0.7em;
 }
-.dr-pv-page > h1,
-.dr-pv-page > h2,
-.dr-pv-page > h3 {
+:is(.dr-pv-page, .dr-pv-md) > :is(h1, h2, h3) {
   margin-top: 1.1em;
 }
-.dr-pv-page > :first-child {
+:is(.dr-pv-page, .dr-pv-md) > :first-child {
   margin-top: 0;
+}
+/* Markdown 檔案開頭的 front matter：屬性表（參考 Obsidian 的 Properties） */
+.dr-pv-fm {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 0 0 1.4em;
+  padding: 0 0 12px;
+  border-bottom: 1px solid var(--ed-faint);
+  font-size: var(--fs-s);
+}
+.dr-pv-fm > div {
+  display: contents;
+}
+.dr-pv-fm dt {
+  color: var(--ed-muted);
+}
+.dr-pv-fm dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.dr-pv-fm.raw {
+  display: block;
+  font-family: var(--ed-mono);
+  white-space: pre-wrap;
+}
+/* 外來 Markdown 的擴充語法（editor/gfm.ts） */
+.dr-pv-md [id] {
+  scroll-margin-top: 16px;
+}
+/* 提示框 > [!NOTE]：GitHub alerts 的五種顏色 */
+.dr-pv-md .md-alert {
+  --alert: var(--tc-blue);
+  padding: 6px 14px;
+  border-left: 3px solid var(--alert);
+  border-radius: 0 var(--r-s) var(--r-s) 0;
+  background: color-mix(in srgb, var(--alert) 7%, transparent);
+  font-size: inherit;
+}
+.dr-pv-md .md-alert-tip {
+  --alert: var(--tc-green);
+}
+.dr-pv-md .md-alert-important {
+  --alert: var(--tc-purple);
+}
+.dr-pv-md .md-alert-warning {
+  --alert: var(--tc-orange);
+}
+.dr-pv-md .md-alert-caution {
+  --alert: var(--tc-red);
+}
+.dr-pv-md .md-alert > * {
+  margin: 0.4em 0;
+}
+.dr-pv-md .md-alert-title {
+  color: var(--alert);
+  font-weight: 600;
+}
+.dr-pv-md summary.md-alert-title {
+  cursor: pointer;
+}
+/* 註腳 */
+.dr-pv-md .md-fn-ref {
+  line-height: 0;
+}
+.dr-pv-md .md-fn-ref a,
+.dr-pv-md .md-fn-back {
+  text-decoration: none;
+}
+.dr-pv-md .md-footnotes {
+  margin-top: 2em;
+  padding-top: 10px;
+  border-top: 1px solid var(--ed-faint);
+  color: var(--ed-muted);
+  font-size: var(--fs-s);
+}
+.dr-pv-md .md-footnotes p {
+  margin: 0.3em 0;
 }
 /* 沒有語言的純文字（.txt 小說）：比較好讀的字型與行寬 */
 .dr-pv-code.plain {

@@ -18,6 +18,8 @@ pub const DESK_TEMPLATES: &str = "desk/templates";
 pub const DRAWER: &str = "drawer";
 /// Drawer 條目的白板（一個條目一個 `<條目 id>.json`）
 pub const ITEM_BOARDS: &str = "drawer/boards";
+/// 日記白板的 Catalog（一個 Catalog 一個 `<Catalog id>.json`）
+pub const CATALOG_BOARDS: &str = "journals/catalogs";
 /// Banyan Git 的提交筆記：一個遠端一個 JSON（`git/notes/<遠端>.json`），沒有遠端的儲存庫在 `local/`
 pub const GIT_NOTES: &str = "git/notes";
 pub const GIT_NOTES_LOCAL: &str = "git/notes/local";
@@ -649,6 +651,25 @@ pub fn item_board_write(root: &Path, id: &str, content: &str) -> Result<(), Stri
     write_atomic(&root.join(ITEM_BOARDS).join(encoded_file(id, "json")?), content)
 }
 
+// ─── Catalog 的白板 ────────────────────────────────────────────────
+//
+// journals/catalogs/<Catalog id>.json：每天白板上的 Catalog 區段（`Section.catalog`）歸到的 Catalog，一個一張白板
+// （在 Card Library 的 Catalogs 打開），內容是 `{ name, …白板, filed }`（格式和條目的白板一樣，多了名稱）。
+// 用 id 當檔名：改名只改檔案裡的 name，不用改寫每天的白板。刪掉 Catalog 前端寫空字串，檔案就刪掉。
+
+/// 所有 Catalog 的 id
+pub fn catalog_board_list(root: &Path) -> Result<Vec<String>, String> {
+    json_names(&root.join(CATALOG_BOARDS))
+}
+
+pub fn catalog_board_read(root: &Path, id: &str) -> Result<String, String> {
+    read_or_empty(&root.join(CATALOG_BOARDS).join(encoded_file(id, "json")?))
+}
+
+pub fn catalog_board_write(root: &Path, id: &str, content: &str) -> Result<(), String> {
+    write_atomic(&root.join(CATALOG_BOARDS).join(encoded_file(id, "json")?), content)
+}
+
 // ─── Banyan Git 的提交筆記 ─────────────────────────────────────────
 //
 // git/notes/<遠端>.json：一個遠端（`github.com/owner/repo`，檔名 URL 編碼）一份，內容是 `{ <SHA>: [筆記…] }`，
@@ -800,6 +821,7 @@ pub fn changed_doc(rel: &str) -> Option<ChangedDoc> {
         DESK => doc("desk", decoded_name(file, ".json")?),
         GIT_NOTES => doc("gitnotes", decoded_name(file, ".json")?),
         ITEM_BOARDS => doc("itemboards", decoded_name(file, ".json")?),
+        CATALOG_BOARDS => doc("catalogboards", decoded_name(file, ".json")?),
         DRAWER if file == "library.json" => doc("drawer", "library".into()),
         STYLES if file == "block-styles.json" => doc("styles", String::new()),
         ".banyan" if file == "prefs.json" => doc("prefs", String::new()),
@@ -988,6 +1010,24 @@ mod tests {
     }
 
     #[test]
+    fn catalog_board_files() {
+        let root = std::env::temp_dir().join(format!("banyan-catalog-boards-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        assert!(catalog_board_list(&root).unwrap().is_empty());
+        catalog_board_write(&root, "c7f2a", "{\"name\":\"Ideas\"}").unwrap();
+        assert!(root.join("journals/catalogs/c7f2a.json").is_file());
+        assert_eq!(catalog_board_list(&root).unwrap(), vec!["c7f2a".to_string()]);
+        assert_eq!(catalog_board_read(&root, "c7f2a").unwrap(), "{\"name\":\"Ideas\"}");
+        // 每天的白板、日記不算
+        day_board_write(&root, "2026-12-08", "{\"cards\":[]}").unwrap();
+        assert_eq!(catalog_board_list(&root).unwrap().len(), 1);
+        assert_eq!(day_board_list(&root).unwrap().len(), 1);
+        catalog_board_write(&root, "c7f2a", "").unwrap();
+        assert!(catalog_board_list(&root).unwrap().is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn git_notes_files() {
         let root = std::env::temp_dir().join(format!("banyan-git-notes-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -1013,6 +1053,7 @@ mod tests {
         assert_eq!(changed_doc("drawer/library.json"), d("drawer", "library"));
         assert_eq!(changed_doc("git/notes/github.com%2Fada%2Fbanyan.json"), d("gitnotes", "github.com/ada/banyan"));
         assert_eq!(changed_doc("drawer\\boards\\i3k9x.json"), d("itemboards", "i3k9x"));
+        assert_eq!(changed_doc("journals/catalogs/c7f2a.json"), d("catalogboards", "c7f2a"));
         assert_eq!(changed_doc("drawer/library.json"), d("drawer", "library"));
         assert_eq!(changed_doc("git/notes/local/%2Fusers%2Fme%2Fx.json"), None);
         assert_eq!(changed_doc(".banyan/styles/block-styles.json"), d("styles", ""));

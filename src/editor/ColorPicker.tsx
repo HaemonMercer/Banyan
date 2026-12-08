@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { COLOR_LABELS, COLORS, inkCss, type Ink } from "./inline";
+import { useScrub } from "../ui/scrub";
 
 /**
  * 自訂顏色（所有色盤下方共用）：最近用過的自訂顏色、色彩方塊＋色相條、十六進位輸入。
@@ -447,20 +448,40 @@ const fieldKeys = (k: FieldKeys, done: () => void) => (e: React.KeyboardEvent<HT
   }
 };
 
-/** 一個數值（H、S、B、R、G、B）：打字時留著草稿，是數字就馬上更新顏色；↑↓ 加減 1（Shift 10） */
+/**
+ * 一個數值（H、S、B、R、G、B）：左邊名稱、右邊數值（跟 `ui/NumField` 一樣），左右拖改數值（`useScrub`）；
+ * 打字時留著草稿，是數字就馬上更新顏色；↑↓ 加減 1（Shift 10）
+ */
 function NumField(props: FieldKeys & { label: string; unit?: string; value: number; max: number; onSet: (n: number) => void }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const ref = useRef<HTMLInputElement>(null);
   const clamp = (n: number) => Math.max(0, Math.min(props.max, n));
   const keys = fieldKeys(props, () => setDraft(null));
+  const scrub = useScrub({
+    input: ref,
+    min: 0,
+    max: props.max,
+    digits: 0,
+    value: () => props.value,
+    onScrub: (n) => {
+      setDraft(null);
+      props.onSet(n);
+    },
+    onClick: () => {
+      ref.current?.focus();
+      ref.current?.select();
+    },
+  });
   return (
-    <label className="ac-num">
+    <div className="ac-num" title={`${props.label} — drag left or right to change`} {...scrub} onMouseDown={(e) => (e.stopPropagation(), scrub.onMouseDown(e))}>
       <span className="ac-num-label">{props.label}</span>
       <input
+        ref={ref}
         inputMode="numeric"
         data-no-predict
         spellCheck={false}
+        aria-label={props.label}
         value={draft ?? String(props.value)}
-        onMouseDown={(e) => e.stopPropagation()}
         onFocus={props.onFocus}
         onBlur={() => setDraft(null)}
         onChange={(e) => {
@@ -480,7 +501,7 @@ function NumField(props: FieldKeys & { label: string; unit?: string; value: numb
         }}
       />
       {props.unit && <span className="ac-unit">{props.unit}</span>}
-    </label>
+    </div>
   );
 }
 

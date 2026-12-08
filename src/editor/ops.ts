@@ -1,5 +1,9 @@
 import { lineTask, setLineTask, taskMark } from "../bujo/tasks";
 import { LineBuf, collapse as collapseBuf, deleteBlock, moveBlock, normalize } from "./layout";
+import { dedentLines, indentLines, itemIntoPrev, keepEmptyItems, unlistItem, unnestBlock, unnestItem } from "./listNest";
+import { joinGap, splitGap } from "./childGap";
+
+const LIST_TYPES = new Set<BlockType>(["bullet", "ordered", "task", "event", "todo"]);
 import { parseDoc, type ParsedDoc, type Unit, type UnitKind } from "./markdown";
 
 /**
@@ -105,8 +109,8 @@ export function deactivate(state: EditorState): { state: EditorState; map: LineM
   if (!isEmptyText(regionText(buf.lines, region))) return none;
   const others = buf.lines.some((l, i) => (i < region.start || i >= region.end) && !isEmptyText(l));
   if (others) {
-    // 原地改寫第一行（保留行號對照），多出來的空行刪掉
-    buf.lines[region.start] = EMPTY_BLOCK;
+    // 原地改寫第一行（保留行號對照），多出來的空行刪掉；行首的縮排留著（清單項目裡的空白段落）
+    buf.lines[region.start] = /^[ \t]*/.exec(buf.lines[region.start])![0] + EMPTY_BLOCK;
     if (region.end - region.start > 1) buf.splice(region.start + 1, region.end - region.start - 1);
   } else {
     buf.splice(0, buf.lines.length);
@@ -149,7 +153,9 @@ export function remapRegion(oldSource: string, newSource: string, region: Region
 
 /** 開始編輯 target（以目前的行號表示）；會先關閉舊的編輯區。 */
 export function activate(state: EditorState, target: Region, caret: number | "end"): EditorState {
-  const { state: s, map } = deactivate(state);
+  const { state: d, map } = deactivate(state);
+  // 先補好空的子項目（`keepEmptyItems`，行號不變），不然 Tab 出來的空子項目會跟上一段算成同一個區塊
+  const s = { ...d, source: keepEmptyItems(d.source) };
   const start = map(target.start);
   let t: Region = { start, end: start + Math.max(1, target.end - target.start) };
   const lines = s.source.split("\n");
@@ -162,8 +168,9 @@ export function activate(state: EditorState, target: Region, caret: number | "en
   });
   // 空白區塊：編輯時是真正的空行
   if (t.end - t.start === 1 && lines[t.start].trim() === EMPTY_BLOCK) {
-    lines[t.start] = "";
-    return { source: lines.join("\n"), region: t, caret: 0 };
+    const lead = /^[ \t]*/.exec(lines[t.start])![0];
+    lines[t.start] = lead;
+    return { source: lines.join("\n"), region: t, caret: lead.length };
   }
   const text = regionText(lines, t);
   return { source: s.source, region: t, caret: caret === "end" ? text.length : Math.min(caret, text.length) };
@@ -244,15 +251,26 @@ export function splitBlock(state: EditorState, caret: number): EditorState | nul
   const kind: UnitKind = unit?.kind ?? "paragraph";
   if (kind === "code" || kind === "html" || kind === "source") return null;
 
-  const text = regionText(lines, region);
-  const before = text.slice(0, caret);
-  const after = text.slice(caret);
+  // 父區塊設的子區塊間距（行尾的 `<!-- gap: 6pt -->`）：跟著接在子區塊前面的那一段，也就是後半段
+  //（項目的子項目本來就歸新的那一項）；判斷空不空、切開都不算它
+  const gap = splitGap(regionText(lines, region));
+  const text = gap.bare;
+  const at = Math.min(caret, text.length);
+  const before = text.slice(0, at);
+  const after = joinGap(text.slice(at), gap.mark);
 
   if (kind === "item" && unit) {
     const marker = MARKER.exec(text);
     const task = lineTask(text);
-    // 空項目（或空的任務）按 Enter：離開清單
-    if ((marker && text.trim() === marker[0].trim()) || (task && !text.slice(task.prefix).trim())) {
+    // 空項目（或空的任務）按 Enter：子清單的項目回到上一層（像 Word）；
+    // 頂層的先變成上一個項目裡的一段（對齊它的文字，父項目和它裡面的東西是一個整體），上面沒有項目才離開清單
+    // 空的子項目可能存成 `1. &nbsp;`（`keepEmptyItems`）
+    const blank = text.replace(/[ \t]*&nbsp;[ \t]*$/, "");
+    if ((marker && blank.trim() === marker[0].trim()) || (task && !blank.slice(task.prefix).trim())) {
+      const up = unnestItem(state.source, unit.start);
+      if (up) return { source: up.source, region, caret: Math.max(0, caret + up.shift) };
+      const inside = itemIntoPrev(state.source, unit.start);
+      if (inside) return { source: inside.source, region: { start: inside.start, end: inside.start + 1 }, caret: inside.lead };
       lines.splice(region.start, region.end - region.start, "");
       let line = region.start;
       if (line > 0 && !isBlank(lines[line - 1])) {
@@ -271,15 +289,48 @@ export function splitBlock(state: EditorState, caret: number): EditorState | nul
     return { source: join(lines), region: { start: line, end: line + newText.split("\n").length }, caret: next.length };
   }
 
+  // 項目裡的空段落按 Enter：往外一層（頂層項目裡的就離開清單）
+  const out = outOfItem(state);
+  if (out) return out;
+
+  // 清單項目裡的段落（行首有縮排）：上下兩段都留在項目裡（同樣的縮排）
+  const lead = /^[ \t]*/.exec(text)![0];
   // 留在上面的部分是空的：成為空白區塊
-  const beforeLines = isEmptyText(before) ? [EMPTY_BLOCK] : before.replace(/[ \t]+$/, "").split("\n");
+  const beforeLines = isEmptyText(before) ? [lead + EMPTY_BLOCK] : before.replace(/[ \t]+$/, "").split("\n");
   lines.splice(region.start, region.end - region.start, ...beforeLines);
-  const afterLines = after.replace(/^[ \t]+/, "").split("\n");
+  const afterLines = (lead + after.replace(/^[ \t]+/, "")).split("\n");
   const line = insertBlock(lines, region.start + beforeLines.length, afterLines, false);
-  return { source: join(lines), region: { start: line, end: line + afterLines.length }, caret: 0 };
+  return { source: join(lines), region: { start: line, end: line + afterLines.length }, caret: lead.length };
 }
 
-const PREFIX = /^ {0,3}(#{1,6}[ \t]+|#{1,6}$|[-+*][ \t]+|\d{1,9}[.)][ \t]+|>[ \t]?)/;
+/**
+ * 編輯中的空白區塊只有縮排時（項目裡剛按 Enter 的空段落）解析不出區塊：
+ * 當成那個位置的一個空段落，才知道它在哪個項目裡（畫面往右幾層、Enter 往外一層）。
+ */
+export function blankUnit(doc: ParsedDoc, r: Region): Unit | undefined {
+  const text = regionText(doc.lines, r);
+  if (!isEmptyText(text) || !/^[ \t]+/.test(doc.lines[r.start] ?? "")) return undefined;
+  const lines = doc.lines.slice();
+  lines.splice(r.start, r.end - r.start, /^[ \t]*/.exec(lines[r.start])![0] + EMPTY_BLOCK);
+  return parseDoc(lines.join("\n")).blocks.find((b) => b.start === r.start && b.inList !== undefined);
+}
+
+/** 項目裡的空段落按 Enter：移到外面一層（`unnestBlock`，像 Shift+Tab）；不在項目裡是 null */
+function outOfItem(state: EditorState): EditorState | null {
+  const r = state.region;
+  if (!r || !blankUnit(parseDoc(state.source), r)) return null;
+  const lines = state.source.split("\n");
+  lines.splice(r.start, r.end - r.start, /^[ \t]*/.exec(lines[r.start])![0] + EMPTY_BLOCK);
+  const out = unnestBlock(lines.join("\n"), r.start);
+  if (!out) return null;
+  const next = out.source.split("\n");
+  const lead = /^[ \t]*/.exec(next[r.start])![0];
+  next[r.start] = lead;
+  return { source: join(next), region: { start: r.start, end: r.start + 1 }, caret: lead.length };
+}
+
+// 標題、引用最多 3 格縮排（4 格是程式碼）；清單項目巢狀時縮排多少都可以
+const PREFIX = /^(?: {0,3}(?:#{1,6}[ \t]+|#{1,6}$|>[ \t]?)|[ \t]*(?:[-+*][ \t]+|\d{1,9}[.)][ \t]+))/;
 
 /** 游標在區塊開頭按 Backspace：先去掉區塊前綴（變回段落），再與上一個區塊合併。 */
 export function backspaceAtStart(state: EditorState): EditorState | null {
@@ -315,6 +366,12 @@ export function backspaceAtStart(state: EditorState): EditorState | null {
     const first = text.split("\n")[0];
     return applyText(state, setLineTask(first, null) + text.slice(first.length), task.marker.length);
   }
+  // 子清單的項目：拿掉編號，變成同一層的段落（縮排留著，像 Notion）
+  const plain = unit?.kind === "item" ? unlistItem(state.source, unit.start) : null;
+  if (plain) {
+    const start = plain.start;
+    return { source: plain.source, region: { start, end: start + region.end - region.start }, caret: Math.max(0, state.caret + plain.shift) };
+  }
   if (unit && unit.kind !== "paragraph" && PREFIX.test(text)) {
     return applyText(state, plainContent(text), 0);
   }
@@ -327,10 +384,16 @@ export function backspaceAtStart(state: EditorState): EditorState | null {
   }
   if (prev.kind === "code" || prev.kind === "html" || prev.kind === "source") return null;
 
-  const prevText = regionText(lines, prev);
-  lines.splice(prev.start, region.end - prev.start, ...(prevText + text).split("\n"));
+  // 父區塊設的子區塊間距（行尾的 `<!-- gap: 6pt -->`）不能夾在中間：接好再放回行尾（這一段的優先，它的子區塊接在後面）
+  const prevGap = splitGap(regionText(lines, prev));
+  const prevText = prevGap.bare;
+  const ownGap = splitGap(text);
+  // 清單項目裡的段落：行首的縮排只是讓它留在項目裡，接到上一個區塊時拿掉
+  const body = unit?.nest ? ownGap.bare.replace(/^[ \t]+/, "") : ownGap.bare;
+  const merged = joinGap(prevText + body, ownGap.mark || prevGap.mark);
+  lines.splice(prev.start, region.end - prev.start, ...merged.split("\n"));
   const source = join(lines);
-  const r = settle(parseDoc(source), { start: prev.start, end: prev.start + (prevText + text).split("\n").length });
+  const r = settle(parseDoc(source), { start: prev.start, end: prev.start + merged.split("\n").length });
   const abs = offsetOfLine(lines, prev.start) + prevText.length;
   return { source, region: r, caret: abs - offsetOfLine(lines, r.start) };
 }
@@ -359,6 +422,15 @@ export function plainContent(text: string): string {
 
 /** 把一段區塊原始碼轉成指定類型；回傳新文字與游標位置。 */
 export function turnInto(text: string, type: BlockType): { text: string; caret: number } {
+  // 子清單的項目換成別種清單：留在原本那一層（換成段落、標題就離開清單）
+  // 有縮排的段落（清單項目裡的段落）也一樣
+  const lead = /^( +)(?:(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)|[^ \t])/.exec(text)?.[1].length ?? 0;
+  if (lead) {
+    const r = turnInto(dedentLines(text.split("\n")).join("\n"), type);
+    if (!LIST_TYPES.has(type)) return r;
+    const out = indentLines(r.text.split("\n"), lead).join("\n");
+    return { text: out, caret: r.caret === r.text.length ? out.length : r.caret + lead };
+  }
   const content = plainContent(text);
   const lines = content.split("\n");
   let out: string;

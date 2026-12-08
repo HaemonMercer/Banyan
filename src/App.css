@@ -190,7 +190,7 @@ body {
 
 @media (max-width: 760px) {
   .page {
-    padding: 40px 20px 0 64px;
+    padding: 40px 20px 0 80px; /* 左邊放得下收合的三角形＋「＋」＋把手（editor.css 的 .row .fold） */
   }
   .actions .stat {
     display: none;

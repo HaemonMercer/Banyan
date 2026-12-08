@@ -147,6 +147,11 @@ export interface Section {
    * 每天白板上的文獻區段也自動出現在那個條目的白板上（`drawer/itemBoards.ts`）。
    */
   cite?: string;
+  /**
+   * Catalog 區段：歸到一個 Catalog（Catalog 的 id，`journal/catalogs.ts`）。每天白板上的 Catalog 區段裡的卡片
+   * 自動出現在那個 Catalog 的白板上（Card Library 的 Catalogs）。名稱存在 Catalog 那邊，改名不用改這裡。
+   */
+  catalog?: string;
 }
 
 export interface Board {
@@ -309,6 +314,7 @@ export function parseBoard(json: unknown): Board {
       color: color(o.color),
       ...(parseCardLook(o.look) ? { look: parseCardLook(o.look) } : {}),
       ...(parseCites([o.cite]) ? { cite: parseCites([o.cite])![0] } : {}),
+      ...(typeof o.catalog === "string" && o.catalog.trim() ? { catalog: o.catalog.trim() } : {}),
     }));
   return { cards, edges, sections, maps: parseMaps(raw.maps) };
 }
@@ -364,6 +370,7 @@ export function boardData(b: Board) {
       color: s.color,
       ...(s.look ? { look: s.look } : {}),
       ...(s.cite ? { cite: s.cite } : {}),
+      ...(s.catalog ? { catalog: s.catalog } : {}),
     })),
     ...(b.maps.length ? { maps: mapsData(b.maps) } : {}),
   };

@@ -4,7 +4,7 @@ import { COND_LABEL, LOOK_STYLE, NO_VALUE } from "./features";
 import { cellName, colName, FUNCTION_NAMES } from "./formula";
 import { addRule, COND_OPS, LOOKS, patchRule, patchTable, removeRule, type Cond, type CondOp, type Filter, type Look, type Rect, type Table, type Workbook } from "./model";
 
-/** Format 面板的「Conditional Highlighting」、「Filter」，以及尋找列、函式自動完成。 */
+/** 表格樣式列的 Highlight（條件式醒目提示）、Organize 面板的 Filter，以及尋找列、函式自動完成。 */
 
 type Run = (fn: (w: Workbook) => Workbook) => void;
 
@@ -40,39 +40,64 @@ export function CondEditor(props: { cond: Cond; onChange: (patch: Partial<Cond>)
   );
 }
 
-const overlaps = (a: Rect, b: Rect) => a.r0 <= b.r1 && b.r0 <= a.r1 && a.c0 <= b.c1 && b.c0 <= a.c1;
 const rangeName = (r: Rect) => (r.r0 === r.r1 && r.c0 === r.c1 ? cellName(r.r0, r.c0) : `${cellName(r.r0, r.c0)}:${cellName(r.r1, r.c1)}`);
 
-/** 條件式醒目提示：選取範圍碰到的規則，與「Add a Rule」（套用在選取範圍） */
-export function RulesSection(props: { t: Table; rect: Rect; run: Run }) {
-  const { t, rect, run } = props;
-  const rules = t.rules.filter((r) => overlaps(r, rect));
+/** 表格的內文列（標題列、表尾列以外；沒有內文列就是整張表格） */
+export function bodyRows(t: Pick<Table, "rows" | "hr" | "fr">): { r0: number; r1: number } {
+  const r0 = t.hr;
+  const r1 = t.rows - t.fr - 1;
+  return r1 >= r0 ? { r0, r1 } : { r0: 0, r1: t.rows - 1 };
+}
+
+/** 規則套用在哪裡：整張表格的內文（"all"）、內文的某一欄（欄號）、或舊版照選取範圍存的（"custom"） */
+export function ruleTarget(t: Pick<Table, "rows" | "cols" | "hr" | "fr">, r: Rect): "all" | "custom" | number {
+  const b = bodyRows(t);
+  if (r.r0 !== b.r0 || r.r1 !== b.r1) return "custom";
+  if (r.c0 === 0 && r.c1 === t.cols - 1) return "all";
+  return r.c0 === r.c1 ? r.c0 : "custom";
+}
+
+/** 條件式醒目提示（選了整張表格時樣式列上的 Highlight）：每條規則選套用的欄（或整張表格的內文）、條件、樣子 */
+export function HighlightRules(props: { t: Table; run: Run; title?: string }) {
+  const { t, run } = props;
+  const body = bodyRows(t);
+  const target = (v: string): Rect => (v === "all" ? { ...body, c0: 0, c1: t.cols - 1 } : { ...body, c0: Number(v), c1: Number(v) });
   return (
-    <section>
-      <h4>Conditional Highlighting</h4>
-      {rules.map((r) => (
-        <div key={r.id} className="sv-rule">
-          <div className="sv-rule-head">
-            <span>Cells {rangeName(r)}</span>
-            <button className="sv-x" title="Delete this rule" onClick={() => run((w) => removeRule(w, t.id, r.id))}>
-              <CloseIcon />
-            </button>
+    <section className="sv-rules">
+      {props.title && <h4>{props.title}</h4>}
+      {!t.rules.length && <p className="sv-note">Color the cells that match a condition, for example values over 100 in green.</p>}
+      {t.rules.map((r) => {
+        const at = ruleTarget(t, r);
+        return (
+          <div key={r.id} className="sv-rule">
+            <div className="sv-rule-head">
+              <select value={String(at)} title="Which cells this rule colors" onChange={(e) => e.target.value !== "custom" && run((w) => patchRule(w, t.id, r.id, target(e.target.value)))}>
+                <option value="all">Whole table</option>
+                {Array.from({ length: t.cols }, (_x, c) => (
+                  <option key={c} value={c}>
+                    Column {colName(c)}
+                    {t.hr ? ` · ${headerText(t, c)}` : ""}
+                  </option>
+                ))}
+                {at === "custom" && <option value="custom">Cells {rangeName(r)}</option>}
+              </select>
+              <button className="sv-x" title="Delete this rule" onClick={() => run((w) => removeRule(w, t.id, r.id))}>
+                <CloseIcon />
+              </button>
+            </div>
+            <CondEditor cond={r} onChange={(p) => run((w) => patchRule(w, t.id, r.id, p))} />
+            <div className="sv-looks">
+              {LOOKS.map((l) => (
+                <LookChip key={l} look={l} on={r.look === l} onClick={() => run((w) => patchRule(w, t.id, r.id, { look: l }))} />
+              ))}
+            </div>
           </div>
-          <CondEditor cond={r} onChange={(p) => run((w) => patchRule(w, t.id, r.id, p))} />
-          <div className="sv-looks">
-            {LOOKS.map((l) => (
-              <LookChip key={l} look={l} on={r.look === l} onClick={() => run((w) => patchRule(w, t.id, r.id, { look: l }))} />
-            ))}
-          </div>
-        </div>
-      ))}
-      <button
-        className="sv-add"
-        onClick={() => run((w) => addRule(w, t.id, { ...rect, op: "gt", value: "0", look: "green" }).wb)}
-        title="Highlight cells in the selection that match a condition"
-      >
-        <PlusIcon /> Add a Rule for {rangeName(rect)}
+        );
+      })}
+      <button className="sv-add" onClick={() => run((w) => addRule(w, t.id, { ...target("all"), op: "gt", value: "0", look: "green" }).wb)} title="Highlight the cells that match a condition">
+        <PlusIcon /> Add a Rule
       </button>
+      <p className="sv-note">Header and footer rows aren't colored. When several rules match a cell, the last one wins.</p>
     </section>
   );
 }
@@ -86,28 +111,36 @@ function LookChip(props: { look: Look; on: boolean; onClick: () => void }) {
   );
 }
 
-/** 篩選：開關、每條規則（欄＋條件），全部符合的列才顯示 */
-export function FilterSection(props: { t: Table; hidden: number; col: number; run: Run }) {
-  const { t, run } = props;
+/**
+ * 篩選（選了整欄時樣式列上的 Filter）：選取的欄的條件、整張表格的開關（全部條件都符合的列才顯示）；
+ * 其他欄的條件只寫有幾條，要改就選那一欄。
+ */
+export function ColumnFilters(props: { t: Table; cols: number[]; hidden: number; run: Run }) {
+  const { t, run, cols } = props;
   const set = (filters: Filter[], on = t.filterOn) => run((w) => patchTable(w, t.id, { filters, filterOn: on }));
+  const mine = t.filters.map((f, i) => ({ f, i })).filter((x) => cols.includes(x.f.col));
+  const others = t.filters.length - mine.length;
+  const name = (c: number) => `Column ${colName(c)}${t.hr ? ` · ${headerText(t, c)}` : ""}`;
   return (
-    <section>
-      <h4>Filter</h4>
+    <section className="sv-filters">
       <label className="sv-check">
         <input type="checkbox" checked={t.filterOn} disabled={!t.filters.length} onChange={(e) => set(t.filters, e.target.checked)} /> Filter rows
         {t.filterOn && t.filters.length > 0 && <span className="sv-muted">· {props.hidden} hidden</span>}
       </label>
-      {t.filters.map((f, i) => (
+      {mine.map(({ f, i }) => (
         <div key={i} className="sv-rule">
           <div className="sv-rule-head">
-            <select value={f.col} onChange={(e) => set(t.filters.map((x, j) => (j === i ? { ...x, col: Number(e.target.value) } : x)))}>
-              {Array.from({ length: t.cols }, (_x, c) => (
-                <option key={c} value={c}>
-                  Column {colName(c)}
-                  {t.hr ? ` · ${headerText(t, c)}` : ""}
-                </option>
-              ))}
-            </select>
+            {cols.length > 1 ? (
+              <select value={f.col} onChange={(e) => set(t.filters.map((x, j) => (j === i ? { ...x, col: Number(e.target.value) } : x)))}>
+                {cols.map((c) => (
+                  <option key={c} value={c}>
+                    {name(c)}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span>{name(f.col)}</span>
+            )}
             <button className="sv-x" title="Delete this filter" onClick={() => set(t.filters.filter((_x, j) => j !== i), t.filters.length > 1 && t.filterOn)}>
               <CloseIcon />
             </button>
@@ -115,9 +148,14 @@ export function FilterSection(props: { t: Table; hidden: number; col: number; ru
           <CondEditor cond={f} onChange={(p) => set(t.filters.map((x, j) => (j === i ? { ...x, ...p } : x)))} />
         </div>
       ))}
-      <button className="sv-add" onClick={() => set([...t.filters, { col: props.col, op: "contains", value: "" }], true)} title="Only show rows that match">
-        <PlusIcon /> Add a Filter
+      <button className="sv-add" onClick={() => set([...t.filters, { col: cols[0], op: "contains", value: "" }], true)} title="Only show rows that match">
+        <PlusIcon /> Add a Filter{cols.length === 1 ? ` on ${colName(cols[0])}` : ""}
       </button>
+      {others > 0 && (
+        <p className="sv-note">
+          {others} more {others === 1 ? "filter" : "filters"} on other columns. Select a column to change its filter.
+        </p>
+      )}
       {t.filters.length > 1 && <p className="sv-note">Rows must match all filters. Header and footer rows always show.</p>}
     </section>
   );
@@ -147,13 +185,21 @@ export function FindBar(props: {
   onReplace: () => void;
   onReplaceAll: () => void;
   onClose: () => void;
+  /** 再按一次 Ctrl＋F／H 時改變：焦點回到尋找框（跟 Dock 文件的 `DocFind` 一樣） */
+  focus?: number;
 }) {
   const { state: s, count } = props;
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    ref.current?.focus();
-    ref.current?.select();
-  }, []);
+    const go = () => {
+      ref.current?.focus();
+      ref.current?.select();
+    };
+    go();
+    // 按下時格子的點擊可能還排著把焦點給格子（focusInput 的下一格畫面）：畫完再給一次
+    const raf = requestAnimationFrame(go);
+    return () => cancelAnimationFrame(raf);
+  }, [props.focus]);
   const keys = (e: React.KeyboardEvent) => {
     e.stopPropagation();
     if (e.key === "Escape") props.onClose();

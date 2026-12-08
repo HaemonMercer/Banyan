@@ -12,6 +12,7 @@
 //!   .banyan/styles/block-styles.json ⇄ styles/main
 //!   git/notes/<遠端>.json            ⇄ gitnotes/<遠端>（Banyan Git 的提交筆記）
 //!   drawer/boards/<條目 id>.json     ⇄ itemboards/<條目 id>（Drawer 條目的白板）
+//!   journals/catalogs/<id>.json      ⇄ catalogboards/<id>（日記白板的 Catalog）
 //!   drawer/library.json              ⇄ items、collections、folders、files 一筆一筆
 //!   media/<檔名>                     ⇄ 媒體檔（同一個資料夾，不用搬）
 
@@ -81,6 +82,7 @@ pub fn write(root: &Path, p: &MirrorPlan) -> (usize, Vec<String>) {
             "styles" if d.id == "main" => data::styles_write(root, text),
             "gitnotes" => data::git_note_write(root, &d.id, text),
             "itemboards" => data::item_board_write(root, &d.id, text),
+            "catalogboards" => data::catalog_board_write(root, &d.id, text),
             _ => continue,
         };
         match r {
@@ -139,6 +141,9 @@ pub fn scan(root: &Path) -> Result<(Vec<Value>, Vec<(String, std::path::PathBuf)
     }
     for i in data::item_board_list(root)? {
         doc("itemboards", &i, data::item_board_read(root, &i)?);
+    }
+    for c in data::catalog_board_list(root)? {
+        doc("catalogboards", &c, data::catalog_board_read(root, &c)?);
     }
     let lib = data::drawer_read(root)?;
     if !lib.trim().is_empty() {

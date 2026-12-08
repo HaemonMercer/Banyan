@@ -19,6 +19,7 @@ import { cleanName, pageKey } from "../pages/pageRef";
 import { parseLook, renderSheetObject, tableChrome } from "../sheet/sheetEmbed";
 import { highlightBlocksHtml } from "./codeHighlight";
 import { md } from "./markdown";
+import { renderGfm } from "./gfm";
 import { PURIFY, resolveMedia } from "./media";
 
 const EMBED = /^!\[\[([^[\]\n]+?)\]\]$/;
@@ -214,10 +215,13 @@ function embedElement(name: string, depth: number, seen: string[]): HTMLElement 
   return box;
 }
 
-/** 嵌入頁面的 HTML：與編輯器相同的清理、媒體、程式碼上色；任務標記換成符號。 */
-export function renderEmbedded(source: string): string {
+/**
+ * 嵌入頁面的 HTML：與編輯器相同的清理、媒體、程式碼上色；任務標記換成符號。
+ * `gfm`：外來的 Markdown 檔案，多認表格、註腳、提示框等（`gfm.ts`）。
+ */
+export function renderEmbedded(source: string, opts: { gfm?: boolean } = {}): string {
   const t = document.createElement("template");
-  t.innerHTML = DOMPurify.sanitize(resolveMedia(md.render(source)), PURIFY) as string;
+  t.innerHTML = DOMPurify.sanitize(resolveMedia(opts.gfm ? renderGfm(source) : md.render(source)), PURIFY) as string;
   for (const li of t.content.querySelectorAll("li")) markTask(li);
   return highlightBlocksHtml(t.innerHTML);
 }

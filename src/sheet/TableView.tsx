@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { GripIcon } from "../editor/icons";
 import { isFormula, show, type Calc } from "./calc";
+import type { ChartRefs } from "./chart";
 import { LOOK_STYLE } from "./features";
 import { useSheetZoom } from "./zoom";
 import { colName, refsOf } from "./formula";
@@ -10,6 +11,7 @@ import {
   mergeAt,
   MIN_COL_W,
   MIN_ROW_H,
+  movesLines,
   nameHeight,
   norm,
   patchTable,
@@ -92,6 +94,10 @@ export function TableView(props: {
   run: (fn: (w: Workbook) => Workbook) => void;
   /** 狀態列的提示 */
   onNote?: (msg: string) => void;
+  /** 拖曳選取的整列／整欄搬到別的位置（`to`＝放在原本第幾列／欄前面） */
+  onMoveLines?: (axis: "row" | "col", from: number, n: number, to: number) => void;
+  /** 正在編輯圖表的資料參照（Numbers 的 Edit Data References）：這個表格是圖表的資料來源 */
+  chartRefs?: ChartRefsView | null;
 }) {
   const { t, calc, cells, edit, hidden } = props;
   const [colW, setColW] = useState<number[] | null>(null);
@@ -101,6 +107,8 @@ export function TableView(props: {
   const [liveHead, setLiveHead] = useState<{ k: HeadKind; n: number } | null>(null);
   const [fillTo, setFillTo] = useState<Rect | null>(null);
   const [naming, setNaming] = useState(false);
+  /** 正在拖曳搬動的列／欄：放下的位置 */
+  const [moving, setMoving] = useState<{ axis: "row" | "col"; from: number; n: number; to: number } | null>(null);
   // 藏起來的欄寬度 0
   const hidC = new Set(t.hideC ?? []);
   const widths = (colW ?? t.colW).map((w, i) => (hidC.has(i) ? 0 : w));
@@ -111,6 +119,9 @@ export function TableView(props: {
   const rh = (r: number) => ys[r + 1] - ys[r];
   const active = !!cells || props.objectSel;
   const rect = cells ? norm(cells.a, cells.b) : null;
+  // 選了整列／整欄（不是全部）：列號／欄名可以拖曳搬動
+  const wholeRows = !!rect && rect.c0 === 0 && rect.c1 === t.cols - 1 && rect.r1 - rect.r0 + 1 < t.rows;
+  const wholeCols = !!rect && rect.r0 === 0 && rect.r1 === t.rows - 1 && rect.c1 - rect.c0 + 1 < t.cols;
   // 名稱：照樣式畫、跟表格一樣寬（才能置中、靠右）；點一下直接改，拖曳搬動表格
   const nameH = nameHeight(t);
   const nameStyle = { ...titleCss(t.titleS), width: W, height: nameH - 2, lineHeight: `${nameH - 2}px` };
@@ -184,6 +195,44 @@ export function TableView(props: {
       () => {
         setLiveRows(null);
         if (h !== h0) props.run((w) => setRowHeights(w, t.id, rows, h));
+      },
+    );
+  };
+
+  /**
+   * 列號／欄名按下：在選取的整列（整欄）上按下是拖曳搬動（畫出放下的位置），沒拖就照舊選那一列（欄）；
+   * 其他情況交給 `select`（選取）。
+   */
+  const lineDown = (e: React.PointerEvent, axis: "row" | "col", i: number, select: () => void) => {
+    const whole = rect && (axis === "row" ? rect.c0 === 0 && rect.c1 === t.cols - 1 : rect.r0 === 0 && rect.r1 === t.rows - 1);
+    const inSel = rect && (axis === "row" ? i >= rect.r0 && i <= rect.r1 : i >= rect.c0 && i <= rect.c1);
+    if (e.button !== 0 || e.shiftKey || !props.onMoveLines || !whole || !inSel || !rect) return select();
+    const from = axis === "row" ? rect.r0 : rect.c0;
+    const n = axis === "row" ? rect.r1 - rect.r0 + 1 : rect.c1 - rect.c0 + 1;
+    if (n >= (axis === "row" ? t.rows : t.cols)) return select();
+    const grid = (e.currentTarget as HTMLElement).closest(".st")!.querySelector(".st-grid")!.getBoundingClientRect();
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    let to: number | null = null;
+    // 指標位置 → 放在哪一列（欄）前面：越過一列的中線就算到它後面
+    const gapAt = (p: number) => {
+      const edges = axis === "row" ? ys : xs;
+      const len = axis === "row" ? t.rows : t.cols;
+      let g = 0;
+      for (let k = 0; k < len; k++) if ((edges[k] + edges[k + 1]) / 2 < p) g = k + 1;
+      return g;
+    };
+    drag(
+      e,
+      (ev) => {
+        if (to === null && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 4) return;
+        to = gapAt(axis === "row" ? (ev.clientY - grid.top) / zoom : (ev.clientX - grid.left) / zoom);
+        setMoving({ axis, from, n, to });
+      },
+      () => {
+        setMoving(null);
+        if (to === null) return select();
+        if (movesLines(from, n, to)) props.onMoveLines!(axis, from, n, to);
       },
     );
   };
@@ -362,7 +411,7 @@ export function TableView(props: {
             >
               {t.name}
               {filtered && (
-                <span className="st-filtered" title="Some rows are hidden by a filter (Format → Filter)">
+                <span className="st-filtered" title="Some rows are hidden by a filter · select a column and use Filter in the bar">
                   Filtered · {hidden.size} hidden
                 </span>
               )}
@@ -382,12 +431,12 @@ export function TableView(props: {
               {Array.from({ length: t.cols }, (_x, c) => (
                 <div
                   key={c}
-                  className={`st-colh${rect && c >= rect.c0 && c <= rect.c1 ? " on" : ""}${t.filterOn && t.filters.some((f) => f.col === c) ? " filter" : ""}${hidC.has(c) ? " hid" : ""}${hidC.has(c + 1) ? " before-hid" : ""}`}
+                  className={`st-colh${rect && c >= rect.c0 && c <= rect.c1 ? (wholeCols && props.onMoveLines ? " on grab" : " on") : ""}${t.filterOn && t.filters.some((f) => f.col === c) ? " filter" : ""}${hidC.has(c) ? " hid" : ""}${hidC.has(c + 1) ? " before-hid" : ""}`}
                   style={{ left: xs[c], width: widths[c] }}
                   onPointerDown={(e) => {
                     if ((e.target as HTMLElement).classList.contains("st-colrs")) return;
                     const a = e.shiftKey && cells ? { r: 0, c: cells.a.c } : { r: 0, c };
-                    props.onSelect({ k: "cells", tid: t.id, a, b: { r: t.rows - 1, c } });
+                    lineDown(e, "col", c, () => props.onSelect({ k: "cells", tid: t.id, a, b: { r: t.rows - 1, c } }));
                   }}
                 >
                   {colName(c)}
@@ -405,11 +454,11 @@ export function TableView(props: {
               {visible.map((r) => (
                 <div
                   key={r}
-                  className={`st-rowh${rect && r >= rect.r0 && r <= rect.r1 ? " on" : ""}`}
+                  className={`st-rowh${rect && r >= rect.r0 && r <= rect.r1 ? (wholeRows && props.onMoveLines ? " on grab" : " on") : ""}`}
                   style={{ top: ys[r], height: rh(r) }}
                   onPointerDown={(e) => {
                     if ((e.target as HTMLElement).classList.contains("st-rowrs")) return;
-                    props.onSelect({ k: "cells", tid: t.id, a: e.shiftKey && cells ? { r: cells.a.r, c: 0 } : { r, c: 0 }, b: { r, c: t.cols - 1 } });
+                    lineDown(e, "row", r, () => props.onSelect({ k: "cells", tid: t.id, a: e.shiftKey && cells ? { r: cells.a.r, c: 0 } : { r, c: 0 }, b: { r, c: t.cols - 1 } }));
                   }}
                 >
                   {r + 1}
@@ -490,13 +539,13 @@ export function TableView(props: {
                     }
                   : {}),
               };
-              const tip = [sh.error ? `${sh.text}: ${sh.error}` : "", cell?.n ?? ""].filter(Boolean).join(" · ");
+              const tip = sh.error ? `${sh.text}: ${sh.error}` : "";
               return (
                 <div
                   key={k}
                   data-r={r}
                   data-c={c}
-                  className={`sc ${region(r, c)}${sh.error ? " err" : ""}${sh.negative && s?.fmt === "currency" ? " neg" : ""}${props.found.has(k) ? (props.foundAt === k ? " found now" : " found") : ""}${hidC.has(c) ? " hid" : ""}${cell?.n ? " has-note" : ""}${sh.popup ? " popup" : ""}`}
+                  className={`sc ${region(r, c)}${sh.error ? " err" : ""}${sh.red ? " neg" : ""}${props.found.has(k) ? (props.foundAt === k ? " found now" : " found") : ""}${hidC.has(c) ? " hid" : ""}${sh.popup ? " popup" : ""}${sh.slider !== undefined || sh.stepper ? " ctl" : ""}`}
                   style={style}
                   title={tip || undefined}
                 >
@@ -504,12 +553,32 @@ export function TableView(props: {
                     <span className={`sc-check${sh.check ? " on" : ""}`} />
                   ) : sh.stars !== undefined ? (
                     <span className="sc-stars">
-                      {[1, 2, 3, 4, 5].map((i) => (
+                      {Array.from({ length: sh.starMax ?? 5 }, (_x, j) => j + 1).map((i) => (
                         <span key={i} data-star={i} className={i <= sh.stars! ? "on" : ""}>
                           ★
                         </span>
                       ))}
                     </span>
+                  ) : sh.slider !== undefined ? (
+                    <>
+                      <span className="sc-slider" title="Drag to change">
+                        <span className="sc-slider-fill" style={{ width: `${sh.slider * 100}%` }} />
+                        <span className="sc-slider-knob" style={{ left: `${sh.slider * 100}%` }} />
+                      </span>
+                      <span className="sc-ctl-val">{sh.text}</span>
+                    </>
+                  ) : sh.stepper ? (
+                    <>
+                      <span className="sc-ctl-val grow">{sh.text}</span>
+                      <span className="sc-steps">
+                        <span data-step="-1" title="Decrease">
+                          −
+                        </span>
+                        <span data-step="1" title="Increase">
+                          +
+                        </span>
+                      </span>
+                    </>
                   ) : sh.popup ? (
                     <>
                       <span className="sc-pop-text">{sh.text}</span>
@@ -525,11 +594,20 @@ export function TableView(props: {
             }),
           )}
         </div>
+        {props.chartRefs && <ChartRefsLayer v={props.chartRefs} box={box} xs={xs} ys={ys} top={top} W={W} H={H} widths={widths} rows={visible} />}
         {refBoxes.map((b, i) => (
           <div key={i} className="st-refbox" style={{ ...box(b), borderColor: b.color, background: `${b.color}14` }} />
         ))}
         {rect && <div className="st-sel" style={box(rect)} />}
         {fillTo && <div className="st-fillto" style={box(fillTo)} />}
+        {moving && (
+          <>
+            <div className="st-moving" style={moving.axis === "row" ? box({ r0: moving.from, r1: moving.from + moving.n - 1, c0: 0, c1: t.cols - 1 }) : box({ r0: 0, r1: t.rows - 1, c0: moving.from, c1: moving.from + moving.n - 1 })} />
+            {movesLines(moving.from, moving.n, moving.to) && (
+              <div className={`st-moveline ${moving.axis}`} style={moving.axis === "row" ? { top: ys[moving.to] - 1.5, left: 0, width: W } : { left: xs[moving.to] - 1.5, top: 0, height: H }} />
+            )}
+          </>
+        )}
         {cells && <div className="st-cur" style={cellBox(cells.a.r, cells.a.c)} />}
         {rect && !edit && (
           <span
@@ -590,6 +668,88 @@ export function TableView(props: {
         )}
       </div>
     </div>
+  );
+}
+
+/** 圖表的資料參照畫在表格上的樣子（`SheetView` 算好） */
+export interface ChartRefsView {
+  refs: ChartRefs;
+  /** 每組數列的顏色（跟圖表一樣，照 `refs.series` 的順序） */
+  colors: string[];
+  /** 選了哪一組（點了圓點；Delete 拿掉） */
+  line: number | null;
+  /** 拖曳中：要加進來的格子、拖角落時的新範圍 */
+  add: Rect | null;
+  range: Rect | null;
+  onDot: (line: number) => void;
+  onCorner: (e: React.PointerEvent) => void;
+}
+
+/**
+ * Numbers 的 Edit Data References：每組數列一塊（圖表的顏色），類別標籤是灰的；
+ * 欄名列（一欄一組時）或列號欄（一列一組時）上每組一個圓點，點了選那一組；範圍右下角的控點拖曳改範圍。
+ */
+function ChartRefsLayer(props: { v: ChartRefsView; box: (r: Rect) => React.CSSProperties; xs: number[]; ys: number[]; top: number; W: number; H: number; widths: number[]; rows: number[] }) {
+  const { v, box, xs, ys } = props;
+  const range = v.range ?? v.refs.range;
+  const col = v.refs.axis === "col";
+  const lines = new Set(v.refs.series.map((s) => s.line));
+  return (
+    <>
+      {/* 欄名列、列號欄（只是看的；數列那一邊的欄名換成圓點，像 Numbers 的參照標籤） */}
+      <div className="st-colbar st-refbar" style={{ width: props.W, top: -props.top }}>
+        {props.widths.map((w, c) => (
+          <div key={c} className="st-colh" style={{ left: xs[c], width: w }}>
+            {col && lines.has(c) && !v.range ? "" : w ? colName(c) : ""}
+          </div>
+        ))}
+      </div>
+      <div className="st-rowbar st-refbar" style={{ height: props.H }}>
+        {props.rows.map((r) => (
+          <div key={r} className="st-rowh" style={{ top: ys[r], height: ys[r + 1] - ys[r] }}>
+            {!col && lines.has(r) && !v.range ? "" : r + 1}
+          </div>
+        ))}
+      </div>
+      {!v.range && v.refs.cats && <div className="st-chartref cats" style={box(v.refs.cats)} />}
+      {!v.range &&
+        v.refs.series.map((s, i) => {
+          const color = v.colors[i % v.colors.length];
+          return <div key={s.line} className={`st-chartref${v.line === s.line ? " on" : ""}`} style={{ ...box(s.rect), ["--ref" as string]: color }} />;
+        })}
+      {v.range && <div className="st-chartref range" style={box(range)} />}
+      {v.add && <div className="st-chartref add" style={box(v.add)} />}
+      {!v.range &&
+        v.refs.series.map((s, i) => {
+          const color = v.colors[i % v.colors.length];
+          const at = col ? { left: (xs[s.line] + xs[s.line + 1]) / 2, top: -props.top + 8 } : { left: -19, top: (ys[s.line] + ys[s.line + 1]) / 2 };
+          return (
+            <button
+              key={s.line}
+              className={`st-refdot${v.line === s.line ? " on" : ""}`}
+              style={{ ...at, ["--ref" as string]: color }}
+              title={`${col ? "Column" : "Row"} ${col ? colName(s.line) : s.line + 1} · click to select this series, then press Delete to remove it`}
+              aria-label={`Series in ${col ? "column" : "row"} ${col ? colName(s.line) : s.line + 1}`}
+              aria-pressed={v.line === s.line}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                v.onDot(s.line);
+              }}
+            />
+          );
+        })}
+      <span
+        className="st-refcorner"
+        style={{ left: xs[range.c1 + 1], top: ys[range.r1 + 1] }}
+        title="Drag to change the chart's cells"
+        onPointerDown={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          v.onCorner(e);
+        }}
+      />
+    </>
   );
 }
 

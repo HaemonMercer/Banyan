@@ -1,8 +1,9 @@
 import { createPortal } from "react-dom";
 import { useNarrowArea } from "../ui/useNarrowArea";
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { editorBus, type EditorCommands, type EditorStatus } from "../editor/Editor";
-import { AlignCenterIcon, AlignLeftIcon, AlignRightIcon, ChevronLeftIcon, ChevronRightIcon, ClipIcon, DrawerIcon, ImportIcon, IndentIcon, LinkIcon, OutdentIcon } from "../editor/icons";
+import { ChevronLeftIcon, ChevronRightIcon, ClipIcon, DrawerIcon, ImportIcon, LinkIcon, SearchIcon } from "../editor/icons";
+import { ZOOM_PRESETS } from "./docOps";
 import type { ImageTab } from "../drawer/drawerImages";
 import type { BlockType } from "../editor/ops";
 import { inkCss, type Ink } from "../editor/inline";
@@ -20,11 +21,26 @@ import {
   freeStyleName,
   parseBlockStyle,
   patchBlockStyle,
+  setListBullet,
+  setListLevel,
   styleModified,
   type BlockStyle,
   type SavedStyle,
   type Sides,
 } from "../editor/blockStyle";
+import {
+  BULLETS,
+  NUM_KINDS,
+  NUM_PUNCTS,
+  defaultBullet,
+  defaultFormat,
+  formatSample,
+  levelBullets,
+  levelFormats,
+  numFormat,
+  splitFormat,
+  type NumFormat,
+} from "../editor/numbering";
 import type { BoxValue } from "../editor/layout";
 import { changeCharStyles, useCharStyles } from "./styleLibrary";
 import { PAPER_COLORS, type PaperColor } from "./pageSetup";
@@ -34,14 +50,17 @@ import { columnNames, defaultPivotFor, parseLook, pivotFields } from "../sheet/s
 import { PivotFields } from "../sheet/PivotFields";
 import { sheetSource } from "../pages/embeds";
 import { usePopoverClose } from "../ui/popover";
+import { NumField } from "../ui/NumField";
 
 /**
  * Word 與簡報的外框（參考 Apple 的 Pages、Keynote）：
- * - 上方工具列：圖示在上、名稱在下的按鈕（Insert、Table、Media…），右邊是開關檢閱器的 Format、Document；
- * - 右邊的檢閱器（Inspector）：Format 分成 Text（Word 叫 Style）、Layout，簡報另有 Style、Arrange（`FormatInspector`），跟著游標所在的段落。
+ * - 上方工具列：圖示在上、名稱在下的按鈕（Insert、Table、Media…）；
+ * - 下方的樣式列（`DocStyleBar.tsx`）：所有格式設定，一段一段的設定在它往上打開的面板裡（這裡的 `TextMore`、`LayoutMore`、
+ *   `SpacingFields`、`TableFormat`，面板內容用 `Section`／`Field` 排）。以前右邊的檢閱器整個拿掉了（使用者：「請你完全刪除
+ *   並將所有的功能遷移到新的形式」），`Inspector` 只剩 Tasks 看板的卡片欄在用。
  *
  * 按鈕透過 `editorBus` 操作文件裡的編輯器：編輯中就作用在選取的文字／這個段落，
- * 選了區塊就作用在選取的區塊。工具列與檢閱器有 `editor-ui` class，mousedown 時 preventDefault：
+ * 選了區塊就作用在選取的區塊。工具列與樣式列有 `editor-ui` class，mousedown 時 preventDefault：
  * 按下去不會結束編輯、不會搶走焦點（輸入框、下拉選單除外）。
  */
 
@@ -115,6 +134,36 @@ export function MenuItem(props: { label: ReactNode; hint?: string; icon?: ReactN
 }
 
 /**
+ * 文件的縮放選單（Word、簡報、Excel 共用，放在工具列；按鍵由 `docOps.ts` 統一接）：
+ * 放大、縮小、實際大小、級距、符合畫面。`percent` 是畫面上的百分比，`pick` 收要的百分比（1＝100%）。
+ */
+export function ZoomMenu(props: {
+  percent: number;
+  pick: (z: number) => void;
+  step: (dir: 1 | -1) => void;
+  /** 符合畫面（Word 叫 Fit Width、簡報 Fit、Excel Fit Width）；on 是目前就是符合畫面 */
+  fit?: { label: string; on?: boolean; run: () => void };
+}) {
+  const near = (z: number) => !props.fit?.on && Math.abs(props.percent - z) < 0.005;
+  return (
+    <TMenu icon={<SearchIcon />} label={`${Math.round(props.percent * 100)}%`} title="Zoom (Ctrl + scroll wheel)">
+      {(close) => (
+        <>
+          <MenuItem label="Zoom In" hint="Ctrl+=" onClick={() => props.step(1)} />
+          <MenuItem label="Zoom Out" hint="Ctrl+−" onClick={() => props.step(-1)} />
+          <MenuItem label="Actual Size" hint="Ctrl+0" current={near(1)} onClick={() => (close(), props.pick(1))} />
+          {props.fit && <MenuItem label={props.fit.label} hint="Shift+1" current={props.fit.on} onClick={() => (close(), props.fit!.run())} />}
+          <div className="popover-sep" />
+          {ZOOM_PRESETS.filter((z) => z !== 1).map((z) => (
+            <MenuItem key={z} label={`${z * 100}%`} current={near(z)} onClick={() => (close(), props.pick(z))} />
+          ))}
+        </>
+      )}
+    </TMenu>
+  );
+}
+
+/**
  * Media 選單的圖片項目（參考 Google 文件的 Insert → Image）：Upload from computer、Drawer、
  * Attachments、By URL，都打開插入圖片的對話框（`drawer/ImagePicker.tsx`）的那一頁。
  */
@@ -140,48 +189,31 @@ export function CollapseBtn(props: { side: "left" | "right"; title: string; onCl
   );
 }
 
-/** 文件畫面提供「收起檢閱器」：檢閱器標題列上出現摺疊按鈕（沒有提供就不出現，例如 Tasks 的卡片） */
-export const InspectorClose = createContext<(() => void) | null>(null);
-
-/** 右邊的檢閱器：上方是分頁（只有一頁就是標題），下面是一段一段的設定 */
-export function Inspector(props: { title: string; children: ReactNode; tabs?: { id: string; label: string }[]; tab?: string; onTab?: (id: string) => void }) {
-  const close = useContext(InspectorClose);
-  const fold = close && <CollapseBtn side="right" title="Hide the inspector" onClick={close} />;
-  // 文件這一區不夠放檢閱器＋一頁紙：檢閱器蓋在文件右邊
+/** 右邊一欄的檢閱器（只剩 Tasks 看板的卡片在用；Dock 文件的設定都在下方的樣式列）：標題＋一段一段的設定 */
+export function Inspector(props: { title: string; children: ReactNode }) {
+  // 這一區不夠放檢閱器：蓋在右邊
   const ref = useRef<HTMLElement>(null);
   const overlay = useNarrowArea(ref, 760, true);
   return (
     <aside ref={ref} className={`dc-insp editor-ui no-box${overlay ? " overlay" : ""}`} onMouseDown={keepFocus} aria-label={props.title}>
-      {props.tabs ? (
-        <div className="dc-insp-tabs" role="tablist">
-          {props.tabs.map((t) => (
-            <button key={t.id} role="tab" aria-selected={t.id === props.tab} className={t.id === props.tab ? "on" : ""} onClick={() => props.onTab?.(t.id)}>
-              {t.label}
-            </button>
-          ))}
-          {fold}
-        </div>
-      ) : (
-        <div className={`dc-insp-title${fold ? " has-fold" : ""}`}>
-          <span>{props.title}</span>
-          {fold}
-        </div>
-      )}
+      <div className="dc-insp-title">
+        <span>{props.title}</span>
+      </div>
       <div className="dc-insp-body">{props.children}</div>
     </aside>
   );
 }
 
-export function Section(props: { title?: string; children: ReactNode }) {
+export function Section(props: { title?: string; children: ReactNode; className?: string }) {
   return (
-    <section className="dc-sec">
+    <section className={props.className ? `dc-sec ${props.className}` : "dc-sec"}>
       {props.title && <h4>{props.title}</h4>}
       {props.children}
     </section>
   );
 }
 
-/** 一行：左邊名稱、右邊控制項 */
+/** 一行：左邊名稱、右邊控制項（跟 `NumField` 一樣） */
 export function Field(props: { label: string; children: ReactNode }) {
   return (
     <div className="dc-field">
@@ -279,7 +311,7 @@ export function PaperColors(props: { value: PaperColor | undefined; onPick: (c: 
 }
 
 /**
- * 浮在 body 上的選單（檢閱器會捲動、裁掉超出的部分）：跟 anchor 右邊對齊，下面放不下就放上面，
+ * 浮在 body 上的選單（樣式列的面板會捲動、裁掉超出的部分）：跟 anchor 右邊對齊，下面放不下就放上面，
  * 都放不下就貼著視窗底；選單長高或捲動時重算。點外面、按 Esc 關掉。
  */
 function useFloating(open: boolean, close: () => void, anchor: RefObject<HTMLElement | null>, menu: RefObject<HTMLElement | null>) {
@@ -506,50 +538,18 @@ const MARKS = [
   { mark: "sub", title: "Subscript (Ctrl+,)", icon: <span className="fb-script">x<sub>2</sub></span> },
 ] as const;
 
-const LISTS: { id: BlockType; label: string }[] = [
+export const LISTS: { id: BlockType; label: string }[] = [
   { id: "paragraph", label: "None" },
   { id: "bullet", label: "Bullet" },
   { id: "ordered", label: "Numbered" },
   { id: "todo", label: "Checklist" },
 ];
 
-/* ─── 檢閱器的 Format 分頁（參考 Pages／Keynote） ─── */
-
-/**
- * Format 檢閱器的分頁（Word 只有 Text 與 Layout，Text 分頁在 Word 叫「Style」，跟 Pages 一樣）：
- * - Text：段落樣式、字元樣式、字型（字型、字級、字距、粗斜體、底線、刪除線、上下標、顏色、螢光、程式碼、連結）、清除格式。
- *   規則只有一條：有選取文字就作用在選取的字，沒有就作用在整段（存在區塊樣式裡，`editor/blockStyle.ts`）。
- * - Layout：對齊、縮排、清單、間距（行距、段前、段後）、左右縮排、框線與底色（框線、圓角、內距、底色）。
- * - Style：簡報的投影片背景、物件的填色與框線（Word 沒有）。
- * - Arrange：物件的位置、大小、旋轉、對齊與上下層（只有簡報選了物件時有）。
- * 跟著游標所在（或選取）的段落；Word 和簡報共用。
- */
-export type FormatTab = "style" | "text" | "layout" | "arrange" | "pivot";
-
-/** 文件裡（浮動工具列的 Pivot、樞紐分析表的標題）要右邊打開 Format 的 Pivot 分頁 */
+/** 文件裡（浮動工具列的 Pivot、樞紐分析表的標題）要打開樣式列的 Pivot 面板（Word、簡報接） */
 export const PIVOT_PANEL_EVENT = "banyan:pivot-panel";
 
-const TAB_LABELS: Record<FormatTab, string> = { style: "Style", text: "Text", layout: "Layout", arrange: "Arrange", pivot: "Pivot" };
-
-/** 記住上次看的分頁（每種文件一份）；看的分頁這次沒有（例如沒選物件的 Arrange）就顯示第一個 */
-export function useFormatTab(key: string, initial: FormatTab = "text"): [FormatTab, (t: FormatTab) => void] {
-  const [tab, setTab] = usePanel<FormatTab>(`${key}-format-tab`, initial);
-  return [tab ?? initial, setTab];
-}
-
-/** 有分頁的 Format 檢閱器：tabs 是這次可以看的分頁（依順序）；沒有 Style 分頁時 Text 分頁叫「Style」（Pages 的叫法） */
-export function FormatInspector(props: { tabs: FormatTab[]; tab: FormatTab; onTab: (t: FormatTab) => void; children: (tab: FormatTab) => ReactNode }) {
-  const shown = props.tabs.includes(props.tab) ? props.tab : props.tabs[0];
-  const label = (t: FormatTab) => (t === "text" && !props.tabs.includes("style") ? "Style" : TAB_LABELS[t]);
-  return (
-    <Inspector title="Format" tabs={props.tabs.map((t) => ({ id: t, label: label(t) }))} tab={shown} onTab={(id) => props.onTab(id as FormatTab)}>
-      {props.children(shown)}
-    </Inspector>
-  );
-}
-
 /**
- * 選了一個嵌入的 Excel 表格時，Style 分頁換成表格的樣子（使用者：「把表格的樣式完全搬到Style中」，像 Pages 選了表格時的檢閱器）：
+ * 選了一個嵌入的 Excel 表格時樣式列的 Style／Text／Layout／Pivot 面板（使用者：「把表格的樣式完全搬到Style中」，像 Pages 選了表格時的檢閱器）：
  * 顏色、交錯列、字的大小、列高、欄寬列高的平均／最適。只改這個位置，Excel 不變（`EditorCommands.tableLook`）。
  */
 export function TableFormat(props: { st: Status; run: Run; part: TablePart | "pivot" }) {
@@ -558,7 +558,7 @@ export function TableFormat(props: { st: Status; run: Run; part: TablePart | "pi
   const ref = objectRef(st.table);
   const look = parseLook(ref?.opts ?? "");
   if (props.part === "pivot") {
-    // Pivot 分頁：樞紐分析的欄位清單（像 Excel 選了樞紐分析表時右邊的欄位窗格）
+    // Pivot 面板：樞紐分析的欄位清單（像 Excel 選了樞紐分析表時右邊的欄位窗格）
     const json = ref ? sheetSource(ref.doc) : undefined;
     if (!ref || json === undefined) return null;
     return (
@@ -602,7 +602,7 @@ function NeedText(props: { hint?: string }) {
   );
 }
 
-const canFormat = (st: Status) => st.active && (st.editing || st.selected > 0);
+export const canFormat = (st: Status) => st.active && (st.editing || st.selected > 0);
 
 /** 小的「⋯」選單：樣式的新增、更新、改名、刪除這類不常用的動作 */
 function MoreMenu(props: { label: string; items: { label: string; title?: string; disabled?: boolean; onClick: () => void }[] }) {
@@ -637,27 +637,14 @@ function MoreMenu(props: { label: string; items: { label: string; title?: string
  * 已存的樣式（每份文件都能用，`styleLibrary.ts`）。
  * change 一次改好樣式清單與所有文件裡用到它的區塊（restyle 對每個區塊樣式算出新的，null 是拿掉）。
  */
-export interface StyleLib {
-  styles: SavedStyle[];
-  change: (styles: SavedStyle[], restyle?: (v: BoxValue) => BoxValue | null) => void;
-}
+/** 粗斜體這類字元格式 */
+export type TextMark = "bold" | "italic" | "underline" | "strike";
 
 /**
- * Text 分頁（Word 叫 Style）：段落樣式、字元樣式、字型、清除格式。
- * 粗斜體、底線、刪除線與文字顏色：有選取文字就作用在選取的字，沒有就作用在整段。
+ * 文字格式的共同規則（下方的樣式列 `DocStyleBar` 與它的面板共用）：
+ * 有選取文字就作用在選取的字，沒有就作用在整段（區塊樣式）。
  */
-export function TextFormat(props: {
-  st: Status;
-  run: Run;
-  styles: ParaStyle[];
-  lib?: StyleLib;
-  code?: boolean;
-  hint?: string;
-  /** 內文沒有設定字級時的大小（pt，Word 的版面設定）；顯示在字級欄裡 */
-  baseSize?: number;
-}) {
-  const { st, run } = props;
-  if (!canFormat(st)) return <NeedText hint={props.hint} />;
+export function textTools(st: Status, run: Run) {
   const sel = st.editing && st.textSel;
   const rich = st.active && st.editing && st.formattable;
   const m = st.marks;
@@ -666,14 +653,70 @@ export function TextFormat(props: {
   /** 標題本來就是粗體：整段的粗體按鈕對標題是切換成「一般」 */
   const heading = st.type === "h1" || st.type === "h2" || st.type === "h3";
   const paraBold = s.weight ? s.weight === "bold" : heading;
-  const many = !st.editing && st.selected > 1;
-  /** 粗斜體、底線、刪除線：有選取作用在選取的字，沒有就是整段 */
-  const toggle = (mark: "bold" | "italic" | "underline" | "strike") => {
+  const toggle = (mark: TextMark) => {
     if (sel) return run((c) => c.mark(mark));
     if (mark === "bold") return set({ weight: paraBold ? (heading ? "normal" : undefined) : heading ? undefined : "bold" });
     set({ [mark]: !s[mark] || undefined });
   };
-  const on = (mark: "bold" | "italic" | "underline" | "strike") => (sel ? !!m?.[mark] : mark === "bold" ? paraBold : !!s[mark]);
+  const on = (mark: TextMark) => (sel ? !!m?.[mark] : mark === "bold" ? paraBold : !!s[mark]);
+  /** 文字顏色：選取的字或整段 */
+  const color = sel ? (m?.color ?? null) : ((s.color as Ink | undefined) ?? null);
+  const setColor = (c: Ink | null) => (sel ? run((x) => x.color("color", c)) : set({ color: c ?? undefined }));
+  return { sel, rich, m, s, set, heading, toggle, on, color, setColor };
+}
+
+/** 段落樣式選單目前的值（內建的 `t:類型`、已存的 `s:名稱`；都不是是 null）與顯示的名稱 */
+export function paraStyleNow(st: Status, styles: ParaStyle[], lib?: StyleLib) {
+  const saved = lib?.styles ?? [];
+  const cur = saved.find((x) => x.name === st.boxName) ?? null;
+  const builtIn = styles.find((s) => s.type === st.type);
+  const value = cur ? `s:${cur.name}` : !st.boxName && builtIn ? `t:${builtIn.type}` : null;
+  const label = cur
+    ? cur.name
+    : st.boxName
+      ? `${st.boxName} (missing)`
+      : builtIn
+        ? builtIn.label
+        : st.type === "bullet" || st.type === "ordered" || st.type === "todo"
+          ? "List"
+          : "Mixed";
+  return { cur, value, label, modified: !!cur && styleModified(saved, cur.name, st.box) };
+}
+
+/** 選段落樣式：`s:名稱` 套用已存的（有記段落類型就一起換），`t:類型` 換成內建的（清掉已存的樣式與整段自己改的字型等，版面的設定留著） */
+export function pickParaStyle(st: Status, run: Run, lib: StyleLib | undefined, id: string) {
+  if (id.startsWith("s:")) {
+    const x = lib?.styles.find((y) => y.name === id.slice(2));
+    if (x)
+      run((c) => {
+        c.box(() => ({ css: x.css, name: x.name }));
+        if (x.type && x.type !== st.type) c.turnInto(x.type);
+      });
+    return;
+  }
+  const t = id.slice(2) as BlockType;
+  run((c) => {
+    if (st.boxName) c.box(() => ({ css: "" }));
+    else if (st.box && formatBlockStyle(withoutChar(parseBlockStyle(st.box))) !== formatBlockStyle(parseBlockStyle(st.box)))
+      c.box((v) => ({ ...v, css: formatBlockStyle(withoutChar(parseBlockStyle(v.css))) }));
+    c.turnInto(t);
+  });
+}
+
+export interface StyleLib {
+  styles: SavedStyle[];
+  change: (styles: SavedStyle[], restyle?: (v: BoxValue) => BoxValue | null) => void;
+}
+
+/**
+ * 樣式列的 Styles 面板（以前檢閱器的 Style 分頁裡、樣式列上沒有的）：段落樣式（含新增、更新、改名、刪除）、
+ * 上下標、行內程式碼、連結、螢光、字元樣式、清除格式。字型、字級、粗斜體、顏色在樣式列上。
+ */
+export function TextMore(props: { st: Status; run: Run; styles: ParaStyle[]; lib?: StyleLib; code?: boolean; hint?: string }) {
+  const { st, run } = props;
+  if (!canFormat(st)) return <NeedText hint={props.hint} />;
+  const { sel, rich, m } = textTools(st, run);
+  const many = !st.editing && st.selected > 1;
   const saved = props.lib?.styles.find((x) => x.name === st.boxName);
   return (
     <>
@@ -683,37 +726,7 @@ export function TextFormat(props: {
         </Section>
       )}
       <ParagraphStyles st={st} run={run} styles={props.styles} lib={props.lib} />
-      <Section title="Font">
-        <Popup
-          label="Font"
-          value={s.font ?? ""}
-          options={[{ id: "", label: "Default" }, ...BLOCK_FONTS.map((f) => ({ id: f.css, label: f.label, render: <span style={{ fontFamily: f.css }}>{f.label}</span> }))]}
-          onPick={(font) => set({ font: font || undefined })}
-        />
-        <div className="dc-nums">
-          <SizeField
-            label="Size (pt)"
-            value={s.size}
-            placeholder={props.baseSize && !heading ? String(props.baseSize) : "Default"}
-            onSet={(size) => set({ size: size || undefined })}
-          />
-          <PtField label="Spacing (pt)" value={s.tracking} step={0.5} onSet={(tracking) => set({ tracking: tracking || undefined })} />
-        </div>
-        <div className="dc-row dc-font-row">
-          <Seg label="Character style">
-            {(MARKS.slice(0, 4) as unknown as { mark: "bold" | "italic" | "underline" | "strike"; title: string; icon: ReactNode }[]).map((x) => (
-              <SegBtn key={x.mark} title={`${x.title}${sel ? "" : " — whole paragraph"}`} on={on(x.mark)} disabled={sel && !rich} onClick={() => toggle(x.mark)}>
-                {x.icon}
-              </SegBtn>
-            ))}
-          </Seg>
-          <ColorWell
-            kind="color"
-            value={sel ? (m?.color ?? null) : ((s.color as Ink | undefined) ?? null)}
-            title={sel ? "Text color" : "Text color — whole paragraph"}
-            onPick={(c) => (sel ? run((x) => x.color("color", c)) : set({ color: c ?? undefined }))}
-          />
-        </div>
+      <Section title="Text">
         <div className="dc-row dc-font-row">
           <Seg label="More text styles">
             {MARKS.slice(4).map((x) => (
@@ -732,8 +745,7 @@ export function TextFormat(props: {
           </Seg>
           <ColorWell kind="highlight" value={m?.highlight ?? null} disabled={!sel || !rich} title="Highlight (select some text)" onPick={(c) => run((x) => x.color("highlight", c))} />
         </div>
-        <p className="dc-note">{sel ? "Changes apply to the selected text." : "Nothing selected: changes apply to the whole paragraph."}</p>
-        {/* 字元樣式放在 Font 最下面（參考 Pages 的 Font 區塊） */}
+        {/* 字元樣式（參考 Pages 的 Font 區塊最下面） */}
         <CharStyles st={st} run={run} text={rich} />
       </Section>
       <Section>
@@ -765,15 +777,10 @@ function ParagraphStyles(props: { st: Status; run: Run; styles: ParaStyle[]; lib
   const { st, run, lib } = props;
   const [naming, setNaming] = useState<"new" | "rename" | null>(null);
   const saved = lib?.styles ?? [];
-  const cur = saved.find((x) => x.name === st.boxName) ?? null;
-  const modified = !!cur && styleModified(saved, cur.name, st.box);
-  const builtIn = props.styles.find((s) => s.type === st.type);
+  const now = paraStyleNow(st, props.styles, lib);
+  const { cur, modified } = now;
   const clsOf = (t?: BlockType) => props.styles.find((s) => s.type === t)?.cls ?? "s-body";
-  const apply = (x: SavedStyle) =>
-    run((c) => {
-      c.box(() => ({ css: x.css, name: x.name }));
-      if (x.type && x.type !== st.type) c.turnInto(x.type);
-    });
+  const apply = (x: SavedStyle) => pickParaStyle(st, run, lib, `s:${x.name}`);
   const update = () => {
     if (!lib || !cur) return;
     const css = formatBlockStyle(parseBlockStyle(st.box));
@@ -806,10 +813,8 @@ function ParagraphStyles(props: { st: Status; run: Run; styles: ParaStyle[]; lib
         <Popup
           big
           label="Paragraph style"
-          value={cur ? `s:${cur.name}` : !st.boxName && builtIn ? `t:${builtIn.type}` : null}
-          placeholder={
-            st.boxName ? `${st.boxName} (missing)` : st.type === "bullet" || st.type === "ordered" || st.type === "todo" ? "List" : "Mixed"
-          }
+          value={now.value}
+          placeholder={now.label}
           options={[
             ...props.styles.map((s) => ({ id: `t:${s.type}`, label: s.label, render: <span className={`dc-style ${s.cls}`}>{s.label}</span> })),
             ...saved.map((x) => ({
@@ -823,21 +828,7 @@ function ParagraphStyles(props: { st: Status; run: Run; styles: ParaStyle[]; lib
               ),
             })),
           ]}
-          onPick={(id) => {
-            if (id.startsWith("s:")) {
-              const x = saved.find((y) => y.name === id.slice(2));
-              if (x) apply(x);
-              return;
-            }
-            const t = id.slice(2) as BlockType;
-            run((c) => {
-              // 套用內建的段落樣式：清掉已存的樣式，以及整段自己改的字型、字級、粗細等（版面的設定留著）
-              if (st.boxName) c.box(() => ({ css: "" }));
-              else if (st.box && formatBlockStyle(withoutChar(parseBlockStyle(st.box))) !== formatBlockStyle(parseBlockStyle(st.box)))
-                c.box((v) => ({ ...v, css: formatBlockStyle(withoutChar(parseBlockStyle(v.css))) }));
-              c.turnInto(t);
-            });
-          }}
+          onPick={(id) => pickParaStyle(st, run, lib, id)}
         />
         {lib && (
           <MoreMenu
@@ -899,6 +890,7 @@ function CharStyles(props: { st: Status; run: Run; text: boolean }) {
         underline: m?.underline || undefined,
         strike: m?.strike || undefined,
         color: m?.color ?? undefined,
+        tracking: m?.tracking ?? undefined,
       }),
     );
     changeCharStyles([...list, { name, css }]);
@@ -963,8 +955,8 @@ function CharStyles(props: { st: Status; run: Run; text: boolean }) {
             onPick={(font) => edit({ font: font || undefined })}
           />
           <div className="dc-nums">
-            <PtField label="Size (pt)" value={s.size} placeholder="Same" onSet={(size) => edit({ size: size || undefined })} />
-            <PtField label="Spacing (pt)" value={s.tracking} step={0.5} onSet={(tracking) => edit({ tracking: tracking || undefined })} />
+            <PtField label="Size" value={s.size} placeholder="Same" base={11} onSet={(size) => edit({ size: size || undefined })} />
+            <PtField label="Spacing" value={s.tracking} step={0.5} min={-5} max={20} onSet={(tracking) => edit({ tracking: tracking || undefined })} />
           </div>
           <div className="dc-row dc-font-row">
             <Seg label="Character style look">
@@ -990,10 +982,10 @@ function CharStyles(props: { st: Status; run: Run; text: boolean }) {
 }
 
 /**
- * Layout 分頁（參考 Pages 的 Layout）：對齊與縮排、清單、間距（行距、段前、段後）、
- * 左右縮排、框線與底色（底色、框線、圓角、內距）。空白的欄位跟著文件的預設。
+ * 樣式列的 Layout 面板（樣式列上的對齊、清單種類、間距、縮排按鈕以外的，參考 Pages 的 Layout）：
+ * 清單這一層的符號或編號格式、左右與首行縮排、框線與底色（底色、框線、圓角、內距）。空白的欄位跟著文件的預設。
  */
-export function LayoutFormat(props: { st: Status; run: Run; checklist?: boolean; shading?: boolean; hint?: string }) {
+export function LayoutMore(props: { st: Status; run: Run; shading?: boolean; hint?: string }) {
   const { st, run } = props;
   if (!canFormat(st)) return <NeedText hint={props.hint} />;
   const listType = LISTS.some((l) => l.id === st.type) ? st.type : "paragraph";
@@ -1008,56 +1000,69 @@ export function LayoutFormat(props: { st: Status; run: Run; checklist?: boolean;
   };
   return (
     <>
-      <Section title="Alignment">
-        <div className="dc-row">
-          <Seg label="Alignment">
-            <SegBtn title="Align left" on={st.align === "left"} onClick={() => run((c) => c.align("left"))}>
-              <AlignLeftIcon />
-            </SegBtn>
-            <SegBtn title="Center" on={st.align === "center"} onClick={() => run((c) => c.align("center"))}>
-              <AlignCenterIcon />
-            </SegBtn>
-            <SegBtn title="Align right" on={st.align === "right"} onClick={() => run((c) => c.align("right"))}>
-              <AlignRightIcon />
-            </SegBtn>
-          </Seg>
-          <Seg label="Indent">
-            <SegBtn title="Decrease indent (Shift+Tab)" onClick={() => run((c) => c.indent(true))}>
-              <OutdentIcon />
-            </SegBtn>
-            <SegBtn title="Increase indent (Tab)" onClick={() => run((c) => c.indent(false))}>
-              <IndentIcon />
-            </SegBtn>
-          </Seg>
-        </div>
-      </Section>
+      {(listType === "bullet" || listType === "ordered") && st.listLevel >= 0 && (
       <Section title="Bullets & Lists">
-        <Popup
-          label="Bullets and lists"
-          value={listType as BlockType}
-          options={LISTS.filter((l) => props.checklist || l.id !== "todo").map((l) => ({ id: l.id, label: l.label }))}
-          onPick={(t) => run((c) => c.turnInto(t))}
-        />
+        {/* 項目符號清單：這一層的符號（只改這一層，子清單不動；`numbering.ts` 的 BULLETS） */}
+        {listType === "bullet" && st.listLevel >= 0 && (() => {
+          const level = st.listLevel;
+          const cur = levelBullets(s)[level];
+          return (
+            <>
+              <Field label={`Level ${level + 1}`}>
+                <Popup
+                  label="Bullet style"
+                  value={cur}
+                  options={BULLETS.map((b) => ({ id: b.id, label: `${b.glyph}  ${b.label}` }))}
+                  onPick={(b) => run((c) => c.box((v) => ({ ...v, css: setListBullet(v.css, level, b) })))}
+                />
+              </Field>
+              {cur !== defaultBullet(level) && (
+                <button className="dp-btn" onClick={() => run((c) => c.box((v) => ({ ...v, css: setListBullet(v.css, level, undefined) })))}>
+                  Reset level {level + 1}
+                </button>
+              )}
+            </>
+          );
+        })()}
+        {/* 有編號的清單：這一層的編號格式（種類＋標點；只改這一層，子清單不動；存在包住清單的區塊樣式裡，`numbering.ts`） */}
+        {listType === "ordered" && st.listLevel >= 0 && (() => {
+          const level = st.listLevel;
+          const cur = levelFormats(s)[level];
+          const { kind, punct } = splitFormat(cur)!;
+          const setLevel = (f: NumFormat) => run((c) => c.box((v) => ({ ...v, css: setListLevel(v.css, level, f) })));
+          return (
+            <>
+              <Field label={`Level ${level + 1}`}>
+                <Popup
+                  label="Number format"
+                  value={kind}
+                  options={NUM_KINDS.map((k) => ({ id: k.id, label: `${formatSample(numFormat(k.id, punct))}  ${k.label}` }))}
+                  onPick={(k) => setLevel(numFormat(k, punct))}
+                />
+              </Field>
+              <Field label="Punctuation">
+                <Popup
+                  label="Number punctuation"
+                  value={punct}
+                  options={NUM_PUNCTS.map((p) => ({ id: p.id, label: formatSample(numFormat(kind, p.id)) }))}
+                  onPick={(p) => setLevel(numFormat(kind, p))}
+                />
+              </Field>
+              {cur !== defaultFormat(level) && (
+                <button className="dp-btn" onClick={() => run((c) => c.box((v) => ({ ...v, css: setListLevel(v.css, level, undefined) })))}>
+                  Reset level {level + 1}
+                </button>
+              )}
+            </>
+          );
+        })()}
       </Section>
-      <Section title="Spacing">
-        <Field label="Line">
-          <Popup
-            label="Line spacing"
-            value={s.line ?? 0}
-            options={[{ id: 0, label: "Default" }, ...LINE_SPACINGS.map((l) => ({ id: l, label: String(l) }))]}
-            onPick={(line) => set({ line: line || undefined })}
-          />
-        </Field>
-        <div className="dc-nums">
-          <PtField label="Before (pt)" value={s.margin ? margin[0] : undefined} onSet={side(0)} />
-          <PtField label="After (pt)" value={s.margin ? margin[2] : undefined} onSet={side(2)} />
-        </div>
-      </Section>
+      )}
       <Section title="Indents">
         <div className="dc-nums">
-          <PtField label="Left (pt)" value={s.margin ? margin[3] : undefined} onSet={side(3)} />
-          <PtField label="Right (pt)" value={s.margin ? margin[1] : undefined} onSet={side(1)} />
-          <PtField label="First line (pt)" value={s.firstLine} onSet={(firstLine) => set({ firstLine: firstLine || undefined })} />
+          <PtField label="Left" value={s.margin ? margin[3] : undefined} onSet={side(3)} />
+          <PtField label="Right" value={s.margin ? margin[1] : undefined} onSet={side(1)} />
+          <PtField label="First line" value={s.firstLine} onSet={(firstLine) => set({ firstLine: firstLine || undefined })} />
         </div>
       </Section>
       <Section title="Border & Fill">
@@ -1100,8 +1105,8 @@ export function LayoutFormat(props: { st: Status; run: Run; checklist?: boolean;
           />
         </Field>
         <div className="dc-nums">
-          <PtField label="Border (pt)" value={s.border} step={0.5} onSet={(border) => set({ border: border || undefined })} />
-          <PtField label="Corners (pt)" value={s.radius} onSet={(radius) => set({ radius: radius || undefined })} />
+          <PtField label="Border" value={s.border} step={0.5} onSet={(border) => set({ border: border || undefined })} />
+          <PtField label="Corners" value={s.radius} onSet={(radius) => set({ radius: radius || undefined })} />
         </div>
         <SidesField label="Padding" value={s.padding} onSet={(padding) => set({ padding })} />
       </Section>
@@ -1135,73 +1140,142 @@ function NameInput(props: { initial: string; onDone: (name: string) => void }) {
 }
 
 /** 數字輸入（pt）：Enter 或離開時套用，空白是拿掉這一項，Esc 還原；上下鍵加減（Shift 一次 10） */
-function PtField(props: { label: string; value: number | undefined; placeholder?: string; step?: number; onSet: (v: number | undefined) => void }) {
-  const shown = props.value === undefined ? "" : String(props.value);
-  const [v, setV] = useState(shown);
-  useEffect(() => setV(shown), [shown]);
-  const done = () => {
-    const t = v.trim();
-    if (t === shown) return;
-    if (t === "") return props.onSet(undefined);
-    const n = Number(t);
-    if (Number.isFinite(n) && n >= 0) props.onSet(n);
-    else setV(shown);
+/**
+ * 間距：下方樣式列的 Spacing 選單（使用者：「換行間距放進樣式列」）。
+ * 行距、段前、段後、換行處（Shift+Enter 的地方，`breakGap`）是整段的區塊樣式；
+ * 字距跟文字顏色一樣：有選取文字作用在選取的字（輸入框拿到焦點前用 `keepSel` 記住選取），沒有就是整段。
+ */
+export function SpacingFields(props: { st: Status; run: Run }) {
+  const { st, run } = props;
+  const restoreSel = useRef<(() => void) | null>(null);
+  const { sel, rich, m, s, set } = textTools(st, run);
+  const margin: Sides = s.margin ?? [0, 0, 0, 0];
+  const side = (i: number) => (n: number | undefined) => {
+    const next = [...margin] as Sides;
+    next[i] = n ?? 0;
+    set({ margin: next });
   };
   return (
-    <label className="dc-num">
-      <input
-        value={v}
-        inputMode="decimal"
-        placeholder={props.placeholder ?? "0"}
-        onChange={(e) => setV(e.target.value)}
-        onBlur={done}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") done();
-          if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-            e.preventDefault();
-            const d = (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : (props.step ?? 1));
-            props.onSet(Math.max(0, +((props.value ?? 0) + d).toFixed(2)));
-          }
-          if (e.key === "Escape") setV(shown);
-        }}
-        aria-label={props.label}
-      />
-      <span>{props.label}</span>
-    </label>
+    <div className="doc-bar-spacing">
+      <Field label="Line">
+        <Seg label="Line spacing">
+          {[0, ...LINE_SPACINGS].map((l) => (
+            <SegBtn key={l} title={l ? `Line spacing ${l}` : "Default line spacing"} on={(s.line ?? 0) === l} onClick={() => set({ line: l || undefined })}>
+              {l || "Auto"}
+            </SegBtn>
+          ))}
+        </Seg>
+      </Field>
+      <div className="dc-nums">
+        <NumField
+          label="Line"
+          title="Line spacing (times the font's normal line height)"
+          value={s.line}
+          placeholder="Auto"
+          base={1}
+          step={0.05}
+          min={0.5}
+          max={5}
+          unit="×"
+          empty
+          onSet={(line) => set({ line })}
+        />
+      </div>
+      <div className="dc-nums">
+        <PtField label="Before" title="Space before the paragraph" value={s.margin ? margin[0] : undefined} onSet={side(0)} />
+        <PtField label="After" title="Space after the paragraph" value={s.margin ? margin[2] : undefined} onSet={side(2)} />
+      </div>
+      <div className="dc-nums">
+        <PtField
+          label="Line break"
+          title="Extra space where a line breaks inside the paragraph (Shift+Enter); wrapped lines stay as they are"
+          value={s.breakGap}
+          onSet={(breakGap) => set({ breakGap: breakGap || undefined })}
+        />
+        {sel ? (
+          <PtField
+            label="Character"
+            title="Character spacing — selected text"
+            value={m?.tracking ?? undefined}
+            placeholder={s.tracking ? String(s.tracking) : "0"}
+            step={0.5}
+            min={-5}
+            max={20}
+            disabled={!rich}
+            onGrab={() => run((c) => (restoreSel.current = c.keepSel()))}
+            onSet={(pt) =>
+              run((c) => {
+                // 輸入框拿走了焦點：先把選取的文字放回去，再套用
+                restoreSel.current?.();
+                restoreSel.current = null;
+                c.tracking(pt || null);
+              })
+            }
+          />
+        ) : (
+          <PtField
+            label="Character"
+            title="Character spacing — whole paragraph"
+            value={s.tracking}
+            step={0.5}
+            min={-5}
+            max={20}
+            onSet={(tracking) => set({ tracking: tracking || undefined })}
+          />
+        )}
+      </div>
+      {(st.inList || st.childGap !== null) && <ListGapFields st={st} s={s} set={set} run={run} />}
+    </div>
   );
 }
 
-/** 常用字級（Style → Font 的下拉清單） */
-export const FONT_SIZES = [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 60, 72];
-
-/** 字級：可以直接打數字（↑↓ 加減 1），也可以從 ▾ 的清單挑；Default 是拿掉 */
-function SizeField(props: { label: string; value: number | undefined; placeholder: string; onSet: (v: number | undefined) => void }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useOutside(ref, open, () => setOpen(false));
-  const pick = (v: number | undefined) => {
-    setOpen(false);
-    props.onSet(v);
-  };
+/**
+ * 清單項目之間（整份清單一組，存在包住清單的區塊樣式；使用者：「可以調整子物件之間的間隔 列表如是」）
+ * 與父區塊自己的子區塊之間（`childGap.ts`；使用者：「父物件 可以調整其子物件們之間的間距」）的間距。
+ * Spacing 選單在清單裡、或游標所在的區塊有子區塊時出現；日記、頁面的區塊選單是 `Editor.tsx` 的 Spacing ▸。
+ */
+export function ListGapFields(props: { st: Status; s: BlockStyle; set: (patch: Partial<BlockStyle>) => void; run: Run }) {
+  const { st, s, set, run } = props;
   return (
-    <div className="dc-size" ref={ref}>
-      <div className="dc-size-box">
-        <PtField label={props.label} value={props.value} placeholder={props.placeholder} onSet={props.onSet} />
-        <button className="dc-size-open" title="Font sizes" aria-label="Font sizes" aria-expanded={open} onMouseDown={(e) => e.preventDefault()} onClick={() => setOpen((v) => !v)}>
-          <span className="dc-caret">⌄</span>
-        </button>
-      </div>
-      {open && (
-        <div className="popover dc-menu dc-size-menu" role="menu">
-          <MenuItem label="Default" hint={props.placeholder === "Default" ? undefined : `${props.placeholder} pt`} current={props.value === undefined} onClick={() => pick(undefined)} />
-          {FONT_SIZES.map((n) => (
-            <MenuItem key={n} label={`${n} pt`} current={props.value === n} onClick={() => pick(n)} />
-          ))}
-        </div>
+    <div className="dc-nums">
+      {st.inList && (
+        <PtField label="Items" title="Space between the items of this list" value={s.itemGap} onSet={(itemGap) => set({ itemGap: itemGap || undefined })} />
+      )}
+      {st.childGap !== null && (
+        <PtField
+          label="Children"
+          title="Space between this block's own children (its sub-items and paragraphs, or its indented blocks)"
+          value={st.childGap || undefined}
+          onSet={(pt) => run((c) => c.childGap(pt || undefined))}
+        />
       )}
     </div>
   );
 }
+
+/**
+ * 數字欄（pt）：共用的 `NumField`（左邊名稱、右邊數值，左右拖改數值）；清空是拿掉這一項。
+ * 作用在選取的文字的欄位給 `onGrab`（點進去打字前記住選取；拖曳不拿走焦點，用不到）。
+ */
+export function PtField(props: {
+  label: string;
+  value: number | undefined;
+  placeholder?: string;
+  /** 沒有值時從多少開始拖 */
+  base?: number;
+  step?: number;
+  min?: number;
+  max?: number;
+  title?: string;
+  disabled?: boolean;
+  onGrab?: () => void;
+  onSet: (v: number | undefined) => void;
+}) {
+  return <NumField {...props} min={props.min ?? 0} max={props.max ?? 1000} unit="pt" empty />;
+}
+
+/** 字級選單的級距（pt；樣式列的字級選單上方也可以直接打） */
+export const FONT_SIZES = [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 60, 72];
 
 /** 畫面上的順序：上、下、左、右（排成 2×2）；i 是 Sides 裡的位置 */
 const SIDE_FIELDS = [
@@ -1223,7 +1297,7 @@ function SidesField(props: { label: string; value: Sides | undefined; onSet: (v:
   return (
     <div className="dc-sides" role="group" aria-label={props.label}>
       <div className="dc-sides-head">
-        <span>{props.label} (pt)</span>
+        <span>{props.label}</span>
         <button
           className={`dc-link${showLinked ? " on" : ""}`}
           title={showLinked ? "Set each side separately" : "Use one value for all sides"}
@@ -1266,10 +1340,10 @@ function SidesField(props: { label: string; value: Sides | undefined; onSet: (v:
 
 const LINE_SPACINGS = [1, 1.15, 1.5, 2, 2.5, 3];
 
-/** 手機大小的視窗：檢閱器蓋在文件上（desk.css），一開始收起來、也不記住開關 */
+/** 手機大小的視窗：側欄蓋在文件上（desk.css），一開始收起來、也不記住開關 */
 const narrowScreen = () => typeof window !== "undefined" && window.innerWidth < 760;
 
-/** 檢閱器（或側欄）開著哪一個（記住，下次打開一樣；手機大小的視窗不記） */
+/** 側欄（大綱、縮圖、文件清單）開著哪一個（記住，下次打開一樣；手機大小的視窗不記） */
 export function usePanel<T extends string>(key: string, initial: T | null): [T | null, (p: T | null) => void] {
   const [panel, setPanelRaw] = useState<T | null>(() => {
     if (narrowScreen()) return null;

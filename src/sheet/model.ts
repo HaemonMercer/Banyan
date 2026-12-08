@@ -10,9 +10,44 @@ import { mapRefs, parseNumber, type Ref } from "./formula";
  * - 插入、刪除列欄時，整本活頁簿裡指向這個表格的公式參照一起改（`shiftRefs`）。
  */
 
-export type Fmt = "auto" | "number" | "currency" | "percent" | "date" | "checkbox" | "stars" | "text" | "popup";
+export type Fmt =
+  | "auto"
+  | "number"
+  | "currency"
+  | "percent"
+  | "fraction"
+  | "base"
+  | "scientific"
+  | "text"
+  | "date"
+  | "duration"
+  | "checkbox"
+  | "stars"
+  | "slider"
+  | "stepper"
+  | "popup";
 export type Align = "left" | "center" | "right";
 export type VAlign = "top" | "middle" | "bottom";
+/** 負數的寫法：-1,234、紅色 -1,234、(1,234)、紅色 (1,234)（沒有：貨幣是紅色、其他是減號） */
+export const NEG_STYLES = ["minus", "red", "paren", "redparen"] as const;
+export type NegStyle = (typeof NEG_STYLES)[number];
+/** 日期的寫法（沒有：Dec 8, 2026）；time＝只有時間 */
+export const DATE_STYLES = ["medium", "short", "long", "iso", "us", "eu", "time"] as const;
+export type DateStyle = (typeof DATE_STYLES)[number];
+/** 時間的寫法（沒有：有時間才寫、24 小時制） */
+export const TIME_STYLES = ["none", "24", "12"] as const;
+export type TimeStyle = (typeof TIME_STYLES)[number];
+/** 星等最多幾顆（沒有：5） */
+export const STARS_MAX = 10;
+/** 分數的精確度：最多 1／2／3 位數的分母，或固定的分母（二分之幾…百分之幾）；沒有：最多 1 位數 */
+export const FRAC_STYLES = ["1d", "2d", "3d", "2", "4", "8", "16", "10", "100"] as const;
+export type FracStyle = (typeof FRAC_STYLES)[number];
+/** 時間長度的寫法：1:30:00、1h 30m、1 hour 30 minutes（沒有：short） */
+export const DUR_STYLES = ["clock", "short", "long"] as const;
+export type DurStyle = (typeof DUR_STYLES)[number];
+/** 時間長度的單位，大到小（`dmax`～`dmin`；都沒有＝自動：只寫不是 0 的） */
+export const DUR_UNITS = ["w", "d", "h", "m", "s"] as const;
+export type DurUnit = (typeof DUR_UNITS)[number];
 /** 框線：工具列的選項；存在格子上的是 `bd`（t、r、b、l 四邊的字母） */
 export const BORDERS = ["all", "outer", "inner", "top", "bottom", "left", "right", "none"] as const;
 export type BorderMode = (typeof BORDERS)[number];
@@ -23,8 +58,28 @@ export interface Style {
   dec?: number;
   /** 貨幣符號 */
   cur?: string;
-  /** 千分位 */
+  /** 千分位（沒有：貨幣有、其他沒有） */
   sep?: boolean;
+  /** 負數的寫法（數字、貨幣、百分比） */
+  neg?: NegStyle;
+  /** 日期、時間的寫法（Date & Time） */
+  df?: DateStyle;
+  tf?: TimeStyle;
+  /** 星等最多幾顆 */
+  max?: number;
+  /** 分數的精確度 */
+  frac?: FracStyle;
+  /** 數系：幾進位（2–36，沒有：2）與最少幾位數（前面補 0） */
+  base?: number;
+  places?: number;
+  /** 時間長度：寫法與單位範圍 */
+  dur?: DurStyle;
+  dmax?: DurUnit;
+  dmin?: DurUnit;
+  /** 滑桿、步進器的最小、最大、間距（沒有：0、100、1） */
+  lo?: number;
+  hi?: number;
+  step?: number;
   b?: boolean;
   i?: boolean;
   u?: boolean;
@@ -48,8 +103,6 @@ export interface Style {
 export interface Cell {
   v: string;
   s?: Style;
-  /** 附註（滑過格子顯示，右上角有紅色三角形） */
-  n?: string;
 }
 
 export const THEMES = ["gray", "blue", "green", "orange", "red", "purple"] as const;
@@ -142,8 +195,24 @@ export interface Table {
   hideC?: number[];
 }
 
-export const CHART_TYPES = ["column", "bar", "line", "area", "pie"] as const;
+/** 圖表種類（參考 Numbers：直條、橫條、折線、區域各有堆疊的，圓餅、環圈、散佈圖） */
+export const CHART_TYPES = ["column", "column-stack", "bar", "bar-stack", "line", "area", "area-stack", "pie", "donut", "scatter"] as const;
 export type ChartType = (typeof CHART_TYPES)[number];
+/** 圖表的配色（顏色在 `chart.ts` 的 `CHART_PALETTES`） */
+export const CHART_PALETTE_NAMES = ["default", "bright", "pastel", "earth", "green", "gray"] as const;
+export type ChartPalette = (typeof CHART_PALETTE_NAMES)[number];
+/** 數值標籤：不寫、數值、百分比（只有圓餅、環圈） */
+export const CHART_LABELS = ["none", "value", "percent"] as const;
+export type ChartLabels = (typeof CHART_LABELS)[number];
+/** 圖例的位置 */
+export const LEGEND_AT = ["top", "bottom", "right"] as const;
+export type LegendAt = (typeof LEGEND_AT)[number];
+/** 填色：實心（預設）、外框（淡色＋邊線，像 Google 試算表的框線）、漸層（像 Numbers 的漸層樣式） */
+export const CHART_FILLS = ["solid", "outline", "gradient"] as const;
+export type ChartFill = (typeof CHART_FILLS)[number];
+/** 背景：卡片（預設，白底細框）、無（像 Numbers 預設：沒有背景與框）、深色 */
+export const CHART_BGS = ["card", "none", "dark"] as const;
+export type ChartBg = (typeof CHART_BGS)[number];
 
 export interface Chart {
   id: string;
@@ -162,7 +231,73 @@ export interface Chart {
   legend: boolean;
   /** true：每一列是一組數列；false：每一欄是一組 */
   byRow: boolean;
+  /**
+   * 範圍裡不畫的數列（數列那個方向的列號或欄號，`byRow` 是列、否則是欄）：Numbers 的 Edit Data References
+   * 可以拿掉一組數列、加入不相連的欄；範圍仍是一個長方形，中間不要的記在這裡（`chart.ts` 的 `chartRefs`）。沒有＝全部都畫
+   */
+  skip?: number[];
+  /** 以下沒有＝預設：配色 default、圖例在下面、有格線、數值標籤（圓餅、環圈是百分比，其他不寫）、數值軸自動 */
+  palette?: ChartPalette;
+  legendAt?: LegendAt;
+  /** false：不畫格線 */
+  grid?: boolean;
+  labels?: ChartLabels;
+  /** 數值軸的最小、最大（散佈圖是 y 軸） */
+  yMin?: number;
+  yMax?: number;
+  /** 外觀（參考 Numbers、Excel、Google 試算表）：填色、背景 */
+  fill?: ChartFill;
+  bg?: ChartBg;
+  /** 長條外端的圓角（0–100：長條寬度一半的百分之幾；沒有＝直角，像 Excel、Numbers、Google 試算表的預設） */
+  corners?: number;
+  /** 長條之間的間距（長條寬度的百分之幾，像 Excel 的 Gap Width；沒有＝60） */
+  gap?: number;
+  /** 折線、區域、散佈圖的資料點（false：不畫） */
+  points?: boolean;
+  /** 折線、區域畫成平滑曲線 */
+  smooth?: boolean;
+  /*
+   * 座標軸（參考 Numbers 格式面板的 Axis：Value／Category）：y 是數值軸、x 是類別軸（散佈圖是 x 的數值）；
+   * 橫條圖的數值軸畫在下面、類別在左邊，存的還是 y／x。以下沒有＝預設。
+   */
+  /** 座標軸的名稱（沒有＝不畫） */
+  yTitle?: string;
+  xTitle?: string;
+  /** false：不寫刻度文字（數值）、類別標籤 */
+  yLabels?: boolean;
+  xLabels?: boolean;
+  /** 數值軸的線（預設：散佈圖有、其他沒有）；類別軸的線（基準線，false 不畫） */
+  yLine?: boolean;
+  xLine?: boolean;
+  /** 數值軸的次要格線（主要格線之間各一條） */
+  yMinor?: boolean;
+  /** 類別軸的格線（預設：散佈圖跟著 `grid`、其他沒有） */
+  xGrid?: boolean;
+  /** 數值軸分成幾格（Numbers 的 Major Steps；沒有＝自動找好看的刻度） */
+  ySteps?: number;
+  /** 數值軸刻度的格式（沒有＝跟來源一樣）與小數位數 */
+  yFmt?: AxisFmt;
+  yDec?: number;
+  /** 下方的標籤斜 45°、直 90°（Numbers 的 Label Angle） */
+  xAngle?: AxisAngle;
+  /** 散佈圖 x 軸的最小、最大 */
+  xMin?: number;
+  xMax?: number;
+  /** 數值軸用對數刻度（Numbers 的 Axis Scale: Logarithmic、Excel 的 Logarithmic scale；堆疊的圖表不適用） */
+  yLog?: boolean;
+  /** 刻度記號（Numbers 的 Tick Marks）：沒有＝不畫 */
+  yTicks?: TickMark;
+  xTicks?: TickMark;
 }
+
+/** 刻度記號：往外、往內、跨過軸線 */
+export const TICK_MARKS = ["none", "out", "in", "cross"] as const;
+export type TickMark = (typeof TICK_MARKS)[number];
+
+export const AXIS_FMTS = ["number", "currency", "percent", "scientific"] as const;
+export type AxisFmt = (typeof AXIS_FMTS)[number];
+export const AXIS_ANGLES = [0, 45, 90] as const;
+export type AxisAngle = (typeof AXIS_ANGLES)[number];
 
 export interface Sheet {
   id: string;
@@ -251,7 +386,7 @@ const intIn = (v: unknown, d: number, lo: number, hi: number) => Math.max(lo, Ma
 const strOr = (v: unknown, d: string) => (typeof v === "string" ? v : d);
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
-const FMTS: Fmt[] = ["auto", "number", "currency", "percent", "date", "checkbox", "stars", "text", "popup"];
+const FMTS: Fmt[] = ["auto", "number", "currency", "percent", "fraction", "base", "scientific", "text", "date", "duration", "checkbox", "stars", "slider", "stepper", "popup"];
 
 function parseStyle(raw: unknown): Style | undefined {
   const o = obj(raw);
@@ -259,7 +394,19 @@ function parseStyle(raw: unknown): Style | undefined {
   if (FMTS.includes(o.fmt as Fmt) && o.fmt !== "auto") s.fmt = o.fmt as Fmt;
   if (typeof o.dec === "number") s.dec = intIn(o.dec, 2, 0, 10);
   if (typeof o.cur === "string" && o.cur) s.cur = o.cur.slice(0, 4);
-  if (o.sep === true) s.sep = true;
+  if (typeof o.sep === "boolean") s.sep = o.sep;
+  if (NEG_STYLES.includes(o.neg as NegStyle)) s.neg = o.neg as NegStyle;
+  if (DATE_STYLES.includes(o.df as DateStyle)) s.df = o.df as DateStyle;
+  if (TIME_STYLES.includes(o.tf as TimeStyle)) s.tf = o.tf as TimeStyle;
+  if (typeof o.max === "number") s.max = intIn(o.max, 5, 1, STARS_MAX);
+  if (FRAC_STYLES.includes(o.frac as FracStyle)) s.frac = o.frac as FracStyle;
+  if (typeof o.base === "number") s.base = intIn(o.base, 2, 2, 36);
+  if (typeof o.places === "number") s.places = intIn(o.places, 0, 0, 32);
+  if (DUR_STYLES.includes(o.dur as DurStyle)) s.dur = o.dur as DurStyle;
+  if (DUR_UNITS.includes(o.dmax as DurUnit)) s.dmax = o.dmax as DurUnit;
+  if (DUR_UNITS.includes(o.dmin as DurUnit)) s.dmin = o.dmin as DurUnit;
+  for (const k of ["lo", "hi"] as const) if (typeof o[k] === "number" && Number.isFinite(o[k])) s[k] = o[k] as number;
+  if (typeof o.step === "number" && o.step > 0 && Number.isFinite(o.step)) s.step = o.step;
   if (o.b === true) s.b = true;
   if (o.i === true) s.i = true;
   if (o.u === true) s.u = true;
@@ -307,8 +454,8 @@ function parseTable(raw: unknown, i: number): Table {
     const cell: Cell = { v: strOr(c.v, "") };
     const s = parseStyle(c.s);
     if (s) cell.s = s;
-    if (typeof c.n === "string" && c.n.trim()) cell.n = c.n;
-    if (cell.v || cell.s || cell.n) cells[k] = cell;
+    // 舊版的附註（`n`）已經拿掉（2026-12-08），讀進來不留
+    if (cell.v || cell.s) cells[k] = cell;
   }
   const hr = intIn(o.hr, 1, 0, Math.min(5, rows));
   return {
@@ -396,7 +543,56 @@ function parseChart(raw: unknown): Chart | null {
     c1: intIn(o.c1, 0, 0, 200),
     legend: o.legend !== false,
     byRow: o.byRow === true,
+    ...skipOf(o),
+    ...(CHART_PALETTE_NAMES.includes(o.palette as ChartPalette) && o.palette !== "default" ? { palette: o.palette as ChartPalette } : {}),
+    ...(LEGEND_AT.includes(o.legendAt as LegendAt) && o.legendAt !== "bottom" ? { legendAt: o.legendAt as LegendAt } : {}),
+    ...(o.grid === false ? { grid: false } : {}),
+    ...(CHART_LABELS.includes(o.labels as ChartLabels) ? { labels: o.labels as ChartLabels } : {}),
+    ...(typeof o.yMin === "number" && Number.isFinite(o.yMin) ? { yMin: o.yMin } : {}),
+    ...(typeof o.yMax === "number" && Number.isFinite(o.yMax) ? { yMax: o.yMax } : {}),
+    ...(CHART_FILLS.includes(o.fill as ChartFill) && o.fill !== "solid" ? { fill: o.fill as ChartFill } : {}),
+    ...(CHART_BGS.includes(o.bg as ChartBg) && o.bg !== "card" ? { bg: o.bg as ChartBg } : {}),
+    ...(typeof o.corners === "number" && Number.isFinite(o.corners) && o.corners > 0 ? { corners: Math.max(0, Math.min(100, Math.round(o.corners))) } : {}),
+    ...(typeof o.gap === "number" && Number.isFinite(o.gap) ? { gap: Math.max(0, Math.min(500, Math.round(o.gap))) } : {}),
+    ...(o.points === false ? { points: false } : {}),
+    ...(o.smooth === true ? { smooth: true } : {}),
+    ...axisOf(o),
   };
+}
+
+/** `Chart` 的座標軸設定：跟預設一樣的不寫 */
+function axisOf(o: Record<string, unknown>): Partial<Chart> {
+  const out: Partial<Chart> = {};
+  const title = (v: unknown) => (typeof v === "string" && v.trim() ? v.slice(0, 120) : undefined);
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+  if (title(o.yTitle)) out.yTitle = title(o.yTitle);
+  if (title(o.xTitle)) out.xTitle = title(o.xTitle);
+  if (o.yLabels === false) out.yLabels = false;
+  if (o.xLabels === false) out.xLabels = false;
+  if (typeof o.yLine === "boolean") out.yLine = o.yLine;
+  if (o.xLine === false) out.xLine = false;
+  if (o.yMinor === true) out.yMinor = true;
+  if (typeof o.xGrid === "boolean") out.xGrid = o.xGrid;
+  if (num(o.ySteps) !== undefined) out.ySteps = Math.max(1, Math.min(20, Math.round(num(o.ySteps)!)));
+  if (AXIS_FMTS.includes(o.yFmt as AxisFmt)) out.yFmt = o.yFmt as AxisFmt;
+  if (num(o.yDec) !== undefined) out.yDec = Math.max(0, Math.min(6, Math.round(num(o.yDec)!)));
+  if (o.xAngle === 45 || o.xAngle === 90) out.xAngle = o.xAngle;
+  if (num(o.xMin) !== undefined) out.xMin = num(o.xMin);
+  if (num(o.xMax) !== undefined) out.xMax = num(o.xMax);
+  if (o.yLog === true) out.yLog = true;
+  if (TICK_MARKS.includes(o.yTicks as TickMark) && o.yTicks !== "none") out.yTicks = o.yTicks as TickMark;
+  if (TICK_MARKS.includes(o.xTicks as TickMark) && o.xTicks !== "none") out.xTicks = o.xTicks as TickMark;
+  return out;
+}
+
+/** `Chart.skip`：只留範圍裡數列方向的整數、排好不重複；全部都不畫時不算（至少畫一組） */
+function skipOf(o: Record<string, unknown>): { skip?: number[] } {
+  if (!Array.isArray(o.skip)) return {};
+  const byRow = o.byRow === true;
+  const lo = Number(byRow ? o.r0 : o.c0);
+  const hi = Number(byRow ? o.r1 : o.c1);
+  const skip = [...new Set(o.skip.filter((i): i is number => Number.isInteger(i) && i >= lo && i <= hi))].sort((a, b) => a - b);
+  return skip.length && skip.length < hi - lo + 1 ? { skip } : {};
 }
 
 export function parseWorkbook(json: string): Workbook {
@@ -494,7 +690,7 @@ function fixTable(t: Table): Table {
 function withCell(t: Table, r: number, c: number, cell: Cell | null): Table {
   const k = key(r, c);
   const cells = { ...t.cells };
-  if (cell && (cell.v || cell.n || (cell.s && Object.keys(cell.s).length))) cells[k] = cell;
+  if (cell && (cell.v || (cell.s && Object.keys(cell.s).length))) cells[k] = cell;
   else delete cells[k];
   return { ...t, cells };
 }
@@ -544,8 +740,8 @@ export function clearRange(wb: Workbook, tid: string, rect: Rect, styles = false
       for (let c = rect.c0; c <= rect.c1; c++) {
         const k = key(r, c);
         if (!cells[k]) continue;
-        if (styles || (!cells[k].s && !cells[k].n)) delete cells[k];
-        else cells[k] = { v: "", ...(cells[k].s ? { s: cells[k].s } : {}), ...(cells[k].n ? { n: cells[k].n } : {}) };
+        if (styles || !cells[k].s) delete cells[k];
+        else cells[k] = { v: "", s: cells[k].s };
       }
     return { ...t, cells };
   });
@@ -560,7 +756,8 @@ export function styleRange(wb: Workbook, tid: string, rect: Rect, patch: Partial
         const old = out.cells[key(r, c)];
         const s: Record<string, unknown> = { ...old?.s };
         for (const [k, v] of Object.entries(patch)) {
-          if (v === undefined || v === false || v === "") delete s[k];
+          // false 是拿掉（粗體這類開關）；只有千分位的 false 有意思（貨幣預設有千分位，false＝關掉）
+          if (v === undefined || (v === false && k !== "sep") || v === "") delete s[k];
           else s[k] = v;
         }
         if (s.fmt === "auto") delete s.fmt;
@@ -721,9 +918,11 @@ function shiftCharts(wb: Workbook, tid: string, axis: "row" | "col", at: number,
       charts: s.charts
         .map((ch) => {
           if (ch.table !== tid) return ch;
-          const out =
+          const out: Chart =
             axis === "row" ? { ...ch, r0: f(ch.r0, false), r1: f(ch.r1, true) } : { ...ch, c0: f(ch.c0, false), c1: f(ch.c1, true) };
-          return out;
+          if (!ch.skip || (axis === "row") !== ch.byRow) return out;
+          const skip = ch.skip.filter((i) => n > 0 || i < at || i >= at - n).map((i) => f(i, false));
+          return withSkip(out, skip);
         })
         .filter((ch) => ch.r1 >= ch.r0 && ch.c1 >= ch.c0),
     })),
@@ -817,6 +1016,151 @@ export function deleteCols(wb: Workbook, tid: string, at: number, n = 1): Workbo
       merges: shiftMerges(x.merges, "col", at, -n),
       hideC: shiftIdx(x.hideC, at, -n),
     };
+  });
+}
+
+/* ─── 資料格式不改標題 ─── */
+
+/** 資料格式（含小數位數、貨幣、千分位、負數、日期時間、星等、Pop-Up 的選項）的鍵：選整欄／整列時不套到標題、表尾 */
+export const FORMAT_KEYS: readonly (keyof Style)[] = ["fmt", "dec", "cur", "sep", "neg", "df", "tf", "max", "frac", "base", "places", "dur", "dmax", "dmin", "lo", "hi", "step", "opts"];
+export const isFormatPatch = (patch: Partial<Record<keyof Style, unknown>>) => Object.keys(patch).some((k) => (FORMAT_KEYS as readonly string[]).includes(k));
+
+/**
+ * 資料格式套用的範圍：選了整欄（上下頂到表格兩邊）就跳過標題列與表尾列，選了整列就跳過標題欄
+ * （全選兩個都跳過）。跳過之後沒有格子了就是 null。
+ */
+export function formatTarget(t: Pick<Table, "rows" | "cols" | "hr" | "hc" | "fr">, rect: Rect): Rect | null {
+  const wholeCols = rect.r0 === 0 && rect.r1 === t.rows - 1;
+  const wholeRows = rect.c0 === 0 && rect.c1 === t.cols - 1;
+  const out = { ...rect };
+  if (wholeCols) {
+    out.r0 = Math.max(out.r0, t.hr);
+    out.r1 = Math.min(out.r1, t.rows - 1 - (t.fr ?? 0));
+  }
+  if (wholeRows) out.c0 = Math.max(out.c0, t.hc);
+  return out.r0 <= out.r1 && out.c0 <= out.c1 ? out : null;
+}
+
+/** 改格子的樣式；資料格式的部分只套到 `formatTarget`（不改標題、表尾），其他的套到整個選取 */
+export function styleSelection(wb: Workbook, tid: string, rect: Rect, patch: Partial<Record<keyof Style, unknown>>): Workbook {
+  const hit = findTable(wb, tid);
+  if (!hit || !isFormatPatch(patch)) return styleRange(wb, tid, rect, patch);
+  const fmt: Partial<Record<keyof Style, unknown>> = {};
+  const rest: Partial<Record<keyof Style, unknown>> = {};
+  for (const [k, v] of Object.entries(patch) as [keyof Style, unknown][]) ((FORMAT_KEYS as readonly string[]).includes(k) ? fmt : rest)[k] = v;
+  let out = Object.keys(rest).length ? styleRange(wb, tid, rect, rest) : wb;
+  const target = formatTarget(hit.table, rect);
+  if (target) out = styleRange(out, tid, target, fmt);
+  return out;
+}
+
+/* ─── 搬動列欄（拖曳選取的列號、欄名） ─── */
+
+/**
+ * 把 [from, from + n) 搬到原本第 to 列（欄）的前面（to 是 0…總數，落在搬動的範圍裡就是沒動）；
+ * 傳回舊位置 → 新位置。
+ */
+export function lineMover(from: number, n: number, to: number): (i: number) => number {
+  return (i) => {
+    if (i >= from && i < from + n) return (to <= from ? to : to - n) + (i - from);
+    if (to <= from && i >= to && i < from) return i + n;
+    if (to > from + n && i >= from + n && i < to) return i - n;
+    return i;
+  };
+}
+
+/** 搬到 to 有沒有真的動（放回原本的位置或自己的範圍裡＝沒動） */
+export const movesLines = (from: number, n: number, to: number) => to < from || to > from + n;
+
+/** 範圍的兩端各自搬，再排好大小（搬的列欄插在範圍中間時範圍照兩端算） */
+/** 換掉 `Chart.skip`（整理成和讀檔一樣：範圍裡、排好、空的不寫） */
+export function withSkip(ch: Chart, skip: number[]): Chart {
+  const { skip: _old, ...rest } = ch;
+  return { ...rest, ...skipOf({ ...rest, skip }) };
+}
+
+function moveSpan<T extends { r0: number; r1: number; c0: number; c1: number }>(x: T, axis: "row" | "col", f: (i: number) => number): T {
+  if (axis === "row") {
+    const a = f(x.r0);
+    const b = f(x.r1);
+    return { ...x, r0: Math.min(a, b), r1: Math.max(a, b) };
+  }
+  const a = f(x.c0);
+  const b = f(x.c1);
+  return { ...x, c0: Math.min(a, b), c1: Math.max(a, b) };
+}
+
+/**
+ * 搬動列或欄：格子、樣式、列高欄寬、藏起來的、合併、醒目提示、篩選、圖表範圍跟著走，
+ * 整本活頁簿裡指向這些格子的公式參照也跟著改（像 Excel 搬動列欄）。標題列、表尾列的數目不變。
+ */
+export function moveLines(wb: Workbook, tid: string, axis: "row" | "col", from: number, n: number, to: number): Workbook {
+  const hit = findTable(wb, tid);
+  if (!hit || n <= 0) return wb;
+  const t = hit.table;
+  const len = axis === "row" ? t.rows : t.cols;
+  if (from < 0 || from + n > len || to < 0 || to > len || !movesLines(from, n, to)) return wb;
+  const f = lineMover(from, n, to);
+  const sel = (r: Ref) => (axis === "row" ? r.row : r.col);
+  const put = (r: Ref, i: number): Ref => (axis === "row" ? { ...r, row: i } : { ...r, col: i });
+  // 公式參照
+  let out = mapTables(wb, (x, s) => {
+    let changed = false;
+    const cells: Record<string, Cell> = {};
+    for (const [k, cell] of Object.entries(x.cells)) {
+      if (!cell.v.startsWith("=")) {
+        cells[k] = cell;
+        continue;
+      }
+      const hits = (ref: Ref) => resolveTable(wb, s, x, ref)?.table.id === tid;
+      const v =
+        "=" +
+        mapRefs(
+          cell.v.slice(1),
+          (ref) => {
+            const i = sel(ref);
+            if (!hits(ref) || i === null || f(i) === i) return null;
+            return put(ref, f(i));
+          },
+          (a, b) => {
+            const ia = sel(a);
+            const ib = sel(b);
+            if (!hits(a) || ia === null || ib === null) return null;
+            const ja = f(ia);
+            const jb = f(ib);
+            if (ja === ia && jb === ib) return null;
+            return [put(a, Math.min(ja, jb)), put(b, Math.max(ja, jb))];
+          },
+        );
+      if (v !== cell.v) changed = true;
+      cells[k] = v === cell.v ? cell : { ...cell, v };
+    }
+    return changed ? { ...x, cells } : x;
+  });
+  // 圖表的資料範圍
+  out = {
+    sheets: out.sheets.map((s) => ({
+      ...s,
+      charts: s.charts.map((ch) => (ch.table !== tid ? ch : ch.skip && (axis === "row") === ch.byRow ? withSkip(moveSpan(ch, axis, f), ch.skip.map(f)) : moveSpan(ch, axis, f))),
+    })),
+  };
+  return updTable(out, tid, (x) => {
+    const cells: Record<string, Cell> = {};
+    for (const [k, cell] of Object.entries(x.cells)) {
+      const [r, c] = unkey(k);
+      cells[axis === "row" ? key(f(r), c) : key(r, f(c))] = cell;
+    }
+    const idx = (xs: number[] | undefined) => (xs?.length ? xs.map(f).sort((a, b) => a - b) : xs);
+    const merges = x.merges?.map((m) => moveSpan(m, axis, f));
+    const rules = x.rules.map((r) => moveSpan(r, axis, f));
+    if (axis === "row") {
+      const rowH: Record<string, number> = {};
+      for (const [k, h] of Object.entries(x.rowH)) rowH[f(Number(k))] = h;
+      return { ...x, cells, rowH, hideR: idx(x.hideR), merges, rules };
+    }
+    const colW = [...x.colW];
+    x.colW.forEach((w, i) => (colW[f(i)] = w));
+    return { ...x, cells, colW, hideC: idx(x.hideC), merges, rules, filters: x.filters.map((fl) => ({ ...fl, col: f(fl.col) })) };
   });
 }
 
@@ -1218,17 +1562,6 @@ export function setBorders(wb: Workbook, tid: string, rect: Rect, mode: BorderMo
   });
 }
 
-/** 格子的附註（空的拿掉） */
-export function setNote(wb: Workbook, tid: string, r: number, c: number, note: string): Workbook {
-  return updTable(wb, tid, (t) => {
-    const old = t.cells[key(r, c)];
-    const next: Cell = { ...old, v: old?.v ?? "" };
-    if (note.trim()) next.n = note;
-    else delete next.n;
-    return withCell(t, r, c, next);
-  });
-}
-
 /** 範圍裡（照某幾欄）重複的內文列拿掉，留下第一次出現的；傳回拿掉幾列 */
 export function removeDuplicates(wb: Workbook, tid: string, cols: number[], textOf: (r: number, c: number) => string): { wb: Workbook; removed: number } {
   const hit = findTable(wb, tid);
@@ -1246,4 +1579,17 @@ export function removeDuplicates(wb: Workbook, tid: string, cols: number[], text
   // 從下面往上刪，列號才不會跑掉
   for (const r of drop.reverse()) out = deleteRows(out, tid, r, 1);
   return { wb: out, removed: drop.length };
+}
+
+/** 樣式列的內容跟著選取換：整張表格、整列、整欄、格子或圖表（選了所有格子算格子：一起改格子的樣式） */
+export type BarMode = "table" | "rows" | "cols" | "cells" | "chart";
+export function barMode(t: Pick<Table, "rows" | "cols"> | null, rect: Rect | null, chart: boolean): BarMode | null {
+  if (chart) return "chart";
+  if (!t) return null;
+  if (!rect) return "table";
+  const wholeRows = rect.c0 === 0 && rect.c1 === t.cols - 1;
+  const wholeCols = rect.r0 === 0 && rect.r1 === t.rows - 1;
+  if (wholeRows && !wholeCols) return "rows";
+  if (wholeCols && !wholeRows) return "cols";
+  return "cells";
 }

@@ -40,6 +40,14 @@ export const ArchiveIcon = (p: IconProps) => (
   </svg>
 );
 
+/** Catalog（卡片目錄的抽屜：兩格、各有把手） */
+export const CatalogIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <rect x="2.5" y="2.5" width="11" height="11" rx="1" />
+    <path d="M2.5 8h11M6.5 5.2h3M6.5 10.8h3" />
+  </svg>
+);
+
 export const TrashIcon = (p: IconProps) => (
   <svg {...base(p)}>
     <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.2a1 1 0 0 0 1 .8h3.8a1 1 0 0 0 1-.8l.6-8.2" />

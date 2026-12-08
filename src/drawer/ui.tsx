@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type HTMLAttributes, type ReactNode, type 
 import { isNativeApp } from "../shell/platform";
 import { ClipIcon, CloseIcon, FolderIcon } from "../editor/icons";
 import { mediaFilePath } from "../editor/media";
+import { stemEnd } from "./files";
 import { FilePreview } from "./FilePreview";
 import { Menu as UiMenu, MenuRow } from "../ui/Menu";
 
@@ -130,7 +131,8 @@ export async function openLink(url: string) {
   } else window.open(url, "_blank", "noopener");
 }
 
-export function RenameInput(props: { value: string; onDone: (v: string | null) => void }) {
+/** 原地改名的輸入框；`stem`：檔名只選副檔名前面的部分（像檔案總管），打字不會換掉副檔名。 */
+export function RenameInput(props: { value: string; stem?: boolean; onDone: (v: string | null) => void }) {
   const [v, setV] = useState(props.value);
   const done = useRef(false);
   const finish = (x: string | null) => {
@@ -143,7 +145,11 @@ export function RenameInput(props: { value: string; onDone: (v: string | null) =
       className="dr-rename"
       value={v}
       autoFocus
-      onFocus={(e) => e.target.select()}
+      onFocus={(e) => {
+        const dot = props.stem ? stemEnd(e.target.value) : -1;
+        if (dot > 0) e.target.setSelectionRange(0, dot);
+        else e.target.select();
+      }}
       onChange={(e) => setV(e.target.value)}
       onBlur={() => finish(v)}
       onKeyDown={(e) => {

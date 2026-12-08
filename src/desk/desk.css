@@ -503,6 +503,7 @@
 }
 
 .doc-pane {
+  position: relative;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -919,7 +920,8 @@ body.dock-resizing iframe {
 .paper-page,
 .paper-flow,
 .slide,
-.dp-tinted {
+.dp-tinted,
+.print-note {
   --ed-text: #2f2e2b;
   --ed-text-soft: rgba(47, 46, 43, 0.78);
   --ed-muted: rgba(47, 46, 43, 0.48);
@@ -1125,6 +1127,18 @@ body.dock-resizing iframe {
   width: 14px;
   height: 14px;
 }
+/* 包住投影片區：尋找列（DocFind）浮在右上角，不跟著投影片捲動 */
+.deck-stage-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.deck-stage-wrap > .deck-stage {
+  min-height: 0;
+}
 .deck-stage {
   flex: 1;
   min-width: 0;
@@ -1329,35 +1343,12 @@ body.dock-resizing iframe {
   border: var(--bw) solid var(--ed-accent);
   background: var(--ed-accent-soft);
 }
-/* 檢閱器：位置大小、顏色 */
+/* 面板裡的數值（ui/NumField.tsx：左邊名稱、右邊數值）：兩個一排 */
 .dc-nums {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  gap: 6px 10px;
   margin-bottom: 10px;
-}
-.dc-num {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.dc-num input {
-  height: 26px;
-  padding: 0 8px;
-  border: 1px solid var(--ed-faint);
-  border-radius: var(--r-s);
-  background: var(--ed-bg);
-  color: var(--ed-text);
-  font: inherit;
-  outline: none;
-}
-.dc-num input:focus {
-  border-color: var(--ed-accent);
-}
-.dc-num span {
-  color: var(--ed-muted);
-  font-size: var(--fs-xs);
-  text-align: center;
 }
 .dc-swatch-inline .swatches {
   display: grid;
@@ -1533,9 +1524,14 @@ body.dock-resizing iframe {
   left: 0;
   top: calc(100% + 4px);
   z-index: 30;
-  width: auto;
+  /* 照內容的寬度：絕對定位時 auto 會縮到按鈕那麼窄，名稱就斷成兩行 */
+  width: max-content;
   min-width: 190px;
+  max-width: min(420px, calc(100vw - 16px));
   padding: 6px;
+}
+.dc-menu .label {
+  white-space: nowrap;
 }
 .dc-menu.right {
   left: auto;
@@ -1543,6 +1539,7 @@ body.dock-resizing iframe {
 }
 .dc-menu .hint {
   margin-left: auto;
+  padding-left: 16px;
   color: var(--ed-muted);
   font-size: var(--fs-s);
 }
@@ -1604,44 +1601,6 @@ body.dock-resizing iframe {
   font-weight: 600;
   text-align: center;
 }
-/* 有摺疊按鈕時：按鈕放右邊，標題仍置中 */
-.dc-insp-title.has-fold {
-  position: relative;
-  padding-right: 32px;
-  padding-left: 32px;
-}
-.dc-insp-title .dc-collapse {
-  position: absolute;
-  top: 50%;
-  right: 6px;
-  transform: translateY(-50%);
-}
-.dc-insp-tabs .dc-collapse {
-  flex: none;
-  align-self: center;
-  margin: 0 4px;
-  padding: 0;
-  border: none;
-}
-.dc-insp-tabs {
-  display: flex;
-  border-bottom: 1px solid var(--ed-faint);
-}
-.dc-insp-tabs button {
-  flex: 1;
-  padding: 9px 0 7px;
-  border: none;
-  border-bottom: 2px solid transparent;
-  background: none;
-  color: var(--ed-text-soft);
-  font: inherit;
-  cursor: pointer;
-}
-.dc-insp-tabs button.on {
-  border-bottom-color: var(--ed-accent);
-  color: var(--ed-text);
-  font-weight: 600;
-}
 .dc-insp-body {
   flex: 1;
   overflow-y: auto;
@@ -1680,10 +1639,11 @@ body.dock-resizing iframe {
   color: var(--ed-text-soft);
   font-size: var(--fs-s);
 }
+/* 一行設定（DocChrome.tsx 的 Field）：左邊名稱、右邊控制項 */
 .dc-field {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   margin-bottom: 8px;
 }
 .dc-field > span {
@@ -2982,7 +2942,7 @@ body.dock-resizing iframe {
 }
 .sl-rot-row {
   margin-top: 8px;
-  align-items: flex-end;
+  align-items: center;
 }
 .pr-notes {
   position: fixed;
@@ -3244,17 +3204,6 @@ body.dock-resizing iframe {
 .dc-nums.dc-nums-4 {
   grid-template-columns: 1fr 1fr;
   gap: 6px;
-}
-.dc-num,
-.dc-num input {
-  min-width: 0;
-}
-.dc-nums-4 .dc-num input {
-  padding: 0 4px;
-  text-align: center;
-}
-.dc-num .dc-popup button {
-  width: 100%;
 }
 .dc-border-colors {
   display: grid;
@@ -3552,31 +3501,6 @@ body.dock-resizing iframe {
   border-color: var(--ed-accent);
   color: var(--ed-accent);
 }
-.sl-lw .dc-num {
-  flex-direction: row;
-  align-items: center;
-  gap: 6px;
-}
-.sl-lw .dc-num input {
-  width: 56px;
-}
-.sl-opacity {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-}
-.sl-opacity input {
-  flex: 1;
-  min-width: 0;
-  accent-color: var(--ed-accent);
-}
-.sl-opacity span {
-  width: 36px;
-  color: var(--ed-text-soft);
-  font-size: var(--fs-s);
-  text-align: right;
-}
 
 /* ─── 頁面顏色（Word 的 Document 檢閱器、筆記的 Aa 選單） ─── */
 .dc-paper-colors {
@@ -3646,47 +3570,6 @@ body.dock-resizing iframe {
   justify-content: center;
   color: var(--ed-text-soft);
   font-size: var(--fs-s);
-}
-
-/* Style → Font 的字級：輸入框右邊的 ▾ 列出常用字級 */
-.dc-size {
-  position: relative;
-  min-width: 0;
-}
-.dc-size-box {
-  position: relative;
-}
-.dc-size-box .dc-num input {
-  width: 100%;
-  box-sizing: border-box;
-  padding-right: 24px;
-}
-.dc-size-open {
-  position: absolute;
-  top: 1px;
-  right: 1px;
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: 0 5px 5px 0;
-  background: transparent;
-  color: var(--ed-muted);
-  cursor: pointer;
-}
-.dc-size-open:hover {
-  background: var(--ed-hover);
-  color: var(--ed-text);
-}
-.dc-size-menu {
-  left: 0;
-  top: 30px;
-  min-width: 140px;
-  max-height: 280px;
-  overflow-y: auto;
-  z-index: 30;
 }
 
 .dc-menu.up {
@@ -3797,21 +3680,21 @@ body.dock-resizing iframe {
   border-color: var(--ed-muted);
   background: linear-gradient(to top right, transparent calc(50% - 1px), var(--tc-red) calc(50% - 1px), var(--tc-red) calc(50% + 1px), transparent calc(50% + 1px));
 }
-.dc-pill-pop .deck-bgs {
+:is(.dc-pill-pop, .doc-bar-pop) .deck-bgs {
   width: 174px; /* 一列六個 */
 }
-.dc-pill-pop .deck-bg,
-.dc-pill-pop .dc-paper-color {
+:is(.dc-pill-pop, .doc-bar-pop) .deck-bg,
+:is(.dc-pill-pop, .doc-bar-pop) .dc-paper-color {
   display: block;
   width: 24px;
   height: 24px;
   padding: 0;
 }
-.dc-pill-pop .deck-bg {
+:is(.dc-pill-pop, .doc-bar-pop) .deck-bg {
   border: 1px solid var(--ed-faint);
   border-radius: var(--r-s);
 }
-.dc-pill-pop .dc-paper-color {
+:is(.dc-pill-pop, .doc-bar-pop) .dc-paper-color {
   border: 1px solid rgba(120, 120, 120, 0.45);
   border-radius: 50%;
 }
@@ -3876,4 +3759,136 @@ body.dock-resizing iframe {
 .desk-files .dr-files-actions .dbs-input {
   height: 28px;
   font-size: var(--fs-m);
+}
+
+/* ─── Dock 文件下方的樣式列（DocStyleBar.tsx，和 Sketch／白板的 .mm-bar 同一個樣子） ─── */
+.doc-bar {
+  max-width: calc(100% - 24px);
+}
+.doc-bar .mmb-para {
+  display: inline-block;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+.doc-bar .mmb-item-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.doc-bar .doc-bar-colors {
+  position: static;
+  width: 240px;
+  padding: 0;
+  transform: none;
+}
+.doc-bar .mmb-pop .dc-paper-colors {
+  padding: 2px 0;
+}
+/* 紙張方向的小圖 */
+.mmb-orient {
+  width: 10px;
+  height: 13px;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+}
+.mmb-orient.land {
+  width: 13px;
+  height: 10px;
+}
+/* 有樣式列時：字數、頁數移到它上面（像白板的縮放鈕），內容底下留出位置 */
+:is(.dc-doc, .deck-stage-wrap, .doc-pane):has(> .doc-bar) .dc-count {
+  bottom: 62px;
+}
+.dc-doc:has(> .doc-bar) .office-scroll {
+  padding-bottom: 64px;
+}
+.deck-stage-wrap:has(> .doc-bar) > .deck-stage {
+  padding-bottom: 72px;
+}
+/* 物件的框線（BoxBar）：空心圓圈是框線的顏色 */
+.mmb-ring {
+  width: 14px;
+  height: 14px;
+  border: 3px solid currentColor;
+  border-radius: 50%;
+}
+.mmb-ring.none {
+  border-color: var(--ed-faint);
+  border-style: dashed;
+}
+.mmb-line-opts {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+}
+.mmb-lw {
+  min-width: 36px;
+  color: var(--ed-text-soft);
+  font-size: var(--fs-s);
+  text-align: center;
+}
+/* 樣式列的選單：超出文件區時往裡推（BarPop 量好寫在 --pop-dx） */
+.mm-bar .mmb-pop.doc-bar-pop {
+  transform: translateX(calc(-50% + var(--pop-dx, 0px)));
+  animation-name: bar-pop-in;
+}
+/* 出現的動畫要帶著置中的位移，否則前 0.12 秒選單從右邊滑過來 */
+@keyframes bar-pop-in {
+  from {
+    opacity: 0;
+    transform: translateX(calc(-50% + var(--pop-dx, 0px))) translateY(4px) scale(0.98);
+  }
+}
+/* 樣式列選單裡的形狀格（.popover button 會把按鈕拉成整列） */
+.doc-bar-pop .sl-shape-grid {
+  width: 216px;
+  margin: 0;
+}
+.doc-bar-pop .sl-shape-grid button {
+  justify-content: center;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--ed-faint);
+  background: var(--ed-bg);
+}
+.doc-bar-pop .sl-shape-grid button.on {
+  border-color: var(--ed-accent);
+}
+
+.doc-bar-pop .dc-seg button {
+  display: grid;
+  width: auto;
+  padding: 0 6px;
+  border-radius: 0;
+}
+/* 字級選單上方的輸入框：清單以外的字級直接打 */
+.doc-bar-size {
+  padding: 2px 6px 6px;
+}
+/* 樣式列的 Spacing 選單（DocChrome.tsx 的 SpacingFields） */
+.doc-bar-pop .doc-bar-spacing {
+  width: 320px;
+  padding: 2px 6px 0;
+}
+.doc-bar-spacing .dc-field-ctl .dc-seg {
+  box-sizing: border-box;
+  width: 100%;
+}
+.doc-bar-spacing .dc-seg button {
+  flex: 1;
+  min-width: 0;
+  padding: 0 2px;
+  justify-content: center;
+  font-size: var(--fs-xs);
+}
+/* 文件區太窄：一層一層精簡（barFit.ts 量好寫 data-tight；藏起來的規則在 board.css 的 .mm-bar） */
+.doc-bar:is([data-tight="2"], [data-tight="3"]) .mmb-para {
+  max-width: 64px;
+}
+.doc-bar:is([data-tight="2"], [data-tight="3"]) .mmb-sep {
+  margin: 0 2px;
 }

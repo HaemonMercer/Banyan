@@ -13,6 +13,7 @@ import {
   ListIcon,
   OpenIcon,
   PasteIcon,
+  PencilIcon,
   PlusIcon,
   SearchIcon,
   SheetIcon,
@@ -331,6 +332,7 @@ export function FilesPane(props: {
     renaming === id ? (
       <RenameInput
         value={name}
+        stem
         onDone={(v) => {
           setRenaming(null);
           if (v !== null && v.trim() && v !== name) onModify((l) => renameEntry(l, id, v));
@@ -591,7 +593,7 @@ export function FilesPane(props: {
                   />
                 )}
                 <MenuRow icon={<CutIcon />} label="Cut" hint="Ctrl+X" onClick={() => (setMenu(null), cut(sel))} />
-                {sel.length === 1 && <MenuRow icon={<DocIcon />} label="Rename" hint="F2" onClick={() => (setMenu(null), setRenaming(sel[0]))} />}
+                {sel.length === 1 && <MenuRow icon={<PencilIcon />} label="Rename" hint="F2" onClick={() => (setMenu(null), setRenaming(sel[0]))} />}
                 <MenuRow icon={<TrashIcon />} label="Move to Trash" hint="Del" danger onClick={() => (setMenu(null), trash(sel))} />
               </>
             )
@@ -641,7 +643,9 @@ function FileDetail(props: {
       <button className="dr-fdetail-art" onClick={props.onOpen} title="Open">
         {kind === "image" ? <img src={mediaUrl(file.src)} alt="" /> : <FileGlyph name={file.name} src={file.src} large />}
       </button>
-      <strong className="dr-fdetail-name">{file.name}</strong>
+      <strong className="dr-fdetail-name" title={file.trashed ? undefined : "Double-click to rename"} onDoubleClick={file.trashed ? undefined : props.onRename}>
+        {file.name}
+      </strong>
       <dl className="dr-fmeta">
         <dt>Type</dt>
         <dd>{typeName(file.name, file.src)}</dd>
@@ -707,6 +711,9 @@ function FileDetail(props: {
           </>
         ) : (
           <>
+            <button className="dr-btn" onClick={props.onRename}>
+              <PencilIcon /> Rename
+            </button>
             <button className="dr-btn" onClick={props.onAttachTo} title="Attach this file to an item in My Library">
               <ClipIcon /> Attach to item…
             </button>

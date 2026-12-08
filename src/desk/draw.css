@@ -550,53 +550,16 @@
 .dwb-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 6px;
+  gap: 6px 10px;
 }
 /* 角度：數字欄＋左轉、右轉 90° */
 .dwb-grid.dwb-rot {
   grid-template-columns: 1fr auto auto;
-  align-items: end;
+  align-items: center;
 }
 .dwb-turn {
   padding: 0 8px;
   white-space: nowrap;
-}
-.dwb-field {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 8px;
-  border: 1px solid var(--ed-faint);
-  border-radius: var(--r-m);
-  background: var(--ed-bg);
-  font-size: var(--fs-m);
-}
-.dwb-field:focus-within {
-  border-color: var(--ed-accent);
-}
-.dwb-field.disabled {
-  opacity: 0.5;
-}
-.dwb-field span {
-  flex: none;
-  color: var(--ed-muted);
-}
-.dwb-field input {
-  flex: 1;
-  width: 100%;
-  min-width: 0;
-  padding: 0;
-  border: none;
-  background: none;
-  color: var(--ed-text);
-  font: inherit;
-  font-variant-numeric: tabular-nums;
-  outline: none;
-}
-.dwb-field em {
-  color: var(--ed-muted);
-  font-style: normal;
 }
 .dwb-hex-chip {
   width: 14px;
@@ -613,13 +576,6 @@
   color: var(--ed-text);
   font: inherit;
   font-size: var(--fs-m);
-}
-.dwb-range {
-  flex: 1;
-  accent-color: var(--ed-accent);
-}
-.dwb-row .dwb-field {
-  width: 78px;
 }
 .mm-bar .dwb-list {
   min-width: 200px;

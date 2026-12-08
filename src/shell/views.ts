@@ -25,8 +25,11 @@ const GIT_TABS: GitTab[] = ["changes", "history", "tasks", "notes"];
 export type View =
   /** tab：日記（沒有）、那天的白板；card：白板上要選取的卡片 */
   | { kind: "day"; date: string; tab?: "board"; card?: string }
-  /** Card Library：所有日子白板上的卡片 */
-  | { kind: "cards" }
+  /**
+   * Card Library：tab 沒有＝所有日子白板上的卡片，`catalogs`＝所有 Catalog（`journal/catalogs.ts`）；
+   * catalog：打開那個 Catalog 的白板（id，`journal/CatalogBoard.tsx`），card：白板上要選取的卡片
+   */
+  | { kind: "cards"; tab?: "catalogs"; catalog?: string; card?: string }
   | { kind: "bujo" }
   | { kind: "page"; name: string }
   | { kind: "desk" }
@@ -50,8 +53,10 @@ export function parseView(v: unknown): View | null {
     case "bujo":
     case "desk":
     case "settings":
-    case "cards":
       return { kind: o.kind };
+    case "cards":
+      if (str(o.catalog)) return { kind: "cards", tab: "catalogs", catalog: o.catalog };
+      return o.tab === "catalogs" ? { kind: "cards", tab: "catalogs" } : { kind: "cards" };
     // 舊的資料庫畫面已經併進 Desk
     case "databases":
     case "database":
@@ -82,7 +87,7 @@ export function parseView(v: unknown): View | null {
 
 /** 存起來的樣子：要選取的卡片只在當下有意義，不存 */
 export function savedView(v: View): View {
-  if ((v.kind === "day" || v.kind === "file" || v.kind === "drawer") && v.card) {
+  if ((v.kind === "day" || v.kind === "file" || v.kind === "drawer" || v.kind === "cards") && v.card) {
     const { card: _, ...rest } = v;
     return rest;
   }
@@ -147,6 +152,9 @@ export function viewOfCardRef(r: CardRef): View | null {
 export const viewOfItemBoard = (id: string, card?: string): View => (card ? { kind: "drawer", tab: "library", item: id, card } : { kind: "drawer", tab: "library", item: id });
 
 /** 某天白板上的某張卡片（Card Library、Tasks 視窗、關聯圖） */
+/** Catalog 的白板（Card Library 的 Catalogs、白板上 Catalog 區段的標籤） */
+export const viewOfCatalog = (id: string, card?: string): View => (card ? { kind: "cards", tab: "catalogs", catalog: id, card } : { kind: "cards", tab: "catalogs", catalog: id });
+
 export const viewOfDayCard = (date: string, card: string): View => ({ kind: "day", date, tab: "board", card });
 
 /** Desk 檔案白板上的某張卡片 */
@@ -234,7 +242,7 @@ export function viewTitle(view: View, now: string): string {
 /** `<main class="page …">` 的版面 class */
 export function pageClass(view: View): string {
   if (view.kind === "bujo") return "page-cal";
-  if (view.kind === "file" || (view.kind === "day" && view.tab === "board") || (view.kind === "drawer" && view.item)) return "page-board";
+  if (view.kind === "file" || (view.kind === "day" && view.tab === "board") || (view.kind === "drawer" && view.item) || (view.kind === "cards" && view.catalog)) return "page-board";
   if (view.kind === "cards") return "page-cards";
   if (view.kind === "drawer" || view.kind === "desk") return "page-drawer";
   if (view.kind === "git") return "page-git";
@@ -252,6 +260,8 @@ export function vaultDocOf(view: View): string {
       return `desk/${view.name}`;
     case "drawer":
       return view.item ? `itemboards/${view.item}` : "drawer";
+    case "cards":
+      return view.catalog ? `catalogboards/${view.catalog}` : "";
     default:
       return "";
   }
@@ -267,5 +277,6 @@ export function describeVaultDoc(doc: string, now: string): string {
   if (kind === "desk") return `${id} (Desk)`;
   if (kind === "drawer") return "Drawer";
   if (kind === "itemboards") return "Drawer item whiteboard";
+  if (kind === "catalogboards") return "Catalog whiteboard";
   return doc;
 }

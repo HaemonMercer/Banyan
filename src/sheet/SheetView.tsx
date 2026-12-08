@@ -1,38 +1,36 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { CellStyleBar, type BarMenu, type BoardPanel } from "../desk/TableStyleBar";
+import { CellStyleBar, type BarMenu, type BarPanel, type TablePatch } from "../desk/TableStyleBar";
 import {
   AlignCenterIcon,
   AlignLeftIcon,
   AlignRightIcon,
-  ArrowDownIcon,
-  ArrowUpIcon,
   CloseIcon,
   CopyIcon,
   FormulaIcon,
   ImportIcon,
-  PanelRightIcon,
   PlusIcon,
   SendIcon,
-  SortIcon,
   TableIcon,
   TrashIcon,
 } from "../editor/icons";
-import { ColorPill, Field, Inspector, InspectorClose, MenuItem, Popup, Section, Seg, SegBtn, TBtn, TMenu, Toolbar, usePanel } from "../desk/DocChrome";
+import { ColorPill, MenuItem, Section, Seg, SegBtn, TBtn, TMenu, Toolbar, ZoomMenu } from "../desk/DocChrome";
 import { ChartView } from "./ChartView";
+import { ChartOptions, chartBarMenus } from "./ChartMenu";
+import { addChartCells, CHART_GROUPS, CHART_LABEL, chartColors, chartData, chartRange, chartRefs, plotBy, removeChartSeries } from "./chart";
+import { FormatOptions, formatBarMenus } from "./FormatMenu";
 import { fitRows } from "./rowFit";
 import { Calc, isFormula, numberOf, show, sortKey } from "./calc";
 import { autofill, findAll, hiddenRows, replaceIn, ruleLooks, type Hit } from "./features";
 import { cellName, colName, generalNumber, refText, type Ref } from "./formula";
 import { addImported } from "./importer";
 import { IMPORT_ACCEPT, importTables, readSpreadsheet } from "./formats";
-import { FilterSection, FindBar, FN_ARGS, fnMatches, fnPrefix, FnList, RulesSection, type FindState } from "./Panels";
-import { colXs, headH, rowYs, TableView, type Edit, type Pos, type Sel } from "./TableView";
+import { ColumnFilters, FindBar, FN_ARGS, fnMatches, fnPrefix, FnList, HighlightRules, type FindState } from "./Panels";
+import { colXs, headH, rowYs, TableView, type ChartRefsView, type Edit, type Pos, type Sel } from "./TableView";
 import {
   addChart,
   addSheet,
   addTable,
-  CHART_TYPES,
   duplicateSheet,
   duplicateTable,
   clearRange,
@@ -59,17 +57,24 @@ import {
   renameTable,
   setBorders,
   setCell,
+  barMode,
+  formatTarget,
+  styleSelection,
+  moveLines,
   setHidden,
-  setNote,
+  setRowHeights,
+  rowHeight,
+  ROW_H,
+  MIN_ROW_H,
+  COL_W,
+  MIN_COL_W,
   sortBody,
   styleRange,
-  THEMES,
   unmergeCells,
   BORDERS,
   type BorderMode,
   type Chart,
   type ChartType,
-  type Fmt,
   type Rect,
   type Style,
   type Table,
@@ -83,7 +88,12 @@ import { clampZoom, useWheelZoom } from "../desk/wheelZoom";
 import { SheetZoom } from "./zoom";
 import { parseTsv, quoteTsv } from "../editor/table";
 import "./sheet.css";
-import { confirmDialog } from "../ui/dialogs";
+// 樣式列的設定面板用 Dock 的 Section／Field 樣式（白板上的表格不一定載入過 Desk）
+import "../desk/desk.css";
+import { toast } from "../ui/dialogs";
+import { docHistoryKey, useDocCommands, useDocZoom, useKeptRef, zoomStep } from "../desk/docOps";
+import { beginGesture, endGesture, sameGesture } from "../ui/gesture";
+import { NumField } from "../ui/NumField";
 import { usePopoverClose } from "../ui/popover";
 
 /**
@@ -100,27 +110,8 @@ import { usePopoverClose } from "../ui/popover";
 type MenuItem = { label: string; hint?: string; onClick: () => void; disabled?: boolean; danger?: boolean } | "sep";
 
 const TEXT_COLORS = ["#e03e3e", "#d9730d", "#c29100", "#0f7b6c", "#0b6e99", "#6940a5", "#ad1a72", "#787774"];
-const FILL_COLORS = ["#fbe4e4", "#fbecdd", "#fbf3db", "#ddedea", "#ddebf1", "#eae4f2", "#f4dfeb", "#ebeced"];
-const FORMATS: { fmt: Fmt; label: string }[] = [
-  { fmt: "auto", label: "Automatic" },
-  { fmt: "number", label: "Number" },
-  { fmt: "currency", label: "Currency" },
-  { fmt: "percent", label: "Percentage" },
-  { fmt: "date", label: "Date & Time" },
-  { fmt: "checkbox", label: "Checkbox" },
-  { fmt: "stars", label: "Star Rating" },
-  { fmt: "text", label: "Text" },
-  { fmt: "popup", label: "Pop-Up Menu" },
-];
-const CURRENCIES = ["$", "NT$", "€", "£", "¥", "HK$"];
-/** 白板上浮動的檢閱器：滾輪只捲它自己，不傳給白板（白板用原生的 wheel 監聽平移、縮放） */
-const stopWheel = (el: HTMLDivElement | null) => {
-  if (el && !el.dataset.wheel) {
-    el.dataset.wheel = "1";
-    el.addEventListener("wheel", (e) => e.stopPropagation(), { passive: true });
-  }
-};
-
+/** 限制在 lo～hi，並去掉浮點的尾巴（0.1 + 0.2） */
+const clampTo = (v: number, lo: number, hi: number) => Number(Math.max(Math.min(lo, hi), Math.min(Math.max(lo, hi), v)).toFixed(10));
 /** 工具列 Formula 的常用函式 */
 const QUICK_FNS = [
   ["SUM", "Sum"],
@@ -137,7 +128,6 @@ const TABLE_PRESETS = [
   ["footer", "With Totals", "Header, rows and a footer row"],
   ["plain", "Plain", "Just cells"],
 ] as const;
-const CHART_LABEL: Record<ChartType, string> = { column: "Column", bar: "Bar", line: "Line", area: "Area", pie: "Pie" };
 
 /** 最後選取（或看著）的表格：Dock 的「CSV」匯出這一個 */
 let lastTable: string | null = null;
@@ -152,13 +142,14 @@ const NO_KEYS = new Set<string>();
 
 const range = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_x, i) => a + i);
 
+
 const clampPos = (t: Table, p: Pos): Pos => ({ r: Math.max(0, Math.min(t.rows - 1, p.r)), c: Math.max(0, Math.min(t.cols - 1, p.c)) });
 
 /** 公式編輯中，游標前面是運算子、括號、逗號（可以插入參照） */
 const refSpot = (text: string, caret: number) => text.startsWith("=") && /[=(+\-*/^&,:<>;]\s*$/.test(text.slice(0, caret));
 
 /**
- * 白板上的表格（`SheetView` 的 `board`）：只有畫布（沒有工具列、工作表分頁、公式列、檢閱器、狀態列），
+ * 白板上的表格（`SheetView` 的 `board`）：只有畫布（沒有工具列、工作表分頁、公式列、狀態列；設定在樣式列的面板），
  * 大小剛好包住表格與圖表，跟著白板縮放。
  */
 export interface SheetBoard {
@@ -178,6 +169,8 @@ export interface SheetBoard {
 export const BOARD_SHEET_PAD = 4;
 
 export function SheetView(props: {
+  /** Dock 文件的 id：復原歷史、縮放跟著文件（`desk/docOps.ts`）；白板上的表格沒有 */
+  docId?: string;
   json: string;
   onModify: (fn: (wb: Workbook) => Workbook) => void;
   /** 選取的列變成白板上的便利貼 */
@@ -218,17 +211,14 @@ export function SheetView(props: {
     editRef.current = e;
     setEditState(e);
   };
-  const [panel, setPanel] = usePanel<"format" | "organize">("sheet", "format");
-  /** 白板上：浮在白板右邊的 Excel 檢閱器（不記在 localStorage，每張表格一開始都關著） */
-  const [boardPanel, setBoardPanel] = useState<BoardPanel | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
-  const hist = useRef<{ past: Workbook[]; future: Workbook[] }>({ past: [], future: [] });
+  const hist = useKeptRef<{ past: Workbook[]; future: Workbook[]; gesture?: number }>(props.docId && docHistoryKey(props.docId, "sheet"), () => ({ past: [], future: [] }));
   // 格子上的輸入框與公式列都是 textarea：格子裡可以 Alt＋Enter 換行，換行不會被 input 拿掉
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const barRef = useRef<HTMLTextAreaElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   /** 畫布的縮放（Ctrl＋滾輪；只改畫面）：sv-paper 用 transform 縮放，拖曳的距離要除以它 */
-  const [zoom, setZoom] = useState(1);
+  const [zoom, setZoom] = useDocZoom(board ? undefined : props.docId);
   // 白板上：Ctrl＋滾輪縮放的是白板
   useWheelZoom(canvasRef, zoom, setZoom, () => canvasRef.current?.querySelector<HTMLElement>(".sv-paper") ?? null, !board);
   /** 螢幕上的距離換成畫布座標要除以的值（自己的縮放 × 白板的縮放） */
@@ -246,7 +236,8 @@ export function SheetView(props: {
         // 自動換行：內容、欄寬、字級改了，列高不夠就加高（同 Excel）
         const changed = fn(w);
         const next = changed === w ? w : fitRows(changed, w);
-        if (next !== w) {
+        // 拖數字欄（`NumField`）一次拖曳只記一筆
+        if (next !== w && !sameGesture(hist.current)) {
           hist.current.past.push(w);
           if (hist.current.past.length > 200) hist.current.past.shift();
           hist.current.future = [];
@@ -280,6 +271,20 @@ export function SheetView(props: {
   lastTable = selTable?.id ?? sheet.tables[0]?.id ?? lastTable;
   const cells = sel?.k === "cells" && selTable ? { ...sel, a: clampPos(selTable, sel.a), b: clampPos(selTable, sel.b) } : null;
   const rect: Rect | null = cells && selTable ? growToMerges(selTable, norm(cells.a, cells.b)) : null;
+
+  /*
+   * 編輯圖表的資料參照（Numbers 的 Edit Data References）：表格上每組數列一塊顏色、欄名（列號）上一個圓點；
+   * 拖過格子＝加進圖表、點圓點＋Delete＝拿掉那組、拖右下角控點改範圍，下方的列是 Plot Columns／Rows as Series 與 Done。
+   * 只在選著那張圖表時有效（選了別的就結束）。
+   */
+  const [dataEdit, setDataEdit] = useState<{ cid: string; line: number | null } | null>(null);
+  /** 拖曳中：要加進來的格子（`add`）或拖角落的新範圍（`range`） */
+  const [refDragBox, setRefDragBox] = useState<{ add: Rect | null; range: Rect | null } | null>(null);
+  const deChart = dataEdit && selChart?.id === dataEdit.cid ? selChart : null;
+  const deTable = deChart ? tableOf(deChart.table) : null;
+  useEffect(() => {
+    if (dataEdit && !deChart) setDataEdit(null);
+  }, [dataEdit, deChart]);
 
   // 馬上給焦點（點完立刻打字也收得到），畫完再給一次（輸入框剛出現的時候）
   const focusInput = () => {
@@ -326,7 +331,7 @@ export function SheetView(props: {
     const down = (e: PointerEvent) => {
       const root = canvasRef.current?.closest(".sv");
       // 白板上的格子樣式列（portal 到白板）也算在表格裡
-      if (root && !root.contains(e.target as Node) && !(e.target as HTMLElement).closest?.(".sv-pop, .sv-cellbar, .sv-boardpanel")) {
+      if (root && !root.contains(e.target as Node) && !(e.target as HTMLElement).closest?.(".sv-pop, .sv-cellbar")) {
         commit();
         // 白板上：點到表格外面就取消選取（欄名列、列號欄收起來）
         if (boardRef.current) setSel(null);
@@ -357,6 +362,85 @@ export function SheetView(props: {
     if (s?.k === "cells") focusInput();
     else focusCanvas();
   };
+
+  const startDataEdit = (cid: string) => {
+    commit();
+    setSel({ k: "chart", cid });
+    setDataEdit({ cid, line: null });
+    focusCanvas();
+    flash("Drag over cells to add them to the chart · click a series dot, then press Delete to remove it · Done or Esc to finish");
+  };
+  const endDataEdit = () => {
+    setDataEdit(null);
+    setRefDragBox(null);
+    focusCanvas();
+  };
+  /** 編輯資料參照時在格子上按下：拖過的格子加進圖表（只能是圖表的那個表格） */
+  const refCellDown = (e: React.PointerEvent, t: Table, p: Pos) => {
+    if (!deChart) return;
+    e.preventDefault();
+    if (t.id !== deChart.table) {
+      flash(`This chart's data comes from ${deTable?.name ?? "another table"} · pick cells there`);
+      return;
+    }
+    const ch = deChart;
+    let box: Rect = { r0: p.r, c0: p.c, r1: p.r, c1: p.c };
+    setRefDragBox({ add: box, range: null });
+    const move = (ev: PointerEvent) => {
+      const hit = cellAt(ev.clientX, ev.clientY, t.id);
+      if (!hit) return;
+      box = norm(p, hit.p);
+      setRefDragBox({ add: box, range: null });
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      setRefDragBox(null);
+      run((w) => patchChart(w, ch.id, addChartCells(ch, box)));
+      setDataEdit({ cid: ch.id, line: null });
+      focusCanvas();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+  /** 拖範圍右下角的控點：左上角不動 */
+  const refCornerDown = () => {
+    if (!deChart || !deTable) return;
+    const ch = deChart;
+    const tid = deTable.id;
+    let r: Rect = { r0: ch.r0, c0: ch.c0, r1: ch.r1, c1: ch.c1 };
+    setRefDragBox({ add: null, range: r });
+    const move = (ev: PointerEvent) => {
+      const hit = cellAt(ev.clientX, ev.clientY, tid);
+      if (!hit) return;
+      r = norm({ r: ch.r0, c: ch.c0 }, hit.p);
+      setRefDragBox({ add: null, range: r });
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      setRefDragBox(null);
+      if (r.r0 !== ch.r0 || r.c0 !== ch.c0 || r.r1 !== ch.r1 || r.c1 !== ch.c1) run((w) => patchChart(w, ch.id, chartRange(ch, r)));
+      focusCanvas();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+  const refsView: ChartRefsView | null =
+    deChart && deTable
+      ? {
+          refs: chartRefs(deChart, deTable, calc),
+          colors: chartColors(deChart.palette),
+          line: dataEdit?.line ?? null,
+          add: refDragBox?.add ?? null,
+          range: refDragBox?.range ?? null,
+          onDot: (line) => {
+            setDataEdit({ cid: deChart.id, line: dataEdit?.line === line ? null : line });
+            focusCanvas();
+          },
+          onCorner: refCornerDown,
+        }
+      : null;
 
   /** 編輯公式時插入參照（從 tid 表格的 a 到 b） */
   const insertRef = (tid: string, a: Pos, b: Pos) => {
@@ -392,6 +476,10 @@ export function SheetView(props: {
   };
 
   const onCellDown = (e: React.PointerEvent, t: Table, p: Pos) => {
+    if (deChart) {
+      if (e.button === 0) refCellDown(e, t, p);
+      return;
+    }
     if (e.button === 2) {
       if (!(cells?.tid === t.id && rect && p.r >= rect.r0 && p.r <= rect.r1 && p.c >= rect.c0 && p.c <= rect.c1)) {
         commit();
@@ -427,6 +515,44 @@ export function SheetView(props: {
     if (target.closest(".sc-check") && !isFormula(cell?.v)) {
       const on = show(calc.value(t.id, p.r, p.c), cell?.s).check;
       modify((w) => setCell(w, t.id, p.r, p.c, on ? "FALSE" : "TRUE"));
+    }
+    // 步進器：− ＋ 照間距改，不超出最小、最大
+    const stepBtn = target.closest<HTMLElement>("[data-step]");
+    if (stepBtn && !isFormula(cell?.v)) {
+      const s = cell?.s;
+      const now = numberOf(calc.value(t.id, p.r, p.c)) ?? s?.lo ?? 0;
+      const next = clampTo(now + (s?.step ?? 1) * Number(stepBtn.dataset.step), s?.lo ?? 0, s?.hi ?? 100);
+      if (next !== now) modify((w) => setCell(w, t.id, p.r, p.c, String(next)));
+    }
+    // 滑桿：按下就跳到那裡，拖著改（整次拖曳一個復原點）
+    const slider = target.closest<HTMLElement>(".sc-slider");
+    if (slider && !isFormula(cell?.v)) {
+      e.preventDefault();
+      const s = cell?.s;
+      const lo = s?.lo ?? 0;
+      const hi = s?.hi ?? 100;
+      const step = s?.step ?? 1;
+      const box = slider.getBoundingClientRect();
+      const at = (x: number) => clampTo(lo + Math.round((((x - box.left) / box.width) * (hi - lo)) / step) * step, lo, hi);
+      let last = numberOf(calc.value(t.id, p.r, p.c));
+      const set = (x: number) => {
+        const v = at(x);
+        if (v === last) return;
+        last = v;
+        modify((w) => setCell(w, t.id, p.r, p.c, String(v)));
+      };
+      beginGesture();
+      set(e.clientX);
+      select({ k: "cells", tid: t.id, a: p, b: p });
+      const move = (ev: PointerEvent) => set(ev.clientX);
+      const up = () => {
+        endGesture();
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+      return;
     }
     const star = target.closest<HTMLElement>("[data-star]");
     if (star && !isFormula(cell?.v)) {
@@ -574,7 +700,27 @@ export function SheetView(props: {
     }
     if (ctrl && (lower === "f" || lower === "h")) {
       e.preventDefault();
-      setFind((f) => ({ ...(f ?? { q: "", by: "", matchCase: false, whole: false, i: 0, replace: false }), replace: lower === "h" || !!f?.replace }));
+      openFind(lower === "h");
+      return;
+    }
+    if (deChart && deTable) {
+      // 編輯資料參照：Delete 拿掉選的那組數列（不是刪圖表），Esc／Enter 結束
+      if (k === "Delete" || k === "Backspace") {
+        e.preventDefault();
+        const line = dataEdit?.line;
+        if (line === null || line === undefined) flash("Click a series dot first, then press Delete to remove that series");
+        else {
+          const patch = removeChartSeries(deChart, chartRefs(deChart, deTable, calc), line);
+          if (!patch) flash("A chart needs at least one series");
+          else {
+            run((w) => patchChart(w, deChart.id, patch));
+            setDataEdit({ cid: deChart.id, line: null });
+          }
+        }
+      } else if (k === "Escape" || k === "Enter") {
+        e.preventDefault();
+        endDataEdit();
+      }
       return;
     }
     if (sel?.k === "chart" || sel?.k === "table") {
@@ -704,12 +850,25 @@ export function SheetView(props: {
     if (id) select({ k: "cells", tid: id, a: { r: 0, c: 0 }, b: { r: 0, c: 0 } });
   };
 
-  const deleteTable = async (tid: string) => {
+  /** 刪除一律不問、給 Undo（DesignGuide 6.3）：復原歷史最上面還是這次刪除才復原，否則說明 */
+  const undoable = (text: string, fn: (w: Workbook) => Workbook) => {
+    let before: Workbook | null = null;
+    run((w) => {
+      before = w;
+      return fn(w);
+    });
+    toast({
+      text,
+      action: {
+        label: "Undo",
+        run: () => (before && hist.current.past[hist.current.past.length - 1] === before ? undo() : void toast({ text: "Can't undo: the spreadsheet was edited since" })),
+      },
+    });
+  };
+  const deleteTable = (tid: string) => {
     const t = tableOf(tid);
     if (!t) return;
-    const filled = Object.values(t.cells).some((c) => c.v);
-    if (filled && !(await confirmDialog({ message: `Delete “${t.name}” and its charts?`, ok: "Delete", danger: true }))) return;
-    run((w) => removeTable(w, tid));
+    undoable(`Deleted “${t.name}”`, (w) => removeTable(w, tid));
     setSel(null);
   };
 
@@ -735,7 +894,11 @@ export function SheetView(props: {
       id = out.id;
       return out.wb;
     });
-    if (id) select({ k: "chart", cid: id });
+    if (id) {
+      select({ k: "chart", cid: id });
+      // 焦點給畫布：剛放的圖表馬上可以 Delete、Ctrl+Z（從工具列按的，焦點原本不在畫布上）
+      canvasRef.current?.focus({ preventScroll: true });
+    }
   };
 
   /* ─── 輔助對齊（和 Draw、白板共用 src/align）：搬表格與圖表、改圖表大小時吸到其他東西的邊、中線或等距，
@@ -992,6 +1155,28 @@ export function SheetView(props: {
   /* ─── 尋找與取代 ─── */
 
   const [find, setFind] = useState<FindState | null>(null);
+  const [findSeq, setFindSeq] = useState(0);
+  const openFind = (replace: boolean) => {
+    setFind((f) => ({ ...(f ?? { q: "", by: "", matchCase: false, whole: false, i: 0, replace: false }), replace: replace || !!f?.replace }));
+    setFindSeq((n) => n + 1);
+  };
+  /** 符合寬度：表格與圖表最右邊（加一點邊）剛好放進畫面 */
+  const fitZoom = () => {
+    const el = canvasRef.current;
+    const right = Math.max(400, ...sheet.tables.map((t) => t.x + tableW(t)), ...sheet.charts.map((c) => c.x + c.w)) + 40;
+    return el ? clampZoom((el.clientWidth - 24) / right) : zoom;
+  };
+  /** 選了整列或整欄：Ctrl＋− 是刪除它們（像 Excel），不是縮小 */
+  const wholeLines = !!(rect && selTable && ((rect.c0 === 0 && rect.c1 === selTable.cols - 1) || (rect.r0 === 0 && rect.r1 === selTable.rows - 1)));
+  // 共同操作（`desk/docOps.ts`）：由 Dock 統一接、只給焦點所在的文件（白板上沒有 Dock，照舊由 onKey 處理 Ctrl＋F）
+  useDocCommands({
+    find: () => openFind(false),
+    replace: () => openFind(true),
+    zoomIn: () => setZoom(zoomStep(zoom, 1)),
+    zoomOut: () => (wholeLines ? false : setZoom(zoomStep(zoom, -1))),
+    zoomReset: () => setZoom(1),
+    zoomFit: () => setZoom(fitZoom()),
+  });
   const hits: Hit[] = useMemo(() => (find?.q ? findAll(sheet, calc, find.q, find) : []), [find, sheet, calc]);
   const hitAt = find && hits.length ? hits[Math.min(find.i, hits.length - 1)] : null;
   const foundOf = useMemo(() => {
@@ -1100,16 +1285,32 @@ export function SheetView(props: {
     }
   };
 
-  /** Format、Organize 檢閱器（Excel 的右邊、白板上浮動的面板共用） */
-  const inspector = (which: BoardPanel) =>
-    which === "format" ? (
+  /** 移除重複的列：照 cols 這幾欄比較，留下第一次出現的 */
+  const dedupe = (cols: number[]) => {
+    if (!selTable) return;
+    const t = selTable;
+    let removed = 0;
+    run((w) => {
+      const r = removeDuplicates(w, t.id, cols, (row, c) => show(calc.value(t.id, row, c), t.cells[key(row, c)]?.s).text);
+      removed = r.removed;
+      return r.wb;
+    });
+    flash(removed ? `Removed ${removed} duplicate ${removed === 1 ? "row" : "rows"}` : "No duplicate rows found");
+  };
+
+  /** 樣式列的設定面板（以前右邊的檢閱器）：Table、Cell、Text，選了圖表是 Chart（排序、篩選在整欄的樣式列） */
+  const panelBody = (which: "table" | "cell" | "text") => (
     <SheetFormat
+      part={which}
+      rules={!!board}
       wb={wb}
       table={selTable}
       chart={selChart}
       rect={rect}
       anchor={cells?.a ?? null}
+      hidden={selTable ? (hiddenOf.get(selTable.id)?.size ?? 0) : 0}
       run={run}
+      onDedupe={() => selTable && dedupe(range(0, selTable.cols - 1))}
       onDeleteTable={deleteTable}
       onDuplicateTable={(id) => {
         let nid = "";
@@ -1124,150 +1325,333 @@ export function SheetView(props: {
         run((w) => removeChart(w, id));
         setSel(null);
       }}
+      onEditData={startDataEdit}
     />
-    ) : (
-    <SheetOrganize
-      table={selTable}
-      anchor={cells?.a ?? null}
-      rect={rect}
-      hidden={selTable ? (hiddenOf.get(selTable.id)?.size ?? 0) : 0}
-      run={run}
-      onSort={sortBy}
-      onDedupe={(cols) => {
-        if (!selTable) return;
-        let removed = 0;
-        run((w) => {
-          const r = removeDuplicates(w, selTable.id, cols, (row, c) => show(calc.value(selTable.id, row, c), selTable.cells[key(row, c)]?.s).text);
-          removed = r.removed;
-          return r.wb;
-        });
-        flash(removed ? `Removed ${removed} duplicate ${removed === 1 ? "row" : "rows"}` : "No duplicate rows found");
-      }}
-    />
-    );
+  );
 
-  /* ─── 白板上的 Excel 樣式列（取代 Excel 的工具列）：選了格子或圖表時 portal 到白板 ─── */
+  /* ─── 下方的樣式列（像 Sketch）：選了格子或圖表（Dock 裡只選了表格也有）時出現。白板上 portal 到白板（取代 Excel 的工具列），
+     Dock 裡放在畫布下方中央；最後是設定面板（Table、Cell、Text、Organize 或 Chart） ─── */
   const boardEl = board ? (canvasRef.current?.closest(".board") as HTMLElement | null) : null;
   const boardBar = (() => {
-    if (!board || !boardEl || !(cells || selChart)) return null;
+    if (deChart) {
+      // Numbers：編輯資料參照時下方是一條只有「Plot … as Series」與 Done 的列
+      const ch = deChart;
+      const bar = (
+        <CellStyleBar
+          onStyle={() => {}}
+          chip="Edit Data References"
+          chipTitle="Drag over cells to add them · click a series dot, then press Delete to remove it · drag the corner handle to change the range"
+          onMerge={() => {}}
+          menus={[
+            {
+              id: "plotby",
+              wide: true,
+              icon: <span className="mmb-text">{ch.byRow ? "Plot Rows as Series" : "Plot Columns as Series"}</span>,
+              title: "Plot rows or columns as series",
+              items: [
+                { label: "Plot Columns as Series", on: !ch.byRow, onClick: () => run((w) => patchChart(w, ch.id, plotBy(false))) },
+                { label: "Plot Rows as Series", on: ch.byRow, onClick: () => run((w) => patchChart(w, ch.id, plotBy(true))) },
+              ],
+            },
+            { id: "done", wide: true, className: "sv-refdone", icon: <span className="mmb-text">Done</span>, title: "Finish editing data references (Esc)", items: [], onClick: endDataEdit },
+          ]}
+          formats={[]}
+          panels={[]}
+          label="Edit data references"
+        />
+      );
+      if (!board || !boardEl) return bar;
+      return createPortal(bar, boardEl);
+    }
+    const mode = barMode(selTable, rect, !!selChart);
+    if ((board && !boardEl) || !mode || (board && mode === "table")) return null;
     const keep = (fn: () => void) => () => {
       fn();
       if (cells) focusInput();
     };
+    // Dock 裡上方工具列已經有 Insert、Delete、Formula、Chart：樣式列不再重複，只有白板上（沒有工具列）才放
+    const noToolbar = !!board;
     const menus: BarMenu[] = [];
     const formats: BarMenu[] = [];
     let style: Style | undefined;
-    let merge: "merge" | "unmerge" | null = null;
+    let merge: "merge" | "unmerge" | null | undefined;
     let onMerge = () => {};
     let onStyle: (patch: Partial<Record<keyof Style, unknown>>) => void = () => {};
-    if (cells && rect && selTable) {
+    let chip: string | undefined;
+    let chipTitle: string | undefined;
+    /** 資料格式要看的樣式（選整欄時是第一個內文格，不是標題） */
+    let fmtStyle: Style | undefined;
+    let table: { table: Table; onPatch: (patch: TablePatch) => void } | undefined;
+    if (mode === "table" && selTable) {
+      // 整張表格：表格的樣式（主題、標題列欄、表尾、交錯列、名稱）；說明是名稱與大小
+      const t = selTable;
+      chip = `${t.name} · ${t.rows} × ${t.cols}`;
+      chipTitle = `${t.name}: ${t.rows} rows × ${t.cols} columns`;
+      table = { table: t, onPatch: (patch) => run((w) => patchTable(w, t.id, patch)) };
+      menus.push({
+        id: "rules",
+        icon: (
+          <>
+            <HighlightGlyph />
+            <span className="mmb-text">{t.rules.length ? `Highlight · ${t.rules.length}` : "Highlight"}</span>
+          </>
+        ),
+        title: "Conditional highlighting — color the cells that match a condition",
+        wide: true,
+        panel: true,
+        items: [],
+        body: (
+          <div className="sv-insp-old">
+            <HighlightRules t={t} run={run} />
+          </div>
+        ),
+      });
+    } else if (mode !== "chart" && cells && rect && selTable) {
       const t = selTable;
       const r = rect;
       const nr = r.r1 - r.r0 + 1;
       const nc = r.c1 - r.c0 + 1;
       style = t.cells[key(cells.a.r, cells.a.c)]?.s ?? {};
       const st = style;
-      onStyle = (patch) => run((w) => styleRange(w, t.id, r, patch));
-      const merged = !!t.merges?.some((m) => m.r0 <= r.r1 && r.r0 <= m.r1 && m.c0 <= r.c1 && r.c0 <= m.c1);
-      merge = merged ? "unmerge" : nr === 1 && nc === 1 ? null : "merge";
-      onMerge = () => run((w) => (merged ? unmergeCells(w, t.id, r) : mergeCells(w, t.id, r)));
-      menus.push(
-        {
-          id: "rows",
-          icon: <PlusIcon />,
-          title: "Rows & columns",
-          items: [
-            { label: nr === 1 ? "Row Above" : `${nr} Rows Above`, onClick: keep(() => run((w) => insertRows(w, t.id, r.r0, nr))) },
-            { label: nr === 1 ? "Row Below" : `${nr} Rows Below`, onClick: keep(() => run((w) => insertRows(w, t.id, r.r1 + 1, nr))) },
-            { label: nc === 1 ? "Column Before" : `${nc} Columns Before`, onClick: keep(() => run((w) => insertCols(w, t.id, r.c0, nc))) },
-            { label: nc === 1 ? "Column After" : `${nc} Columns After`, onClick: keep(() => run((w) => insertCols(w, t.id, r.c1 + 1, nc))) },
-            null,
-            { label: nr === 1 ? `Delete Row ${r.r0 + 1}` : `Delete Rows ${r.r0 + 1}–${r.r1 + 1}`, hint: nr >= t.rows ? "Keeps one row" : undefined, onClick: keep(() => removeRows(t, r.r0, nr)) },
-            { label: nc === 1 ? `Delete Column ${colName(r.c0)}` : `Delete Columns ${colName(r.c0)}–${colName(r.c1)}`, hint: nc >= t.cols ? "Keeps one column" : undefined, onClick: keep(() => removeCols(t, r.c0, nc)) },
-          ],
-        },
-        {
-          id: "formula",
-          icon: <FormulaIcon />,
-          title: "Formula",
-          items: [
-            ...QUICK_FNS.map(([fn, label]) => ({ label, hint: `=${fn}()`, onClick: () => startEdit(`=${fn}(`) })),
-            null,
-            { label: "New Formula", hint: "=", onClick: () => startEdit("=") },
-          ],
-        },
-        {
-          id: "chart",
-          icon: <ChartGlyph />,
-          title: "Chart",
-          items: CHART_TYPES.map((ty) => ({ label: CHART_LABEL[ty], onClick: () => newChart(ty) })),
-        },
-      );
-      const fmt = st.fmt ?? "auto";
+      onStyle = (patch) => run((w) => styleSelection(w, t.id, r, patch));
+      const hiddenN = (t.hideR?.length ?? 0) + (t.hideC?.length ?? 0);
+      const unhide = hiddenN ? [{ label: "Unhide All Rows and Columns", onClick: keep(() => run((w) => patchTable(w, t.id, { hideR: undefined, hideC: undefined }))) }] : [];
+      if (mode === "rows") {
+        // 整列：藏起來、列高（新增、刪除在上方工具列；白板上才放進選單）＋格子的樣式
+        chip = nr === 1 ? `Row ${r.r0 + 1}` : `Rows ${r.r0 + 1}–${r.r1 + 1}`;
+        const rowsL = nr === 1 ? "Row" : `${nr} Rows`;
+        const hs = range(r.r0, r.r1).map((i) => rowHeight(t, i));
+        const same = hs.every((h) => h === hs[0]);
+        const hideRows = keep(() => run((w) => setHidden(w, t.id, "row", range(r.r0, r.r1), true)));
+        menus.push(
+          !noToolbar && !hiddenN
+            ? { id: "rows", icon: <><RowsGlyph /><span className="mmb-text">Hide</span></>, title: `Hide ${rowsL}`, wide: true, disabled: nr >= t.rows, items: [], onClick: hideRows }
+            : {
+            id: "rows",
+            icon: <RowsGlyph />,
+            title: "Rows",
+            items: [
+              ...(noToolbar
+                ? [
+                    { label: `Add ${rowsL} Above`, onClick: keep(() => run((w) => insertRows(w, t.id, r.r0, nr))) },
+                    { label: `Add ${rowsL} Below`, onClick: keep(() => run((w) => insertRows(w, t.id, r.r1 + 1, nr))) },
+                    null,
+                  ]
+                : []),
+              { label: `Hide ${rowsL}`, disabled: nr >= t.rows, onClick: hideRows },
+              ...unhide,
+              ...(noToolbar ? [null, { label: `Delete ${rowsL}`, hint: nr >= t.rows ? "Keeps one row" : "Ctrl+−", onClick: keep(() => removeRows(t, r.r0, nr)) }] : []),
+            ],
+          },
+          {
+            id: "rowh",
+            icon: <span className="mmb-text">{same ? `${hs[0]} px` : "Mixed"}</span>,
+            title: "Row height",
+            wide: true,
+            items: [],
+            body: (
+              <div className="sv-bar-size">
+                <NumField label="Height" unit="px" value={same ? hs[0] : undefined} placeholder="Mixed" base={ROW_H} min={MIN_ROW_H} max={400} step={1} digits={0} onSet={(h) => h !== undefined && run((w) => setRowHeights(w, t.id, range(r.r0, r.r1), h))} />
+                <button className="dp-btn" disabled={same && hs[0] === ROW_H} onClick={() => run((w) => setRowHeights(w, t.id, range(r.r0, r.r1), ROW_H))}>
+                  Default Height
+                </button>
+              </div>
+            ),
+          },
+        );
+      } else if (mode === "cols") {
+        // 整欄：藏起來、欄寬、排序、篩選＋格子的樣式
+        chip = nc === 1 ? `Column ${colName(r.c0)}` : `Columns ${colName(r.c0)}–${colName(r.c1)}`;
+        const colsL = nc === 1 ? "Column" : `${nc} Columns`;
+        const ws = range(r.c0, r.c1).map((i) => t.colW[i] ?? COL_W);
+        const same = ws.every((x) => x === ws[0]);
+        const setWidth = (v: number) => {
+          const nw = Math.max(MIN_COL_W, Math.min(2000, Math.round(v)));
+          run((w) => patchTable(w, t.id, { colW: t.colW.map((x, i) => (i >= r.c0 && i <= r.c1 ? nw : x)) }));
+        };
+        const hideCols = keep(() => run((w) => setHidden(w, t.id, "col", range(r.c0, r.c1), true)));
+        menus.push(
+          !noToolbar && !hiddenN
+            ? { id: "cols", icon: <><ColsGlyph /><span className="mmb-text">Hide</span></>, title: `Hide ${colsL}`, wide: true, disabled: nc >= t.cols, items: [], onClick: hideCols }
+            : {
+            id: "cols",
+            icon: <ColsGlyph />,
+            title: "Columns",
+            items: [
+              ...(noToolbar
+                ? [
+                    { label: `Add ${colsL} Before`, onClick: keep(() => run((w) => insertCols(w, t.id, r.c0, nc))) },
+                    { label: `Add ${colsL} After`, onClick: keep(() => run((w) => insertCols(w, t.id, r.c1 + 1, nc))) },
+                    null,
+                  ]
+                : []),
+              { label: `Hide ${colsL}`, disabled: nc >= t.cols, onClick: hideCols },
+              ...unhide,
+              ...(noToolbar ? [null, { label: `Delete ${colsL}`, hint: nc >= t.cols ? "Keeps one column" : "Ctrl+−", onClick: keep(() => removeCols(t, r.c0, nc)) }] : []),
+            ],
+          },
+          {
+            id: "colw",
+            icon: <span className="mmb-text">{same ? `${ws[0]} px` : "Mixed"}</span>,
+            title: "Column width",
+            wide: true,
+            items: [],
+            body: (
+              <div className="sv-bar-size">
+                <NumField label="Width" unit="px" value={same ? ws[0] : undefined} placeholder="Mixed" base={COL_W} min={MIN_COL_W} max={2000} step={1} digits={0} onSet={(v) => v !== undefined && setWidth(v)} />
+                <button className="dp-btn" disabled={same && ws[0] === COL_W} onClick={() => setWidth(COL_W)}>
+                  Default Width
+                </button>
+              </div>
+            ),
+          },
+          {
+            id: "sort",
+            icon: (
+              <>
+                <SortGlyph />
+                <span className="mmb-text">Sort</span>
+              </>
+            ),
+            title: `Sort and tidy by column ${colName(cells.a.c)}`,
+            wide: true,
+            items: [
+              { label: `Sort ${colName(cells.a.c)} Ascending`, hint: "A→Z", onClick: keep(() => sortBy(false)) },
+              { label: `Sort ${colName(cells.a.c)} Descending`, hint: "Z→A", onClick: keep(() => sortBy(true)) },
+              null,
+              { label: "Remove Duplicate Rows", hint: nc === 1 ? `by ${colName(r.c0)}` : `by ${colName(r.c0)}–${colName(r.c1)}`, onClick: keep(() => dedupe(range(r.c0, r.c1))) },
+            ],
+          },
+          (() => {
+            const n = t.filters.filter((fl) => fl.col >= r.c0 && fl.col <= r.c1).length;
+            return {
+              id: "filter",
+              icon: (
+                <>
+                  <FilterGlyph />
+                  <span className="mmb-text">{n ? `Filter · ${n}` : "Filter"}</span>
+                </>
+              ),
+              title: "Filter — only show the rows that match",
+              wide: true,
+              panel: true,
+              items: [],
+              body: (
+                <div className="sv-insp-old">
+                  <ColumnFilters t={t} cols={range(r.c0, r.c1)} hidden={hiddenOf.get(t.id)?.size ?? 0} run={run} />
+                </div>
+              ),
+            };
+          })(),
+        );
+      } else {
+        // 格子：說明是幾格（格子名稱已經在公式列）＋格子的樣式＋合併；插入、公式、圖表只有白板上才放
+        chip = nr === 1 && nc === 1 ? (mergeAt(t, r.r0, r.c0) ? "Merged cell" : "1 cell") : `${nr * nc} cells · ${nr} × ${nc}`;
+        const merged = !!t.merges?.some((m) => m.r0 <= r.r1 && r.r0 <= m.r1 && m.c0 <= r.c1 && r.c0 <= m.c1);
+        merge = merged ? "unmerge" : nr === 1 && nc === 1 ? null : "merge";
+        onMerge = () => run((w) => (merged ? unmergeCells(w, t.id, r) : mergeCells(w, t.id, r)));
+        if (noToolbar)
+          menus.push(
+            {
+              id: "rows",
+              icon: <PlusIcon />,
+              title: "Rows & columns",
+              items: [
+                { label: nr === 1 ? "Row Above" : `${nr} Rows Above`, onClick: keep(() => run((w) => insertRows(w, t.id, r.r0, nr))) },
+                { label: nr === 1 ? "Row Below" : `${nr} Rows Below`, onClick: keep(() => run((w) => insertRows(w, t.id, r.r1 + 1, nr))) },
+                { label: nc === 1 ? "Column Before" : `${nc} Columns Before`, onClick: keep(() => run((w) => insertCols(w, t.id, r.c0, nc))) },
+                { label: nc === 1 ? "Column After" : `${nc} Columns After`, onClick: keep(() => run((w) => insertCols(w, t.id, r.c1 + 1, nc))) },
+                null,
+                { label: nr === 1 ? `Delete Row ${r.r0 + 1}` : `Delete Rows ${r.r0 + 1}–${r.r1 + 1}`, hint: nr >= t.rows ? "Keeps one row" : undefined, onClick: keep(() => removeRows(t, r.r0, nr)) },
+                { label: nc === 1 ? `Delete Column ${colName(r.c0)}` : `Delete Columns ${colName(r.c0)}–${colName(r.c1)}`, hint: nc >= t.cols ? "Keeps one column" : undefined, onClick: keep(() => removeCols(t, r.c0, nc)) },
+              ],
+            },
+            {
+              id: "formula",
+              icon: <FormulaIcon />,
+              title: "Formula",
+              items: [
+                ...QUICK_FNS.map(([fn, label]) => ({ label, hint: `=${fn}()`, onClick: () => startEdit(`=${fn}(`) })),
+                null,
+                { label: "New Formula", hint: "=", onClick: () => startEdit("=") },
+              ],
+            },
+            {
+              id: "chart",
+              icon: <ChartGlyph />,
+              title: "Chart",
+              items: CHART_GROUPS.map((ty) => ty && { label: CHART_LABEL[ty], onClick: () => newChart(ty) }),
+            },
+          );
+      }
+      const ft = formatTarget(t, r);
+      fmtStyle = ft ? t.cells[key(ft.r0, ft.c0)]?.s : st;
+      const fmt = fmtStyle?.fmt ?? "auto";
+      const fs = st.fs ?? 13;
       formats.push(
-        {
-          id: "fmt",
-          icon: <span className="mmb-text">123</span>,
-          title: "Data format",
-          items: FORMATS.map((f) => ({ label: f.label, on: fmt === f.fmt, onClick: keep(() => onStyle({ fmt: f.fmt, dec: undefined })) })),
-        },
+        ...formatBarMenus({ fmt, style: fmtStyle ?? {}, sample: ft ? calc.value(t.id, ft.r0, ft.c0) : null, onStyle, keep }),
         {
           id: "borders",
           icon: <BorderGlyph mode="all" />,
           title: "Borders",
+          className: "bar-opt1",
           items: BORDERS.map((b) => ({ label: BORDER_LABEL[b], onClick: keep(() => run((w) => setBorders(w, t.id, r, b))) })),
         },
         {
           id: "fs",
-          icon: <span className="mmb-text">{st.fs ?? 13} pt</span>,
+          icon: <span className="mmb-text">{fs} pt</span>,
           title: "Font size",
-          items: FONT_SIZES.map((n) => ({ label: `${n} pt`, on: (st.fs ?? 13) === n, onClick: keep(() => onStyle({ fs: n === 13 ? undefined : n })) })),
+          className: "bar-opt2",
+          wide: true,
+          items: [],
+          body: (
+            <div className="sv-bar-size">
+              <NumField label="Size" unit="pt" value={fs} min={6} max={96} step={1} digits={1} onSet={(n) => n !== undefined && onStyle({ fs: n === 13 ? undefined : n })} />
+              <div className="sv-bar-sizes">
+                {FONT_SIZES.map((n) => (
+                  <button key={n} className={`mmb-btn${fs === n ? " on" : ""}`} onClick={() => onStyle({ fs: n === 13 ? undefined : n })}>
+                    {n}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ),
         },
       );
     } else if (selChart) {
       const ch = selChart;
-      menus.push({
-        id: "chart",
-        icon: <ChartGlyph />,
-        title: "Chart type",
-        items: [
-          ...CHART_TYPES.map((ty) => ({ label: CHART_LABEL[ty], on: ch.type === ty, onClick: () => run((w) => patchChart(w, ch.id, { type: ty })) })),
-          null,
-          {
-            label: "Delete Chart",
-            onClick: () => {
-              run((w) => removeChart(w, ch.id));
-              setSel(null);
-            },
-          },
-        ],
-      });
+      chip = ch.title || `${CHART_LABEL[ch.type]} chart`;
+      const src = tableOf(ch.table);
+      menus.push(...chartBarMenus({ ch, data: src ? chartData(ch, src, calc) : null, typeIcon: <ChartGlyph />, onPatch: (patch) => run((w) => patchChart(w, ch.id, patch)) }));
     }
-    return (
-      <>
-        {createPortal(
-          <CellStyleBar style={style} onStyle={onStyle} merge={merge} onMerge={onMerge} menus={menus} formats={formats} panel={boardPanel} onPanel={setBoardPanel} />,
-          boardEl,
-        )}
-        {boardPanel &&
-          createPortal(
-            <InspectorClose.Provider value={() => setBoardPanel(null)}>
-              <div className="sv-boardpanel board-ui" ref={stopWheel}>
-                {inspector(boardPanel)}
-              </div>
-            </InspectorClose.Provider>,
-            boardEl,
-          )}
-      </>
+    const panel = (id: "table" | "cell" | "text", label: string, title: string, className?: string): BarPanel => ({ id, label, title, body: panelBody(id), className });
+    // 面板只放樣式列上沒有的設定（樣式列放不下藏起來的那幾個，才在面板裡出現：`bar-dup1`／`bar-dup2`）：
+    // Text 面板平常是空的，樣式列精簡到第二層才出現；Table 面板在 Dock 裡選整張表格才有，白板上選格子時也放（白板選表格卡片是 `TableStyleBar`）
+    const panels: BarPanel[] =
+      mode === "chart"
+        ? [{ id: "chart", label: "Chart", title: "Chart", body: panelBody("table") }]
+        : mode === "table"
+          ? [panel("table", "Table", "Table — title, size, duplicates, filter")]
+          : [
+              panel("cell", "Cell", "Cell — the settings the bar hides when it's narrow", "bar-dup1"),
+              panel("text", "Text", "Text — the settings the bar hides when it's narrow", "bar-dup2"),
+              ...(noToolbar ? [panel("table", "Table", "Table — title, size, duplicate")] : []),
+            ];
+    const label = mode === "table" ? "Table style" : mode === "rows" ? "Row style" : mode === "cols" ? "Column style" : mode === "chart" ? "Chart" : undefined;
+    const bar = (
+      <CellStyleBar style={style} onStyle={onStyle} table={table} chip={chip} chipTitle={chipTitle} merge={merge} onMerge={onMerge} menus={menus} formats={formats} panels={panels} label={label} />
     );
+    if (!board || !boardEl) return bar;
+    return createPortal(bar, boardEl);
   })();
 
   return (
-    <InspectorClose.Provider value={() => setPanel(null)}>
     <div className={board ? "sv sv-board" : "sv"}>
       {!board && (
       <>
       <Toolbar>
+        <ZoomMenu percent={zoom} pick={setZoom} step={(d) => setZoom(zoomStep(zoom, d))} fit={{ label: "Fit Width", on: Math.abs(zoom - fitZoom()) < 0.005, run: () => setZoom(fitZoom()) }} />
+        <span className="dc-sep" />
         <TMenu icon={<PlusIcon />} label="Insert" title="Add rows or columns next to the selected cells" disabled={!rect || !selTable}>
           {(close) => {
             const t = selTable!;
@@ -1356,16 +1740,20 @@ export function SheetView(props: {
         </TMenu>
         <TMenu icon={<ChartGlyph />} label="Chart" title={cells ? "Chart the selected cells" : "Select cells in a table first"} disabled={!cells}>
           {(close) =>
-            CHART_TYPES.map((ty) => (
-              <MenuItem
-                key={ty}
-                label={CHART_LABEL[ty]}
-                onClick={() => {
-                  close();
-                  newChart(ty);
-                }}
-              />
-            ))
+            CHART_GROUPS.map((ty, i) =>
+              ty ? (
+                <MenuItem
+                  key={ty}
+                  label={CHART_LABEL[ty]}
+                  onClick={() => {
+                    close();
+                    newChart(ty);
+                  }}
+                />
+              ) : (
+                <div key={`sep${i}`} className="popover-sep" />
+              ),
+            )
           }
         </TMenu>
         <TBtn
@@ -1388,9 +1776,6 @@ export function SheetView(props: {
         {props.onSendNotes && (
           <TBtn icon={<SendIcon />} label="To Whiteboard" title="Turn the selected rows into sticky notes on the whiteboard" disabled={!cells} onClick={sendRows} />
         )}
-        <span className="dc-gap" />
-        <TBtn icon={<PanelRightIcon />} label="Format" title="Show or hide the Format inspector" on={panel === "format"} onClick={() => setPanel(panel === "format" ? null : "format")} />
-        <TBtn icon={<SortIcon />} label="Organize" title="Sort and filter the selected table" on={panel === "organize"} onClick={() => setPanel(panel === "organize" ? null : "organize")} />
       </Toolbar>
       <SheetTabs
         wb={wb}
@@ -1428,11 +1813,10 @@ export function SheetView(props: {
             setSel(null);
           }
         }}
-        onDelete={async (id) => {
+        onDelete={(id) => {
           const s = wb.sheets.find((x) => x.id === id);
           if (!s || wb.sheets.length <= 1) return;
-          if (!(await confirmDialog({ message: `Delete the sheet “${s.name}” with its tables and charts?`, ok: "Delete", danger: true }))) return;
-          run((w) => removeSheet(w, id));
+          undoable(`Deleted the sheet “${s.name}”`, (w) => removeSheet(w, id));
           if (id === sheet.id) setSheetId(wb.sheets.find((x) => x.id !== id)!.id);
           setSel(null);
         }}
@@ -1467,6 +1851,7 @@ export function SheetView(props: {
       )}
       {find && !board && (
         <FindBar
+          focus={findSeq}
           state={find}
           count={hits.length}
           onChange={setFind}
@@ -1481,6 +1866,8 @@ export function SheetView(props: {
       )}
       {ac && acAnchor && <FnList at={acAnchor} items={ac.items} index={Math.min(acIndex, ac.items.length - 1)} onPick={pickFn} />}
       <div className="sv-main">
+        <div className="sv-stage">
+        {!board && boardBar}
         <div
           className="sv-canvas"
           ref={canvasRef}
@@ -1525,6 +1912,15 @@ export function SheetView(props: {
                   looks={looksOf.get(t.id) ?? NO_LOOKS}
                   found={foundOf.get(t.id) ?? NO_KEYS}
                   foundAt={hitAt?.tid === t.id ? key(hitAt.r, hitAt.c) : null}
+                  chartRefs={refsView && deTable?.id === t.id ? refsView : null}
+                  onMoveLines={(axis, from, n, to) => {
+                    run((w) => moveLines(w, t.id, axis, from, n, to));
+                    // 選取跟著搬過去的列／欄
+                    const at = to <= from ? to : to - n;
+                    if (axis === "row") setSel({ k: "cells", tid: t.id, a: { r: at, c: 0 }, b: { r: at + n - 1, c: t.cols - 1 } });
+                    else setSel({ k: "cells", tid: t.id, a: { r: 0, c: at }, b: { r: t.rows - 1, c: at + n - 1 } });
+                    flash(`Moved ${n} ${axis === "row" ? (n === 1 ? "row" : "rows") : n === 1 ? "column" : "columns"} · Ctrl+Z to undo`);
+                  }}
                   onFill={(src, to) => {
                     run((w) => autofill(w, t.id, src, to));
                     setSel({ k: "cells", tid: t.id, a: { r: to.r0, c: to.c0 }, b: { r: to.r1, c: to.c1 } });
@@ -1591,6 +1987,8 @@ export function SheetView(props: {
                     return { w: Math.max(200, sr.rect.w), h: Math.max(150, sr.rect.h) };
                   }}
                   onResizeEnd={clearAlign}
+                  onEditData={() => startDataEdit(ch.id)}
+                  editingData={deChart?.id === ch.id}
                 />
               );
             })}
@@ -1606,8 +2004,7 @@ export function SheetView(props: {
           </div>
           </SheetZoom.Provider>
         </div>
-        {panel === "format" && !board && inspector("format")}
-        {panel === "organize" && !board && inspector("organize")}
+        </div>
       </div>
       <div className="sv-status">
         {msg ? (
@@ -1639,16 +2036,6 @@ export function SheetView(props: {
         ) : (
           <span className="sv-tip">Select cells to see their sum. Type = to start a formula; click cells to add them.</span>
         )}
-        <span className="sv-zoom-gap" />
-        <button className="sv-zoom-btn" title="Zoom: Ctrl + scroll wheel. Click for 100%." onClick={() => setZoom(1)} disabled={zoom === 1}>
-          {Math.round(zoom * 100)}%
-        </button>
-        <button className="sv-zoom-btn" title="Zoom out" onClick={() => setZoom(clampZoom(zoom / 1.25))}>
-          −
-        </button>
-        <button className="sv-zoom-btn" title="Zoom in" onClick={() => setZoom(clampZoom(zoom * 1.25))}>
-          +
-        </button>
       </div>
       {menu && (
         <Pop at={new DOMRect(menu.x, menu.y, 0, 0)} below={false} onClose={() => setMenu(null)}>
@@ -1674,9 +2061,8 @@ export function SheetView(props: {
         </Pop>
       )}
       {/* 白板上選了格子或圖表：下方是 Excel 的樣式列，Format／Organize 浮在白板右邊 */}
-      {boardBar}
+      {board && boardBar}
     </div>
-    </InspectorClose.Provider>
   );
 }
 
@@ -1797,94 +2183,50 @@ function SheetFormat(props: {
   onDeleteTable: (id: string) => void;
   onDuplicateTable: (id: string) => void;
   onDeleteChart: (id: string) => void;
+  onEditData: (id: string) => void;
+  /** 樣式列的哪一個面板（選了圖表時一律是圖表的） */
+  part: FmtTab;
+  /** Table 面板也放條件式醒目提示（白板上：選表格卡片是白板的 `TableStyleBar`，沒有 Highlight） */
+  rules?: boolean;
+  /** 篩選掉幾列（Table 面板的篩選開關旁邊） */
+  hidden: number;
+  /** 移除重複的列（整列比較） */
+  onDedupe: () => void;
 }) {
   const { table: t, chart: ch, rect, anchor, run } = props;
-  // 選了儲存格先看 Cell，只選了表格看 Table（跟 Numbers 一樣，記住使用者換過的分頁）
-  const [tab, setTab] = useState<FmtTab | null>(null);
-  const shown: FmtTab = tab ?? (rect ? "cell" : "table");
+  const shown = props.part;
   const s: Style = (t && anchor && t.cells[key(anchor.r, anchor.c)]?.s) || {};
-  const fmt = s.fmt ?? "auto";
-  const style = (patch: Partial<Record<keyof Style, unknown>>) => t && rect && run((w) => styleRange(w, t.id, rect, patch));
-  const note = (t && anchor && t.cells[key(anchor.r, anchor.c)]?.n) || "";
+  // 資料格式的設定在樣式列上（`formatBarMenus`）；樣式列太窄時才在 Cell 面板（看第一個會被套用的格子，選整欄時不是標題）
+  const ft = t && rect ? formatTarget(t, rect) : null;
+  const fs: Style = (t && ft && t.cells[key(ft.r0, ft.c0)]?.s) || {};
+  const style = (patch: Partial<Record<keyof Style, unknown>>) => t && rect && run((w) => styleSelection(w, t.id, rect, patch));
   const merged = !!(t && rect && t.merges?.some((m) => m.r0 <= rect.r1 && rect.r0 <= m.r1 && m.c0 <= rect.c1 && rect.c0 <= m.c1));
 
-  if (ch) {
-    const src = props.wb.sheets.flatMap((x) => x.tables).find((x) => x.id === ch.table);
+  if (ch)
     return (
-      <Inspector title="Chart">
-        <Section title="Chart Type">
-          <Popup label="Chart type" value={ch.type} options={CHART_TYPES.map((ty) => ({ id: ty, label: CHART_LABEL[ty] }))} onPick={(ty) => run((w) => patchChart(w, ch.id, { type: ty }))} />
-        </Section>
-        <Section title="Chart Options">
-          <Field label="Title">
-            <input
-              className="dc-input"
-              defaultValue={ch.title}
-              key={ch.id + ch.title}
-              placeholder="No title"
-              onBlur={(e) => run((w) => patchChart(w, ch.id, { title: e.target.value }))}
-              onKeyDown={(e) => {
-                e.stopPropagation();
-                if (e.key === "Enter") e.currentTarget.blur();
-              }}
-            />
-          </Field>
-          <label className="dc-check">
-            <input type="checkbox" checked={ch.legend} onChange={(e) => run((w) => patchChart(w, ch.id, { legend: e.target.checked }))} /> Legend
-          </label>
-          {ch.type !== "pie" && (
-            <label className="dc-check">
-              <input type="checkbox" checked={ch.byRow} onChange={(e) => run((w) => patchChart(w, ch.id, { byRow: e.target.checked }))} /> Plot rows as series
-            </label>
-          )}
-          <p className="dc-note">
-            Data: {src?.name ?? "missing table"} · {cellName(ch.r0, ch.c0)}:{cellName(ch.r1, ch.c1)}
-          </p>
-        </Section>
-        <Section>
-          <button className="dp-btn danger" onClick={() => props.onDeleteChart(ch.id)}>
-            <TrashIcon /> Delete Chart
-          </button>
-        </Section>
-      </Inspector>
+      <ChartOptions
+        ch={ch}
+        table={props.wb.sheets.flatMap((x) => x.tables).find((x) => x.id === ch.table)}
+        onPatch={(patch) => run((w) => patchChart(w, ch.id, patch))}
+        onDelete={() => props.onDeleteChart(ch.id)}
+        onEditData={() => props.onEditData(ch.id)}
+      />
     );
-  }
   if (!t)
     return (
-      <Inspector title="Format">
-        <Section>
-          <p className="dc-empty">Select a table, cells or a chart to format it.</p>
-        </Section>
-      </Inspector>
+      <Section>
+        <p className="dc-empty">Select a table, cells or a chart to format it.</p>
+      </Section>
     );
   const needCells = !rect && shown !== "table";
   return (
-    <Inspector
-      title="Format"
-      tabs={[
-        { id: "table", label: "Table" },
-        { id: "cell", label: "Cell" },
-        { id: "text", label: "Text" },
-      ]}
-      tab={shown}
-      onTab={(id) => setTab(id as FmtTab)}
-    >
+    <>
       {needCells ? (
         <Section>
           <p className="dc-empty">Select some cells to format them.</p>
         </Section>
       ) : shown === "table" ? (
         <>
-          <Section title="Table Styles">
-            <div className="sv-themes">
-              {THEMES.map((th) => (
-                <button key={th} className={`theme-${th}${t.theme === th ? " on" : ""}`} title={th} onClick={() => run((w) => patchTable(w, t.id, { theme: th }))} />
-              ))}
-            </div>
-            <label className="dc-check">
-              <input type="checkbox" checked={t.banded} onChange={(e) => run((w) => patchTable(w, t.id, { banded: e.target.checked }))} /> Alternating row color
-            </label>
-          </Section>
           <Section title="Title">
             <input
               className="dc-input"
@@ -1896,33 +2238,44 @@ function SheetFormat(props: {
                 if (e.key === "Enter") e.currentTarget.blur();
               }}
             />
-            <label className="dc-check">
-              <input type="checkbox" checked={t.showName} onChange={(e) => run((w) => patchTable(w, t.id, { showName: e.target.checked }))} /> Show title
-            </label>
-            {t.showName && <TitleFormat t={t} run={run} />}
+            {t.showName ? <TitleFormat t={t} run={run} /> : <p className="dc-note">The title is hidden. Turn on Title in the bar to show and style it.</p>}
           </Section>
           <Section title="Table Size">
-            <div className="sv-row">
+            <div className="dc-nums">
               <Stepper label="Rows" value={t.rows} min={Math.max(1, t.hr + t.fr + 1)} max={5000} onChange={(v) => run((w) => resizeTable(w, t.id, v, t.cols))} />
               <Stepper label="Columns" value={t.cols} min={1} max={200} onChange={(v) => run((w) => resizeTable(w, t.id, t.rows, v))} />
             </div>
             <p className="dc-note">Adds or removes rows above the footer and columns on the right. To remove others, select them and use Delete in the toolbar.</p>
           </Section>
-          <Section title="Headers & Footer">
-            <div className="sv-row three">
-              <Stepper label="Header Rows" value={t.hr} max={Math.min(5, t.rows - t.fr)} onChange={(v) => run((w) => patchTable(w, t.id, { hr: v }))} />
-              <Stepper label="Header Cols" value={t.hc} max={Math.min(5, t.cols)} onChange={(v) => run((w) => patchTable(w, t.id, { hc: v }))} />
-              <Stepper label="Footer" value={t.fr} max={Math.min(5, t.rows - t.hr)} onChange={(v) => run((w) => patchTable(w, t.id, { fr: v }))} />
+          {props.rules && (
+            <div className="sv-insp-old">
+              <HighlightRules t={t} run={run} title="Conditional Highlighting" />
             </div>
-            <p className="dc-note">
-              {t.rows} rows × {t.cols} columns
-            </p>
-            {(t.hideR?.length || t.hideC?.length) && (
-              <button className="dp-btn" style={{ marginTop: 8 }} onClick={() => run((w) => patchTable(w, t.id, { hideR: undefined, hideC: undefined }))}>
+          )}
+          {t.filters.length > 0 && (
+            <Section title="Filter">
+              <label className="dc-check">
+                <input type="checkbox" checked={t.filterOn} onChange={(e) => run((w) => patchTable(w, t.id, { filterOn: e.target.checked }))} /> Filter rows
+              </label>
+              <p className="dc-note">
+                {t.filters.length} {t.filters.length === 1 ? "filter" : "filters"} on {[...new Set(t.filters.map((f) => colName(f.col)))].join(", ")}
+                {t.filterOn ? ` · ${props.hidden} rows hidden` : ""}. Select a column to change its filter.
+              </p>
+            </Section>
+          )}
+          <Section title="Duplicates">
+            <button className="dp-btn" onClick={props.onDedupe}>
+              Remove Duplicate Rows
+            </button>
+            <p className="dc-note">Compares whole rows and keeps the first one. To compare some columns only, select them and use Sort in the bar.</p>
+          </Section>
+          {(t.hideR?.length || t.hideC?.length) && (
+            <Section title="Hidden">
+              <button className="dp-btn" onClick={() => run((w) => patchTable(w, t.id, { hideR: undefined, hideC: undefined }))}>
                 Unhide {[t.hideR?.length && `${t.hideR.length} rows`, t.hideC?.length && `${t.hideC.length} columns`].filter(Boolean).join(", ")}
               </button>
-            )}
-          </Section>
+            </Section>
+          )}
           <Section>
             <div className="dc-row">
               <button className="dp-btn" onClick={() => props.onDuplicateTable(t.id)}>
@@ -1936,65 +2289,8 @@ function SheetFormat(props: {
         </>
       ) : shown === "cell" ? (
         <>
-          <Section title="Data Format">
-            <Popup label="Data format" value={fmt} options={FORMATS.map((f) => ({ id: f.fmt, label: f.label }))} onPick={(f) => style({ fmt: f, dec: undefined })} />
-            {(fmt === "number" || fmt === "currency" || fmt === "percent") && (
-              <div className="sv-fmt-opts">
-                <Field label="Decimals">
-                  <Popup
-                    label="Decimal places"
-                    value={s.dec ?? -1}
-                    options={[{ id: -1, label: "Auto" }, ...[0, 1, 2, 3, 4, 5, 6].map((d) => ({ id: d, label: String(d) }))]}
-                    onPick={(d) => style({ dec: d < 0 ? undefined : d })}
-                  />
-                </Field>
-                {fmt === "currency" && (
-                  <Field label="Symbol">
-                    <Popup label="Currency symbol" value={s.cur ?? "$"} options={CURRENCIES.map((c) => ({ id: c, label: c }))} onPick={(c) => style({ cur: c === "$" ? undefined : c })} />
-                  </Field>
-                )}
-                {(fmt === "number" || fmt === "percent") && (
-                  <label className="dc-check">
-                    <input type="checkbox" checked={!!s.sep} onChange={(e) => style({ sep: e.target.checked })} /> Thousands separator
-                  </label>
-                )}
-              </div>
-            )}
-            <div className="dc-row sv-dec-row">
-              <Seg label="Decimal places">
-                <SegBtn title="Decrease decimal places" onClick={() => style({ fmt: fmt === "auto" ? "number" : fmt, dec: Math.max(0, (s.dec ?? 2) - 1) })}>
-                  <span className="dc-mono">.0←</span>
-                </SegBtn>
-                <SegBtn title="Increase decimal places" onClick={() => style({ fmt: fmt === "auto" ? "number" : fmt, dec: Math.min(10, (s.dec ?? 0) + 1) })}>
-                  <span className="dc-mono">.00→</span>
-                </SegBtn>
-              </Seg>
-            </div>
-            {fmt === "popup" && (
-              <>
-                <p className="dc-note">Choices, one per line. Click ▾ in the cell (or press Alt+↓) to pick one.</p>
-                <textarea
-                  className="dc-input dc-area"
-                  rows={5}
-                  key={t.id + (s.opts ?? []).join("|")}
-                  defaultValue={(s.opts ?? []).join("\n")}
-                  placeholder={"Yes\nNo\nMaybe"}
-                  onKeyDown={(e) => e.stopPropagation()}
-                  onBlur={(e) => {
-                    const opts = e.target.value
-                      .split("\n")
-                      .map((x) => x.trim())
-                      .filter(Boolean);
-                    style({ opts: opts.length ? opts : undefined });
-                  }}
-                />
-              </>
-            )}
-          </Section>
-          <Section title="Fill">
-            <Swatches title="Cell fill" value={s.fill} colors={FILL_COLORS} onPick={(c) => style({ fill: c })} />
-          </Section>
-          <Section title="Border">
+          <FormatOptions className="bar-dup3" fmt={fs.fmt ?? "auto"} style={fs} sample={null} onStyle={style} />
+          <Section title="Border" className="bar-dup1">
             <div className="sv-borders">
               {BORDERS.map((b) => (
                 <button key={b} className="sv-border-btn" title={BORDER_LABEL[b]} aria-label={BORDER_LABEL[b]} onClick={() => t && rect && run((w) => setBorders(w, t.id, rect, b))}>
@@ -2003,7 +2299,7 @@ function SheetFormat(props: {
               ))}
             </div>
           </Section>
-          <Section title="Merge">
+          <Section title="Merge" className="bar-dup1">
             {merged ? (
               <button className="dp-btn" onClick={() => t && rect && run((w) => unmergeCells(w, t.id, rect))}>
                 Unmerge Cells
@@ -2015,24 +2311,10 @@ function SheetFormat(props: {
             )}
             <p className="dc-note">Keeps the top-left value, like Excel and Google Sheets.</p>
           </Section>
-          <Section title="Note">
-            <textarea
-              className="dc-input dc-area"
-              rows={3}
-              key={`${t.id}:${anchor?.r}:${anchor?.c}:${note}`}
-              defaultValue={note}
-              placeholder="Add a note to this cell"
-              onKeyDown={(e) => e.stopPropagation()}
-              onBlur={(e) => anchor && e.target.value !== note && run((w) => setNote(w, t.id, anchor.r, anchor.c, e.target.value))}
-            />
-          </Section>
-          <div className="sv-insp-old">
-            <RulesSection t={t} rect={rect!} run={run} />
-          </div>
         </>
       ) : (
         <>
-          <Section title="Font">
+          <Section title="Font" className="bar-dup2">
             <div className="dc-row">
               <Seg label="Character style">
                 <SegBtn title="Bold (Ctrl+B)" on={!!s.b} onClick={() => style({ b: !s.b })}>
@@ -2049,14 +2331,9 @@ function SheetFormat(props: {
                 </SegBtn>
               </Seg>
             </div>
-            <Field label="Size">
-              <Popup label="Font size" value={s.fs ?? 13} options={FONT_SIZES.map((n) => ({ id: n, label: `${n} pt` }))} onPick={(n) => style({ fs: n === 13 ? undefined : n })} />
-            </Field>
+            <NumField label="Size" unit="pt" value={s.fs ?? 13} min={6} max={96} step={1} digits={1} onSet={(n) => n !== undefined && style({ fs: n === 13 ? undefined : n })} />
           </Section>
-          <Section title="Text Color">
-            <Swatches title="Text color" value={s.color} colors={TEXT_COLORS} onPick={(c) => style({ color: c })} />
-          </Section>
-          <Section title="Alignment">
+          <Section title="Alignment" className="bar-dup2">
             <Seg label="Alignment">
               <SegBtn title="Align left" on={s.align === "left"} onClick={() => style({ align: s.align === "left" ? undefined : "left" })}>
                 <AlignLeftIcon />
@@ -2078,13 +2355,15 @@ function SheetFormat(props: {
                 ))}
               </Seg>
             </div>
+          </Section>
+          <Section className="bar-dup1">
             <label className="dc-check">
               <input type="checkbox" checked={!!s.wrap} onChange={(e) => style({ wrap: e.target.checked })} /> Wrap text
             </label>
           </Section>
         </>
       )}
-    </Inspector>
+    </>
   );
 }
 
@@ -2123,88 +2402,24 @@ function TitleFormat(props: { t: Table; run: (fn: (w: Workbook) => Workbook) => 
           </SegBtn>
         </Seg>
       </div>
-      <Field label="Size">
-        <Popup
-          label="Title size"
-          value={ts.fs ?? TITLE_FS}
-          options={TITLE_SIZES.map((n) => ({ id: n, label: `${n} pt` }))}
-          onPick={(n) => set({ fs: n === TITLE_FS ? undefined : n })}
-        />
-      </Field>
+      <NumField label="Size" unit="pt" value={ts.fs ?? TITLE_FS} min={6} max={96} digits={1} onSet={(n) => n !== undefined && set({ fs: n === TITLE_FS ? undefined : n })} />
       <div className="dc-sublabel">Color</div>
       <Swatches title="Title color" value={ts.color} colors={TEXT_COLORS} onPick={(c) => set({ color: c })} />
     </>
   );
 }
-const TITLE_SIZES = [11, 12, 13, 14, 15, 16, 18, 20, 24, 28, 32, 36, 48];
 
-/** Organize：排序（照選取格的欄）與篩選 */
-function SheetOrganize(props: {
-  table: Table | null;
-  anchor: Pos | null;
-  rect: Rect | null;
-  hidden: number;
-  run: (fn: (w: Workbook) => Workbook) => void;
-  onSort: (desc: boolean) => void;
-  onDedupe: (cols: number[]) => void;
-}) {
-  const t = props.table;
-  if (!t)
-    return (
-      <Inspector title="Organize">
-        <Section>
-          <p className="dc-empty">Select a table to sort or filter it.</p>
-        </Section>
-      </Inspector>
-    );
-  const col = props.anchor?.c ?? 0;
-  return (
-    <Inspector title="Organize">
-      <Section title="Sort">
-        <div className="dc-row">
-          <button className="dp-btn" disabled={!props.anchor} onClick={() => props.onSort(false)} title={`Sort the body rows by column ${colName(col)}, A to Z`}>
-            <ArrowUpIcon /> Ascending
-          </button>
-          <button className="dp-btn" disabled={!props.anchor} onClick={() => props.onSort(true)} title={`Sort the body rows by column ${colName(col)}, Z to A`}>
-            <ArrowDownIcon /> Descending
-          </button>
-        </div>
-        <p className="dc-note">{props.anchor ? `Sorts the body rows by column ${colName(col)}. Header and footer rows stay put.` : "Select a cell in the column to sort by."}</p>
-      </Section>
-      <div className="sv-insp-old">
-        <FilterSection t={t} hidden={props.hidden} col={col} run={props.run} />
-      </div>
-      <Section title="Remove Duplicates">
-        <button
-          className="dp-btn"
-          onClick={() => {
-            const r = props.rect;
-            const many = r && r.c1 > r.c0;
-            props.onDedupe(many ? range(r.c0, r.c1) : range(0, t.cols - 1));
-          }}
-        >
-          Remove Duplicate Rows
-        </button>
-        <p className="dc-note">Compares {props.rect && props.rect.c1 > props.rect.c0 ? `columns ${colName(props.rect.c0)}–${colName(props.rect.c1)}` : "whole rows"} and keeps the first one.</p>
-      </Section>
-    </Inspector>
-  );
-}
-
+/** 整數（列數、欄數…）：共用的 `NumField`，左邊名稱、右邊數值，左右拖改數值 */
 function Stepper(props: { label: string; value: number; min?: number; max: number; onChange: (v: number) => void }) {
   return (
-    <div className="sv-field">
-      <span>{props.label}</span>
-      <div className="sv-stepper">
-        <button disabled={props.value <= (props.min ?? 0)} onClick={() => props.onChange(props.value - 1)}>
-          −
-        </button>
-        <b>{props.value}</b>
-        <button disabled={props.value >= props.max} onClick={() => props.onChange(props.value + 1)}>
-          +
-        </button>
-      </div>
-    </div>
+    <NumField
+      label={props.label}
+      value={props.value}
+      min={props.min ?? 0}
+      max={props.max}
+      digits={0}
+      onSet={(v) => v !== undefined && v !== props.value && props.onChange(v)}
+    />
   );
 }
 
@@ -2256,6 +2471,42 @@ function Pop(props: { at: DOMRect; below?: boolean; onClose: () => void; childre
 const ChartGlyph = () => (
   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden>
     <path d="M2.5 13.5h11M4.5 11V8M8 11V4.5M11.5 11V6.5" />
+  </svg>
+);
+
+/** 排序：三條由長到短的線＋往下的箭頭 */
+const SortGlyph = () => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M2.5 4h6M2.5 8h4.5M2.5 12h3M12 3v10M9.5 10.5 12 13l2.5-2.5" />
+  </svg>
+);
+/** 篩選：漏斗 */
+const FilterGlyph = () => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" aria-hidden>
+    <path d="M2.5 3h11l-4.2 5v4.5l-2.6 1V8z" />
+  </svg>
+);
+
+/** 條件式醒目提示：格子裡一半塗色 */
+const HighlightGlyph = () => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden>
+    <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+    <path d="M2 8h12M8 2.5v11" strokeOpacity="0.5" />
+    <rect x="8" y="8" width="6" height="5.5" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+/** 整列、整欄的選單圖示：表格裡標出一列／一欄 */
+const RowsGlyph = () => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden>
+    <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+    <rect x="2" y="6.3" width="12" height="3.4" fill="currentColor" stroke="none" />
+  </svg>
+);
+const ColsGlyph = () => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden>
+    <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+    <rect x="6.3" y="2.5" width="3.4" height="11" fill="currentColor" stroke="none" />
   </svg>
 );
 

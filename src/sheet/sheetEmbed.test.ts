@@ -227,7 +227,8 @@ describe("sheetEmbed", () => {
     const svg = r.el.querySelector("svg")!;
     expect(svg.getAttribute("viewBox")).toMatch(/^0 0 400 /);
     expect(svg.getAttribute("width")).toBe("100%");
-    expect(r.el.querySelectorAll("rect").length).toBe(2);
+    // 長條（clipPath 裡的 rect 是數值軸的裁切範圍，不算）
+    expect(r.el.querySelectorAll("g[clip-path] path").length).toBe(2);
   });
   it("找不到是 null", () => {
     expect(renderSheetObject(serializeWorkbook(book()), "zzz")).toBeNull();

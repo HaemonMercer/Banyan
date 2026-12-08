@@ -416,6 +416,7 @@ nav.sb-section {
     :is(
       .row.editing .gutter,
       .row.selected .gutter,
+      .row .fold,
       .board-card.task.selected .tk-grip,
       .tk-row:focus-within .tk-grip,
       .tk-row:focus-within .tk-del,

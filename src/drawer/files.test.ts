@@ -30,6 +30,7 @@ import {
   removeFromFolder,
   removePlace,
   renameEntry,
+  stemEnd,
   renameFileTag,
   setFilesTrashed,
   setFileTags,
@@ -329,5 +330,15 @@ describe("附件與檔案庫", () => {
     expect(gone.files).toEqual([]);
     expect(gone.items[0].attachments).toEqual([]);
     expect(hasUnlinked(gone)).toBe(false);
+  });
+});
+
+describe("stemEnd", () => {
+  it("改名時只選副檔名前面", () => {
+    expect(stemEnd("report.pdf")).toBe(6);
+    expect(stemEnd("archive.tar.gz")).toBe(11);
+    expect(stemEnd("README")).toBe(-1);
+    expect(stemEnd(".bashrc")).toBe(-1);
+    expect(stemEnd("draft.")).toBe(-1);
   });
 });

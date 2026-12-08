@@ -134,6 +134,25 @@ export const SHORTCUT_GROUPS: { title: string; items: [keys: string[], label: st
     ],
   },
   {
+    // 所有 Dock 文件共用（`desk/docOps.ts`，`DocPane` 統一接，只給焦點所在的文件）
+    title: "Documents",
+    items: [
+      [["Ctrl", "Z"], "Undo (history stays when you switch tabs)"],
+      [["Ctrl", "Y"], "Redo (also Ctrl+Shift+Z)"],
+      [["Ctrl", "F"], "Find (Note, Word, Slides, Excel)"],
+      [["Ctrl", "H"], "Find and replace"],
+      [["Ctrl", "P"], "Print or save as PDF"],
+      [["Ctrl", "="], "Zoom in"],
+      [["Ctrl", "−"], "Zoom out (Excel: delete whole rows or columns when they're selected)"],
+      [["Ctrl", "0"], "Actual size"],
+      [["Shift", "1"], "Fit"],
+      [["Ctrl", "D"], "Duplicate documents, slides, objects or blocks (Excel: fill down)"],
+      [["Delete"], "Delete the selection (Undo puts it back)"],
+      [["Esc"], "Close, stop editing, then clear the selection"],
+      [["F2"], "Rename (in the document list)"],
+    ],
+  },
+  {
     // 白板自己處理（`Whiteboard.tsx`），原本寫在白板下方的提示改放在這裡
     title: "Whiteboard",
     items: [

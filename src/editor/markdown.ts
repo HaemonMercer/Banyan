@@ -29,7 +29,11 @@ export type UnitKind =
   | "html"
   | "source";
 
-/** 畫面上的一個區塊：頂層區塊，或頂層清單裡的一個項目。 */
+/**
+ * 畫面上的一個區塊：頂層區塊，或清單裡的一個項目。
+ * 子清單的項目也是自己一個區塊（像 Word、Google 文件，每一項都能編輯、縮排）：
+ * 有子清單的項目只佔自己那幾行（`end`），連同子清單到 `list.group`。
+ */
 export interface Unit {
   kind: UnitKind;
   /** 起始行（含），0 起算 */
@@ -48,6 +52,10 @@ export interface Unit {
   check?: boolean;
   /** 只有一行的子彈筆記任務：行首的時間與行尾的排程日期（畫面上用標籤顯示） */
   when?: When;
+  /** 在清單裡的層數（畫面往右移幾層）：子清單的項目是 depth，項目裡的段落等等比項目深一層 */
+  nest?: number;
+  /** 項目裡的段落等等（不是項目）：所在的頂層清單（它的起始行） */
+  inList?: number;
 }
 
 // ─── 版面：縮排與多欄 ─────────────────────────────────────────────
@@ -218,6 +226,12 @@ export interface ListInfo {
   /** 同一份清單的識別（清單起始行） */
   listStart: number;
   index: number;
+  /** 巢狀的層數：頂層清單的項目是 0，子清單的項目是 1… */
+  depth: number;
+  /** 所在的頂層清單（它的起始行；欄位、縮排、背景色只能包整份頂層清單） */
+  top: number;
+  /** 連同子清單的結束行（不含，已去掉尾端空白行）；沒有子清單就是 end */
+  group: number;
 }
 
 /** 頂層區塊（清單整個算一個），用來組回完整 HTML。 */
@@ -287,6 +301,67 @@ export function parseDoc(source: string): ParsedDoc {
   const opts = md.options;
   const render = (slice: Token[]) => md.renderer.render(slice, opts, env);
 
+  /**
+   * 一份清單（tokens[i] 是 list open、last 是它的 close）的項目。項目只佔自己的內容（第一個段落），
+   * 裡面接著的子清單、段落等等各自是區塊，排在它後面（像 Notion：子清單的項目、拿掉編號的子項目都還在那一層）。
+   */
+  const listUnits = (i: number, last: number, depth: number, top: number): Unit[] => {
+    const ordered = tokens[i].type === "ordered_list_open";
+    const first = Number(tokens[i].attrGet("start") ?? 1);
+    const map = tokens[i].map ?? [0, 0];
+    const units: Unit[] = [];
+    let index = 0;
+    for (let j = i + 1; j < last; j++) {
+      if (tokens[j].type !== "list_item_open") continue;
+      const close = closeOf(tokens, j);
+      const [s, e] = tokens[j].map ?? [map[0], map[1]];
+      // 項目的直接子節點
+      const kids: number[] = [];
+      for (let k = j + 1; k < close; k++) {
+        const x = tokens[k];
+        if (x.level !== tokens[j].level + 1 || x.nesting === -1) continue;
+        kids.push(k);
+        if (x.nesting === 1) k = closeOf(tokens, k);
+      }
+      const isList = (k: number) => tokens[k].type === "bullet_list_open" || tokens[k].type === "ordered_list_open";
+      // 項目自己的內容：第一個子節點（第一個就是子清單時，項目自己是空的）
+      const own = kids.length && !isList(kids[0]) ? 1 : 0;
+      const rest = kids.slice(own);
+      const restLine = rest.length ? (tokens[rest[0]].map?.[0] ?? s) : s;
+      const split = rest.length > 0 && restLine > s;
+      const group = trimEnd(lines, s, e);
+      const end = split ? trimEnd(lines, s, restLine) : group;
+      units.push({
+        kind: "item",
+        start: s,
+        end,
+        html: render(tokens.slice(j + 1, split ? rest[0] : close)),
+        list: { ordered, number: first + index, listStart: map[0], index, depth, top, group },
+        ...(depth ? { nest: depth } : {}),
+        task: lineTask(lines[s] ?? "")?.state,
+        check: isCheckLine(lines[s] ?? "") || undefined,
+        when: end - s === 1 ? (lineWhen(lines[s] ?? "") ?? undefined) : undefined,
+      });
+      if (split) {
+        for (const k of rest) {
+          const kc = tokens[k].nesting === 1 ? closeOf(tokens, k) : k;
+          if (isList(k)) {
+            units.push(...listUnits(k, kc, depth + 1, top));
+            continue;
+          }
+          // 項目裡的段落等等：在項目內容的位置（比項目深一層）
+          const [a, b] = tokens[k].map ?? [s, e];
+          const unit: Unit = { kind: kindOf(tokens[k]), start: a, end: trimEnd(lines, a, b), html: render(tokens.slice(k, kc + 1)), nest: depth + 1, inList: top };
+          if (tokens[k].type === "heading_open") unit.level = Number(tokens[k].tag.slice(1));
+          units.push(unit);
+        }
+      }
+      index++;
+      j = close;
+    }
+    return units;
+  };
+
   const tops: TopBlock[] = [];
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
@@ -294,31 +369,18 @@ export function parseDoc(source: string): ParsedDoc {
     const map = t.map ?? [0, 0];
 
     if (t.type === "bullet_list_open" || t.type === "ordered_list_open") {
-      const ordered = t.type === "ordered_list_open";
-      const first = Number(t.attrGet("start") ?? 1);
       let html = md.renderer.renderToken(tokens, i, opts);
-      const units: Unit[] = [];
       for (let j = i + 1; j < last; j++) {
         if (tokens[j].type !== "list_item_open") continue;
         const close = closeOf(tokens, j);
-        const inner = render(tokens.slice(j + 1, close));
         html +=
-          md.renderer.renderToken(tokens, j, opts) + inner + md.renderer.renderToken(tokens, close, opts);
-        const [s, e] = tokens[j].map ?? [map[0], map[1]];
-        units.push({
-          kind: "item",
-          start: s,
-          end: trimEnd(lines, s, e),
-          html: inner,
-          list: { ordered, number: first + units.length, listStart: map[0], index: units.length },
-          task: lineTask(lines[s] ?? "")?.state,
-          check: isCheckLine(lines[s] ?? "") || undefined,
-          when: trimEnd(lines, s, e) - s === 1 ? (lineWhen(lines[s] ?? "") ?? undefined) : undefined,
-        });
+          md.renderer.renderToken(tokens, j, opts) +
+          render(tokens.slice(j + 1, close)) +
+          md.renderer.renderToken(tokens, close, opts);
         j = close;
       }
       html += md.renderer.renderToken(tokens, last, opts);
-      tops.push({ html, units });
+      tops.push({ html, units: listUnits(i, last, 0, map[0]) });
     } else {
       const html = render(tokens.slice(i, last + 1));
       const unit: Unit = { kind: kindOf(t), start: map[0], end: trimEnd(lines, map[0], map[1]), html };

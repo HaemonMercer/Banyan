@@ -23,7 +23,7 @@
    | Dock 分割、Tasks 看板、版本歷史 | VS Code、Trello、Google Docs | 沿用所在的原型 |
    | Banyan Git | GitHub Desktop（簡單）、Fork（功能）、多帳號 | 資料庫（三欄）＋上方工具列 |
 
-4. **簡單優先：不要一個功能一顆按鈕。** 新的東西放進既有的入口：白板的 Insert ▾（`INSERTS`）、斜線選單、右鍵選單、檢閱器的分頁、`⋯` 更多選單、快捷鍵說明（Ctrl＋/）。工具列只放圖示，名稱放 tooltip；不加常駐的提示文字。
+4. **簡單優先：不要一個功能一顆按鈕。** 新的東西放進既有的入口：白板的 Insert ▾（`INSERTS`）、斜線選單、右鍵選單、樣式列的面板、`⋯` 更多選單、快捷鍵說明（Ctrl＋/）。工具列只放圖示，名稱放 tooltip；不加常駐的提示文字。
 5. **一個動作，一條路。** 打開東西一律 `viewOf…` → `navigate`；刪除一律 `deleteTargets`；放進 Desk 一律 `putInDeskFile`／`placeJournalCards`；改連結一律 `rewriteLinks`。新功能要加入口時，加一個 `viewOf…`／用既有的函式，不要在元件裡另寫一份。
 6. **四個平台同一套。** Windows 桌面版、網頁版（Docker／Vault）、手機與平板（Android App）、網頁 Demo 看到的介面與行為一樣；平台差異只在 `shell/platform.ts` 判斷，做不到的功能藏起來，不做成另一套。**例外：Banyan Git 只有桌面版**（要執行本機的 git.exe；使用者 2026-12-02 決定），網頁版與 Android 不顯示它（`apps.ts` 的 `gitAvailable`／`availableApps`），Demo 用示範儲存庫。
 7. **四個 App，一份程式。** Banyan 分成 Journal、Desk、Drawer 三個獨立 App（使用者 2026-12-01 決定，見 `Mobile.md`），2026-12-02 加上第四個 Git（使用者：「在桌面端增加個全新獨立的功能 Git 的客戶端」），同一份程式碼依 `shell/apps.ts` 的 `APP` 建置。**桌面版（Windows、macOS）是整合版**（使用者 2026-12-05：「桌面端為整合所有軟件的功能」）：一個 Banyan 有四區的全部功能、不交接（`INTEGRATED`、`hasApp`），分開的 App 只剩 Android 與網頁版。Git 不讀寫使用者的資料夾（儲存庫在別處，設定存在本機的 `git.json`），所以不進 Vault 同步、版本歷史與 Alt＋F 搜尋。Git 的指令一律不收畫面傳來的任意參數，**例外只有儲存庫右邊的命令列**（使用者 2026-12-02：「在右邊增加一個可摺疊的命令行空間」，選了「只有 git 指令」；`GitTerminal.tsx`＋Rust `git_cli`）：使用者自己打的參數原樣交給 git.exe（不經過 shell、工作目錄固定是儲存庫、不能互動），不要把這條路給程式內部的功能用。每個 App 讀全部資料、照常顯示別區的內容（唯讀），打開或編輯別區的東西一律經 `navigate` → `openInApp` 交給那個 App，不在這裡另做一份編輯介面。
@@ -39,7 +39,7 @@
 | Journal／行事曆 | Journal | `day`、`page`、`bujo`（行事曆） | Alt＋Shift＋1、Alt＋T 今天 | 日記：Journal／Board |
 | Desk | Desk | `desk`（首頁）、`file` | Alt＋Shift＋2 | 檔案：Board／Dock／Tasks |
 | Drawer | Drawer | `drawer`（有 `item`＝那個條目的白板，文獻庫連按兩下條目） | Alt＋Shift＋3 | Library／Files／Graph |
-| Card Library | Journal | `cards` | Alt＋Shift＋4 | — |
+| Card Library | Journal | `cards`（`tab: "catalogs"`＝所有 Catalog；有 `catalog`＝那個 Catalog 的白板） | Alt＋Shift＋4 | Cards／Catalogs |
 | Git（只有桌面版） | Git | `git`（沒有 `repo`＝首頁，照 Desk 首頁；有 `repo` 是那個儲存庫） | Alt＋Shift＋5（在儲存庫裡＝回首頁） | 儲存庫：Changes／History／Tasks |
 
 設定、搜尋、版本歷史、收藏與最近每個 App 都有。切換到別的 App 的畫面就是交接（`openInApp`）。
@@ -72,6 +72,7 @@
 ### 3.1 編輯器頁（日記、頁面、筆記）
 
 - 內容置中、最大寬度固定；區塊左邊滑過出現把手（觸控時編輯中的那一塊才顯示）。
+- 父區塊和子區塊是一個整體（2026-12-08）：選取、拖曳、複製、刪除都連子區塊一起，選取畫成連續的一整塊；有子項目的清單項目在把手左邊有收合的三角形（收合只是畫面，不寫進 Markdown）；在項目下面按 Enter 打的字留在項目裡、對齊項目的文字。
 - 所見即所得，原始碼仍是 Markdown。行內格式：選取文字後的浮動工具列與 Ctrl 快捷鍵；區塊：斜線選單、把手選單。
 - 擴充語法（`[[ ]]`、`![[ ]]`、任務 `{ }`、`WhenChip`）只在顯示時換成元件。
 
@@ -85,11 +86,19 @@
 
 ### 3.3 文件（Dock 的 Word、簡報、Excel，參考 Apple iWork）
 
+- **下方樣式列（像 Sketch，2026-12-07 使用者：「將 Dock 的文件、簡報等等變成 Sketch 的操作方式」「我想要下方的 Bar」）**：和畫布同一個 `.mm-bar`，浮在文件區下方中央、跟著選取的東西換內容——文字（筆記、Word、簡報：`DocStyleBar.tsx` 的 `TextBar`）、Word 沒在編輯是紙張、簡報是投影片或物件（`SlideCanvas.tsx` 的 `BoxBar`）、Excel 是格子或圖表（`CellStyleBar`，和白板上的表格同一條）。**所有設定都在樣式列上，沒有右邊的檢閱器**（2026-12-07 使用者：「請你完全刪除 並將所有的功能遷移到新的形式」）：常用的是按鈕與清單選單（`BarPop list`），一段一段的設定是往上打開的面板（`BarPop panel`：寬 300px、可以捲、高度到文件區頂端，裡面照舊用 `Section`／`Field`／`ColorPill`；同一條列同時只開一個，點外面或 Esc 關掉）——文字的 Styles、Layout，Word 的 Document，簡報的 Slide、Animate、Document、物件的 Style、Arrange、母片，嵌入表格的 Style／Text／Layout／Pivot，Excel 的 Table／Cell／Text／Organize／Chart。改東西的規則共用（`textTools`、`pickParaStyle`），不要另寫一份。放不下時用 `barFit.ts` 一層一層藏（`bar-opt1`／`bar-opt2`），藏的必須是面板裡也有的；面板的按鈕本身不藏。新的文件種類也要有樣式列，新的設定加進它的面板。
 - 上方工具列：圖示在上、名稱在下（`DocChrome.tsx` 的 `Toolbar`／`TBtn`／`TMenu`），窄的時候只留圖示（`useNarrowArea`）。
-- 右邊檢閱器 `FormatInspector`，用分頁分區（Style／Layout／Arrange…，Excel 是 Table／Cell／Text／Chart），可摺疊（`CollapseBtn`、`InspectorClose`）；窄的時候蓋在文件上。
+- 不要再做右邊一欄的設定（以前的 Format／Document／Animate 檢閱器、Excel 的 Format／Organize 都拿掉了）。左右欄只剩大綱、縮圖、文件清單這類導覽，可摺疊（`CollapseBtn`）。間距（行距、段前段後、換行處、字距）在樣式列的 Spacing。
 - 有標籤的顏色設定用 `ColorPill`；所有色盤下方有 `CustomColor`。
 - 文件的整份設定（版面、主題、母片）存在 `DockDoc` 自己的欄位，不寫進 Markdown。
 - 新的文件種類先在 `Design/OfficeParity.md` 對照 Office 該有的功能。
+- **所有 Dock 文件同一套操作**（`docOps.ts`，2026-12-07）：
+  - 復原歷史跟著文件（`useKeptRef(docHistoryKey(文件 id, 部分))`），換分頁、分割視窗重掛都還在；不要把歷史只放在元件的 ref 裡。
+  - 縮放：工具列一律用 `DocChrome.tsx` 的 `ZoomMenu`，級距 `ZOOM_STEPS`，每份文件記住自己的（`useDocZoom`）。Draw／Sketch 是畫布，照畫布的縮放。
+  - 共同快捷鍵 Ctrl＋F 尋找、Ctrl＋H 取代、Ctrl＋P 列印、Ctrl＋=／−／0 縮放、Shift＋1 符合畫面：由 `DocPane` 的 `useDocCommandRouter` 統一接、只交給焦點所在的那份（`ownsKeys`），文件用 `useDocCommands` 登記怎麼做，不要自己在 window 上再接一次。Excel 照試算表的習慣：Ctrl＋D 是向下填滿、選了整列整欄時 Ctrl＋− 是刪除（`zoomOut` 回傳 false 讓給它）。
+  - 尋找取代：文字類（筆記、Word、簡報）共用 `DocFind`，Excel 用自己的 `FindBar`；再按一次 Ctrl＋F 把焦點放回尋找欄（`focus` 計數）。
+  - 每種文件都能列印／存成 PDF（匯出選單的 Print or Save as PDF…）。
+  - 刪除文件、資料夾、表格、工作表不問，給 Undo（`toast`；文件用 `restoreDocs` 放回原位）；文件清單 Ctrl＋D 製作副本（`duplicateDocs`）。
 
 ### 3.4 資料庫（Drawer、Desk 首頁、Card Library）
 
@@ -137,7 +146,7 @@
 | 框選 | ○ 區塊 | ● | ○ 物件 | ● |
 | 輔助對齊（`src/align/`） | — | ● | ● 自由擺放的物件 | — |
 | 下方樣式列（`.mm-bar`） | — | ● | — | — |
-| 工具列＋右側檢閱器（`DocChrome`） | — | — | ● | — |
+| 工具列（`DocChrome`）＋下方樣式列與面板（`DocStyleBar`） | — | — | ● | — |
 | 右欄詳細資料、多選時批次操作 | — | — | — | ● |
 | 範圍左欄、搜尋＋篩選＋排序 | — | — | — | ● |
 | 在畫面內尋找（Ctrl＋F）、取代 | ○ | ○ 卡片多時 | ● 尋找取代（`DocFind`） | ● 搜尋框 |
@@ -213,14 +222,16 @@
 | 選單位置 | `useMenuPosition`（推回視窗裡）；portal 到 `body`、`--z-popover` | 在縮放的畫布裡 absolute |
 | 選一筆 | `drawer/ui.tsx` 的 `PickDialog` | — |
 | 標籤 | `TagsEditor` | — |
-| 顏色 | 色盤＋`CustomColor`；檢閱器用 `ColorPill`；Dock 裡自動換 `AdobeColor` | 新的取色器 |
+| 顏色 | 色盤＋`CustomColor`；面板用 `ColorPill`；Dock 裡自動換 `AdobeColor` | 新的取色器 |
 | 影片、音訊 | `ui/VideoPlayer.tsx`（Plyr） | 連外部 CDN |
 | 大檔案進度 | `trackTransfer` → `Transfers` | — |
-| 文件的工具列、檢閱器 | `DocChrome.tsx` | 另做一套 |
+| 文件的工具列、樣式列與面板 | `DocChrome.tsx`、`DocStyleBar.tsx`（`BarPop panel`） | 另做一套、右邊一欄的檢閱器 |
+| 可調整的數值（字級、間距、縮排、位置大小、不透明度、列數…） | `ui/NumField.tsx` 的 `NumField`（pt 欄位用 `DocChrome.tsx` 的 `PtField`）：左邊名稱、右邊數值，左右拖改數值 | 名稱在上、只能打字的數字框、`<input type="range">` |
 | 範本選擇 | `TemplateGallery.tsx` | — |
 
 - 對話框擋住所有指標、鍵盤、剪貼簿事件（不讓事件沿 React 樹冒泡回白板），Esc／Enter 在 window 捕捉階段處理，關掉後焦點回到原來的元素。
-- 在編輯器外面操作編輯器的東西（工具列、檢閱器、選單）加 `editor-ui`，mousedown 時 `preventDefault`。
+- 在編輯器外面操作編輯器的東西（工具列、樣式列、選單）加 `editor-ui`，mousedown 時 `preventDefault`。
+- **設定一律「左邊名稱、右邊數值」**（2026-12-07 使用者：「把所有的可調整的參數 為右左排列 … 並能用拖曳的方法調整數值」，做好後說「左右倒轉」）：數字用 `NumField`，其他控制項（色盤、選單、分段按鈕）用 `DocChrome.tsx` 的 `Field`（也是名稱在左、控制項在右）。數值在數字框或名稱上左右拖就改（往右變大，Shift 十倍、Alt 十分之一；`ui/scrub.ts`），點一下才打字；拖曳不拿走編輯器的焦點，選取的文字照樣在。拖曳中每變一次就套用，**整次拖曳只記一個復原點**：新的復原歷史在記之前問 `ui/gesture.ts` 的 `sameGesture`（編輯器、簡報、母片、Draw、Excel 已經接了）。
 
 ---
 
@@ -242,7 +253,7 @@
 
 ### 6.3 回饋與安全
 
-- 能復原就不問：刪除給 Undo（`deleteTargets`），只有不能復原時才用確認框。
+- 能復原就不問：刪除給 Undo（`deleteTargets`；Dock 的文件、資料夾、Excel 的表格與工作表也是），只有不能復原時才用確認框。
 - 每個會改資料的操作進復原歷史（各模組的 `commit`／`modify`／`editMeta`）與版本歷史（`useDocs` 的 `onSaved`）。
 - 超過 16 MB 的傳輸顯示進度；長時間的背景工作（同步、清理）不擋畫面，結果寫在設定裡。
 

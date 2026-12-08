@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronLeftIcon, ChevronRightIcon, CloseIcon } from "../editor/icons";
 
 /**
- * Word 的尋找與取代（Ctrl＋F／Ctrl＋H，Word、Google 文件都有）。
+ * Dock 文件的尋找與取代（Ctrl＋F／Ctrl＋H，Word、Google 文件都有）：筆記、Word、簡報共用（Excel 照格子找，用自己的 `FindBar`）。
  *
  * - 找：在畫面上排好的文字裡找（不看 Markdown 記號），用 CSS Custom Highlight API 標出來，不動 DOM（打字、輸入法不受影響）。
  * - 取代：改 Markdown 原始碼裡的文字（照原始碼裡出現的順序；格式記號夾在中間的字串找不到就不改）。
@@ -69,6 +69,8 @@ export function DocFind(props: {
   source: string;
   onReplace: (next: string) => void;
   replace: boolean;
+  /** 再按一次 Ctrl＋F／H 時改變：焦點回到尋找框、選起來（找的字留著） */
+  focus?: number;
   onClose: () => void;
 }) {
   const [q, setQ] = useState("");
@@ -79,7 +81,7 @@ export function DocFind(props: {
   const [tick, setTick] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => setReplace((r) => r || props.replace), [props.replace]);
-  useEffect(() => input.current?.select(), [props.replace]);
+  useEffect(() => input.current?.select(), [props.replace, props.focus]);
 
   // 文件改了（打字、取代）重新找：等編輯器畫好再量
   const [ranges, setRanges] = useState<Range[]>([]);

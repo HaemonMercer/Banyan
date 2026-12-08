@@ -1,21 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { Whiteboard } from "../desk/Whiteboard";
-import { parseBoard, removeItems, serializeBoard, type CardRef } from "../desk/board";
+import { parseBoard, removeItems, serializeBoard, type Board, type CardRef } from "../desk/board";
 import { dayBoardContent } from "../journal/dayBoards";
 import { toast } from "../ui/dialogs";
 import type { Docs } from "../journal/useJournals";
 import type { Item } from "./model";
-import { fileSections, filedSections, itemBoardContent, itemBoardName, parseItemBoard, removedSources, restoreCards, type DaySource } from "./itemBoards";
+import {
+  fileSections,
+  filedSections,
+  itemBoardContent,
+  itemBoardName,
+  parseItemBoard,
+  removedSources,
+  restoreCards,
+  type DaySource,
+  type FiledSection,
+} from "./itemBoards";
 
-/**
- * Drawer 條目的白板（文獻庫連按兩下條目，App 的畫面 `{ kind: "drawer", item }`）：就是日記的白板，沒有 Dock、Tasks。
- * 每天的白板上引用這個條目的文獻區段（`Section.cite`），裡面的卡片打開時一張一張自動放上來（`fileSections`，參照、不複製）。
- * 別處的卡片看起來和原本一模一樣，只有選取時才標出來自哪一天（`quietRefs`）。
- */
-export function ItemBoardView(props: {
-  id: string;
-  /** 條目（找不到＝已經刪掉） */
-  item: Item | undefined;
+/** 條目的白板和 Catalog 的白板共用的 props */
+export interface FiledBoardProps {
   boards: Docs;
   dayBoards: Docs;
   pages: Docs;
@@ -25,8 +28,45 @@ export function ItemBoardView(props: {
   focus?: string;
   onOpen: (ref: CardRef) => void;
   onDeleteRef?: (ref: CardRef) => boolean | Promise<boolean>;
-}) {
-  const { id, boards, item } = props;
+}
+
+/**
+ * Drawer 條目的白板（文獻庫連按兩下條目，App 的畫面 `{ kind: "drawer", item }`）：就是日記的白板，沒有 Dock、Tasks。
+ * 每天的白板上引用這個條目的文獻區段（`Section.cite`），裡面的卡片打開時一張一張自動放上來（`fileSections`，參照、不複製）。
+ * 別處的卡片看起來和原本一模一樣，只有選取時才標出來自哪一天（`quietRefs`）。
+ */
+export function ItemBoardView(
+  props: FiledBoardProps & {
+    id: string;
+    /** 條目（找不到＝已經刪掉） */
+    item: Item | undefined;
+  },
+) {
+  const { item, dayBoards } = props;
+  // 每天白板上文獻區段裡新的卡片放上來（白板讀好、每天的白板也讀好才做，不然會漏掉或重複）
+  const key = item?.key ?? "";
+  const view = dayBoards.view;
+  const sections = useMemo(() => (key && dayBoards.ready ? filedSections(view, key) : null), [key, dayBoards.ready, view]);
+  const content = useCallback((b: string | Board, filed: string[]) => itemBoardContent(b, filed), []);
+  if (!item) return <div className="journal-loading">This item isn't in your Drawer anymore.</div>;
+  return <FiledBoardView {...props} name={itemBoardName(props.id)} sections={sections} content={content} />;
+}
+
+/**
+ * 自動放上每天白板區段裡卡片的白板（Drawer 條目的白板、Catalog 的白板）。內容是白板 JSON＋`filed`（`drawer/itemBoards.ts`），
+ * `content` 把白板與 filed 組回要存的內容（prev 是目前存著的，Catalog 要留著名稱）。
+ */
+export function FiledBoardView(
+  props: FiledBoardProps & {
+    id: string;
+    /** 記住畫面位置用的名稱 */
+    name: string;
+    /** 每天白板上要放上來的區段（null＝還沒準備好，不放） */
+    sections: FiledSection[] | null;
+    content: (board: string | Board, filed: string[], prev: string) => string;
+  },
+) {
+  const { id, boards, content } = props;
   const { update, modify, load } = boards;
   const has = !!boards.dates?.has(id);
   useEffect(() => {
@@ -36,10 +76,8 @@ export function ItemBoardView(props: {
   const parsed = useMemo(() => (stored === undefined ? null : parseItemBoard(stored)), [stored]);
   const json = useMemo(() => (parsed ? serializeBoard(parsed.board) : undefined), [parsed]);
 
-  // 每天白板上文獻區段裡新的卡片放上來（白板讀好、每天的白板也讀好才做，不然會漏掉或重複）
-  const key = item?.key ?? "";
   const view = props.dayBoards.view;
-  const filed = useMemo(() => (key && props.dayBoards.ready ? filedSections(view, key) : null), [key, props.dayBoards.ready, view]);
+  const filed = props.sections;
   // 參照的那天整個白板都沒了（清單讀好了、不在清單裡）：當成空白板，上面自動放的卡片才會拿掉
   const dayList = props.dayBoards.dates;
   useEffect(() => {
@@ -49,8 +87,8 @@ export function ItemBoardView(props: {
       if (c.ref.kind === "daycard" && days[c.ref.date] === undefined && dayList && !dayList.has(c.ref.date)) days = { ...days, [c.ref.date]: "" };
     }
     const next = fileSections(parsed, filed, days);
-    if (next) update(id, itemBoardContent(next.board, next.filed));
-  }, [parsed, filed, view, dayList, id, update]);
+    if (next) update(id, content(next.board, next.filed, stored ?? ""));
+  }, [parsed, filed, view, dayList, id, update, content, stored]);
   // 白板上參照的那幾天要讀進來（用到才下載時，索引只有摘要）
   const { load: loadDay, dates: dayDates } = props.dayBoards;
   useEffect(() => {
@@ -87,10 +125,10 @@ export function ItemBoardView(props: {
         d.undo();
         d.close?.();
       }
-      if (!explicit) return modify(id, (t) => itemBoardContent(j, parseItemBoard(t).filed));
+      if (!explicit) return modify(id, (t) => content(j, parseItemBoard(t).filed, t));
       const { sources, drop } = removedSources(cur.board, next, cur.filed, daysRef.current);
       const dropped = new Set(drop);
-      modify(id, (t) => itemBoardContent(j, parseItemBoard(t).filed.filter((k) => !dropped.has(k))));
+      modify(id, (t) => content(j, parseItemBoard(t).filed.filter((k) => !dropped.has(k)), t));
       if (!sources.length) return;
       const restoreDays = deleteFromDays(modifyDay, sources);
       // 條目白板上拿掉的、對到那天原本那張的卡片
@@ -109,21 +147,20 @@ export function ItemBoardView(props: {
             restoreDays();
             modify(id, (t) => {
               const ib = parseItemBoard(t);
-              return itemBoardContent(restoreCards(ib.board, removed, removedEdges), [...new Set([...ib.filed, ...drop])]);
+              return content(restoreCards(ib.board, removed, removedEdges), [...new Set([...ib.filed, ...drop])], t);
             });
           },
         },
       });
     },
-    [modify, modifyDay, id],
+    [modify, modifyDay, id, content],
   );
 
-  if (!item) return <div className="journal-loading">This item isn't in your Drawer anymore.</div>;
   if (json === undefined) return <div className="journal-loading">Loading…</div>;
   return (
     <Whiteboard
       key={id}
-      name={itemBoardName(id)}
+      name={props.name}
       json={json}
       onWrite={onWrite}
       pages={props.pages}

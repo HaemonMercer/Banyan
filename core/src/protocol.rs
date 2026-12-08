@@ -14,12 +14,13 @@ pub const LIBRARY_KINDS: [&str; 4] = ["items", "collections", "folders", "files"
 /// 文件：data 是 `{ id, text }`；text 是 Markdown（journals、pages）或 JSON 字串（其他）。
 /// `gitnotes` 是 Banyan Git 的提交筆記：id 是儲存庫的遠端（`github.com/owner/repo`），text 是 `{ <SHA>: [筆記…] }`。
 /// `itemboards` 是 Drawer 條目的白板：id 是條目的 id，text 是白板的 JSON。
-/// 這兩種用戶端看 `/api/v1/hello` 的 `kinds` 有沒有它才送（舊的伺服器不認得）。
-pub const DOC_KINDS: [&str; 8] = ["journals", "pages", "dayboards", "desk", "templates", "styles", "gitnotes", "itemboards"];
+/// `catalogboards` 是日記白板的 Catalog：id 是 Catalog 的 id，text 是 `{ name, …白板, filed }`。
+/// 這三種用戶端看 `/api/v1/hello` 的 `kinds` 有沒有它才送（舊的伺服器不認得）。
+pub const DOC_KINDS: [&str; 9] = ["journals", "pages", "dayboards", "desk", "templates", "styles", "gitnotes", "itemboards", "catalogboards"];
 
 /// 舊的用戶端不認得的種類（拿到不認得的種類，舊版 Banyan 會當成 Drawer 的紀錄而出錯）：
 /// 拉變更時只給有要的（`/api/v1/sync?with=gitnotes`），沒指定種類的搜尋也不找它們
-pub const OPT_IN_KINDS: [&str; 2] = ["gitnotes", "itemboards"];
+pub const OPT_IN_KINDS: [&str; 3] = ["gitnotes", "itemboards", "catalogboards"];
 
 /// 拉變更時要略過的種類：用戶端給的 `skip`，加上沒在 `with` 裡的 `OPT_IN_KINDS`
 pub fn pull_skip(skip: &[String], with: &[String]) -> Vec<String> {
@@ -274,10 +275,14 @@ mod tests {
     fn opt_in_kinds_only_for_clients_that_ask() {
         assert!(is_doc_kind("gitnotes"));
         assert!(is_doc_kind("itemboards"));
-        assert_eq!(pull_skip(&[], &[]), vec!["gitnotes".to_string(), "itemboards".to_string()]);
-        assert_eq!(pull_skip(&["journals".into()], &["gitnotes".into(), "itemboards".into()]), vec!["journals".to_string()]);
-        assert_eq!(pull_skip(&["gitnotes".into()], &["itemboards".into()]), vec!["gitnotes".to_string()]);
-        assert!(!default_search_kinds().iter().any(|k| k == "gitnotes" || k == "itemboards"));
+        assert!(is_doc_kind("catalogboards"));
+        assert_eq!(pull_skip(&[], &[]), vec!["gitnotes".to_string(), "itemboards".to_string(), "catalogboards".to_string()]);
+        assert_eq!(
+            pull_skip(&["journals".into()], &["gitnotes".into(), "itemboards".into(), "catalogboards".into()]),
+            vec!["journals".to_string()]
+        );
+        assert_eq!(pull_skip(&["gitnotes".into()], &["itemboards".into(), "catalogboards".into()]), vec!["gitnotes".to_string()]);
+        assert!(!default_search_kinds().iter().any(|k| k == "gitnotes" || k == "itemboards" || k == "catalogboards"));
         assert!(default_search_kinds().iter().any(|k| k == "pages"));
     }
 

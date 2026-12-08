@@ -4,6 +4,7 @@ import {
   addFolder,
   dockOrder,
   dockOutline,
+  duplicateDocs,
   emptyFile,
   folderOf,
   keepFolder,
@@ -14,6 +15,7 @@ import {
   removeDocs,
   removeFolder,
   renameFolder,
+  restoreDocs,
   serializeFile,
   type DeskFile,
 } from "./file";
@@ -84,6 +86,31 @@ describe("Dock 的資料夾", () => {
     expect(out.docs.some((d) => d.folder)).toBe(false);
     const gone = removeFolder(file, id, true);
     expect(gone.docs.map((d) => d.title)).toEqual(["C"]);
+  });
+
+  it("復原刪除：文件與資料夾放回原本的位置，中間別的修改照留", () => {
+    const { f, a, b, c } = abc();
+    const { file, id } = addFolder(f, "X", [b]);
+    const gone = removeFolder(file, id, true);
+    const later = addDoc(removeDocs(gone, [c]), "note", "D").file;
+    // 只放回這次刪掉的（之後另外刪掉的 C 不會回來）
+    const back = restoreDocs(later, file, [b], [id]);
+    expect(back.folders).toEqual([{ id, name: "X" }]);
+    expect(dockOrder(back).map((d) => d.title)).toEqual(["B", "A", "D"]);
+    expect(back.docs.find((d) => d.title === "B")?.folder).toBe(id);
+    // 刪掉第一份：放回最前面
+    expect(restoreDocs(removeDocs(f, [a, c]), f, [a, c]).docs.map((d) => d.title)).toEqual(["A", "B", "C"]);
+  });
+
+  it("製作副本：新 id、標題不重複、排在原本後面、同一個資料夾", () => {
+    const { f, a, b } = abc();
+    const { file } = addFolder(f, "X", [b]);
+    const r = duplicateDocs(file, [a, b]);
+    expect(r.ids).toHaveLength(2);
+    expect(r.file.docs.map((d) => d.title)).toEqual(["A", "A copy", "C", "B", "B copy"]);
+    expect(r.file.docs[4].folder).toBe(r.file.docs[3].folder);
+    expect(new Set(r.file.docs.map((d) => d.id)).size).toBe(5);
+    expect(duplicateDocs(r.file, [a]).file.docs[1].title).toBe("A copy 2");
   });
 
   it("存檔再讀回來；舊檔案沒有資料夾；指向不存在資料夾的文件算在外面", () => {

@@ -140,6 +140,16 @@ describe("匯出用的段落", () => {
     expect(p.runs.find((r) => r.text === "連結")?.link).toBe("https://a.b");
   });
 
+  it("行內字距：帶到字上，顏色的 span 不影響、關掉後不再有", () => {
+    const bl = mdBlocks('a <span style="letter-spacing: 2pt">寬 <span class="red">紅</span></span> <span class="red">b</span> c');
+    const p = bl[0];
+    if (p.type !== "para") throw new Error();
+    expect(p.runs.find((r) => r.text === "a ")?.spacing).toBeUndefined();
+    expect(p.runs.find((r) => r.text === "寬 ")?.spacing).toBe(2);
+    expect(p.runs.find((r) => r.text === "紅")?.spacing).toBe(2);
+    expect(p.runs.find((r) => r.text === "b")?.spacing).toBeUndefined();
+  });
+
   it("清單的層級、編號、任務符號", () => {
     const bl = mdBlocks("- { } 任務\n  - 子項\n\n1. 一\n2. 二\n");
     const paras = bl.filter((b) => b.type === "para");
