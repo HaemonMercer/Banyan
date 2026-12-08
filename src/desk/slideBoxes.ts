@@ -9,6 +9,7 @@
 
 import { isInk, type Ink } from "../editor/inline";
 
+/** 投影片的設計尺寸 960×540；畫面上用 transform 縮放 */
 export const SLIDE_W = 960;
 export const SLIDE_H = 540;
 

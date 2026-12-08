@@ -13,6 +13,8 @@
  * 沒有 canvas（測試）時用字數估計。
  */
 
+import { newId, round1 as round } from "../util/basics";
+
 export interface Topic {
   id: string;
   text: string;
@@ -45,8 +47,6 @@ export type Side = "right" | "left";
 export const ROOT_TEXT = "Central Topic";
 export const MAIN_TEXT = (n: number) => `Main Topic ${n}`;
 export const SUB_TEXT = "Subtopic";
-
-const newId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 
 export const topic = (text: string, children: Topic[] = []): Topic => ({ id: newId(), text, children, collapsed: false });
 
@@ -87,7 +87,6 @@ export function parseMaps(v: unknown): MindMap[] {
   return out;
 }
 
-const round = (n: number) => Math.round(n * 10) / 10;
 
 function topicData(t: Topic): unknown {
   return {

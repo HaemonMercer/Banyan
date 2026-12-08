@@ -74,8 +74,11 @@ describe("![[名稱]] 嵌入", () => {
 
 describe("外來的 Markdown 檔案（gfm）", () => {
   const table = "| a | b |\n| - | -: |\n| 1 | ~~2~~ |\n\nhttps://example.com";
-  it("編輯器的 CommonMark 不認表格", () => {
-    expect(renderEmbedded(table)).not.toContain("<table");
+  it("編輯器的 CommonMark 加上表格：認表格，但不認刪除線與網址", () => {
+    const html = renderEmbedded(table);
+    expect(html).toContain("<table");
+    expect(html).not.toContain("<s>");
+    expect(html).not.toContain('<a href="https://example.com">');
   });
   it("gfm 渲染表格、刪除線、網址", () => {
     const html = renderEmbedded(table, { gfm: true });

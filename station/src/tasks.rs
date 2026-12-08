@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::app::{App, Shared, VERSION};
 use crate::backup;
-use crate::db::{log, now};
+use crate::db::{log, now, rows};
 use crate::error::{R, bad, not_found};
 use crate::{mirror, storage, sync};
 
@@ -141,9 +141,7 @@ pub fn ensure_defaults(c: &Connection) -> R<()> {
 }
 
 pub fn list(c: &Connection) -> R<Vec<Value>> {
-    let mut st = c.prepare("SELECT id, name, enabled, trigger, steps, on_error, created_at, last_run, last_status, next_run FROM tasks ORDER BY id")?;
-    let rows = st
-        .query_map([], |r| {
+    let rows = rows(c, "SELECT id, name, enabled, trigger, steps, on_error, created_at, last_run, last_status, next_run FROM tasks ORDER BY id", [], |r| {
             Ok(json!({
                 "id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "enabled": r.get::<_, i64>(2)? != 0,
                 "trigger": serde_json::from_str::<Value>(&r.get::<_, String>(3)?).unwrap_or(Value::Null),
@@ -151,8 +149,7 @@ pub fn list(c: &Connection) -> R<Vec<Value>> {
                 "on_error": r.get::<_, String>(5)?, "created_at": r.get::<_, i64>(6)?, "last_run": r.get::<_, Option<i64>>(7)?,
                 "last_status": r.get::<_, String>(8)?, "next_run": r.get::<_, Option<i64>>(9)?,
             }))
-        })?
-        .collect::<Result<_, _>>()?;
+        })?;
     Ok(rows)
 }
 
@@ -189,18 +186,13 @@ pub fn save(c: &Connection, id: Option<i64>, body: &Value) -> R<i64> {
 }
 
 pub fn runs(c: &Connection, task: Option<i64>, limit: i64) -> R<Vec<Value>> {
-    let mut st = c.prepare(
-        "SELECT r.id, r.task_id, t.name, r.started_at, r.finished_at, r.status, r.cause, r.log FROM task_runs r JOIN tasks t ON t.id = r.task_id
-          WHERE ?1 IS NULL OR r.task_id = ?1 ORDER BY r.id DESC LIMIT ?2",
-    )?;
-    let rows = st
-        .query_map(params![task, limit.clamp(1, 500)], |r| {
+    let rows = rows(c, "SELECT r.id, r.task_id, t.name, r.started_at, r.finished_at, r.status, r.cause, r.log FROM task_runs r JOIN tasks t ON t.id = r.task_id
+          WHERE ?1 IS NULL OR r.task_id = ?1 ORDER BY r.id DESC LIMIT ?2", params![task, limit.clamp(1, 500)], |r| {
             Ok(json!({
                 "id": r.get::<_, i64>(0)?, "task_id": r.get::<_, i64>(1)?, "task": r.get::<_, String>(2)?, "started_at": r.get::<_, i64>(3)?,
                 "finished_at": r.get::<_, Option<i64>>(4)?, "status": r.get::<_, String>(5)?, "cause": r.get::<_, String>(6)?, "log": r.get::<_, String>(7)?,
             }))
-        })?
-        .collect::<Result<_, _>>()?;
+        })?;
     Ok(rows)
 }
 
@@ -210,8 +202,7 @@ fn users_of(c: &Connection, user: Option<&str>) -> R<Vec<String>> {
     match user.filter(|u| !u.is_empty()) {
         Some(u) => Ok(vec![u.to_string()]),
         None => {
-            let mut st = c.prepare("SELECT name FROM users ORDER BY name")?;
-            let rows = st.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+            let rows = rows(c, "SELECT name FROM users ORDER BY name", [], |r| r.get(0))?;
             Ok(rows)
         }
     }
@@ -517,8 +508,7 @@ pub fn start(app: Shared) {
             let due = a
                 .db
                 .run(|c| {
-                    let mut st = c.prepare("SELECT id FROM tasks WHERE enabled AND next_run IS NOT NULL AND next_run <= ?1")?;
-                    let rows: Vec<i64> = st.query_map([now()], |r| r.get(0))?.collect::<Result<_, _>>()?;
+                    let rows: Vec<i64> = rows(c, "SELECT id FROM tasks WHERE enabled AND next_run IS NOT NULL AND next_run <= ?1", [now()], |r| r.get(0))?;
                     Ok(rows)
                 })
                 .await
@@ -545,8 +535,7 @@ pub fn start(app: Shared) {
             let _ = b
                 .db
                 .run(move |c| {
-                    let mut st = c.prepare("SELECT id, trigger FROM tasks WHERE enabled")?;
-                    let rows: Vec<(i64, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+                    let rows: Vec<(i64, String)> = rows(c, "SELECT id, trigger FROM tasks WHERE enabled", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
                     for (id, t) in rows {
                         let t: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
                         if t["type"] != "change" {

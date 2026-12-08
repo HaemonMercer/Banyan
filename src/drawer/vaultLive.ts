@@ -45,8 +45,6 @@ export const subscribePeople = (l: () => void) => {
   return () => void listeners.delete(l);
 };
 export const vaultPeople = () => people;
-export const liveConnected = () => connected;
-
 /** 這台以外還有沒有別的裝置在線上（有的話修改要快一點送出） */
 export function othersOnline(): boolean {
   return connected && people.some((p) => p.device !== target?.device);

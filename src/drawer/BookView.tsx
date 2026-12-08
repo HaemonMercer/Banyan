@@ -1,3 +1,4 @@
+import { readPref, writePref } from "../util/prefs";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import DOMPurify from "dompurify";
 import "./book.css";
@@ -39,26 +40,12 @@ import {
  * - 書裡的連結（`data-ch`、`data-anchor`）在書裡跳，外部網址交給 `onLink`。
  */
 
-const read = (k: string) => {
-  try {
-    return localStorage.getItem(k);
-  } catch {
-    return null;
-  }
-};
-const write = (k: string, v: string) => {
-  try {
-    localStorage.setItem(k, v);
-  } catch {
-    /* 記不住也沒關係 */
-  }
-};
 
 /** 舊版只記字級（`banyan.bookFont`） */
 function loadLook(): ReaderLook {
-  const look = parseLook(read(BOOK_LOOK_KEY));
-  const old = Number(read("banyan.bookFont"));
-  return read(BOOK_LOOK_KEY) === null && FONT_SIZES.includes(old) ? { ...look, size: old } : look;
+  const look = parseLook(readPref(BOOK_LOOK_KEY));
+  const old = Number(readPref("banyan.bookFont"));
+  return readPref(BOOK_LOOK_KEY) === null && FONT_SIZES.includes(old) ? { ...look, size: old } : look;
 }
 
 /** 兩邊的留白（px），依邊界設定 */
@@ -79,7 +66,7 @@ export function BookView(props: {
   const { book } = props;
   const last = book.chapters.length - 1;
   const [look, setLookState] = useState(loadLook);
-  const [pos, setPos] = useState<BookPos>(() => parsePos(read(BOOK_POS_PREFIX + props.storeKey), book.chapters.length));
+  const [pos, setPos] = useState<BookPos>(() => parsePos(readPref(BOOK_POS_PREFIX + props.storeKey), book.chapters.length));
   const [panel, setPanel] = useState<"toc" | "look" | null>(null);
   const [idle, setIdle] = useState(false);
   const [stage, setStage] = useState({ w: 0, h: 0 });
@@ -100,7 +87,7 @@ export function BookView(props: {
   const setLook = (patch: Partial<ReaderLook>) =>
     setLookState((l) => {
       const next = { ...l, ...patch };
-      write(BOOK_LOOK_KEY, JSON.stringify(next));
+      writePref(BOOK_LOOK_KEY, JSON.stringify(next));
       return next;
     });
 
@@ -112,7 +99,7 @@ export function BookView(props: {
   );
   const weights = useMemo(() => chapterWeights(book.chapters.map((c) => c.html)), [book]);
 
-  useEffect(() => write(BOOK_POS_PREFIX + props.storeKey, formatPos(pos)), [pos, props.storeKey]);
+  useEffect(() => writePref(BOOK_POS_PREFIX + props.storeKey, formatPos(pos)), [pos, props.storeKey]);
 
   // 舞台大小
   useLayoutEffect(() => {

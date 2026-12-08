@@ -1,3 +1,4 @@
+import { escapeAttr as esc, readDataUrl } from "../util/basics";
 import type { Color } from "../editor/inline";
 import { fetchMedia } from "../editor/media";
 import {
@@ -76,8 +77,6 @@ export const SHADOW_CSS: Record<Exclude<Shadow, "none">, string> = {
 };
 const SHADOW_SVG: Record<Exclude<Shadow, "none">, [number, number, number]> = { sm: [1, 1.5, 0.12], md: [4, 6, 0.14], lg: [12, 16, 0.18] };
 
-const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-
 let ctx: CanvasRenderingContext2D | null = null;
 function measure(font: string, spacing = 0) {
   ctx ??= typeof document !== "undefined" ? document.createElement("canvas").getContext("2d") : null;
@@ -103,12 +102,7 @@ export async function loadImages(d: Diagram): Promise<Record<string, string>> {
       const res = await fetchMedia(s.src);
       if (!res.ok) continue;
       const blob = await res.blob();
-      out[s.src] = await new Promise<string>((ok, bad) => {
-        const r = new FileReader();
-        r.onload = () => ok(String(r.result));
-        r.onerror = () => bad(r.error);
-        r.readAsDataURL(blob);
-      });
+      out[s.src] = await readDataUrl(blob);
     } catch {
       /* 讀不到的圖片不匯出 */
     }

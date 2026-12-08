@@ -20,7 +20,7 @@ RUN npm run build:web
 FROM rust:1-bookworm AS build
 WORKDIR /build
 COPY core ./core
-COPY server/src/dispatch.rs ./server/src/dispatch.rs
+COPY server/src/dispatch.rs server/src/common.rs ./server/src/
 COPY station ./station
 WORKDIR /build/station
 RUN --mount=type=cache,target=/usr/local/cargo/registry \

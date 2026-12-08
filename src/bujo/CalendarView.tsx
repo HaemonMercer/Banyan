@@ -1,3 +1,4 @@
+import { trackPointer } from "../ui/track";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { escapeWithRefs } from "../editor/wysiwyg";
 import { useViewHtml } from "./useViewHtml";
@@ -189,9 +190,7 @@ function startDrag(t: CalItem, x0: number, y0: number, grab: number) {
     over = el;
   };
   const finish = () => {
-    window.removeEventListener("pointermove", move);
-    window.removeEventListener("pointerup", up);
-    window.removeEventListener("keydown", key, true);
+    untrack();
     highlight(null);
     ghost?.remove();
     document.body.classList.remove("cal-dragging");
@@ -237,9 +236,7 @@ function startDrag(t: CalItem, x0: number, y0: number, grab: number) {
     e.stopPropagation();
     finish();
   };
-  window.addEventListener("pointermove", move);
-  window.addEventListener("pointerup", up);
-  window.addEventListener("keydown", key, true);
+  const untrack = trackPointer(move, up, { key, keyCapture: true });
 }
 
 /** 可以拖的項目：按住（不是在符號或連結上）移動就開始拖 */

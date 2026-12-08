@@ -3,6 +3,8 @@
  * 都只是使用者偏好，存在 localStorage；讀寫失敗就用預設值，不影響使用。
  */
 
+import { loadJson } from "../util/prefs";
+
 /** 可以收藏、會出現在「最近」的目標：某天的日記、某個頁面、Desk 的某個檔案（白板），或檔案 Dock 裡的某份文件。 */
 export type NavTarget =
   | { kind: "day"; date: string }
@@ -74,25 +76,6 @@ export function loadTargets(key: string): NavTarget[] {
     return Array.isArray(v) ? v.filter(isTarget) : [];
   } catch {
     return [];
-  }
-}
-
-export function saveJson(key: string, value: unknown): void {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    /* 記不住偏好也沒關係 */
-  }
-}
-
-export function loadJson<T>(key: string, fallback: T, ok: (v: unknown) => boolean): T {
-  try {
-    const raw = localStorage.getItem(key);
-    if (raw === null) return fallback;
-    const v = JSON.parse(raw);
-    return ok(v) ? (v as T) : fallback;
-  } catch {
-    return fallback;
   }
 }
 

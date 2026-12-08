@@ -267,9 +267,6 @@ export function formatLook(l: TableLook): string {
     .join(" ");
 }
 
-/** 這個位置的資料檢視（欄、排序、篩選）有沒有設 */
-export const hasView = (l: TableLook) => !!(l.cols?.length || l.sort || l.filters?.length || l.merge?.length || isPivot(l.pivot));
-
 /** 這個位置的樣子（顏色、字、欄寬、列高）有沒有設 */
 export const hasStyle = (l: TableLook) =>
   !!(
@@ -287,11 +284,6 @@ export const hasTextStyle = (l: TableLook) => !!(l.font || l.bold || l.italic ||
 
 /** 只留資料檢視（回到 Excel 的樣子） */
 export const viewOnly = (l: TableLook): TableLook => ({ cols: l.cols, sort: l.sort, filters: l.filters, merge: l.merge, pivot: l.pivot });
-/** 只留樣子（顯示全部列與欄） */
-export const styleOnly = (l: TableLook): TableLook => {
-  const { cols: _c, sort: _s, filters: _f, merge: _m, pivot: _p, ...rest } = l;
-  return rest;
-};
 
 /** 每一欄的名稱：有標題列時是最下面一列標題的顯示文字，沒有（或空的）是「Column A」 */
 export function columnNames(json: string, id: string): string[] | null {

@@ -8,6 +8,8 @@
  * - `mapRefs` 改寫公式裡的參照（插入／刪除列欄、複製貼上、表格改名），其他文字照舊。
  */
 
+import { colName } from "../util/basics";
+
 /* ─── 值 ─── */
 
 export type ErrCode = "#DIV/0!" | "#VALUE!" | "#REF!" | "#NAME?" | "#NUM!" | "#N/A" | "#CIRC!" | "#ERROR!";
@@ -39,11 +41,7 @@ export const dateOfSerial = (n: number) => new Date(EPOCH + Math.round(n * DAY))
 
 /* ─── 欄名 ─── */
 
-export function colName(c: number): string {
-  let s = "";
-  for (let n = c + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
-  return s;
-}
+export { colName };
 
 export function colIndex(name: string): number {
   let n = 0;
@@ -1351,13 +1349,3 @@ export function evalNode(node: Node, ctx: EvalCtx): Value {
   }
 }
 
-export const ERROR_HELP: Record<ErrCode, string> = {
-  "#DIV/0!": "Division by zero",
-  "#VALUE!": "A value has the wrong type",
-  "#REF!": "Refers to a cell or table that doesn't exist",
-  "#NAME?": "Unknown name",
-  "#NUM!": "The number is out of range",
-  "#N/A": "No match found",
-  "#CIRC!": "The formula refers to itself",
-  "#ERROR!": "The formula has a syntax error",
-};

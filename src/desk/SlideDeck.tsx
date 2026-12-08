@@ -1,3 +1,6 @@
+import { trackPointer } from "../ui/track";
+import { useFlash } from "../ui/useFlash";
+import { errorMessage } from "../util/basics";
 import { DECK_THEMES, DeckContext, SLIDE_BGS, themeOf, type DeckSetup } from "./deckSetup";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -39,7 +42,7 @@ import { DocFind } from "./DocFind";
 import { BoxBar, pickImageBoxes, ShapeGlyph, SlideCanvas, SlideView } from "./SlideCanvas";
 import { BarBtn, BarItem, BarPop, BarSep, DocStyleBar, EmbedTableBar, TextBar, showTextBar, type TablePop } from "./DocStyleBar";
 import { usePopup } from "./MindMapStyle";
-import { MAIN, MAIN_FRAME, newShapeBox, newTextBox, removeBoxes, SHAPES, type SlideBox } from "./slideBoxes";
+import { MAIN, MAIN_FRAME, newShapeBox, newTextBox, removeBoxes, SHAPES, SLIDE_H, SLIDE_W, type SlideBox } from "./slideBoxes";
 import {
   duplicateMaster,
   insertMaster,
@@ -107,11 +110,8 @@ import { useMenuPosition, usePopoverClose } from "../ui/popover";
  * 改的是 `DeckSetup.masters`（`setMasters`，有自己的復原 `mhist`）；投影片在樣式列的母片選單或 Slide 面板選母片。
  */
 
-/** 設計尺寸 960×540；畫面上用 transform 縮放 */
-const SLIDE_W = 960;
 /** 左邊縮圖的寬度（desk.css 的 .deck-strip 寬度跟著它：8＋18＋6＋縮圖＋12） */
 const THUMB_W = 140;
-const SLIDE_H = 540;
 
 /**
  * 逐項顯示時一次出現的單位：頂層的區塊，清單拆成一項一項；開頭的標題一開始就在，不算。
@@ -257,12 +257,7 @@ export function SlideDeck(props: {
   const pick = keepPick(order, pickRaw);
   /** 結構操作（新增、刪除、複製、搬移、貼上、動畫）的復原與重做；打字的復原交給編輯器 */
   const history = useKeptRef<{ undo: Step[]; redo: Step[]; gesture?: number }>(props.docId && docHistoryKey(props.docId, "deck"), () => ({ undo: [], redo: [] }));
-  const [toast, setToast] = useState<{ text: string; key: number } | null>(null);
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 6000);
-    return () => clearTimeout(t);
-  }, [toast]);
+  const [toast, setToast] = useFlash<{ text: string; key: number }>(6000);
 
   useLayoutEffect(() => {
     const el = stage.current;
@@ -333,7 +328,7 @@ export function SlideDeck(props: {
       commit((d) => ({ ...d, content: r.content, anim: r.anim }), r.first, added, `Imported ${got.length} ${got.length === 1 ? "slide" : "slides"} from ${f.name}`);
     } catch (err) {
       console.error("Import failed", err);
-      setToast({ text: `Couldn't import ${f.name}: ${err instanceof Error ? err.message : String(err)}`, key: Date.now() });
+      setToast({ text: `Couldn't import ${f.name}: ${errorMessage(err)}`, key: Date.now() });
     } finally {
       setImporting(false);
     }
@@ -862,6 +857,7 @@ export function SlideDeck(props: {
           {(close) => (
             <>
               <MenuItem icon={<TableIcon />} label="New Table" onClick={() => (close(), run((c) => c.insert("table")))} />
+              <MenuItem icon={<TableIcon />} label="New Advanced Table" onClick={() => (close(), run((c) => c.insert("advtable")))} />
               <MenuItem icon={<ChartIcon />} label="From Excel…" onClick={() => (close(), run((c) => c.insertSheet()))} />
             </>
           )}
@@ -1197,14 +1193,11 @@ function MasterStrip(props: {
       setDrag({ id, over });
     };
     const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
       setDrag(null);
       if (!started) props.onPick(id);
       else if (over >= 0) props.onMove(id, over);
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    trackPointer(move, up);
   };
   const key = (e: React.KeyboardEvent, i: number) => {
     const to = e.key === "ArrowDown" ? i + 1 : e.key === "ArrowUp" ? i - 1 : -1;
@@ -1577,8 +1570,6 @@ function SlideStrip(props: {
       setDrag({ from: i, over });
     };
     const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
       setDrag(null);
       if (!started) {
         if (mods.ctrl || mods.shift) return onPick(clickPick(order, pick, i, mods));
@@ -1587,8 +1578,7 @@ function SlideStrip(props: {
       }
       if (over >= 0) act.move(i, over);
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    trackPointer(move, up);
   };
 
   const go = (to: number) => {

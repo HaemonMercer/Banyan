@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use tower_http::services::ServeDir;
 
 use crate::app::Shared;
+use crate::common::same_site;
 use crate::auth::{self, Session};
 use crate::data;
 use crate::dispatch::dispatch;
@@ -78,20 +79,6 @@ async fn session(app: &Shared, h: &HeaderMap) -> Option<(Session, String)> {
 async fn user_root(app: &Shared, user: &str) -> Result<PathBuf, Error> {
     let u = user.to_string();
     app.db.run(move |c| crate::storage::banyan_root(c, &u)).await
-}
-
-/// 擋下別的網站送來的請求（和 Docker 版 `server/` 的規則一樣）：只收 JSON 與原始位元組（HTML 表單送不出），
-/// 瀏覽器有送 `Sec-Fetch-Site` 時要是同一個網站。
-pub fn same_site(headers: &HeaderMap) -> Result<(), &'static str> {
-    let ct = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
-    let ct = ct.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
-    if ct != "application/json" && ct != "application/octet-stream" {
-        return Err("Unsupported content type");
-    }
-    match headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
-        None | Some("same-origin") | Some("none") => Ok(()),
-        Some(_) => Err("Cross-site request"),
-    }
 }
 
 fn text(status: StatusCode, msg: impl Into<String>) -> Response {
@@ -329,15 +316,6 @@ mod tests {
         let c = c.to_str().unwrap();
         assert!(c.contains("HttpOnly") && c.contains("SameSite=Lax") && c.contains("Secure") && c.starts_with("station_session=t;"));
         assert!(set_cookie("", false).to_str().unwrap().contains("Max-Age=0"));
-    }
-
-    #[test]
-    fn cross_site_requests_are_refused() {
-        assert!(same_site(&h(&[("content-type", "application/json")])).is_ok());
-        assert!(same_site(&h(&[("content-type", "application/octet-stream"), ("sec-fetch-site", "same-origin")])).is_ok());
-        assert!(same_site(&h(&[("content-type", "text/plain")])).is_err());
-        assert!(same_site(&h(&[("content-type", "application/x-www-form-urlencoded")])).is_err());
-        assert!(same_site(&h(&[("content-type", "application/json"), ("sec-fetch-site", "cross-site")])).is_err());
     }
 
     #[test]

@@ -1,4 +1,5 @@
-import { escapeHtml, highlightCode } from "../editor/codeHighlight";
+import { highlightCode } from "../editor/codeHighlight";
+import { escapeHtml } from "../util/basics";
 
 /**
  * 程式碼一行一行顯示（筆記的程式碼引用：挑選框的預覽、提交裡的整個檔案、引用的預覽卡）。純函式。

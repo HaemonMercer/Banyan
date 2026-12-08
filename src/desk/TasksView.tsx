@@ -1,3 +1,7 @@
+import { remember, undoStep } from "../ui/undo";
+import { trackPointer } from "../ui/track";
+import { useFlash } from "../ui/useFlash";
+import { errorMessage } from "../util/basics";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { BoardIcon, CalendarIcon, ExportIcon, CheckboxIcon, ChevronLeftIcon, ChevronRightIcon, ClockIcon, CloseIcon, MoreIcon, PlusIcon, TextIcon, TrashIcon } from "../editor/icons";
 import { monthGrid, monthName, today, WEEKDAYS_SHORT } from "../journal/journal";
@@ -108,23 +112,17 @@ export function TasksView(props: { stateKey: string; title: string; value: strin
     if (next === cur) return;
     const h = hist.current;
     const now = Date.now();
-    if (!(key && key === h.key && now - h.at < 1500)) {
-      h.past.push(cur);
-      if (h.past.length > 200) h.past.shift();
-    }
+    if (!(key && key === h.key && now - h.at < 1500)) remember(h, cur);
+    else h.future = [];
     h.key = key;
     h.at = now;
-    h.future = [];
     value.current = next;
     props.onChange(next);
   };
   const undo = (redo = false) => {
     const h = hist.current;
-    const from = redo ? h.future : h.past;
-    const to = redo ? h.past : h.future;
-    const v = from.pop();
+    const v = undoStep(h, value.current, redo);
     if (v === undefined) return;
-    to.push(value.current);
     h.key = "";
     value.current = v;
     props.onChange(v);
@@ -176,12 +174,7 @@ export function TasksView(props: { stateKey: string; title: string; value: strin
     setFocusList(id);
   };
 
-  const [note, setNote] = useState<string | null>(null);
-  useEffect(() => {
-    if (!note) return;
-    const t = setTimeout(() => setNote(null), 5000);
-    return () => clearTimeout(t);
-  }, [note]);
+  const [note, setNote] = useFlash<string>(5000);
   const exportAs = async (format: "md" | "csv") => {
     const base = `${props.title || "Board"} - Tasks`;
     const name = `${base}.${format}`;
@@ -191,7 +184,7 @@ export function TasksView(props: { stateKey: string; title: string; value: strin
       const path = await saveExport(name, new TextEncoder().encode(text));
       setNote(path ? `Saved to ${path}` : `Downloaded ${name}`);
     } catch (err) {
-      setNote(`Couldn't export: ${err instanceof Error ? err.message : String(err)}`);
+      setNote(`Couldn't export: ${errorMessage(err)}`);
     }
   };
 
@@ -283,17 +276,12 @@ function useDrag(onDrop: (d: Drag) => void, onClick: (id: string, m: Mods) => vo
       setDrag(d);
     };
     const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", up);
       const d = latest.current;
       setDrag(null);
       if (!moving) onClick(id, mods);
       else if (d) drop.current(d);
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", up);
+    trackPointer(move, up, { cancel: true });
   };
   return { drag, start };
 }

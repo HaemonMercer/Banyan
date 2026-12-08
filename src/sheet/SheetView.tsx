@@ -1,3 +1,7 @@
+import { emptyHistory, remember, type UndoHistory } from "../ui/undo";
+import { trackPointer } from "../ui/track";
+import { useFlash } from "../ui/useFlash";
+import { errorMessage } from "../util/basics";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CellStyleBar, type BarMenu, type BarPanel, type TablePatch } from "../desk/TableStyleBar";
@@ -15,9 +19,9 @@ import {
   TrashIcon,
 } from "../editor/icons";
 import { ColorPill, MenuItem, Section, Seg, SegBtn, TBtn, TMenu, Toolbar, ZoomMenu } from "../desk/DocChrome";
-import { ChartView } from "./ChartView";
-import { ChartOptions, chartBarMenus } from "./ChartMenu";
-import { addChartCells, CHART_GROUPS, CHART_LABEL, chartColors, chartData, chartRange, chartRefs, plotBy, removeChartSeries } from "./chart";
+import { ChartView, type ChartText } from "./ChartView";
+import { ChartOptions, chartBarMenus, chartPartMenus } from "./ChartMenu";
+import { addChartCells, baseKind, CHART_GROUPS, CHART_LABEL, chartColors, chartData, chartRange, chartRefs, isTextPart, legendCell, partLabel, plotBy, removeChartSeries, removePart, type ChartPart } from "./chart";
 import { FormatOptions, formatBarMenus } from "./FormatMenu";
 import { fitRows } from "./rowFit";
 import { Calc, isFormula, numberOf, show, sortKey } from "./calc";
@@ -81,6 +85,7 @@ import {
   type TitleStyle,
   TITLE_FS,
   type Workbook,
+  TEXT_COLORS,
 } from "./model";
 import { alignBounds, measureBetween, snapMove, snapResizeGrid, type Guide, type Measure, type Rect as Box } from "../align/align";
 import { AlignOverlay } from "../align/AlignMarks";
@@ -109,7 +114,6 @@ import { usePopoverClose } from "../ui/popover";
 
 type MenuItem = { label: string; hint?: string; onClick: () => void; disabled?: boolean; danger?: boolean } | "sep";
 
-const TEXT_COLORS = ["#e03e3e", "#d9730d", "#c29100", "#0f7b6c", "#0b6e99", "#6940a5", "#ad1a72", "#787774"];
 /** 限制在 lo～hi，並去掉浮點的尾巴（0.1 + 0.2） */
 const clampTo = (v: number, lo: number, hi: number) => Number(Math.max(Math.min(lo, hi), Math.min(Math.max(lo, hi), v)).toFixed(10));
 /** 工具列 Formula 的常用函式 */
@@ -212,7 +216,7 @@ export function SheetView(props: {
     setEditState(e);
   };
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
-  const hist = useKeptRef<{ past: Workbook[]; future: Workbook[]; gesture?: number }>(props.docId && docHistoryKey(props.docId, "sheet"), () => ({ past: [], future: [] }));
+  const hist = useKeptRef<UndoHistory<Workbook>>(props.docId && docHistoryKey(props.docId, "sheet"), emptyHistory);
   // 格子上的輸入框與公式列都是 textarea：格子裡可以 Alt＋Enter 換行，換行不會被 input 拿掉
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const barRef = useRef<HTMLTextAreaElement>(null);
@@ -237,11 +241,7 @@ export function SheetView(props: {
         const changed = fn(w);
         const next = changed === w ? w : fitRows(changed, w);
         // 拖數字欄（`NumField`）一次拖曳只記一筆
-        if (next !== w && !sameGesture(hist.current)) {
-          hist.current.past.push(w);
-          if (hist.current.past.length > 200) hist.current.past.shift();
-          hist.current.future = [];
-        }
+        if (next !== w && !sameGesture(hist.current)) remember(hist.current, w);
         return next;
       }),
     [],
@@ -281,6 +281,13 @@ export function SheetView(props: {
   /** 拖曳中：要加進來的格子（`add`）或拖角落的新範圍（`range`） */
   const [refDragBox, setRefDragBox] = useState<{ add: Rect | null; range: Rect | null } | null>(null);
   const deChart = dataEdit && selChart?.id === dataEdit.cid ? selChart : null;
+  /** 選了圖上的哪一部分（像 Numbers：選了圖表再點一下） */
+  const selPart = sel?.k === "chart" && selChart ? (sel.part ?? null) : null;
+  /** 在圖上直接改的字（標題、軸的名稱、圖例的一項） */
+  const [chartEdit, setChartEdit] = useState<{ cid: string; what: ChartText } | null>(null);
+  useEffect(() => {
+    if (chartEdit && !(sel?.k === "chart" && sel.cid === chartEdit.cid)) setChartEdit(null);
+  }, [chartEdit, sel]);
   const deTable = deChart ? tableOf(deChart.table) : null;
   useEffect(() => {
     if (dataEdit && !deChart) setDataEdit(null);
@@ -291,7 +298,12 @@ export function SheetView(props: {
     inputRef.current?.focus({ preventScroll: true });
     requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
   };
-  const focusCanvas = () => requestAnimationFrame(() => canvasRef.current?.focus({ preventScroll: true }));
+  // 圖上改字的輸入框剛拿到焦點（連按兩下：第一下選取排了這個、第二下打開輸入框）就不搶
+  const focusCanvas = () =>
+    requestAnimationFrame(() => {
+      if (document.activeElement instanceof HTMLElement && document.activeElement.closest(".sc-edit")) return;
+      canvasRef.current?.focus({ preventScroll: true });
+    });
 
   /* ─── 編輯 ─── */
 
@@ -375,6 +387,47 @@ export function SheetView(props: {
     setRefDragBox(null);
     focusCanvas();
   };
+
+  /* ─── 圖上的各部分：選取、改字、拿掉 ─── */
+
+  const selectPart = (cid: string, part: ChartPart | null) => select({ k: "chart", cid, ...(part ? { part } : {}) });
+  /** 開始在圖上改字：還沒有名稱的軸先放預設的名稱（像 Numbers 勾了 Axis Name 出現「Value Axis」） */
+  const startChartEdit = (ch: Chart, what: ChartText) => {
+    if (what === "xtitle" && !ch.xTitle) run((w) => patchChart(w, ch.id, { xTitle: baseKind(ch.type) === "scatter" ? "X Values" : "Category Axis" }));
+    if (what === "ytitle" && !ch.yTitle) run((w) => patchChart(w, ch.id, { yTitle: "Value Axis" }));
+    setSel({ k: "chart", cid: ch.id, part: what.startsWith("legend") ? "legend" : (what as ChartPart) });
+    setChartEdit({ cid: ch.id, what });
+  };
+  /** 改好（null＝取消）：標題、軸的名稱改圖表；圖例的一項改表格裡那一格 */
+  const finishChartEdit = (ch: Chart, what: ChartText, text: string | null) => {
+    setChartEdit(null);
+    focusCanvas();
+    if (text === null) return;
+    const v = text.trim();
+    if (what === "title") {
+      if (v !== ch.title) run((w) => patchChart(w, ch.id, { title: v }));
+      if (!v) setSel({ k: "chart", cid: ch.id });
+    } else if (what === "xtitle" || what === "ytitle") {
+      const k = what === "xtitle" ? "xTitle" : "yTitle";
+      if (v !== (ch[k] ?? "")) run((w) => patchChart(w, ch.id, { [k]: v || undefined }));
+      if (!v) setSel({ k: "chart", cid: ch.id });
+    } else {
+      const t = tableOf(ch.table);
+      const at = t && legendCell(ch, chartRefs(ch, t, calc), Number(what.slice(6)));
+      if (t && at) run((w) => setCell(w, t.id, at.r, at.c, v));
+    }
+  };
+  /** 選了某一部分按 Delete：拿掉、藏起來或不畫那組數列 */
+  const removeChartPart = (ch: Chart, part: ChartPart) => {
+    const t = tableOf(ch.table);
+    const patch = removePart(ch, part, t ? chartRefs(ch, t, calc) : null);
+    if (!patch) {
+      flash(part.startsWith("s") ? "A chart needs at least one series — a slice can't be left out on its own" : "Nothing to remove");
+      return;
+    }
+    run((w) => patchChart(w, ch.id, patch));
+    setSel({ k: "chart", cid: ch.id });
+  };
   /** 編輯資料參照時在格子上按下：拖過的格子加進圖表（只能是圖表的那個表格） */
   const refCellDown = (e: React.PointerEvent, t: Table, p: Pos) => {
     if (!deChart) return;
@@ -393,15 +446,12 @@ export function SheetView(props: {
       setRefDragBox({ add: box, range: null });
     };
     const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
       setRefDragBox(null);
       run((w) => patchChart(w, ch.id, addChartCells(ch, box)));
       setDataEdit({ cid: ch.id, line: null });
       focusCanvas();
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    trackPointer(move, up);
   };
   /** 拖範圍右下角的控點：左上角不動 */
   const refCornerDown = () => {
@@ -417,14 +467,11 @@ export function SheetView(props: {
       setRefDragBox({ add: null, range: r });
     };
     const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
       setRefDragBox(null);
       if (r.r0 !== ch.r0 || r.c0 !== ch.c0 || r.r1 !== ch.r1 || r.c1 !== ch.c1) run((w) => patchChart(w, ch.id, chartRange(ch, r)));
       focusCanvas();
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    trackPointer(move, up);
   };
   const refsView: ChartRefsView | null =
     deChart && deTable
@@ -499,12 +546,9 @@ export function SheetView(props: {
         if (hit) insertRef(t.id, p, hit.p);
       };
       const up = () => {
-        window.removeEventListener("pointermove", move);
-        window.removeEventListener("pointerup", up);
         refDrag.current = null;
       };
-      window.addEventListener("pointermove", move);
-      window.addEventListener("pointerup", up);
+      trackPointer(move, up);
       return;
     }
     if (ed && ed.tid === t.id && ed.r === p.r && ed.c === p.c) return;
@@ -545,13 +589,7 @@ export function SheetView(props: {
       set(e.clientX);
       select({ k: "cells", tid: t.id, a: p, b: p });
       const move = (ev: PointerEvent) => set(ev.clientX);
-      const up = () => {
-        endGesture();
-        window.removeEventListener("pointermove", move);
-        window.removeEventListener("pointerup", up);
-      };
-      window.addEventListener("pointermove", move);
-      window.addEventListener("pointerup", up);
+      trackPointer(move, endGesture);
       return;
     }
     const star = target.closest<HTMLElement>("[data-star]");
@@ -572,11 +610,8 @@ export function SheetView(props: {
       if (hit) setSel({ k: "cells", tid: t.id, a, b: hit.p });
     };
     const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    trackPointer(move, up);
   };
 
   /** 下拉選單的選項（像 Excel 的資料驗證清單） */
@@ -720,6 +755,19 @@ export function SheetView(props: {
       } else if (k === "Escape" || k === "Enter") {
         e.preventDefault();
         endDataEdit();
+      }
+      return;
+    }
+    if (sel?.k === "chart" && selChart && selPart) {
+      if (k === "Delete" || k === "Backspace") {
+        e.preventDefault();
+        removeChartPart(selChart, selPart);
+      } else if (k === "Escape") {
+        e.preventDefault();
+        setSel({ k: "chart", cid: selChart.id });
+      } else if ((k === "Enter" || k === "F2") && isTextPart(selPart)) {
+        e.preventDefault();
+        startChartEdit(selChart, selPart);
       }
       return;
     }
@@ -951,6 +999,8 @@ export function SheetView(props: {
     const others = all.filter((o) => o.id !== id).map((o) => o.r);
     let last = { dx: 0, dy: 0 };
     const move = (ev: PointerEvent) => {
+      // 放開的事件沒收到（瀏覽器開始自己的拖曳、指標被取消）：按鍵已經沒按著就當作放開，不然會一直跟著滑鼠
+      if (!ev.buttons) return up();
       let dx = (ev.clientX - x0) / pz;
       let dy = (ev.clientY - y0) / pz;
       if (!moved && Math.hypot(dx, dy) < 4) return;
@@ -967,8 +1017,6 @@ export function SheetView(props: {
       setDrag({ id, ...last });
     };
     const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
       setDrag(null);
       clearAlign();
       if (!moved) return onClick?.();
@@ -977,8 +1025,7 @@ export function SheetView(props: {
       if (sheet.tables.some((t) => t.id === id)) run((w) => patchTable(w, id, { x, y }));
       else run((w) => patchChart(w, id, { x, y }));
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    trackPointer(move, up, { cancel: true });
   };
 
   const sortBy = (desc: boolean) => {
@@ -1221,12 +1268,7 @@ export function SheetView(props: {
   /* ─── 匯入 ─── */
 
   const fileRef = useRef<HTMLInputElement>(null);
-  const [msg, setMsg] = useState<string | null>(null);
-  useEffect(() => {
-    if (!msg) return;
-    const tm = setTimeout(() => setMsg(null), 6000);
-    return () => clearTimeout(tm);
-  }, [msg]);
+  const [msg, setMsg] = useFlash<string>(6000);
   const flash = (m: string) => setMsg(m);
 
   /** 刪掉列、欄（至少留一列一欄），選取移到還在的格子，狀態列提示可以復原 */
@@ -1281,7 +1323,7 @@ export function SheetView(props: {
       }
     } catch (err) {
       console.error("Import failed", err);
-      flash(`Couldn't import ${f.name}: ${err instanceof Error ? err.message : String(err)}`);
+      flash(`Couldn't import ${f.name}: ${errorMessage(err)}`);
     }
   };
 
@@ -1620,9 +1662,30 @@ export function SheetView(props: {
       );
     } else if (selChart) {
       const ch = selChart;
-      chip = ch.title || `${CHART_LABEL[ch.type]} chart`;
       const src = tableOf(ch.table);
-      menus.push(...chartBarMenus({ ch, data: src ? chartData(ch, src, calc) : null, typeIcon: <ChartGlyph />, onPatch: (patch) => run((w) => patchChart(w, ch.id, patch)) }));
+      const data = src ? chartData(ch, src, calc) : null;
+      const onPatch = (patch: Partial<Omit<Chart, "id">>) => run((w) => patchChart(w, ch.id, patch));
+      if (selPart) {
+        // 選了圖上的某一部分：樣式列只有那一部分的設定（像 Numbers 的格式面板換成數列、座標軸…）
+        chip = partLabel(ch, selPart, data);
+        chipTitle = `${chip} — Esc selects the whole chart`;
+        const p = selPart;
+        const canRemove = !!removePart(ch, p, src ? chartRefs(ch, src, calc) : null);
+        menus.push(
+          ...chartPartMenus({
+            ch,
+            part: p,
+            data,
+            onPatch,
+            onEdit: (what) => startChartEdit(ch, what),
+            onRemove: canRemove ? () => removeChartPart(ch, p) : null,
+            onBack: () => selectPart(ch.id, null),
+          }),
+        );
+      } else {
+        chip = ch.title || `${CHART_LABEL[ch.type]} chart`;
+        menus.push(...chartBarMenus({ ch, data, typeIcon: <ChartGlyph />, onPatch }));
+      }
     }
     const panel = (id: "table" | "cell" | "text", label: string, title: string, className?: string): BarPanel => ({ id, label, title, body: panelBody(id), className });
     // 面板只放樣式列上沒有的設定（樣式列放不下藏起來的那幾個，才在面板裡出現：`bar-dup1`／`bar-dup2`）：
@@ -1970,7 +2033,14 @@ export function SheetView(props: {
                   table={t ?? null}
                   calc={calc}
                   selected={sel?.k === "chart" && sel.cid === ch.id}
-                  onDown={(e) => startMove(e, ch.id, ch, () => select({ k: "chart", cid: ch.id }))}
+                  part={sel?.k === "chart" && sel.cid === ch.id ? sel.part : null}
+                  onDown={(e, part) => startMove(e, ch.id, ch, () => selectPart(ch.id, part))}
+                  onPart={(part) => selectPart(ch.id, part)}
+                  onPatch={(patch) => run((w) => patchChart(w, ch.id, patch))}
+                  editing={chartEdit?.cid === ch.id ? chartEdit.what : null}
+                  onEdit={(what) => startChartEdit(ch, what)}
+                  onEditDone={(what, text) => finishChartEdit(ch, what, text)}
+                  legendEditable={(i) => !!t && !!legendCell(ch, chartRefs(ch, t, calc), i)}
                   onResize={(w, h) => run((wb2) => patchChart(wb2, ch.id, { w, h }))}
                   snapSize={(w, h, alt) => {
                     if (alt) {

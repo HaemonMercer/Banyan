@@ -1,3 +1,4 @@
+import { searchWords } from "../util/basics";
 import { boundsOf, cardRect, type Board, type Rect } from "./board";
 import type { DeskFile } from "./file";
 import { layoutMap } from "./mindmap";
@@ -35,7 +36,7 @@ function haystack(e: FileEntry): string {
 
 /** 用空白分開的每個詞都要出現（不分大小寫）。 */
 export function matchFile(e: FileEntry, query: string): boolean {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(query);
   if (!words.length) return true;
   const h = haystack(e);
   return words.every((w) => h.includes(w));
@@ -63,11 +64,6 @@ export function timeAgo(ms: number, now: number): string {
 }
 
 /** 名稱沒被用過就用，否則加上「 2」、「 3」…（比較時不分大小寫，和建立檔案的規則一樣）。 */
-export function freeName(taken: string[], base: string, key: (s: string) => string): string {
-  const used = new Set(taken.map(key));
-  if (!used.has(key(base))) return base;
-  for (let i = 2; ; i++) if (!used.has(key(`${base} ${i}`))) return `${base} ${i}`;
-}
 
 /* ─── 白板縮圖 ─── */
 

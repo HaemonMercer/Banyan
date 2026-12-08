@@ -1,3 +1,4 @@
+import { escapeAttr as esc } from "../util/basics";
 import { layoutMap, lineHeight, type MindMap, type TopicNode } from "./mindmap";
 
 /**
@@ -30,8 +31,6 @@ function mixWhite(hex: string, p: number): string {
   const ch = (v: number) => Math.round(v * p + 255 * (1 - p)).toString(16).padStart(2, "0");
   return `#${ch(n >> 16)}${ch((n >> 8) & 255)}${ch(n & 255)}`;
 }
-
-const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 function radius(n: TopicNode): number {
   if (n.shape === "pill") return n.h / 2;

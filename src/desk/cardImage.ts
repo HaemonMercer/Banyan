@@ -5,6 +5,7 @@
  * 分兩段：`snapCard` 要在使用者操作當下同步執行（暫時換成淺色、拿掉選取的樣子，讀完樣式立刻還原，
  * 畫面不會閃）；圖片讀成 data URL、畫成 PNG 是之後非同步做的（`copyPng` 的 make）。
  */
+import { escapeHtml, readDataUrl } from "../util/basics";
 import { svgToPng } from "./imageClip";
 
 /** 不拍進圖裡的東西：連線點、拉大小、浮動按鈕、影片的遮罩、心智圖的選取框、連線的點擊範圍、對齊線 */
@@ -176,11 +177,6 @@ function defaults(el: Element): CSSStyleDeclaration | null {
   }
 }
 
-/** CSS 放進 XML 的 <style>：& 與 < 要寫成實體，否則整張 SVG 讀不出來 */
-function xmlText(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
 /** 畫布、影片目前的畫面 → data URL（跨來源的影片讀不到就算了） */
 function frame(el: HTMLCanvasElement | HTMLVideoElement): string | null {
   try {
@@ -200,12 +196,7 @@ async function dataUrl(src: string): Promise<string | null> {
   if (src.startsWith("data:")) return src;
   try {
     const blob = await (await fetch(src)).blob();
-    return await new Promise<string>((ok, bad) => {
-      const r = new FileReader();
-      r.onload = () => ok(String(r.result));
-      r.onerror = () => bad(r.error);
-      r.readAsDataURL(blob);
-    });
+    return await readDataUrl(blob);
   } catch {
     return null;
   }
@@ -224,7 +215,8 @@ export async function snapSvg(snap: CardSnap): Promise<string> {
     }),
   );
   const body = new XMLSerializer().serializeToString(node);
-  const style = css ? `<style>${xmlText(css)}</style>` : "";
+  // CSS 放進 XML 的 <style>：& 與 < 要寫成實體，否則整張 SVG 讀不出來
+  const style = css ? `<style>${escapeHtml(css)}</style>` : "";
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">` +
     `<foreignObject x="0" y="0" width="100%" height="100%">` +

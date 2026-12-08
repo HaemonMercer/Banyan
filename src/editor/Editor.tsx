@@ -1,3 +1,5 @@
+import { remember, undoStep, type UndoHistory } from "../ui/undo";
+import { trackPointer } from "../ui/track";
 import DOMPurify from "dompurify";
 import { useKeptRef } from "../ui/kept";
 import { sameGesture } from "../ui/gesture";
@@ -74,7 +76,7 @@ import {
   saveMedia,
   type MediaKind,
 } from "./media";
-import { isTableBlock, newTable } from "./table";
+import { isPipeTable, isTableBlock, joinPipeTables, newTable, pipeRowToTable } from "./table";
 import { TableEditor } from "./TableEditor";
 import {
   blocksMarkdown,
@@ -215,12 +217,9 @@ interface Drop {
   pos: DropPos;
 }
 
-interface History {
-  past: EditorState[];
-  future: EditorState[];
+interface History extends UndoHistory<EditorState> {
+  /** 上次打字的時間（連續打字併成一筆） */
   last: number;
-  /** 拖數字欄時上次記復原點的那一次拖曳（`ui/gesture.ts`） */
-  gesture?: number;
 }
 
 export interface EditorProps {
@@ -305,7 +304,7 @@ export interface EditorCommands {
   /** 編輯中（或選取）的父區塊設定子區塊之間的間距（pt；undefined、0 是拿掉；`childGap.ts`） */
   childGap: (pt: number | undefined) => void;
   /** 插入：編輯中的區塊或選取的區塊後面，都沒有就是文件最後 */
-  insert: (kind: "image" | "video" | "table" | "hr") => void;
+  insert: (kind: "image" | "video" | "table" | "advtable" | "hr") => void;
   /** 打開「插入圖片」對話框（`pickImages`，tab 是一開始的分頁），選好的圖片放在同一個位置 */
   insertImage: (tab: ImageTab) => void;
   /** 打開「插入 Excel 的表格或圖表」對話框（`pickSheetObject`），選好的放在同一個位置 */
@@ -445,6 +444,8 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
   const surfRef = useRef<Surface | null>(null);
   /** 點擊進入編輯時的滑鼠位置：所見即所得編輯可以把游標放在點到的字上 */
   const pendingPoint = useRef<{ x: number; y: number } | null>(null);
+  /** 下一次打開表格編輯器時要選的格子（`TableEditor` 的 `cell`） */
+  const pendingCell = useRef<{ r: number; c: number } | null>(null);
   // 區塊選取：選取的區塊（起始行）、Shift 延伸的起點與終點、框選的矩形
   const [selected, setSelected] = useState<number[]>([]);
   const selRef = useRef<number[]>([]);
@@ -517,23 +518,17 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
     if (next.source !== prev.source) {
       const now = Date.now();
       // 拖數字欄（`NumField`）一次拖曳只記一筆
-      if ((!typing || now - h.last > 800) && !sameGesture(h)) {
-        h.past.push(prev);
-        if (h.past.length > 300) h.past.shift();
-      }
+      if ((!typing || now - h.last > 800) && !sameGesture(h)) remember(h, prev, 300);
+      else h.future = [];
       h.last = typing ? now : 0;
-      h.future = [];
     }
     replace(next);
   }, [replace]);
 
   const undo = useCallback((redo: boolean) => {
     const h = history.current;
-    const from = redo ? h.future : h.past;
-    const to = redo ? h.past : h.future;
-    const s = from.pop();
+    const s = undoStep(h, stateRef.current, redo);
     if (!s) return;
-    to.push(stateRef.current);
     h.last = 0;
     setSlash(null);
     replace(s);
@@ -589,6 +584,7 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
     if (!focused) surf.focus();
     const point = pendingPoint.current;
     pendingPoint.current = null;
+    pendingCell.current = null;
     if (pendingSel.current) {
       surf.setSel(...pendingSel.current);
       pendingSel.current = null;
@@ -607,7 +603,9 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
   const editUnit = useMemo(() => (region ? (regionUnit(doc, region) ?? blankUnit(doc, region)) : undefined), [doc, region]);
   // 編輯中區塊的類型名稱：清單分得出項目符號、編號、待辦、任務、事件
   const editType = editUnit ? blockTypeOf(editUnit) : null;
-  const editKind = BLOCK_TYPES.find((t) => t.type === editType)?.label ?? kindLabel(editUnit?.kind ?? "paragraph", editUnit?.level);
+  const editKind =
+    BLOCK_TYPES.find((t) => t.type === editType)?.label ??
+    (editUnit?.kind === "html" && isTableBlock(editText) ? (isPipeTable(editText) ? "Table" : "Advanced table") : kindLabel(editUnit?.kind ?? "paragraph", editUnit?.level));
   /** 這個區塊能不能所見即所得編輯（拆得開區塊語法與行內內容）；不能就用原始碼文字框 */
   const shape = useMemo(() => {
     if (!region) return null;
@@ -929,11 +927,12 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
       } else commit({ source: pasteAfter(typed.source, typed.region, refs).source, region: null, caret: 0 });
       return;
     }
-    if (type === "table") {
-      // 空白區塊直接變成表格；有文字就在下面加一個表格
-      if (!text.trim()) commit(applyText(s, newTable(), 0));
+    if (type === "table" || type === "advtable") {
+      // 空白區塊直接變成表格；有文字就在下面加一個表格（Table＝簡單的 Markdown 表格，Advanced table＝可以用公式的 HTML 表格）
+      const table = newTable(type === "advtable");
+      if (!text.trim()) commit(applyText(s, table, 0));
       else {
-        const res = pasteAfter(applyText(s, text, text.length).source, s.region!, newTable());
+        const res = pasteAfter(applyText(s, text, text.length).source, s.region!, table);
         commit(activate({ source: res.source, region: null, caret: 0 }, { start: res.starts[0], end: res.starts[0] + 1 }, 0));
       }
       return;
@@ -1249,6 +1248,15 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
           if (surf.rich) document.execCommand("insertLineBreak");
           else commit(applyText(sync, text.slice(0, a) + "\\\n" + text.slice(b), a + 2));
         } else e.preventDefault();
+        return;
+      }
+      // 一行 `| 標題 | 標題 |` 按 Enter：變成 Markdown 表格（補上分隔列與一列內容），選第一列內容的第一格
+      const table = kind === "paragraph" && editUnit?.inList === undefined && a === b && a === text.length ? pipeRowToTable(text) : null;
+      if (table) {
+        e.preventDefault();
+        setSlash(null);
+        pendingCell.current = { r: 1, c: 0 };
+        commit(applyText(sync, table, 0));
         return;
       }
       if (surf.rich) {
@@ -1602,8 +1610,6 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
       select(rangeBetween(origin, over), origin, over);
     };
     const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
       if (!ranging) {
         select([]);
         anchorRef.current = null;
@@ -1611,8 +1617,7 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
         go(unit, caret);
       }
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    trackPointer(move, up);
   };
 
   const addAfter = (unit: Unit | null) => {
@@ -1820,16 +1825,7 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
       cleanup();
     };
 
-    function cleanup() {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", up);
-      window.removeEventListener("keydown", key);
-    }
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", up);
-    window.addEventListener("keydown", key);
+    const cleanup = trackPointer(move, up, { cancel: true, key });
   };
 
   /** 拖曳欄位之間的空隙調整欄寬。 */
@@ -1854,9 +1850,6 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
       setResize(result);
     };
     const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", up);
       gap.classList.remove("active");
       setResize(null);
       if (!result) return;
@@ -1864,9 +1857,7 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
       const widths = Object.entries(result).map(([line, width]) => ({ line: Number(line), width }));
       commit({ ...s, source: setColumnWidths(s.source, widths) });
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", up);
+    trackPointer(move, up, { cancel: true });
   };
 
   /** 縮排或減少縮排，完成後繼續編輯同一個區塊。 */
@@ -1957,7 +1948,8 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
     }
     const kind = editUnit?.kind;
     const blocks = e.clipboardData.getData(BLOCKS_MIME);
-    const text = blocks || e.clipboardData.getData("text/plain");
+    // 純文字裡列與列隔著空行的 Markdown 表格接起來（從聊天視窗、網頁複製的）
+    const text = blocks || joinPipeTables(e.clipboardData.getData("text/plain"));
     const multi = !!blocks || text.replace(/\r?\n+$/, "").includes("\n");
     if (kind === "code" || kind === "html" || !text || !multi) {
       // 單行文字：所見即所得只貼純文字（不帶網頁的格式）
@@ -2052,7 +2044,7 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
         void filesToMarkdown(files).then((md) => placeMedia(md, after));
         return;
       }
-      const text = e.clipboardData?.getData("text/plain") ?? "";
+      const text = joinPipeTables(e.clipboardData?.getData("text/plain") ?? "");
       if (!text) return;
       e.preventDefault();
       applyMany(pasteAfter(stateRef.current.source, xs[xs.length - 1] ?? null, text));
@@ -2115,8 +2107,6 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
       select(hits, hits[0] ?? null, hits[hits.length - 1] ?? null);
     };
     const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
       setBox(null);
       if (moved) return;
       setMenu(null);
@@ -2124,8 +2114,7 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
       if (onTail) onTailClick();
       else leaveEditing();
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    trackPointer(move, up);
   };
 
   useEffect(() => {
@@ -2273,6 +2262,7 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
             ref={surfRef}
             text={editText}
             point={pendingPoint.current}
+            cell={pendingCell.current}
             onChange={(text) => onTextChange(text, 0)}
             onLeave={() => {
               const start = region.start;
@@ -2419,7 +2409,7 @@ export function Editor({ value, onChange, compact = false, placeholder = "Click 
         return;
       }
       // 分隔線用 ***：簡報裡前面空一行的 --- 是換投影片
-      placeMedia(kind === "table" ? newTable() : "***", at);
+      placeMedia(kind === "table" || kind === "advtable" ? newTable(kind === "advtable") : "***", at);
     },
     insertImage: (tab) => {
       const s = stateRef.current;

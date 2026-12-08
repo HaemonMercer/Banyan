@@ -1,3 +1,4 @@
+import { readPref, writePref } from "../util/prefs";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { CodeIcon, CommitIcon, NoteIcon, SearchIcon } from "../editor/icons";
 import { errText, gitApi } from "./api";
@@ -14,20 +15,6 @@ type GroupBy = "commit" | "file";
 const GROUP_KEY = "banyan.git.notesGroup";
 /** 時間軸只列有筆記的提交 */
 const ONLY_KEY = "banyan.git.notesOnly";
-const loadPref = (key: string) => {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-};
-const savePref = (key: string, value: string) => {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    /* 記不住也沒關係 */
-  }
-};
 /** 時間軸一次讀幾個提交（和 History 一樣） */
 const PAGE = 400;
 
@@ -44,15 +31,15 @@ const pickKey = (p: Pick) => `${p.sha}:${p.id}`;
 export function NotesPane(props: { repo: string; data: RepoData; onShowCommit: (sha: string, code?: CodeRef) => void }) {
   const { repo } = props;
   const notes = useRepoNotes(repo);
-  const [group, setGroupRaw] = useState<GroupBy>(() => (loadPref(GROUP_KEY) === "file" ? "file" : "commit"));
+  const [group, setGroupRaw] = useState<GroupBy>(() => (readPref(GROUP_KEY) === "file" ? "file" : "commit"));
   const setGroup = (g: GroupBy) => {
     setGroupRaw(g);
-    savePref(GROUP_KEY, g);
+    writePref(GROUP_KEY, g);
   };
-  const [onlyNotes, setOnlyRaw] = useState(() => loadPref(ONLY_KEY) === "1");
+  const [onlyNotes, setOnlyRaw] = useState(() => readPref(ONLY_KEY) === "1");
   const setOnly = (v: boolean) => {
     setOnlyRaw(v);
-    savePref(ONLY_KEY, v ? "1" : "0");
+    writePref(ONLY_KEY, v ? "1" : "0");
   };
   const [q, setQ] = useState("");
   const searching = q.trim() !== "";

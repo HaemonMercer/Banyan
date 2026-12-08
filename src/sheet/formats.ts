@@ -12,6 +12,7 @@
  * 都是純函式（只用 DOMParser 與瀏覽器內建的解壓縮），回傳 `ImportedSheet`，交給
  * `importer.ts` 的 `addImported`（活頁簿）或這裡的 `importTables`（表格）。
  */
+import { extOf } from "../util/basics";
 import { generalNumber } from "./formula";
 import { baseName, fromExcelFormula, gridToTable, iso, parseCsv, readXlsx, unzip, type ImportedSheet } from "./importer";
 import { allTableNames, tableHeight, uniqueName, updSheet, type Cell, type Style, type Workbook } from "./model";
@@ -23,8 +24,6 @@ const MAX_COLS = 200;
 export const IMPORT_ACCEPT = ".xlsx,.xlsm,.xls,.ods,.csv,.tsv,.tab,.txt,.json,.html,.htm,.md,.markdown";
 
 export type Imported = { kind: "workbook"; sheets: ImportedSheet[] } | { kind: "tables"; tables: ImportedSheet[] };
-
-const extOf = (name: string) => (/\.([^./\\]+)$/.exec(name)?.[1] ?? "").toLowerCase();
 
 /** 依副檔名讀檔；不認得的副檔名當成分隔文字（CSV／Tab）。 */
 export async function readSpreadsheet(name: string, bytes: Uint8Array): Promise<Imported> {

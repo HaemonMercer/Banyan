@@ -1,3 +1,4 @@
+import { errorMessage } from "../util/basics";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   connectVault,
@@ -132,7 +133,7 @@ export function VaultSignIn(props: { onSignedIn: () => void; autoFocus?: boolean
       props.onSignedIn();
     } catch (e) {
       if (e instanceof VaultNotFound) setManual(true);
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -223,7 +224,7 @@ function UploadAll() {
       if (r.deleted) parts.push(`${plural(r.deleted, "note")} deleted on the Vault were left alone.`);
       setNote(parts.join(" "));
     } catch (e) {
-      setNote(e instanceof Error ? e.message : String(e));
+      setNote(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -290,7 +291,7 @@ export async function signOutAndClearData(): Promise<void> {
       });
   } catch (e) {
     done();
-    await alertDialog({ title: "Couldn't clear all data", message: e instanceof Error ? e.message : String(e) });
+    await alertDialog({ title: "Couldn't clear all data", message: errorMessage(e) });
   }
   location.reload();
 }
@@ -392,7 +393,7 @@ function Conflicts(props: { count: number }) {
       await resolveConflict(c, restore);
       setList((l) => l?.filter((x) => x.cid !== c.cid) ?? null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     }
   };
 

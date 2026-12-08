@@ -186,22 +186,7 @@ export function removeCard(b: TaskBoard, id: string): TaskBoard {
 }
 
 /** 把卡片搬到清單 list 的第 before 張卡片前面（before 是不算它自己的位置；超過就是最後面） */
-export function moveCard(b: TaskBoard, id: string, list: string, before: number): TaskBoard {
-  const card = b.cards.find((c) => c.id === id);
-  if (!card || !b.lists.some((l) => l.id === list)) return b;
-  const rest = b.cards.filter((c) => c.id !== id);
-  const inList = rest.filter((c) => c.list === list);
-  const moved = { ...card, list };
-  const anchor = inList[before];
-  let at: number;
-  if (anchor) at = rest.indexOf(anchor);
-  else {
-    const last = inList[inList.length - 1];
-    at = last ? rest.indexOf(last) + 1 : rest.length;
-  }
-  rest.splice(at, 0, moved);
-  return { ...b, cards: rest };
-}
+export const moveCard = (b: TaskBoard, id: string, list: string, before: number): TaskBoard => moveCards(b, [id], list, before);
 
 /* ─── 群選的卡片一起處理 ─── */
 

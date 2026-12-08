@@ -1,4 +1,4 @@
-import { call, hasBackend } from "../shell/backend";
+import { docStore } from "../shell/docStore";
 import { isBlank, isDateKey } from "../journal/journal";
 import type { DocStore } from "../journal/useJournals";
 import { cleanName, pageKey } from "./pageRef";
@@ -10,37 +10,9 @@ import { cleanName, pageKey } from "./pageRef";
 
 const PREFIX = "banyan.page.";
 
-export function localPageStore(storage: Storage): DocStore {
-  return {
-    async list() {
-      const names: string[] = [];
-      for (let i = 0; i < storage.length; i++) {
-        const k = storage.key(i);
-        if (k?.startsWith(PREFIX)) names.push(k.slice(PREFIX.length));
-      }
-      return names.sort();
-    },
-    async read(name) {
-      return storage.getItem(PREFIX + name) ?? "";
-    },
-    async write(name, content) {
-      if (isBlank(content)) storage.removeItem(PREFIX + name);
-      else storage.setItem(PREFIX + name, content);
-    },
-  };
-}
+const STORE = { blank: isBlank };
 
-function tauriPageStore(): DocStore {
-  return {
-    list: () => call<string[]>("page_list"),
-    read: (name) => call<string>("page_read", { name }),
-    write: (name, content) => call<void>("page_write", { name, content: isBlank(content) ? "" : content }),
-  };
-}
-
-export function defaultPageStore(): DocStore {
-  return hasBackend() ? tauriPageStore() : localPageStore(window.localStorage);
-}
+export const defaultPageStore = (): DocStore => docStore("page", "name", PREFIX, STORE);
 
 /** 連結的目標：日記的某一天，或某個頁面。 */
 export type Target = { kind: "day"; date: string } | { kind: "page"; name: string };

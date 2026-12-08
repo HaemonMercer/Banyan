@@ -1,3 +1,4 @@
+import { trackPointer } from "../ui/track";
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { Editor, editorBus } from "../editor/Editor";
 import { CodeIcon, CopyIcon, NoteIcon, PlusIcon, TrashIcon } from "../editor/icons";
@@ -156,15 +157,10 @@ export function CommitNotes(props: {
       setDrag({ id, at: indexAt(ev.clientX) });
     };
     const up = (ev: globalThis.PointerEvent) => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", up);
       setDrag(null);
       if (moving && ev.type === "pointerup") change((l) => moveNote(l, id, indexAt(ev.clientX)));
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", up);
+    trackPointer(move, up, { cancel: true });
   };
 
   /* ─── 筆記裡的程式碼引用：在捕捉階段攔下來（編輯器在 mousedown 開始編輯）。

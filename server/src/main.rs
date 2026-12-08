@@ -13,7 +13,10 @@
 
 // `crate::data` 給 dispatch.rs 用（banyan-vault 也用 #[path] 引入 dispatch.rs，它那邊的 `crate::data` 是自己引入的 data.rs）
 use banyan_core::data;
+mod common;
 mod dispatch;
+
+use common::{constant_eq as same, env_or, same_site, shutdown};
 
 use dispatch::dispatch;
 
@@ -40,30 +43,10 @@ struct Config {
     auth: Option<String>,
 }
 
-fn env_or(key: &str, default: &str) -> String {
-    std::env::var(key).ok().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| default.to_string())
-}
-
-/// `banyan-server healthcheck`：Docker 的 HEALTHCHECK 用（映像裡沒有 curl），伺服器回 200 就是 0。
-fn healthcheck() -> ! {
-    use std::io::{Read, Write};
-    let port = env_or("PORT", "8080");
-    let ok = (|| -> std::io::Result<bool> {
-        let mut s = std::net::TcpStream::connect(("127.0.0.1", port.parse::<u16>().unwrap_or(8080)))?;
-        s.set_read_timeout(Some(std::time::Duration::from_secs(3)))?;
-        s.write_all(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")?;
-        let mut buf = [0u8; 16];
-        let n = s.read(&mut buf)?;
-        Ok(buf[..n].starts_with(b"HTTP/1.1 200"))
-    })()
-    .unwrap_or(false);
-    std::process::exit(if ok { 0 } else { 1 })
-}
-
 #[tokio::main]
 async fn main() {
     if std::env::args().nth(1).as_deref() == Some("healthcheck") {
-        healthcheck();
+        common::healthcheck(env_or("PORT", "8080").parse().unwrap_or(8080));
     }
     let root = PathBuf::from(env_or("BANYAN_DATA", "/data"));
     let web = PathBuf::from(env_or("BANYAN_WEB", "/app/web"));
@@ -105,25 +88,6 @@ async fn main() {
     axum::serve(listener, app).with_graceful_shutdown(shutdown()).await.expect("server error");
 }
 
-/// Ctrl+C 或 docker stop（SIGTERM）時結束。
-async fn shutdown() {
-    let ctrl_c = async {
-        let _ = tokio::signal::ctrl_c().await;
-    };
-    #[cfg(unix)]
-    let term = async {
-        if let Ok(mut s) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            s.recv().await;
-        }
-    };
-    #[cfg(not(unix))]
-    let term = std::future::pending::<()>();
-    tokio::select! {
-        _ = ctrl_c => {},
-        _ = term => {},
-    }
-}
-
 /// 有設定密碼時，每個請求都要帶對的 Basic 登入（瀏覽器會自己跳出登入框，之後的 fetch 也會帶著）。
 async fn require_login(State(cfg): State<Arc<Config>>, req: Request, next: Next) -> Response {
     let Some(expected) = &cfg.auth else { return next.run(req).await };
@@ -135,27 +99,6 @@ async fn require_login(State(cfg): State<Arc<Config>>, req: Request, next: Next)
     res.headers_mut()
         .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Basic realm=\"Banyan\", charset=\"UTF-8\""));
     res
-}
-
-/// 比較時間不受內容影響（不讓人一個字一個字猜密碼）。
-fn same(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
-}
-
-/// 擋下別的網站送來的請求（CSRF）：瀏覽器會自動帶上 Basic 登入，沒設密碼時更是誰都能寫。
-/// - 內容類型只收前端 `backend.ts` 送的 JSON 與原始位元組：HTML 表單送不出這兩種，別的網站用 fetch 送會先 preflight，
-///   伺服器不回 CORS 標頭，瀏覽器就不會送出。
-/// - 瀏覽器有送 `Sec-Fetch-Site` 時要是同一個網站（`npm run dev:web` 經 Vite 轉送，對瀏覽器來說也是同源）。
-fn same_site(headers: &HeaderMap) -> Result<(), &'static str> {
-    let ct = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
-    let ct = ct.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
-    if ct != "application/json" && ct != "application/octet-stream" {
-        return Err("Unsupported content type");
-    }
-    match headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
-        None | Some("same-origin") | Some("none") => Ok(()),
-        Some(_) => Err("Cross-site request"),
-    }
 }
 
 /// `save_media` 的內容串流寫進暫存檔再算雜湊（影片可能好幾 GB，不整個放進記憶體）
@@ -256,24 +199,5 @@ mod tests {
         assert!(run(&root, "nope", json!({})).unwrap_err().contains("Unknown command"));
         assert!(run(&root, "page_read", json!({})).unwrap_err().contains("name"));
         assert!(same(b"abc", b"abc") && !same(b"abc", b"abd") && !same(b"ab", b"abc"));
-    }
-
-    #[test]
-    fn cross_site_requests_are_refused() {
-        let h = |pairs: &[(&'static str, &'static str)]| {
-            let mut m = HeaderMap::new();
-            for (k, v) in pairs {
-                m.insert(*k, HeaderValue::from_static(*v));
-            }
-            m
-        };
-        assert!(same_site(&h(&[("content-type", "application/json")])).is_ok());
-        assert!(same_site(&h(&[("content-type", "application/octet-stream"), ("sec-fetch-site", "same-origin")])).is_ok());
-        // HTML 表單送得出的類型
-        assert!(same_site(&h(&[("content-type", "text/plain")])).is_err());
-        assert!(same_site(&h(&[("content-type", "application/x-www-form-urlencoded")])).is_err());
-        assert!(same_site(&h(&[])).is_err());
-        assert!(same_site(&h(&[("content-type", "application/json"), ("sec-fetch-site", "cross-site")])).is_err());
-        assert!(same_site(&h(&[("content-type", "application/json"), ("sec-fetch-site", "same-site")])).is_err());
     }
 }

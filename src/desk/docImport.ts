@@ -14,6 +14,7 @@
  *
  * 圖片交給呼叫的人存（`saveImage`，App 裡存到 `media/`），Markdown 寫存好的位置。
  */
+import { escapeAttr as escHtml, escapeHtml, extOf } from "../util/basics";
 import { cfbStream, decodeTableText, IMPORT_ACCEPT, importTables, readSpreadsheet } from "../sheet/formats";
 import { addImported, unzip } from "../sheet/importer";
 import { newWorkbook, serializeWorkbook } from "../sheet/model";
@@ -47,7 +48,6 @@ const imageType = (name: string) => IMAGE_TYPES[extOf(name)] ?? "application/oct
 export const WORD_IMPORT = ".docx,.doc,.odt,.rtf,.html,.htm,.md,.markdown,.txt";
 export const SLIDES_IMPORT = ".pptx,.odp,.md,.markdown";
 
-const extOf = (name: string) => (/\.([^./\\]+)$/.exec(name)?.[1] ?? "").toLowerCase();
 export const titleOf = (name: string) => name.replace(/^.*[\\/]/, "").replace(/\.[^.]+$/, "").trim();
 
 /* ─── HTML → Markdown ─── */
@@ -219,8 +219,7 @@ export function htmlToMarkdown(html: string): string {
 /** 純文字 → Markdown：空行分段，段落裡的換行保留（硬換行）；特殊字元跳脫。 */
 export function textToMarkdown(text: string): string {
   const paras = text.replace(/\r\n?/g, "\n").split(/\n\s*\n/);
-  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  return htmlToMarkdown(paras.map((p) => `<p>${esc(p.trim()).replace(/\n/g, "<br>")}</p>`).join(""));
+  return htmlToMarkdown(paras.map((p) => `<p>${escapeHtml(p.trim()).replace(/\n/g, "<br>")}</p>`).join(""));
 }
 
 /* ─── OpenDocument 文字（.odt） ─── */
@@ -235,8 +234,6 @@ const NS = {
   xlink: "http://www.w3.org/1999/xlink",
   presentation: "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0",
 };
-
-const escHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** 文字樣式（自動樣式＋styles.xml）：名稱 → 粗體、斜體、底線、刪除線、上下標 */
 function odfTextStyles(docs: (Document | null)[]): Map<string, { b?: boolean; i?: boolean; u?: boolean; s?: boolean; sup?: boolean; sub?: boolean }> {

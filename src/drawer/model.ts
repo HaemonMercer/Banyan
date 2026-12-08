@@ -1,4 +1,5 @@
 import { cleanFiles, type FileEntry, type Folder } from "./files";
+import { searchWords, stampId as newId, uniq } from "../util/basics";
 import type { Color } from "../editor/inline";
 
 /**
@@ -203,11 +204,7 @@ export function fieldLabel(type: ItemType, f: Field): string {
 
 export const emptyLibrary = (): Library => ({ items: [], collections: [], folders: [], files: [] });
 
-let seq = 0;
-export function newId(prefix: string): string {
-  seq = (seq + 1) % 1e6;
-  return `${prefix}${Date.now().toString(36)}${seq.toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-}
+export { newId };
 
 const str = (v: unknown) => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
 const TYPES = new Set(ITEM_TYPES.map((t) => t.type));
@@ -297,8 +294,6 @@ function cleanAnnotation(v: unknown): Annotation | null {
     modified: typeof r.modified === "number" ? r.modified : added,
   };
 }
-
-const uniq = (xs: string[]) => [...new Set(xs)];
 
 /** 讀進來的條目補齊欄位（舊版本、手改過的檔案都不會讓畫面壞掉）。 */
 export function cleanItem(v: unknown): Item | null {
@@ -399,8 +394,6 @@ export function parseNames(raw: string, role: CreatorRole = "author"): Creator[]
     .map((s) => parseName(s, role))
     .filter((c): c is Creator => !!c);
 }
-
-export const fullName = (c: Creator) => (c.given ? `${c.family}, ${c.given}` : c.family);
 
 /** 有名字的作者（沒有作者就用編者）。 */
 export const named = (cs: Creator[]) => cs.filter((c) => c.family.trim() || c.given.trim());
@@ -750,7 +743,7 @@ export function inScope(lib: Library, scope: Scope): (it: Item) => boolean {
 
 /** 搜尋：每個字都要出現在標題、作者、年份、出處、標籤、引用鍵、DOI、摘要或備註裡（不分大小寫）。 */
 export function matches(it: Item, query: string): boolean {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(query);
   if (!words.length) return true;
   const hay = [
     it.title,

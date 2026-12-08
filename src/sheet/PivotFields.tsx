@@ -1,3 +1,5 @@
+import { trackPointer } from "../ui/track";
+import { searchWords } from "../util/basics";
 import { useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { CloseIcon } from "../editor/icons";
@@ -98,9 +100,6 @@ export function PivotFields(props: {
       setDrag({ label, x: ev.clientX, y: ev.clientY, ...last });
     };
     const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", up);
       setDrag(null);
       if (!moved) return;
       const { over, at } = last;
@@ -123,9 +122,7 @@ export function PivotFields(props: {
       const fn = from.area === "values" ? spec.values![from.index].fn : numeric(col) ? "sum" : "count";
       set(placeField(removeField(spec, from.area, from.index), col, over, at, fn));
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", up);
+    trackPointer(move, up, { cancel: true });
   };
 
   const chipsOf = (area: PivotArea): { label: string; col: number }[] =>
@@ -139,7 +136,7 @@ export function PivotFields(props: {
           ? (spec.filterCols ?? []).map((c) => ({ label: nameOf(c), col: c }))
           : (spec.values ?? []).map((v) => ({ label: valueLabel(v, names), col: v.col }));
 
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(query);
   const shown = names.map((n, c) => ({ n, c })).filter(({ n }) => words.every((w) => n.toLowerCase().includes(w)));
   const pivoting = isPivot(spec);
 

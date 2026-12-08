@@ -431,6 +431,19 @@ pub fn page_file(name: &str) -> Result<String, String> {
     encoded_file(name, "md")
 }
 
+/// 網址參數用的編碼（英數與 -_.~ 以外的位元組都寫成 %XX）
+pub fn percent_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 /// 名稱 → URL 編碼的檔名（頁面 `.md`、白板 `.json` 共用）。
 pub fn encoded_file(name: &str, ext: &str) -> Result<String, String> {
     Ok(format!("{}.{ext}", encoded_stem(name)?))

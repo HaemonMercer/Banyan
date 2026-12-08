@@ -1,3 +1,4 @@
+import { round2 as r2 } from "../util/basics";
 import { numberOf, show, type Calc } from "./calc";
 import { key, type Chart, type ChartLabels, type ChartPalette, type ChartType, type Rect, type Style, type Table } from "./model";
 
@@ -128,6 +129,109 @@ export function removeChartSeries(ch: Chart, refs: ChartRefs, line: number): Pic
 
 /** 換成一列一組／一欄一組：拿掉的數列是另一個方向的，不再適用 */
 export const plotBy = (byRow: boolean): Pick<Chart, "byRow" | "skip"> => ({ byRow, skip: undefined });
+
+/* ─── 圖上的各部分（像 Numbers：選了圖表再點一下選到其中一部分，樣式列換成那一部分的設定、Delete 拿掉它） ─── */
+
+/**
+ * 標題、圖例、兩條軸（照存的鍵：`y`＝數值軸、`x`＝類別軸（散佈圖是 x 的數值）；橫條圖的數值軸畫在下面，還是 `y`）、
+ * 軸的名稱、數值標籤、第幾組數列（`s0`…，照畫出來的順序；圓餅、環圈是第幾塊）。畫面上的元素用 `data-part` 標出來。
+ */
+export type ChartPart = "title" | "legend" | "x" | "y" | "xtitle" | "ytitle" | "labels" | `s${number}`;
+
+const PARTS = ["title", "legend", "x", "y", "xtitle", "ytitle", "labels"];
+/** `s3` → 3；不是數列 → null */
+export const partSeries = (p: string | null | undefined): number | null => {
+  const m = /^s(\d{1,3})$/.exec(p ?? "");
+  return m ? Number(m[1]) : null;
+};
+export const isChartPart = (p: string | null | undefined): p is ChartPart => !!p && (PARTS.includes(p) || partSeries(p) !== null);
+/** 可以直接在圖上改字的部分（連按兩下）：標題、軸的名稱（圖例的名稱改的是表格的那一格，另外處理） */
+export const isTextPart = (p: ChartPart | null | undefined): p is "title" | "xtitle" | "ytitle" => p === "title" || p === "xtitle" || p === "ytitle";
+
+/** 第 i 組數列（圓餅是第 i 塊）的顏色：自己設的（`Chart.colors`）或配色的 */
+export const seriesColor = (ch: Pick<Chart, "palette" | "colors">, i: number) => {
+  const pal = chartColors(ch.palette);
+  return ch.colors?.[i] ?? pal[i % pal.length];
+};
+
+/** 改第 i 組的顏色（null＝回到配色） */
+export function withSeriesColor(ch: Pick<Chart, "colors">, i: number, color: string | null): Pick<Chart, "colors"> {
+  const next = { ...(ch.colors ?? {}) };
+  if (color) next[i] = color.toLowerCase();
+  else delete next[i];
+  return { colors: Object.keys(next).length ? next : undefined };
+}
+
+/** 第 i 組不畫了：後面幾組自己的顏色往前一個（顏色跟著數列走） */
+export function dropSeriesColor(ch: Pick<Chart, "colors">, i: number): Pick<Chart, "colors"> {
+  if (!ch.colors) return { colors: undefined };
+  const next: Record<string, string> = {};
+  for (const [k, v] of Object.entries(ch.colors)) {
+    const n = Number(k);
+    if (n < i) next[n] = v;
+    else if (n > i) next[n - 1] = v;
+  }
+  return { colors: Object.keys(next).length ? next : undefined };
+}
+
+/** 圖例第 i 項的名稱在哪一格（數列名稱；圓餅、環圈的圖例是類別）：在圖上改圖例＝改這一格。沒有標題列／欄（名稱是自動的）＝null */
+export function legendCell(ch: Pick<Chart, "type" | "byRow">, refs: ChartRefs, i: number): { r: number; c: number } | null {
+  const { r0, c0 } = refs.range;
+  if (isRound(ch.type)) {
+    if (ch.byRow) {
+      const c = refs.cols[i];
+      return c !== undefined && refs.headRow ? { r: r0, c } : null;
+    }
+    const r = refs.rows[i];
+    return r !== undefined && refs.headCol ? { r, c: c0 } : null;
+  }
+  const s = refs.series[i];
+  if (!s) return null;
+  return ch.byRow ? (refs.headCol ? { r: s.line, c: c0 } : null) : refs.headRow ? { r: r0, c: s.line } : null;
+}
+
+/** 存的軸（`x`／`y`）畫在哪裡：橫條圖的數值軸在下面＝X 軸 */
+export const axisName = (type: ChartType, axis: "x" | "y") => ((axisRoles(type).x === "value") === (axis === "y") ? "X Axis" : "Y Axis");
+
+/** 樣式列上寫的名稱 */
+export function partLabel(ch: Pick<Chart, "type">, part: ChartPart, data: ChartData | null): string {
+  if (part === "title") return "Title";
+  if (part === "legend") return "Legend";
+  if (part === "labels") return "Value Labels";
+  if (part === "x" || part === "y") return axisName(ch.type, part);
+  if (part === "xtitle" || part === "ytitle") return `${axisName(ch.type, part === "xtitle" ? "x" : "y")} Name`;
+  const i = partSeries(part) ?? 0;
+  const name = isRound(ch.type) ? data?.categories[i] : data?.series[i]?.name;
+  return name || `Series ${i + 1}`;
+}
+
+/**
+ * 選了某一部分按 Delete：拿掉（標題、軸的名稱）、藏起來（圖例、數值標籤、軸的文字）或不畫那組數列（像 Numbers）；
+ * 最後一組數列、圓餅的一塊不能拿掉＝null
+ */
+export function removePart(ch: Chart, part: ChartPart, refs: ChartRefs | null): Partial<Chart> | null {
+  switch (part) {
+    case "title":
+      return ch.title ? { title: "" } : null;
+    case "legend":
+      return { legend: false, legendXY: undefined };
+    case "xtitle":
+      return { xTitle: undefined };
+    case "ytitle":
+      return { yTitle: undefined };
+    case "labels":
+      return { labels: isRound(ch.type) ? "none" : undefined };
+    case "x":
+      return { xLabels: false };
+    case "y":
+      return { yLabels: false };
+  }
+  const i = partSeries(part);
+  if (i === null || !refs || isRound(ch.type)) return null;
+  const s = refs.series[i];
+  const out = s ? removeChartSeries(ch, refs, s.line) : null;
+  return out && { ...out, ...dropSeriesColor(ch, i) };
+}
 
 /* ─── 種類 ─── */
 
@@ -365,8 +469,6 @@ export function smoothPath(pts: readonly (readonly [number, number])[]): string 
   }
   return d;
 }
-const r2 = (n: number) => Math.round(n * 100) / 100;
-
 /**
  * 長條：外端（`end`：值的方向）圓角 r，貼著基準線那端是直角（像 Numbers 的 Rounded Corners）。
  * 直的長條 end 是 "up"／"down"，橫的是 "right"／"left"。

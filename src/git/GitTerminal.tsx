@@ -1,3 +1,5 @@
+import { trackPointer } from "../ui/track";
+import { saveJson, writePref } from "../util/prefs";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { CloseIcon, TerminalIcon, TrashIcon } from "../editor/icons";
 import type { GitAccount } from "./accounts";
@@ -30,13 +32,6 @@ const loadHistory = (): string[] => {
     return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
   } catch {
     return [];
-  }
-};
-const saveLocal = (k: string, v: string) => {
-  try {
-    localStorage.setItem(k, v);
-  } catch {
-    /* 記不住也沒關係 */
   }
 };
 export const loadTermWidth = () => {
@@ -98,7 +93,7 @@ export function GitTerminal(props: { repo: string; branch: string | null; accoun
     if (p.kind === "empty") return;
     const h = pushHistory(history, line);
     setHistory(h);
-    saveLocal(HISTORY_KEY, JSON.stringify(h));
+    saveJson(HISTORY_KEY, h);
     if (p.kind === "clear") return setEntries(() => []);
     const id = `cli-${Date.now().toString(36)}-${++seq}`;
     stick.current = true;
@@ -154,12 +149,9 @@ export function GitTerminal(props: { repo: string; branch: string | null; accoun
       setWidth(w);
     };
     const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      saveLocal(WIDTH_KEY, String(w));
+      writePref(WIDTH_KEY, String(w));
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    trackPointer(move, up);
   };
 
   return (

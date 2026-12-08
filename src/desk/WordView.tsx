@@ -1,3 +1,5 @@
+import { useFlash } from "../ui/useFlash";
+import { errorMessage } from "../util/basics";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CalendarIcon, ChartIcon, DocIcon, ImageIcon, ImportIcon, LinkIcon, ListIcon, PlusIcon, RuleIcon, TableIcon, VideoIcon } from "../editor/icons";
 import { importWord, saveImported, withImportedText, WORD_IMPORT } from "./docImport";
@@ -92,12 +94,7 @@ export function WordView(props: { docId?: string; value: string; onChange: (md: 
   // 匯入（`docImport.ts`）：接在文件最後面，原本是空的就換掉；圖片存到 media/
   const importRef = useRef<HTMLInputElement>(null);
   const [importing, setImporting] = useState(false);
-  const [importNote, setImportNote] = useState<string | null>(null);
-  useEffect(() => {
-    if (!importNote) return;
-    const t = setTimeout(() => setImportNote(null), 5000);
-    return () => clearTimeout(t);
-  }, [importNote]);
+  const [importNote, setImportNote] = useFlash<string>(5000);
   const valueRef = useRef(props.value);
   valueRef.current = props.value;
   const importFile = async (f: File) => {
@@ -111,7 +108,7 @@ export function WordView(props: { docId?: string; value: string; onChange: (md: 
       }
     } catch (err) {
       console.error("Import failed", err);
-      setImportNote(`Couldn't import ${f.name}: ${err instanceof Error ? err.message : String(err)}`);
+      setImportNote(`Couldn't import ${f.name}: ${errorMessage(err)}`);
     } finally {
       setImporting(false);
     }
@@ -239,6 +236,7 @@ export function WordView(props: { docId?: string; value: string; onChange: (md: 
           {(close) => (
             <>
               <MenuItem icon={<TableIcon />} label="New Table" onClick={() => (close(), run((c) => c.insert("table")))} />
+              <MenuItem icon={<TableIcon />} label="New Advanced Table" onClick={() => (close(), run((c) => c.insert("advtable")))} />
               <MenuItem icon={<ChartIcon />} label="From Excel…" onClick={() => (close(), run((c) => c.insertSheet()))} />
             </>
           )}

@@ -1,5 +1,6 @@
 import {
   buildTree,
+  isBlank,
   leaves,
   locate,
   openTag,
@@ -34,8 +35,6 @@ export interface Range {
   start: number;
   end: number;
 }
-
-const isBlank = (line: string | undefined) => line !== undefined && /^[ \t]*$/.test(line);
 
 // ─── 可追蹤行號的行陣列 ─────────────────────────────────────────
 
@@ -534,8 +533,11 @@ export function restyleBoxes(source: string, fn: (v: BoxValue) => BoxValue | nul
   return buf.source;
 }
 
-/** 多個區塊一起改樣式：每個區塊用 fn 從自己現在的樣式算出新的（只改動到的欄位，其他照舊）。 */
-export function setBlocksBox(source: string, units: Range[], fn: (v: BoxValue) => BoxValue): MovedMany {
+/**
+ * 多個（頂層的）區塊一個一個改：由後往前做（前面的行號不受影響），每次重新解析、找回同一個區塊；
+ * 改完照原本的文字找回選取。
+ */
+function eachBlock(source: string, units: Range[], fn: (out: string, cur: Range, doc: ParsedDoc) => { source: string }): MovedMany {
   let doc = parseDoc(source);
   const xs = topLevel(doc, units).filter((x) => !x.whole);
   const texts = xs.map((x) => doc.lines.slice(x.start, x.end).join("\n"));
@@ -543,37 +545,24 @@ export function setBlocksBox(source: string, units: Range[], fn: (v: BoxValue) =
   for (const x of [...xs].reverse()) {
     doc = parseDoc(out);
     const cur = doc.blocks.find((b) => b.start === x.start) ?? x;
-    out = setBlockBox(out, cur, fn(blockBox(doc, cur))).source;
+    out = fn(out, cur, doc).source;
   }
   return { source: out, starts: reselect(out, texts) };
+}
+
+/** 多個區塊一起改樣式：每個區塊用 fn 從自己現在的樣式算出新的（只改動到的欄位，其他照舊）。 */
+export function setBlocksBox(source: string, units: Range[], fn: (v: BoxValue) => BoxValue): MovedMany {
+  return eachBlock(source, units, (out, cur, doc) => setBlockBox(out, cur, fn(blockBox(doc, cur))));
 }
 
 /** 多個區塊一起設定背景顏色（由後往前做，前面的行號不受影響）。 */
 export function setBlocksBg(source: string, units: Range[], color: string | null): MovedMany {
-  let doc = parseDoc(source);
-  const xs = topLevel(doc, units).filter((x) => !x.whole);
-  const texts = xs.map((x) => doc.lines.slice(x.start, x.end).join("\n"));
-  let out = source;
-  for (const x of [...xs].reverse()) {
-    doc = parseDoc(out);
-    const cur = doc.blocks.find((b) => b.start === x.start) ?? x;
-    out = setBlockBg(out, cur, color).source;
-  }
-  return { source: out, starts: reselect(out, texts) };
+  return eachBlock(source, units, (out, cur) => setBlockBg(out, cur, color));
 }
 
 /** 多個區塊一起設定對齊（Word、簡報功能區的對齊按鈕）。 */
 export function setBlocksAlign(source: string, units: Range[], align: Align): MovedMany {
-  let doc = parseDoc(source);
-  const xs = topLevel(doc, units).filter((x) => !x.whole);
-  const texts = xs.map((x) => doc.lines.slice(x.start, x.end).join("\n"));
-  let out = source;
-  for (const x of [...xs].reverse()) {
-    doc = parseDoc(out);
-    const cur = doc.blocks.find((b) => b.start === x.start) ?? x;
-    out = setBlockAlign(out, cur, align).source;
-  }
-  return { source: out, starts: reselect(out, texts) };
+  return eachBlock(source, units, (out, cur) => setBlockAlign(out, cur, align));
 }
 
 // ─── 搬移與多欄 ─────────────────────────────────────────────────

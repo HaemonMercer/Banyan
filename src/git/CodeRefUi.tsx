@@ -1,3 +1,4 @@
+import { searchWords } from "../util/basics";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeftIcon, CodeIcon, CopyIcon, LinkIcon, OpenIcon } from "../editor/icons";
@@ -114,7 +115,7 @@ export function CodePicker(props: {
   const file = useFileLines(props.repo, props.sha, path);
 
   const changed = useMemo(() => (props.files ?? []).filter((f) => f.status !== "D").map((f) => f.path), [props.files]);
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(q);
   const match = (p: string) => words.every((w) => p.toLowerCase().includes(w));
   const shownChanged = changed.filter(match);
   const others = (all ?? []).filter((p) => !changed.includes(p) && match(p));

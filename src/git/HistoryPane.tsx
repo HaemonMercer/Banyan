@@ -1,3 +1,4 @@
+import { searchWords } from "../util/basics";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { BranchIcon, CloseIcon, CopyIcon, NoteIcon, SearchIcon, SnapshotIcon, TagIcon, UndoIcon } from "../editor/icons";
 import { dateKey, dayTitle, weekdayShort } from "../journal/journal";
@@ -119,7 +120,7 @@ export function HistoryPane(props: {
     void load(0);
   }, [repo, props.filter, data.refsKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(q);
   const shown = useMemo(
     // 搜尋也找筆記的內容
     () => (commits ?? []).filter((c) => words.every((w) => `${c.subject}\n${c.author}\n${c.email}\n${c.sha}\n${notes ? notesText(notesOf(notes, c.sha)) : ""}`.toLowerCase().includes(w))),

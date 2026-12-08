@@ -1,3 +1,7 @@
+import { emptyHistory, remember, undoStep, type UndoHistory } from "../ui/undo";
+import { trackPointer } from "../ui/track";
+import { useFlash } from "../ui/useFlash";
+import { errorMessage } from "../util/basics";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { docHistoryKey, useKeptRef } from "./docOps";
 import { sameGesture } from "../ui/gesture";
@@ -14,11 +18,9 @@ import {
   ImageIcon,
   LayersIcon,
   LockIcon,
-  MinusIcon,
   NoteIcon,
   PencilIcon,
   PenToolIcon,
-  PlusIcon,
   SectionIcon,
   ShapesIcon,
   SwapIcon,
@@ -30,7 +32,8 @@ import { mediaUrl, saveMedia } from "../editor/media";
 import { saveExport } from "./export";
 import { loadImages, pngBlob, selectionDiagram, toHtml, toPng } from "./drawExport";
 import { copyPng } from "./imageClip";
-import { boundsOf, fitCamera, toWorld, zoomAt, type Camera, type Rect } from "./board";
+import { boundsOf, fitCamera, toWorld, type Rect } from "./board";
+import { CanvasZoom, loadCamera, useCanvasCamera } from "./camera";
 import {
   addEdge,
   addFrame,
@@ -182,24 +185,6 @@ function handlePoint(r: Rect, h: Handle): Pt {
   };
 }
 
-/* ─── 記住畫面位置 ─── */
-
-const camKey = (id: string) => `banyan.drawCam.${id}`;
-function loadCam(id: string): Camera | null {
-  try {
-    const c = JSON.parse(localStorage.getItem(camKey(id)) ?? "null");
-    return c && typeof c.x === "number" && typeof c.y === "number" && typeof c.zoom === "number" ? c : null;
-  } catch {
-    return null;
-  }
-}
-function saveCam(id: string, c: Camera) {
-  try {
-    localStorage.setItem(camKey(id), JSON.stringify(c));
-  } catch {
-    /* 存不了就算了 */
-  }
-}
 type Target = { shape: string; side: Side | null };
 /** 工具：在畫布上拖出這種圖形，或鋼筆、鉛筆 */
 type Tool = ShapeKind | "pen" | "pencil";
@@ -215,7 +200,7 @@ export function DrawView(props: { docId: string; title: string; value: string; o
   const dRef = useRef(diagram);
   const lastJson = useRef(props.value);
   // 復原歷史跟著文件（`docOps.ts`）：換 Dock 分頁回來還能 Ctrl＋Z
-  const history = useKeptRef<{ past: Diagram[]; future: Diagram[]; gesture?: number }>(docHistoryKey(docId, "diagram"), () => ({ past: [], future: [] }));
+  const history = useKeptRef<UndoHistory<Diagram>>(docHistoryKey(docId, "diagram"), emptyHistory);
   useEffect(() => {
     if (props.value !== lastJson.current) {
       lastJson.current = props.value;
@@ -237,10 +222,7 @@ export function DrawView(props: { docId: string; title: string; value: string; o
   const checkpoint = () => {
     const h = history.current;
     // 拖數字欄（`NumField`）一次拖曳只記一筆
-    if (sameGesture(h)) return;
-    h.past.push(dRef.current);
-    if (h.past.length > 200) h.past.shift();
-    h.future = [];
+    if (!sameGesture(h)) remember(h, dRef.current);
   };
   /** 改圖表；record=false 是拖曳中途（開始時已經記過復原點）。 */
   const apply = (next: Diagram, record = true) => {
@@ -251,13 +233,8 @@ export function DrawView(props: { docId: string; title: string; value: string; o
     write(next);
   };
   const undo = (redo: boolean) => {
-    const h = history.current;
-    const from = redo ? h.future : h.past;
-    const to = redo ? h.past : h.future;
-    const d = from.pop();
-    if (!d) return;
-    to.push(dRef.current);
-    write(d);
+    const d = undoStep(history.current, dRef.current, redo);
+    if (d) write(d);
   };
 
   /* ─── 選取 ─── */
@@ -277,58 +254,16 @@ export function DrawView(props: { docId: string; title: string; value: string; o
 
   /* ─── 畫面 ─── */
 
-  const [cam, setCamState] = useState<Camera>(() => loadCam(docId) ?? { x: 80, y: 80, zoom: 1 });
-  const camRef = useRef(cam);
-  const setCam = useCallback((c: Camera) => {
-    camRef.current = c;
-    setCamState(c);
-  }, []);
-  useEffect(() => {
-    const t = setTimeout(() => saveCam(docId, cam), 300);
-    return () => clearTimeout(t);
-  }, [docId, cam]);
-  const viewport = () => {
-    const r = rootRef.current?.getBoundingClientRect();
-    return { left: r?.left ?? 0, top: r?.top ?? 0, w: r?.width ?? 800, h: r?.height ?? 600 };
-  };
-  const world = (clientX: number, clientY: number) => {
-    const v = viewport();
-    return toWorld(camRef.current, clientX - v.left, clientY - v.top);
-  };
+  const camKey = `banyan.drawCam.${docId}`;
+  const { cam, camRef, setCam, viewport, worldAt: world, zoomBy, zoomTo } = useCanvasCamera(rootRef, camKey, { ignore: ".board-ui, .board-menu" });
   const fit = () => {
     const v = viewport();
     setCam(fitCamera(contentBounds(dRef.current), v.w, v.h));
   };
   useLayoutEffect(() => {
-    if (!loadCam(docId)) fit();
+    if (!loadCamera(camKey)) fit();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const zoomBy = (f: number) => {
-    const v = viewport();
-    setCam(zoomAt(camRef.current, camRef.current.zoom * f, v.w / 2, v.h / 2));
-  };
-
-  useEffect(() => {
-    const el = rootRef.current;
-    if (!el) return;
-    const wheel = (e: WheelEvent) => {
-      if ((e.target as HTMLElement).closest?.(".board-ui, .board-menu")) return;
-      e.preventDefault();
-      const v = el.getBoundingClientRect();
-      const c = camRef.current;
-      if (e.ctrlKey || e.metaKey) {
-        const f = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0025));
-        setCam(zoomAt(c, c.zoom * f, e.clientX - v.left, e.clientY - v.top));
-        return;
-      }
-      const k = e.deltaMode === 1 ? 16 : 1;
-      const dx = (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) * k;
-      const dy = (e.shiftKey && !e.deltaX ? 0 : e.deltaY) * k;
-      setCam({ ...c, x: c.x - dx, y: c.y - dy });
-    };
-    el.addEventListener("wheel", wheel, { passive: false });
-    return () => el.removeEventListener("wheel", wheel);
-  }, [setCam]);
 
   // 按住 Alt 量距離（參考 Figma）
   const [altDown, setAltDown] = useState(false);
@@ -475,29 +410,21 @@ export function DrawView(props: { docId: string; title: string; value: string; o
   const [insGhost, setInsGhost] = useState<Rect | null>(null);
   const [renamingComp, setRenamingComp] = useState<string | null>(null);
   const [layers, setLayers] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 5000);
-    return () => clearTimeout(t);
-  }, [toast]);
+  const [toast, setToast] = useFlash<string>(5000);
   const fileRef = useRef<HTMLInputElement>(null);
   const replaceRef = useRef<HTMLInputElement>(null);
   const [ghost, setGhost] = useState<{ kind: ShapeKind; x: number; y: number } | null>(null);
 
   const track = (move: (ev: PointerEvent) => void, up: (ev: PointerEvent) => void) => {
     dragRef.current = true;
-    const mv = (ev: PointerEvent) => move(ev);
-    const u = (ev: PointerEvent) => {
-      window.removeEventListener("pointermove", mv);
-      window.removeEventListener("pointerup", u);
-      window.removeEventListener("pointercancel", u);
-      dragRef.current = false;
-      up(ev);
-    };
-    window.addEventListener("pointermove", mv);
-    window.addEventListener("pointerup", u);
-    window.addEventListener("pointercancel", u);
+    trackPointer(
+      (ev) => move(ev),
+      (ev) => {
+        dragRef.current = false;
+        up(ev);
+      },
+      { cancel: true },
+    );
   };
 
   /** 指標下最上面的圖形（連線要接的目標）；靠近邊的中點就固定接那一邊。 */
@@ -1127,7 +1054,7 @@ export function DrawView(props: { docId: string; title: string; value: string; o
       setSel([r.id]);
       focusRoot();
     } catch (err) {
-      setToast(`Couldn't add the image: ${err instanceof Error ? err.message : String(err)}`);
+      setToast(`Couldn't add the image: ${errorMessage(err)}`);
     }
   };
 
@@ -1153,7 +1080,7 @@ export function DrawView(props: { docId: string; title: string; value: string; o
       const path = await saveExport(name, bytes);
       setToast(path ? `Saved to ${path}` : `Downloaded ${name}`);
     } catch (err) {
-      setToast(`Couldn't export: ${err instanceof Error ? err.message : String(err)}`);
+      setToast(`Couldn't export: ${errorMessage(err)}`);
     }
   };
   /** 複製成圖片（PNG）：選取的項目（一個畫板就是那個畫板），沒有選取就是整張圖。 */
@@ -1163,7 +1090,7 @@ export function DrawView(props: { docId: string; title: string; value: string; o
     if (!renderOrder(pick.diagram).length) return;
     copyPng(() => pngBlob(pick.diagram, 2, pick.only)).then(
       () => setToast(ids.length ? "Copied selection as image" : "Copied diagram as image"),
-      (err) => setToast(`Couldn't copy: ${err instanceof Error ? err.message : String(err)}`),
+      (err) => setToast(`Couldn't copy: ${errorMessage(err)}`),
     );
   };
   /** 加在畫面中央（已經有圖形在同一個位置就往右下錯開）。 */
@@ -1372,7 +1299,7 @@ export function DrawView(props: { docId: string; title: string; value: string; o
       setSel([r.id]);
       focusRoot();
     } catch (err) {
-      setToast(`Couldn't combine the shapes: ${err instanceof Error ? err.message : String(err)}`);
+      setToast(`Couldn't combine the shapes: ${errorMessage(err)}`);
     }
   };
 
@@ -1483,10 +1410,8 @@ export function DrawView(props: { docId: string; title: string; value: string; o
       if (s) apply(setShapeStyle(dRef.current, ids, { italic: !s.style.italic }));
     } else if (ctrl && (k === "=" || k === "+")) zoomBy(1.2);
     else if (ctrl && k === "-") zoomBy(1 / 1.2);
-    else if (ctrl && k === "0") {
-      const v = viewport();
-      setCam(zoomAt(camRef.current, 1, v.w / 2, v.h / 2));
-    } else if (e.shiftKey && e.code === "Digit1") fit();
+    else if (ctrl && k === "0") zoomTo(1);
+    else if (e.shiftKey && e.code === "Digit1") fit();
     else if (e.key.startsWith("Arrow") && ids.length) {
       const step = e.shiftKey ? GRID : 1;
       const dx = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0;
@@ -2081,27 +2006,7 @@ export function DrawView(props: { docId: string; title: string; value: string; o
         }}
       />
 
-      <div className="board-zoom board-ui">
-        <button onClick={() => zoomBy(1 / 1.2)} title="Zoom out (Ctrl+−)">
-          <MinusIcon />
-        </button>
-        <button
-          className="bz-pct"
-          onClick={() => {
-            const v = viewport();
-            setCam(zoomAt(camRef.current, 1, v.w / 2, v.h / 2));
-          }}
-          title="Reset to 100% (Ctrl+0)"
-        >
-          {Math.round(z * 100)}%
-        </button>
-        <button onClick={() => zoomBy(1.2)} title="Zoom in (Ctrl+=)">
-          <PlusIcon />
-        </button>
-        <button onClick={fit} title="Fit to screen (Shift+1)">
-          <FitIcon />
-        </button>
-      </div>
+      <CanvasZoom zoom={z} onZoom={zoomBy} onReset={() => zoomTo(1)} onFit={fit} />
 
       {(tool === "pen" || tool === "pencil" || vedit) && (
         <div className="dw-mode-tip board-ui" role="status">
@@ -2668,8 +2573,6 @@ function LayersPanel(props: {
       setDrop(over);
     };
     const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
       setDrop(null);
       setDragId(null);
       if (!started) {
@@ -2680,8 +2583,7 @@ function LayersPanel(props: {
       const o = over as { id: string; place: "above" | "below" | "into" } | null;
       if (o) props.onApply((dd) => moveLayer(dd, s.id, o.id, o.place));
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    trackPointer(move, up);
   };
 
   const toggle = (s: Shape, key: "hidden" | "locked") =>

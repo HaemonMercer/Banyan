@@ -18,7 +18,6 @@ import { Whiteboard, type SendTarget } from "./Whiteboard";
 import "./board.css";
 import "./desk.css";
 
-export { DeskSwitch, FileTitle, nextDeskTab, RenameField, type DeskTab } from "../shell/viewTabs";
 import type { DeskTab } from "../shell/viewTabs";
 
 /** Desk 首頁（檔案清單）在 `DeskHome.tsx` */

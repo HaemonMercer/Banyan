@@ -1,3 +1,5 @@
+import { trackPointer } from "../ui/track";
+import { searchWords } from "../util/basics";
 import { useEffect, useRef, useState, type HTMLAttributes, type ReactNode, type Ref } from "react";
 import { isNativeApp } from "../shell/platform";
 import { ClipIcon, CloseIcon, FolderIcon } from "../editor/icons";
@@ -90,9 +92,7 @@ export function boxSelect(
     update();
   };
   const stop = () => {
-    window.removeEventListener("pointermove", move);
-    window.removeEventListener("pointerup", up);
-    window.removeEventListener("keydown", esc, true);
+    untrack();
     cancelAnimationFrame(raf);
     box?.remove();
     root.classList.remove("boxing");
@@ -111,9 +111,7 @@ export function boxSelect(
     stop();
     if (dragged) o.onSel(o.base);
   };
-  window.addEventListener("pointermove", move);
-  window.addEventListener("pointerup", up);
-  window.addEventListener("keydown", esc, true);
+  const untrack = trackPointer(move, up, { key: esc, keyCapture: true });
 }
 
 /* ─── 浮動選單：共用的 `ui/Menu.tsx`，加上 Drawer 的 class ─── */
@@ -285,7 +283,7 @@ export function PickDialog(props: {
   onClose: () => void;
 }) {
   const [q, setQ] = useState("");
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(q);
   const shown = props.options.filter((o) => words.every((w) => `${o.label}\n${o.sub ?? ""}`.toLowerCase().includes(w))).slice(0, 200);
   const pick = (o: PickOption) => {
     if (!props.done?.has(o.id)) props.onPick(o.id);

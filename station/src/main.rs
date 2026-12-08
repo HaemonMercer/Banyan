@@ -41,6 +41,11 @@ mod web;
 // 網頁版的資料指令（`POST /api/<指令名>`）：和 Docker 版 `server/`、banyan-vault 共用同一份（它用 `crate::data`）
 #[path = "../../server/src/dispatch.rs"]
 mod dispatch;
+// 和 Docker 版共用的伺服器小工具（環境變數、healthcheck、結束、CSRF 檢查、固定時間比較）
+#[path = "../../server/src/common.rs"]
+mod common;
+
+use common::{env_or, shutdown};
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -48,10 +53,6 @@ use std::sync::{Arc, Mutex};
 
 use app::App;
 use db::Db;
-
-fn env_or(key: &str, default: &str) -> String {
-    std::env::var(key).ok().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| default.to_string())
-}
 
 fn data_dir() -> PathBuf {
     PathBuf::from(env_or("STATION_DATA", "station-data"))
@@ -99,19 +100,7 @@ fn open_db(dir: &std::path::Path) -> Db {
 fn cli(args: &[String]) -> bool {
     let dir = data_dir();
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        ["healthcheck"] => {
-            use std::io::{Read, Write};
-            let ok = (|| -> std::io::Result<bool> {
-                let mut s = std::net::TcpStream::connect(("127.0.0.1", port()))?;
-                s.set_read_timeout(Some(std::time::Duration::from_secs(3)))?;
-                s.write_all(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")?;
-                let mut buf = [0u8; 16];
-                let n = s.read(&mut buf)?;
-                Ok(buf[..n].starts_with(b"HTTP/1.1 200"))
-            })()
-            .unwrap_or(false);
-            std::process::exit(if ok { 0 } else { 1 })
-        }
+        ["healthcheck"] => common::healthcheck(port()),
         ["user", "add", name, rest @ ..] => {
             let db = open_db(&dir);
             let pw = read_password();
@@ -220,22 +209,4 @@ async fn main() {
         .with_graceful_shutdown(shutdown())
         .await
         .unwrap_or_else(|e| die(format!("server error: {e}")));
-}
-
-async fn shutdown() {
-    let ctrl_c = async {
-        let _ = tokio::signal::ctrl_c().await;
-    };
-    #[cfg(unix)]
-    let term = async {
-        if let Ok(mut s) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            s.recv().await;
-        }
-    };
-    #[cfg(not(unix))]
-    let term = std::future::pending::<()>();
-    tokio::select! {
-        _ = ctrl_c => {},
-        _ = term => {},
-    }
 }

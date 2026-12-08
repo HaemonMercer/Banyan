@@ -1,3 +1,6 @@
+import { clickSelect, tilesPerRow, useNow } from "../ui/listSelect";
+import { loadJson, saveJson } from "../util/prefs";
+import { plural } from "../util/basics";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   BranchIcon,
@@ -37,28 +40,12 @@ import {
 import { relativeTime, repoName } from "./model";
 import "../drawer/drawer.css";
 
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const repoCount = (n: number) => `${n} ${n === 1 ? "repository" : "repositories"}`;
 
 type ViewMode = "icons" | "details";
 const VIEW_KEY = "banyan.gitHomeView";
 const SORT_KEY = "banyan.gitHomeSort";
 const SCOPE_KEY = "banyan.gitHomeScope";
-function loadLocal<T>(key: string, ok: (v: unknown) => v is T, fallback: T): T {
-  try {
-    const v = JSON.parse(localStorage.getItem(key) ?? "null");
-    return ok(v) ? v : fallback;
-  } catch {
-    return fallback;
-  }
-}
-const saveLocal = (key: string, v: unknown) => {
-  try {
-    localStorage.setItem(key, JSON.stringify(v));
-  } catch {
-    /* 記不住也沒關係 */
-  }
-};
 const isView = (v: unknown): v is ViewMode => v === "icons" || v === "details";
 const isScope = (v: unknown): v is HomeScope => typeof v === "string" && (["all", "recent", "attention", "system"].includes(v) || v.startsWith("account:"));
 const isSort = (v: unknown): v is { key: RepoSortKey; desc: boolean } =>
@@ -137,23 +124,19 @@ export function GitHome(props: {
   onAccounts: () => void;
 }) {
   const { gs } = props;
-  const [scope, setScope] = useState<HomeScope>(() => loadLocal(SCOPE_KEY, isScope, "all"));
-  const [view, setView] = useState<ViewMode>(() => loadLocal(VIEW_KEY, isView, "icons"));
-  const [sort, setSort] = useState(() => loadLocal(SORT_KEY, isSort, { key: "opened" as RepoSortKey, desc: true }));
-  useEffect(() => saveLocal(SCOPE_KEY, scope), [scope]);
-  useEffect(() => saveLocal(VIEW_KEY, view), [view]);
-  useEffect(() => saveLocal(SORT_KEY, sort), [sort]);
+  const [scope, setScope] = useState<HomeScope>(() => loadJson(SCOPE_KEY, "all", isScope));
+  const [view, setView] = useState<ViewMode>(() => loadJson(VIEW_KEY, "icons", isView));
+  const [sort, setSort] = useState(() => loadJson(SORT_KEY, { key: "opened" as RepoSortKey, desc: true }, isSort));
+  useEffect(() => saveJson(SCOPE_KEY, scope), [scope]);
+  useEffect(() => saveJson(VIEW_KEY, view), [view]);
+  useEffect(() => saveJson(SORT_KEY, sort), [sort]);
   const [sel, setSel] = useState<string[]>([]);
   const anchor = useRef<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; on: "entry" | "blank" } | null>(null);
   const [query, setQuery] = useState("");
   useEffect(() => setQuery(""), [scope]);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = window.setInterval(() => setNow(Date.now()), 60_000);
-    return () => window.clearInterval(t);
-  }, []);
+  const now = useNow();
 
   const paths = useMemo(() => gs.repos.map((r) => r.path), [gs.repos]);
   const sums = useSummaries(paths);
@@ -180,16 +163,9 @@ export function GitHome(props: {
   const one = sel.length === 1 ? (shown.find((r) => r.path === sel[0]) ?? null) : null;
 
   const pick = (e: React.PointerEvent | React.MouseEvent, p: string) => {
-    if (e.shiftKey && anchor.current && order.includes(anchor.current)) {
-      const a = order.indexOf(anchor.current);
-      const b = order.indexOf(p);
-      const range = order.slice(Math.min(a, b), Math.max(a, b) + 1);
-      setSel(e.ctrlKey || e.metaKey ? [...new Set([...sel, ...range])] : range);
-      return;
-    }
-    anchor.current = p;
-    if (e.ctrlKey || e.metaKey) setSel(sel.includes(p) ? sel.filter((x) => x !== p) : [...sel, p]);
-    else setSel([p]);
+    const next = clickSelect(e, p, order, sel, anchor.current);
+    anchor.current = next.anchor;
+    setSel(next.sel);
   };
 
   /** 從清單拿掉（資料夾留著），給 Undo */
@@ -217,17 +193,9 @@ export function GitHome(props: {
       setSel(e.shiftKey ? [...new Set([...sel, next])] : [next]);
       bodyRef.current?.querySelector(`[data-entry="${CSS.escape(next)}"]`)?.scrollIntoView({ block: "nearest" });
     };
-    const perRow = () => {
-      const tiles = bodyRef.current?.querySelectorAll<HTMLElement>(".dr-tile");
-      if (!tiles?.length) return 1;
-      const top = tiles[0].offsetTop;
-      let n = 0;
-      for (const t of tiles) if (t.offsetTop === top) n++;
-      return Math.max(1, n);
-    };
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      const d = view === "icons" ? perRow() : 1;
+      const d = view === "icons" ? tilesPerRow(bodyRef.current) : 1;
       step(e.key === "ArrowDown" ? d : -d);
     } else if (view === "icons" && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
       e.preventDefault();

@@ -778,6 +778,11 @@
   box-shadow: 0 0 0 1px var(--sv-line);
   cursor: grab;
   user-select: none;
+  /* 不讓瀏覽器（macOS 的 WebKit）把圖表的字、SVG 當成可以拖的東西：開始拖了就收不到放開，圖表會一直跟著滑鼠 */
+  -webkit-user-drag: none;
+}
+.sc-chart * {
+  -webkit-user-drag: none;
 }
 .sc-chart.on {
   box-shadow: 0 0 0 2px var(--ed-accent);
@@ -794,6 +799,15 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+/* 標題的字是一塊（選取時框住字、不是整列） */
+.sc-chart-title span {
+  display: inline-block;
+  max-width: 100%;
+  min-height: 1.3em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: top;
 }
 .sc-chart-empty {
   margin: auto;
@@ -857,9 +871,25 @@
 }
 /* 圖例的位置：上、下（預設）、右（一列一個） */
 .sc-plotbox {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;
+}
+/* 拖到圖裡的圖例（`Chart.legendXY`）：疊在圖上、不佔位置；原本在右邊的照舊是直的一列 */
+.sc-legend.free {
+  position: absolute;
+  z-index: 1;
+  height: auto;
+  max-width: 100%;
+  justify-content: flex-start;
+}
+.sc-legend.free.col {
+  flex-direction: column;
+  gap: 6px;
+}
+.sc-legend.free.col span {
+  white-space: nowrap;
 }
 .sc-plotbox.lg-right {
   flex-direction: row;
@@ -926,6 +956,61 @@
 .sc-val.in {
   fill: #fff;
   font-weight: 600;
+}
+/*
+ * 圖上的各部分（像 Numbers）：選了圖表後每一部分都能點（游標變成手指）、圖例可以拖；
+ * 選了的那一部分畫框（`ChartView` 量出來的 `.sc-part-box`），連按兩下改字是疊在上面的 `.sc-edit`
+ */
+.sc-chart.on:not(.refs) :is([data-part], [data-part] *) {
+  cursor: pointer;
+}
+.sc-chart.on:not(.refs) .sc-legend,
+.sc-chart.on:not(.refs) .sc-legend * {
+  cursor: move;
+}
+.sc-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 12;
+  pointer-events: stroke;
+}
+.sc-part-box {
+  position: absolute;
+  z-index: 2;
+  box-sizing: border-box;
+  border: 1.5px solid var(--ed-accent);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--ed-accent) 6%, transparent);
+  pointer-events: none;
+}
+.sc-edit {
+  position: absolute;
+  z-index: 3;
+  box-sizing: border-box;
+  transform: translateY(-50%);
+  padding: 3px 8px;
+  border: 1.5px solid var(--ed-accent);
+  border-radius: var(--r-s);
+  outline: none;
+  /* 跟著圖表的背景（深色的圖表變數也是深色的一組） */
+  background: var(--sv-chart-bg);
+  box-shadow: var(--ed-shadow);
+  color: var(--ed-text);
+  font: inherit;
+  font-size: var(--fs-s);
+  text-align: center;
+  cursor: text;
+}
+.sc-edit.title {
+  font-size: var(--fs-base);
+  font-weight: 600;
+}
+.sc-edit.axis {
+  font-weight: 600;
+}
+/* 數列的色塊（樣式列選了數列時）下面接自訂顏色 */
+.sv-series-colors {
+  margin-bottom: 6px;
 }
 .sc-chart-rs {
   position: absolute;
@@ -1055,6 +1140,40 @@
 }
 .dc-input:focus {
   border-color: var(--ed-accent);
+}
+/*
+ * 座標軸的設定（ChartMenu.tsx 的 AxisFields）：名稱、分段按鈕、數值欄同一欄對齊（名稱 80px、不換行），
+ * 勾選框一行一個、間距一樣，幾組之間一條細線。直接放在樣式列的面板時自己留邊（面板本身沒有內距，平常靠 Section）
+ */
+.doc-bar-panel-body > .sv-axis {
+  padding: 12px 16px 14px;
+}
+.sv-axis .dc-field {
+  gap: 10px;
+  min-height: 28px;
+  margin-bottom: 6px;
+}
+.sv-axis .dc-field > span,
+.sv-axis .num-field-name {
+  flex: none;
+  width: 80px;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.sv-axis .num-field {
+  gap: 10px;
+  min-height: 28px;
+  margin-bottom: 6px;
+}
+.sv-axis .dc-check {
+  min-height: 24px;
+  margin: 0 0 4px;
+}
+.sv-axis-sep {
+  height: 0;
+  margin: 8px 0 10px;
+  border: none;
+  border-top: 1px solid var(--ed-faint);
 }
 .dc-check {
   display: flex;

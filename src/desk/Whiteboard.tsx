@@ -1,3 +1,7 @@
+import { emptyHistory, remember, undoStep, type UndoHistory } from "../ui/undo";
+import { trackPointer } from "../ui/track";
+import { useFlash } from "../ui/useFlash";
+import { errorMessage } from "../util/basics";
 import { lazy, memo, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useFileDrop } from "../shell/fileDrop";
@@ -12,7 +16,6 @@ import {
   DrawIcon,
   SketchIcon,
   FitIcon,
-  MinusIcon,
   NoteIcon,
   OpenIcon,
   PencilIcon,
@@ -121,7 +124,8 @@ import { TaskGlyph } from "../bujo/TaskGlyph";
 import { addTaskRow, clearDoneRows, dropDepths, indentTaskRow, moveTaskRow, removeTaskRow, setTaskRowText, setTaskTitle, taskProgress, taskRows, taskTitle, toggleTaskRow } from "./taskCard";
 import { embedUrl, fitMediaSize, mediaFromUrl, resizeKeepRatio } from "./boardMedia";
 import { DOCK_KINDS, kindLabel, type DockKind } from "./file";
-import { loadCamera, saveCamera } from "./store";
+import { deskCameraKey } from "./store";
+import { CanvasZoom, loadCamera, useCanvasCamera } from "./camera";
 import { MindMapView } from "./MindMapView";
 import { CardStyleBar, MindMapStyleBar } from "./MindMapStyle";
 import { TableStyleBar, type TablePatch } from "./TableStyleBar";
@@ -270,7 +274,7 @@ export function Whiteboard(props: Props) {
   const [board, setBoardState] = useState<Board>(() => parseBoard(json));
   const boardRef = useRef(board);
   const lastJson = useRef(json);
-  const history = useRef<{ past: Board[]; future: Board[] }>({ past: [], future: [] });
+  const history = useRef<UndoHistory<Board>>(emptyHistory());
   // 檔案在別處被改了（例如頁面改名、另一個視窗）就採用
   useEffect(() => {
     if (json !== lastJson.current) {
@@ -295,30 +299,15 @@ export function Whiteboard(props: Props) {
   const apply = useCallback(
     (next: Board, record = true) => {
       if (next === boardRef.current) return;
-      if (record) {
-        const h = history.current;
-        h.past.push(boardRef.current);
-        if (h.past.length > 200) h.past.shift();
-        h.future = [];
-      }
+      if (record) remember(history.current, boardRef.current);
       write(next);
     },
     [write],
   );
-  const checkpoint = () => {
-    const h = history.current;
-    h.past.push(boardRef.current);
-    if (h.past.length > 200) h.past.shift();
-    h.future = [];
-  };
+  const checkpoint = () => remember(history.current, boardRef.current);
   const undo = (redo: boolean) => {
-    const h = history.current;
-    const from = redo ? h.future : h.past;
-    const to = redo ? h.past : h.future;
-    const b = from.pop();
-    if (!b) return;
-    to.push(boardRef.current);
-    write(b);
+    const b = undoStep(history.current, boardRef.current, redo);
+    if (b) write(b);
   };
 
   /* ─── 卡片實際高度（高度跟著內容的卡片要量） ─── */
@@ -333,24 +322,16 @@ export function Whiteboard(props: Props) {
 
   /* ─── 畫面（平移、縮放） ─── */
 
-  const [cam, setCamState] = useState<Camera>(() => loadCamera(name) ?? { x: 80, y: 80, zoom: 1 });
-  const camRef = useRef(cam);
-  const setCam = useCallback((c: Camera) => {
-    camRef.current = c;
-    setCamState(c);
-  }, []);
-  useEffect(() => {
-    const t = setTimeout(() => saveCamera(name, cam), 300);
-    return () => clearTimeout(t);
-  }, [name, cam]);
-  const viewport = () => {
-    const r = rootRef.current?.getBoundingClientRect();
-    return { left: r?.left ?? 0, top: r?.top ?? 0, w: r?.width ?? 800, h: r?.height ?? 600 };
-  };
-  const screenToWorld = (clientX: number, clientY: number) => {
-    const v = viewport();
-    return toWorld(camRef.current, clientX - v.left, clientY - v.top);
-  };
+  const camKey = deskCameraKey(name);
+  const { cam, camRef, setCam, viewport, worldAt: screenToWorld, zoomBy, zoomTo } = useCanvasCamera(rootRef, camKey, {
+    ignore: ".board-ui, .board-menu, .board-picker",
+    // 卡片內容可以捲就先捲卡片
+    scrollFirst: (e) => {
+      const scroller = (e.target as HTMLElement).closest?.(".bc-body") as HTMLElement | null;
+      if (!scroller || scroller.scrollHeight <= scroller.clientHeight + 1 || e.shiftKey) return false;
+      return e.deltaY > 0 ? scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 1 : scroller.scrollTop > 0;
+    },
+  });
   const allRects = (b = boardRef.current): Rect[] => [...b.cards.map(rectOf), ...b.sections, ...b.maps.map(mapBounds)];
   const fit = (rects = allRects()) => {
     const v = viewport();
@@ -358,53 +339,14 @@ export function Whiteboard(props: Props) {
   };
   // 第一次開（沒有記住的畫面位置）：把全部內容放進畫面
   useLayoutEffect(() => {
-    if (!loadCamera(name)) fit();
+    if (!loadCamera(camKey)) fit();
   }, []);
-  const zoomBy = (factor: number) => {
-    const v = viewport();
-    setCam(zoomAt(camRef.current, camRef.current.zoom * factor, v.w / 2, v.h / 2));
-  };
   /** 把白板上的點捲到畫面中央。 */
   const centerOn = (r: Rect) => {
     const v = viewport();
     const z = camRef.current.zoom;
     setCam({ zoom: z, x: v.w / 2 - (r.x + r.w / 2) * z, y: v.h / 2 - (r.y + Math.min(r.h, 200) / 2) * z });
   };
-
-  // 滾輪：平移；Ctrl＋滾輪（觸控板捏合）：以滑鼠為中心縮放。要 passive: false 才能擋掉頁面捲動。
-  useEffect(() => {
-    const el = rootRef.current;
-    if (!el) return;
-    const wheel = (e: WheelEvent) => {
-      const t = e.target as HTMLElement;
-      if (t.closest?.(".board-ui, .board-menu, .board-picker")) return;
-      const v = el.getBoundingClientRect();
-      if (e.ctrlKey || e.metaKey) {
-        e.preventDefault();
-        const c = camRef.current;
-        const factor = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0025));
-        setCam(zoomAt(c, c.zoom * factor, e.clientX - v.left, e.clientY - v.top));
-        return;
-      }
-      // 卡片內容可以捲就先捲卡片
-      const scroller = t.closest?.(".bc-body") as HTMLElement | null;
-      if (scroller && scroller.scrollHeight > scroller.clientHeight + 1 && !e.shiftKey) {
-        const down = e.deltaY > 0;
-        const atEdge = down
-          ? scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1
-          : scroller.scrollTop <= 0;
-        if (!atEdge) return;
-      }
-      e.preventDefault();
-      const k = e.deltaMode === 1 ? 16 : 1;
-      const dx = (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) * k;
-      const dy = (e.shiftKey && !e.deltaX ? 0 : e.deltaY) * k;
-      const c = camRef.current;
-      setCam({ ...c, x: c.x - dx, y: c.y - dy });
-    };
-    el.addEventListener("wheel", wheel, { passive: false });
-    return () => el.removeEventListener("wheel", wheel);
-  }, [setCam]);
 
   // 觸控：兩指捏合縮放＋平移（`.board` 是 touch-action: none，瀏覽器不會自己縮放捲動）；
   // 第二指放下時取消正在進行的拖曳（搬卡片、框選、一指平移），放開後不會跳
@@ -635,19 +577,9 @@ export function Whiteboard(props: Props) {
     drop: { map: string; topic: string; mode: DropMode } | null;
   } | null>(null);
   /** 剛送出：顯示「Sent to …」一下 */
-  const [sent, setSent] = useState<{ title: string; doc: string | null; n: number; tasks?: boolean; desk?: boolean } | null>(null);
-  useEffect(() => {
-    if (!sent) return;
-    const t = setTimeout(() => setSent(null), 4000);
-    return () => clearTimeout(t);
-  }, [sent]);
+  const [sent, setSent] = useFlash<{ title: string; doc: string | null; n: number; tasks?: boolean; desk?: boolean }>(4000);
   /** 短暫的提示（複製成圖片） */
-  const [notice, setNotice] = useState<string | null>(null);
-  useEffect(() => {
-    if (!notice) return;
-    const t = setTimeout(() => setNotice(null), 4000);
-    return () => clearTimeout(t);
-  }, [notice]);
+  const [notice, setNotice] = useFlash<string>(4000);
   /** 心智圖（選的主題和它底下的主題，中心主題是整張圖）或卡片複製成圖片（PNG；Draw 用匯出的圖，其他卡片拍下畫面） */
   const copyAsImage = (what: { map: string; topics?: string[] } | { card: string } | { items: string[] }) => {
     const b = boardRef.current;
@@ -703,7 +635,7 @@ export function Whiteboard(props: Props) {
     if (!make) return;
     copyPng(make).then(
       () => setNotice(`Copied ${label} as image`),
-      (err) => setNotice(`Couldn't copy: ${err instanceof Error ? err.message : String(err)}`),
+      (err) => setNotice(`Couldn't copy: ${errorMessage(err)}`),
     );
   };
 
@@ -1080,20 +1012,14 @@ export function Whiteboard(props: Props) {
     };
     const cleanup = () => {
       if (trackCancel.current === cancel) trackCancel.current = null;
-      window.removeEventListener("pointermove", mv);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", up);
-      window.removeEventListener("keydown", key);
+      untrack();
     };
     const cancel = () => {
       cleanup();
       end(null);
     };
     trackCancel.current = cancel;
-    window.addEventListener("pointermove", mv);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", up);
-    window.addEventListener("keydown", key);
+    const untrack = trackPointer(mv, up, { cancel: true, key });
   };
 
   const cardUnder = (x: number, y: number): string | null => {
@@ -1200,6 +1126,8 @@ export function Whiteboard(props: Props) {
       const parent = many.map((id) => findTopic(m, id)?.parent?.id).find((p) => p && next && findTopic(next, p));
       return setTopicSel(parent ? { map: ts.map, topic: parent } : null);
     }
+    // 刪中心主題＝刪掉整張心智圖：和 Delete 鍵刪東西一樣算明確刪掉（條目、Catalog 的白板上連那天的原本那個一起刪）
+    if (!f.parent) props.onDeleteCards?.();
     apply({ ...b, maps: removeTopic(b.maps, ts.map, ts.topic) });
     if (!f.parent) return setTopicSel(null);
     // 選同層的下一個（沒有就上一個，再沒有就父主題）
@@ -1332,10 +1260,8 @@ export function Whiteboard(props: Props) {
     }
     else if (ctrl && (k === "=" || k === "+")) zoomBy(1.2);
     else if (ctrl && k === "-") zoomBy(1 / 1.2);
-    else if (ctrl && k === "0") {
-      const v = viewport();
-      setCam(zoomAt(camRef.current, 1, v.w / 2, v.h / 2));
-    } else if (e.shiftKey && e.code === "Digit1") fit();
+    else if (ctrl && k === "0") zoomTo(1);
+    else if (e.shiftKey && e.code === "Digit1") fit();
     else if (e.key === "Delete" || e.key === "Backspace") {
       if (selRef.current.length) {
         props.onDeleteCards?.();
@@ -2325,27 +2251,7 @@ export function Whiteboard(props: Props) {
         )}
       </div>
 
-      <div className="board-zoom board-ui">
-        <button onClick={() => zoomBy(1 / 1.2)} title="Zoom out (Ctrl+−)">
-          <MinusIcon />
-        </button>
-        <button
-          className="bz-pct"
-          onClick={() => {
-            const v = viewport();
-            setCam(zoomAt(camRef.current, 1, v.w / 2, v.h / 2));
-          }}
-          title="Reset to 100% (Ctrl+0)"
-        >
-          {Math.round(cam.zoom * 100)}%
-        </button>
-        <button onClick={() => zoomBy(1.2)} title="Zoom in (Ctrl+=)">
-          <PlusIcon />
-        </button>
-        <button onClick={() => fit()} title="Fit to screen (Shift+1)">
-          <FitIcon />
-        </button>
-      </div>
+      <CanvasZoom zoom={cam.zoom} onZoom={zoomBy} onReset={() => zoomTo(1)} onFit={() => fit()} />
 
 
       {!topicSel && styledList.length > 0 && !dragging && !cardFocus && (
@@ -2693,6 +2599,19 @@ const cardStyle = (c: Card): React.CSSProperties =>
     "--cc": c.color ? `var(--tc-${c.color})` : "var(--board-ink)",
   }) as React.CSSProperties;
 
+/** 高度跟著內容的卡片：量到的高度回報給白板（連線、區段要用），內容改變就再報一次 */
+function useReportHeight(ref: React.RefObject<HTMLElement | null>, id: string, onHeight: (id: string, h: number) => void) {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const report = () => onHeight(id, el.offsetHeight);
+    report();
+    const ro = new ResizeObserver(report);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref, id, onHeight]);
+}
+
 const BoardCard = memo(function BoardCard(props: {
   card: Card;
   content: string | undefined;
@@ -2710,15 +2629,7 @@ const BoardCard = memo(function BoardCard(props: {
   useEffect(() => {
     if (exists) load(docKey);
   }, [exists, docKey, load]);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const report = () => onHeight(card.id, el.offsetHeight);
-    report();
-    const ro = new ResizeObserver(report);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [card.id, onHeight]);
+  useReportHeight(ref, card.id, onHeight);
 
   const content = props.content ?? (exists ? undefined : "");
   const r = card.ref as DocRef;
@@ -2771,15 +2682,7 @@ const AnnotCard = memo(function AnnotCard(props: { card: Card; selected: boolean
   const ref = useRef<HTMLDivElement>(null);
   // 文獻庫改了（改評論、換顏色）就重畫
   useSyncExternalStore(subscribeCites, citeStamp);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const report = () => onHeight(card.id, el.offsetHeight);
-    report();
-    const ro = new ResizeObserver(report);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [card.id, onHeight]);
+  useReportHeight(ref, card.id, onHeight);
   const name = (card.ref as Extract<CardRef, { kind: "annot" }>).name;
   const rm = citeRemark(name);
   const a = rm && isAnnotation(rm.remark) ? rm.remark : null;
@@ -2839,15 +2742,7 @@ const CodeCard = memo(function CodeCard(props: {
   const { card, onHeight, onText } = props;
   const lang = card.ref.kind === "code" ? card.ref.lang : "";
   const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const report = () => onHeight(card.id, el.offsetHeight);
-    report();
-    const ro = new ResizeObserver(report);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [card.id, onHeight]);
+  useReportHeight(ref, card.id, onHeight);
   // 最後多一個換行：textarea 最後一行是空行時，pre 也要一樣高
   const html = useMemo(() => highlightCode(card.text, lang) + "\n", [card.text, lang]);
   const textRef = useRef(card.text);
@@ -2948,15 +2843,7 @@ const TaskCard = memo(function TaskCard(props: {
   const { card, onHeight, onText } = props;
   const archived = card.ref.kind === "task" && card.ref.archived === true;
   const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const report = () => onHeight(card.id, el.offsetHeight);
-    report();
-    const ro = new ResizeObserver(report);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [card.id, onHeight]);
+  useReportHeight(ref, card.id, onHeight);
   const rows = useMemo(() => taskRows(card.text), [card.text]);
   const { done, total } = taskProgress(card.text);
   const [draft, setDraft] = useState("");
@@ -3019,17 +2906,12 @@ const TaskCard = memo(function TaskCard(props: {
       setDrag(cur);
     };
     const up = () => {
-      grip.removeEventListener("pointermove", move);
-      grip.removeEventListener("pointerup", up);
-      grip.removeEventListener("pointercancel", up);
       setDrag(null);
       if (!cur) return;
       const next = moveTaskRow(card.text, cur.line, cur.slot, cur.depth);
       if (next !== card.text) onText(card.id, next);
     };
-    grip.addEventListener("pointermove", move);
-    grip.addEventListener("pointerup", up);
-    grip.addEventListener("pointercancel", up);
+    trackPointer(move, up, { cancel: true, target: grip });
   };
   /** 第 i 項（超過最後一項是「Add a task」） */
   const go = (i: number) => focusAt(input(i >= rows.length ? -1 : rows[Math.max(0, i)].line), "end");
@@ -3197,15 +3079,7 @@ const NoteCard = memo(function NoteCard(props: {
 }) {
   const { card, onHeight, onText } = props;
   const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const report = () => onHeight(card.id, el.offsetHeight);
-    report();
-    const ro = new ResizeObserver(report);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [card.id, onHeight]);
+  useReportHeight(ref, card.id, onHeight);
   const onChange = useCallback((md: string) => onText(card.id, md), [onText, card.id]);
   return (
     <div

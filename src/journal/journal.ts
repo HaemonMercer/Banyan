@@ -1,4 +1,6 @@
-import { call, hasBackend } from "../shell/backend";
+import { pad2 as pad } from "../util/basics";
+import { hasBackend } from "../shell/backend";
+import { commandDocStore, localDocStore } from "../shell/docStore";
 
 /**
  * 日記（參考 Logseq 的 Journals）：每天一頁 Markdown。
@@ -9,8 +11,6 @@ import { call, hasBackend } from "../shell/backend";
  */
 
 // ─── 日期 ──────────────────────────────────────────────────────
-
-const pad = (n: number) => String(n).padStart(2, "0");
 
 /** Date → 日期鍵（當地時間）。 */
 export function dateKey(d: Date): string {
@@ -107,36 +107,14 @@ export function isBlank(content: string): boolean {
 
 const PREFIX = "banyan.journal.";
 
+const STORE = { blank: isBlank };
+/** 新的在前，只列日期鍵 */
+const newestFirst = (store: JournalStore): JournalStore => ({ ...store, list: async () => (await store.list()).filter(isDateKey).reverse() });
+
 /** 存在 localStorage（瀏覽器預覽、測試用）。 */
-export function localStore(storage: Storage): JournalStore {
-  return {
-    async list() {
-      const dates: string[] = [];
-      for (let i = 0; i < storage.length; i++) {
-        const k = storage.key(i);
-        if (k?.startsWith(PREFIX) && isDateKey(k.slice(PREFIX.length))) dates.push(k.slice(PREFIX.length));
-      }
-      return dates.sort().reverse();
-    },
-    async read(date) {
-      return storage.getItem(PREFIX + date) ?? "";
-    },
-    async write(date, content) {
-      if (isBlank(content)) storage.removeItem(PREFIX + date);
-      else storage.setItem(PREFIX + date, content);
-    },
-  };
-}
+export const localStore = (storage: Storage): JournalStore => newestFirst(localDocStore(storage, PREFIX, STORE));
 
-/** 存在 App 資料夾的 journals/（Rust 指令）。 */
-function tauriStore(): JournalStore {
-  return {
-    list: () => call<string[]>("journal_list"),
-    read: (date) => call<string>("journal_read", { date }),
-    write: (date, content) => call<void>("journal_write", { date, content: isBlank(content) ? "" : content }),
-  };
-}
-
+/** 有後端時存在 App 資料夾的 journals/（Rust 指令，清單已經是新的在前）。 */
 export function defaultStore(): JournalStore {
-  return hasBackend() ? tauriStore() : localStore(window.localStorage);
+  return hasBackend() ? commandDocStore("journal", "date", STORE) : localStore(window.localStorage);
 }

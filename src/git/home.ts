@@ -1,3 +1,4 @@
+import { searchWords } from "../util/basics";
 import { accountFor, samePath, type GitAccount, type RepoEntry } from "./accounts";
 import { parseLog, parseRemotes, parseStatus, repoName, type Remote } from "./model";
 
@@ -58,7 +59,7 @@ export function inScope(scope: HomeScope, r: RepoEntry, s: RepoSummary | undefin
 
 /** 搜尋：名稱、路徑、分支、遠端網址（每個字都要有） */
 export function matchRepo(r: RepoEntry, s: RepoSummary | undefined, q: string): boolean {
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(q);
   if (!words.length) return true;
   const hay = [repoName(r.path), r.path, s?.branch ?? "", ...(s?.remotes.map((x) => x.url) ?? []), s?.last?.subject ?? ""].join("\n").toLowerCase();
   return words.every((w) => hay.includes(w));

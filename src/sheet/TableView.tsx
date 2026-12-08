@@ -1,7 +1,8 @@
+import { trackPointer } from "../ui/track";
 import { useMemo, useState } from "react";
-import { GripIcon } from "../editor/icons";
+import { GripIcon, HandleGlyph } from "../editor/icons";
 import { isFormula, show, type Calc } from "./calc";
-import type { ChartRefs } from "./chart";
+import type { ChartPart, ChartRefs } from "./chart";
 import { LOOK_STYLE } from "./features";
 import { useSheetZoom } from "./zoom";
 import { colName, refsOf } from "./formula";
@@ -35,7 +36,8 @@ import {
  */
 
 export type Pos = { r: number; c: number };
-export type Sel = { k: "cells"; tid: string; a: Pos; b: Pos } | { k: "table"; tid: string } | { k: "chart"; cid: string } | null;
+/** 選取：格子、整張表格、圖表（`part`：選了圖上的某一部分，`chart.ts` 的 `ChartPart`） */
+export type Sel = { k: "cells"; tid: string; a: Pos; b: Pos } | { k: "table"; tid: string } | { k: "chart"; cid: string; part?: ChartPart } | null;
 export type Edit = { tid: string; r: number; c: number; text: string; from: "cell" | "bar" };
 
 const REF_COLORS = ["#2f7fd8", "#e0584f", "#34a36d", "#8a63d2", "#f0a030", "#2bb3b8"];
@@ -151,13 +153,7 @@ export function TableView(props: {
   const drag = (e: React.PointerEvent, move: (ev: PointerEvent) => void, up: (ev: PointerEvent) => void) => {
     e.preventDefault();
     e.stopPropagation();
-    const end = (ev: PointerEvent) => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", end);
-      up(ev);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", end);
+    trackPointer(move, up);
   };
 
   // 畫布縮放時：螢幕上移動的距離 ÷ zoom＝畫布座標
@@ -756,15 +752,6 @@ function ChartRefsLayer(props: { v: ChartRefsView; box: (r: Rect) => React.CSSPr
 type HeadKind = "hr" | "hc" | "fr";
 /** 標題、表尾控點的粗細 */
 const HANDLE = 6;
-
-/** 角落圓裡的小圖（‖、=、右下角） */
-function HandleGlyph({ d }: { d: string }) {
-  return (
-    <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-      <path d={d} />
-    </svg>
-  );
-}
 
 /** 框線（格子存的 t、r、b、l）畫成內陰影，不會改變格子大小 */
 function borderShadow(bd: string): string {

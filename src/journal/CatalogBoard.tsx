@@ -14,7 +14,10 @@ export function CatalogBoardView(props: FiledBoardProps & { id: string }) {
   const missing = boards.dates !== null && !boards.dates.has(id) && !boards.contents[id];
   const view = dayBoards.view;
   const sections = useMemo(() => (!missing && dayBoards.ready ? catalogSections(view, id) : null), [missing, dayBoards.ready, view, id]);
-  const content = useCallback((b: string | Board, filed: string[], prev: string) => catalogContent(b, filed, parseCatalog(prev).name), []);
+  const content = useCallback(
+    (b: string | Board, filed: string[], prev: string, links?: Record<string, string>) => catalogContent(b, filed, parseCatalog(prev).name, links),
+    [],
+  );
   if (missing) return <div className="journal-loading">This catalog was deleted.</div>;
   return <FiledBoardView {...props} name={catalogBoardName(id)} sections={sections} content={content} />;
 }

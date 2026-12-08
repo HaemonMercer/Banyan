@@ -7,6 +7,7 @@
  * 分割中間的分隔線可以拖。文件內容由 Dock 的 `renderDoc` 畫（`DocPane`）；文件自己的按鈕（匯出、外觀）
  * 用 portal 放進群組分頁列右邊的 `slot`，不另外佔一列。固定的分頁按兩下（或右鍵 Rename）改名。
  */
+import { trackPointer } from "../ui/track";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CloseIcon, ReopenIcon, SplitIcon } from "../editor/icons";
@@ -139,15 +140,12 @@ export function PaneLayout(props: {
       setDrag({ id, x: ev.clientX, y: ev.clientY, drop: target });
     };
     const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
       document.body.classList.remove("dock-tab-dragging");
       setDrag(null);
       const t = target;
       if (started && t) onUpdate((p) => moveTab(p, id, t));
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    trackPointer(move, up);
   };
 
   const startResize = (node: Extract<PaneNode, { type: "split" }>, i: number) => (e: React.PointerEvent) => {
@@ -162,13 +160,10 @@ export function PaneLayout(props: {
       onUpdate((p) => resizeSplit(p, node.id, i, at - before));
     };
     const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
       document.body.classList.remove("dock-resizing", "split-row", "split-col");
     };
     document.body.classList.add("dock-resizing", `split-${node.dir}`);
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    trackPointer(move, up);
   };
 
   const renderNode = (node: PaneNode): React.ReactNode => {

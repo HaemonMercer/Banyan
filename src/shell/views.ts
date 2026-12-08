@@ -1,6 +1,6 @@
 import type { WidgetOrigin } from "../bujo/allTasks";
 import type { CardRef } from "../desk/board";
-import type { DeskTab } from "../desk/DeskView";
+import type { DeskTab } from "./viewTabs";
 import type { DrawerTab } from "../drawer/DrawerView";
 import type { GraphTarget } from "../drawer/graph";
 import type { GitTab } from "../git/model";

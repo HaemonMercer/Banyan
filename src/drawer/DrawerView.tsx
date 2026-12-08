@@ -1,3 +1,6 @@
+import { trackPointer } from "../ui/track";
+import { clickSelect } from "../ui/listSelect";
+import { baseName, errorMessage } from "../util/basics";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useFileDrop } from "../shell/fileDrop";
 import {
@@ -136,7 +139,6 @@ function scopeFrom(k: string | undefined, lib: Library): Scope {
   if (k?.startsWith("c:") && lib.collections.some((c) => c.id === k.slice(2))) return { kind: "collection", id: k.slice(2) };
   return { kind: "all" };
 }
-const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 const stripExt = (n: string) => n.replace(/\.[^.]+$/, "");
 
 /** 複製到剪貼簿：同時放 HTML（斜體）與純文字。 */
@@ -578,22 +580,16 @@ export function DrawerView(props: {
   /* ─── 選取與拖曳（指標事件；拖到左欄的收藏） ─── */
 
   const pickRow = (e: React.PointerEvent | React.MouseEvent, id: string) => {
-    if (e.shiftKey && anchor.current) {
-      const a = shown.findIndex((i) => i.id === anchor.current);
-      const b = shown.findIndex((i) => i.id === id);
-      if (a >= 0 && b >= 0) {
-        const range = shown.slice(Math.min(a, b), Math.max(a, b) + 1).map((i) => i.id);
-        setSel(e.ctrlKey || e.metaKey ? [...new Set([...sel, ...range])] : range);
-        return;
-      }
-    }
-    if (e.ctrlKey || e.metaKey) {
-      setSel(sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]);
-      anchor.current = id;
-      return;
-    }
-    if (!sel.includes(id)) setSel([id]);
-    anchor.current = id;
+    const next = clickSelect(
+      e,
+      id,
+      shown.map((i) => i.id),
+      sel,
+      anchor.current,
+      true,
+    );
+    anchor.current = next.anchor;
+    if (next.sel !== sel) setSel(next.sel);
   };
 
   const startDrag = (e: React.PointerEvent, d: Drag) => {
@@ -613,9 +609,6 @@ export function DrawerView(props: {
       setDropTarget(ok ? drop : null);
     };
     const up = (ev: PointerEvent) => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("keydown", esc);
       setDrag(null);
       setDropTarget(null);
       if (!on) {
@@ -656,15 +649,11 @@ export function DrawerView(props: {
     const esc = (ev: KeyboardEvent) => {
       if (ev.key !== "Escape") return;
       on = false;
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("keydown", esc);
+      untrack();
       setDrag(null);
       setDropTarget(null);
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("keydown", esc);
+    const untrack = trackPointer(move, up, { key: esc });
   };
 
   const onTableKey = (e: React.KeyboardEvent) => {
@@ -1569,7 +1558,7 @@ function IdentifierBox(props: { onFound: (items: Item[]) => void; onClose: () =>
       try {
         found.push(await lookup(id));
       } catch (err) {
-        errs.push(err instanceof Error ? err.message : String(err));
+        errs.push(errorMessage(err));
         left.push(line);
       }
     }

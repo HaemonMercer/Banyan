@@ -241,6 +241,26 @@ export function mdBlocks(source: string): MdBlock[] {
       case "hr":
         out.push({ type: "hr" });
         break;
+      case "table_open": {
+        // Markdown 表格：和 HTML 表格一樣只留文字，一列一段、格子之間用 Tab（標題列粗體）
+        const close = tokens.findIndex((x, j) => j > i && x.type === "table_close");
+        const end = close < 0 ? tokens.length : close;
+        let runs: Run[] = [];
+        let cells = 0;
+        let head = false;
+        for (let j = i + 1; j < end; j++) {
+          const x = tokens[j];
+          if (x.type === "thead_open") head = true;
+          else if (x.type === "thead_close") head = false;
+          else if (x.type === "tr_open") (runs = []), (cells = 0);
+          else if (x.type === "inline") {
+            if (cells++) runs.push({ text: "\t" });
+            runs.push(...inlineRuns(x.children ?? []).map((r) => (head ? { ...r, bold: true } : r)));
+          } else if (x.type === "tr_close" && runs.some((r) => r.text.trim())) out.push({ type: "para", runs, quote });
+        }
+        i = end;
+        break;
+      }
       case "html_block": {
         // 影片、表格、排版標籤：只留看得到的文字
         if (/class="page-break"/.test(t.content)) {

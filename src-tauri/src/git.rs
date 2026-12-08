@@ -234,6 +234,11 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Sen
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
 }
 
+/// 在背景執行緒對一個儲存庫做事（先檢查路徑）
+async fn in_repo<T: Send + 'static>(repo: String, f: impl FnOnce(PathBuf) -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    blocking(move || f(repo_dir(&repo)?)).await
+}
+
 fn has_head(repo: &Path) -> bool {
     Run::new(Some(repo), &["rev-parse", "--verify", "-q", "HEAD"]).ok().is_ok()
 }
@@ -275,8 +280,7 @@ pub struct Status {
 
 #[tauri::command]
 pub async fn git_status(repo: String) -> Result<Status, String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         let porcelain = Run::new(Some(&dir), &["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all"]).ok()?;
         let exists = |n: &str| git_path(&dir, n).is_some_and(|p| p.exists());
         let op = if exists("rebase-merge") || exists("rebase-apply") {
@@ -299,8 +303,7 @@ pub async fn git_status(repo: String) -> Result<Status, String> {
 /// 提交清單（`parse.ts` 的 `LOG_FORMAT`）。refs 空的＝所有分支、遠端、標籤與 HEAD
 #[tauri::command]
 pub async fn git_log(repo: String, refs: Vec<String>, skip: u32, limit: u32, path: Option<String>) -> Result<String, String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         if !has_head(&dir) && refs.is_empty() {
             return Ok(String::new());
         }
@@ -329,8 +332,7 @@ pub async fn git_log(repo: String, refs: Vec<String>, skip: u32, limit: u32, pat
 /// 訊息提到任務（`T-12`）的提交，所有分支與遠端，最多 3000 筆（`tasks.ts` 的 `parseTaskCommits`；樣式固定，不收前端的參數）
 #[tauri::command]
 pub async fn git_task_commits(repo: String) -> Result<String, String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         if !has_head(&dir) {
             return Ok(String::new());
         }
@@ -357,8 +359,7 @@ pub async fn git_task_commits(repo: String) -> Result<String, String> {
 /// 一個提交的完整資料（`parse.ts` 的 `parseCommitInfo`）
 #[tauri::command]
 pub async fn git_commit_info(repo: String, sha: String) -> Result<String, String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         Run::new(Some(&dir), &["show", "-s", "--decorate=full", "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%cn%x1f%ce%x1f%ct%x1f%D%x1f%B"])
             .arg(arg(&sha, "commit")?)
             .ok()
@@ -369,8 +370,7 @@ pub async fn git_commit_info(repo: String, sha: String) -> Result<String, String
 /// 提交改了哪些檔案（`--name-status -z`）；parent 沒有＝第一個提交
 #[tauri::command]
 pub async fn git_commit_files(repo: String, sha: String, parent: Option<String>) -> Result<String, String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         let sha = arg(&sha, "commit")?;
         match parent.filter(|p| !p.is_empty()) {
             Some(p) => Run::new(Some(&dir), &["diff", "--name-status", "-z", "-M"]).arg(arg(&p, "commit")?).arg(sha).ok(),
@@ -383,8 +383,7 @@ pub async fn git_commit_files(repo: String, sha: String, parent: Option<String>)
 /// 提交裡的所有檔案（`ls-tree -r -z --name-only`；筆記引用程式碼時挑檔案）
 #[tauri::command]
 pub async fn git_tree_files(repo: String, sha: String) -> Result<String, String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         Run::new(Some(&dir), &["ls-tree", "-r", "-z", "--name-only"]).arg(arg(&sha, "commit")?).ok()
     })
     .await
@@ -403,8 +402,7 @@ fn blob_spec(sha: &str, path: &str) -> Result<String, String> {
 
 #[tauri::command]
 pub async fn git_file_at(repo: String, sha: String, path: String) -> Result<String, String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         let spec = blob_spec(&sha, &path)?;
         let size: u64 = Run::new(Some(&dir), &["cat-file", "-s"]).arg(spec.clone()).ok()?.trim().parse().map_err(|_| "Couldn't read the file size".to_string())?;
         if size > FILE_AT_MAX {
@@ -425,8 +423,7 @@ pub async fn git_diff(
     parent: Option<String>,
     context: Option<u32>,
 ) -> Result<String, String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         let files = paths(&files)?;
         let u = format!("-U{}", context.unwrap_or(3).min(10_000));
         let base = ["diff", "--no-color", "--no-ext-diff", "-M"];
@@ -463,8 +460,7 @@ pub async fn git_diff(
 
 #[tauri::command]
 pub async fn git_stage(repo: String, files: Vec<String>) -> Result<(), String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         Run::new(Some(&dir), &["add", "-A", "--"]).args(paths(&files)?).ok().map(|_| ())
     })
     .await
@@ -472,8 +468,7 @@ pub async fn git_stage(repo: String, files: Vec<String>) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn git_unstage(repo: String, files: Vec<String>) -> Result<(), String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         let files = paths(&files)?;
         if has_head(&dir) {
             Run::new(Some(&dir), &["restore", "--staged", "--"]).args(files).ok().map(|_| ())
@@ -488,8 +483,7 @@ pub async fn git_unstage(repo: String, files: Vec<String>) -> Result<(), String>
 /// 套用 patch（逐段、逐行暫存）：cached＝改索引，reverse＝反過來（取消暫存、捨棄）
 #[tauri::command]
 pub async fn git_apply(repo: String, patch: String, cached: bool, reverse: bool) -> Result<(), String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         let mut run = Run::new(Some(&dir), &["apply", "--recount", "--whitespace=nowarn"]);
         if cached {
             run = run.arg("--cached");
@@ -509,8 +503,7 @@ fn discard_dir(id: &str) -> PathBuf {
 
 #[tauri::command]
 pub async fn git_discard(repo: String, tracked: Vec<String>, untracked: Vec<String>) -> Result<String, String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         inside(&tracked)?;
         inside(&untracked)?;
         // 同一毫秒捨棄兩次也不共用備份資料夾（Undo 只收數字）
@@ -575,8 +568,7 @@ pub async fn git_discard_undo(repo: String, id: String) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn git_commit(repo: String, message: String, amend: bool, account: Option<Account>) -> Result<(), String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         if message.trim().is_empty() && !amend {
             return Err("Write a commit message first.".into());
         }
@@ -596,8 +588,7 @@ pub async fn git_commit(repo: String, message: String, amend: bool, account: Opt
 /// 分支、遠端分支、標籤（`parse.ts` 的 `parseRefs`）
 #[tauri::command]
 pub async fn git_refs(repo: String) -> Result<String, String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         Run::new(
             Some(&dir),
             &[
@@ -615,8 +606,7 @@ pub async fn git_refs(repo: String) -> Result<String, String> {
 
 #[tauri::command]
 pub async fn git_stashes(repo: String) -> Result<String, String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         Run::new(Some(&dir), &["stash", "list", "-z", "--format=%gd%x1f%H%x1f%ct%x1f%gs"]).ok()
     })
     .await
@@ -624,8 +614,7 @@ pub async fn git_stashes(repo: String) -> Result<String, String> {
 
 #[tauri::command]
 pub async fn git_remotes(repo: String) -> Result<String, String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         Run::new(Some(&dir), &["remote", "-v"]).ok()
     })
     .await
@@ -633,8 +622,7 @@ pub async fn git_remotes(repo: String) -> Result<String, String> {
 
 #[tauri::command]
 pub async fn git_identity(repo: String) -> Result<(String, String), String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         let get = |k: &str| Run::new(Some(&dir), &["config", "--get", k]).ok().map(|s| s.trim().to_string()).unwrap_or_default();
         Ok((get("user.name"), get("user.email")))
     })
@@ -644,8 +632,7 @@ pub async fn git_identity(repo: String) -> Result<(String, String), String> {
 /// 切換：branch＝本機分支、track＝從遠端分支建立追蹤的本機分支、detach＝某個提交
 #[tauri::command]
 pub async fn git_checkout(repo: String, target: String, mode: String) -> Result<(), String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         let t = arg(&target, "branch")?;
         let run = match mode.as_str() {
             "branch" => Run::new(Some(&dir), &["switch"]).arg(t),
@@ -660,8 +647,7 @@ pub async fn git_checkout(repo: String, target: String, mode: String) -> Result<
 
 #[tauri::command]
 pub async fn git_branch_create(repo: String, name: String, start: Option<String>, checkout: bool) -> Result<(), String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         let name = arg(&name, "branch name")?;
         let mut run = if checkout { Run::new(Some(&dir), &["switch", "-c"]) } else { Run::new(Some(&dir), &["branch"]) }.arg(name);
         if let Some(s) = start.filter(|s| !s.is_empty()) {
@@ -674,8 +660,7 @@ pub async fn git_branch_create(repo: String, name: String, start: Option<String>
 
 #[tauri::command]
 pub async fn git_branch_delete(repo: String, name: String, force: bool) -> Result<(), String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         Run::new(Some(&dir), &["branch", if force { "-D" } else { "-d" }]).arg(arg(&name, "branch")?).ok().map(|_| ())
     })
     .await
@@ -683,8 +668,7 @@ pub async fn git_branch_delete(repo: String, name: String, force: bool) -> Resul
 
 #[tauri::command]
 pub async fn git_branch_rename(repo: String, from: String, to: String) -> Result<(), String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         Run::new(Some(&dir), &["branch", "-m"]).arg(arg(&from, "branch")?).arg(arg(&to, "branch name")?).ok().map(|_| ())
     })
     .await
@@ -692,8 +676,7 @@ pub async fn git_branch_rename(repo: String, from: String, to: String) -> Result
 
 #[tauri::command]
 pub async fn git_tag_create(repo: String, name: String, target: String, message: Option<String>) -> Result<(), String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         let name = arg(&name, "tag name")?;
         let target = arg(&target, "commit")?;
         match message.filter(|m| !m.trim().is_empty()) {
@@ -706,8 +689,7 @@ pub async fn git_tag_create(repo: String, name: String, target: String, message:
 
 #[tauri::command]
 pub async fn git_tag_delete(repo: String, name: String) -> Result<(), String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         Run::new(Some(&dir), &["tag", "-d"]).arg(arg(&name, "tag")?).ok().map(|_| ())
     })
     .await
@@ -716,8 +698,7 @@ pub async fn git_tag_delete(repo: String, name: String) -> Result<(), String> {
 /// 會改工作目錄、可能衝突的操作：merge、cherry-pick、revert。衝突不是錯誤（回傳 Out，前端看狀態）
 #[tauri::command]
 pub async fn git_integrate(repo: String, op: String, target: String, account: Option<Account>) -> Result<Out, String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         let t = arg(&target, "commit")?;
         let run = match op.as_str() {
             "merge" => Run::new(Some(&dir), &["merge", "--no-edit"]),
@@ -733,8 +714,7 @@ pub async fn git_integrate(repo: String, op: String, target: String, account: Op
 /// 進行中的操作：abort 或 continue（continue 不開編輯器，用 MERGE_MSG）
 #[tauri::command]
 pub async fn git_sequence(repo: String, op: String, action: String, account: Option<Account>) -> Result<(), String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         if !["merge", "cherry-pick", "revert", "rebase"].contains(&op.as_str()) {
             return Err(format!("Unknown operation: {op}"));
         }
@@ -752,8 +732,7 @@ pub async fn git_sequence(repo: String, op: String, action: String, account: Opt
 /// reset：soft（Undo 提交）、mixed、hard
 #[tauri::command]
 pub async fn git_reset(repo: String, target: String, mode: String) -> Result<(), String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         let m = match mode.as_str() {
             "soft" => "--soft",
             "mixed" => "--mixed",
@@ -767,8 +746,7 @@ pub async fn git_reset(repo: String, target: String, mode: String) -> Result<(),
 
 #[tauri::command]
 pub async fn git_fetch(repo: String, remote: Option<String>, account: Option<Account>) -> Result<String, String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         let run = Run::new(Some(&dir), &["fetch", "--prune", "--tags"]).account(account.as_ref(), true);
         let run = match remote.filter(|r| !r.is_empty()) {
             Some(r) => run.arg(arg(&r, "remote")?),
@@ -781,8 +759,7 @@ pub async fn git_fetch(repo: String, remote: Option<String>, account: Option<Acc
 
 #[tauri::command]
 pub async fn git_pull(repo: String, rebase: bool, account: Option<Account>) -> Result<Out, String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         Run::new(Some(&dir), &["pull", "--no-edit", if rebase { "--rebase" } else { "--no-rebase" }])
             .account(account.as_ref(), true)
             .out()
@@ -799,8 +776,7 @@ pub async fn git_push(
     force: bool,
     account: Option<Account>,
 ) -> Result<String, String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         let mut run = Run::new(Some(&dir), &["push", "--porcelain"]).account(account.as_ref(), true);
         if set_upstream {
             run = run.arg("--set-upstream");
@@ -817,8 +793,7 @@ pub async fn git_push(
 /// 遠端上刪除分支（`git push <remote> --delete <branch>`）
 #[tauri::command]
 pub async fn git_push_delete(repo: String, remote: String, branch: String, account: Option<Account>) -> Result<(), String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         Run::new(Some(&dir), &["push"])
             .account(account.as_ref(), true)
             .arg(arg(&remote, "remote")?)
@@ -832,8 +807,7 @@ pub async fn git_push_delete(repo: String, remote: String, branch: String, accou
 
 #[tauri::command]
 pub async fn git_stash_push(repo: String, message: String, untracked: bool, files: Vec<String>) -> Result<(), String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         let mut run = Run::new(Some(&dir), &["stash", "push"]);
         if untracked {
             run = run.arg("--include-untracked");
@@ -852,8 +826,7 @@ pub async fn git_stash_push(repo: String, message: String, untracked: bool, file
 /// stash：apply、pop、drop；store 是把 drop 掉的放回去（Undo）
 #[tauri::command]
 pub async fn git_stash_op(repo: String, op: String, stash: String, message: Option<String>) -> Result<Out, String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         let s = arg(&stash, "stash")?;
         match op.as_str() {
             "apply" | "pop" | "drop" => Run::new(Some(&dir), &["stash"]).arg(op).arg(s).out(),
@@ -872,8 +845,7 @@ pub async fn git_stash_op(repo: String, op: String, stash: String, message: Opti
 
 #[tauri::command]
 pub async fn git_remote_set(repo: String, name: String, url: Option<String>) -> Result<(), String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         let name = arg(&name, "remote name")?;
         match url.filter(|u| !u.trim().is_empty()) {
             Some(u) => {
@@ -935,11 +907,7 @@ fn repo_file(repo: &str, name: &str) -> Result<PathBuf, String> {
 /// 沒有這個檔案是空字串
 #[tauri::command]
 pub fn git_repo_file_read(repo: String, name: String) -> Result<String, String> {
-    match std::fs::read_to_string(repo_file(&repo, &name)?) {
-        Ok(s) => Ok(s),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-        Err(e) => Err(e.to_string()),
-    }
+    banyan_core::data::read_or_empty(&repo_file(&repo, &name)?)
 }
 
 #[tauri::command]
@@ -953,8 +921,7 @@ pub fn git_repo_file_write(repo: String, name: String, text: String) -> Result<(
 /// 被忽略的檔案（`status --ignored`，`model.ts` 的 parseIgnored）
 #[tauri::command]
 pub async fn git_ignored(repo: String) -> Result<String, String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         Run::new(Some(&dir), &["status", "--porcelain=v2", "-z", "--ignored=matching", "--untracked-files=all"]).ok()
     })
     .await
@@ -963,8 +930,7 @@ pub async fn git_ignored(repo: String) -> Result<String, String> {
 /// 某個路徑被哪一條規則忽略（`check-ignore -v`）；沒被忽略是空字串
 #[tauri::command]
 pub async fn git_check_ignore(repo: String, path: String) -> Result<String, String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         let o = Run::new(Some(&dir), &["check-ignore", "-v", "-n", "--no-index", "--"]).args(paths(&[path])?).out()?;
         // 結束碼 1＝沒被忽略；-n 時沒被忽略也會印出「::	路徑」
         match o.code {
@@ -978,8 +944,7 @@ pub async fn git_check_ignore(repo: String, path: String) -> Result<String, Stri
 /// 已經提交、卻符合忽略規則的檔案（規則對它們沒有作用，要先停止追蹤）
 #[tauri::command]
 pub async fn git_tracked_ignored(repo: String) -> Result<String, String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         Run::new(Some(&dir), &["ls-files", "-z", "-c", "-i", "--exclude-standard"]).ok()
     })
     .await
@@ -988,8 +953,7 @@ pub async fn git_tracked_ignored(repo: String) -> Result<String, String> {
 /// 停止追蹤（從索引拿掉、檔案留在資料夾；提交後才生效）
 #[tauri::command]
 pub async fn git_untrack(repo: String, files: Vec<String>) -> Result<(), String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         Run::new(Some(&dir), &["rm", "--cached", "-r", "-q", "--"]).args(paths(&files)?).ok().map(|_| ())
     })
     .await
@@ -1008,8 +972,7 @@ pub struct LfsInfo {
 
 #[tauri::command]
 pub async fn git_lfs_info(repo: String) -> Result<LfsInfo, String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         let version = Run::new(Some(&dir), &["lfs", "version"]).ok().ok().map(|s| s.trim().to_string());
         let enabled = Run::new(Some(&dir), &["config", "--get", "filter.lfs.process"]).ok().is_ok_and(|s| !s.trim().is_empty());
         let hooks = git_path(&dir, "hooks/pre-push").and_then(|p| std::fs::read_to_string(p).ok()).is_some_and(|s| s.contains("git lfs"));
@@ -1021,8 +984,7 @@ pub async fn git_lfs_info(repo: String) -> Result<LfsInfo, String> {
 /// 在這個儲存庫啟用 LFS（filter 寫在儲存庫的設定、裝 hooks）
 #[tauri::command]
 pub async fn git_lfs_install(repo: String) -> Result<(), String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         Run::new(Some(&dir), &["lfs", "install", "--local"]).ok().map(|_| ())
     })
     .await
@@ -1031,8 +993,7 @@ pub async fn git_lfs_install(repo: String) -> Result<(), String> {
 /// LFS 管理的檔案（`ls-files -l -s`：oid、* 已下載／- 只有指標、路徑、大小）
 #[tauri::command]
 pub async fn git_lfs_files(repo: String) -> Result<String, String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         if !has_head(&dir) {
             return Ok(String::new());
         }
@@ -1044,8 +1005,7 @@ pub async fn git_lfs_files(repo: String) -> Result<String, String> {
 /// 已經提交的檔案照新的 .gitattributes 重新加入（新加的 LFS 規則套到既有檔案；結果在變更裡看得到、可以取消暫存）
 #[tauri::command]
 pub async fn git_renormalize(repo: String) -> Result<(), String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         Run::new(Some(&dir), &["add", "--renormalize", "--", ":/"]).ok().map(|_| ())
     })
     .await
@@ -1054,8 +1014,7 @@ pub async fn git_renormalize(repo: String) -> Result<(), String> {
 /// 下載 LFS 檔案的內容（只有指標的檔案）
 #[tauri::command]
 pub async fn git_lfs_pull(repo: String, account: Option<Account>) -> Result<(), String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         Run::new(Some(&dir), &["lfs", "pull"]).account(account.as_ref(), true).ok().map(|_| ())
     })
     .await
@@ -1118,8 +1077,7 @@ pub async fn git_snapshot_create(repo: String, message: String, account: Option<
 /// 快照清單（`model.ts` 的 `parseSnapshots`）
 #[tauri::command]
 pub async fn git_snapshots(repo: String) -> Result<String, String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         Run::new(
             Some(&dir),
             &["for-each-ref", "--sort=-refname", "--format=%(refname)%1f%(objectname)%1f%(parent)%1f%(creatordate:unix)%1f%(subject)%1e", "refs/banyan/snapshots/"],
@@ -1133,8 +1091,7 @@ pub async fn git_snapshots(repo: String) -> Result<String, String> {
 /// files 空的是整個快照。backup 時先自動拍一張現在的快照，回傳它的 sha（前端的 Undo 還原它）。
 #[tauri::command]
 pub async fn git_snapshot_restore(repo: String, sha: String, files: Vec<String>, backup: bool, account: Option<Account>) -> Result<String, String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         let sha = arg(&sha, "snapshot")?;
         // backup：先拍一張現在的（Undo 用）；Undo 本身不用再拍
         let before = if backup { snapshot_create(&dir, "Before restoring a snapshot", account.as_ref())? } else { String::new() };
@@ -1149,8 +1106,7 @@ pub async fn git_snapshot_restore(repo: String, sha: String, files: Vec<String>,
 /// 刪除（sha 沒有）或放回（sha 有，Undo）一張快照
 #[tauri::command]
 pub async fn git_snapshot_ref(repo: String, id: String, sha: Option<String>) -> Result<(), String> {
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         let r = snap_id(&id)?;
         match sha {
             Some(s) => Run::new(Some(&dir), &["update-ref"]).arg(r).arg(arg(&s, "snapshot")?).ok().map(|_| ()),
@@ -1221,8 +1177,7 @@ pub async fn git_cli(app: AppHandle, repo: String, id: String, args: Vec<String>
     use tauri::Emitter;
     let id = arg(&id, "id")?;
     cli_args(&args)?;
-    blocking(move || {
-        let dir = repo_dir(&repo)?;
+    in_repo(repo, move |dir| {
         let run = Run::new(Some(&dir), &[])
             .args(args)
             .account(account.as_ref(), true)
@@ -1317,11 +1272,7 @@ pub(crate) fn config_file(app: &AppHandle, name: &str) -> Result<PathBuf, String
 }
 
 pub(crate) fn read_config(app: &AppHandle, name: &str) -> Result<String, String> {
-    match std::fs::read_to_string(config_file(app, name)?) {
-        Ok(s) => Ok(s),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-        Err(e) => Err(e.to_string()),
-    }
+    banyan_core::data::read_or_empty(&config_file(app, name)?)
 }
 
 pub(crate) fn write_config(app: &AppHandle, name: &str, text: &str) -> Result<(), String> {

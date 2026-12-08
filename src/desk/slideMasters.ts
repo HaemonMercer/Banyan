@@ -10,6 +10,7 @@
  * 沒有設定（或指到刪掉的母片）就用第一個——第一個是預設母片。這裡都是純函式。
  */
 
+import { uniqueName as uniqueIn } from "../util/basics";
 import { cleanBoxes, cleanFrame, MAIN_FRAME, newBoxId, sameFrame, type Frame, type SlideBox } from "./slideBoxes";
 import type { SlideAnim } from "./slideAnim";
 
@@ -102,9 +103,10 @@ export function presetMaster(preset: MasterPreset, name: string): SlideMaster {
 
 /** 名稱不重複：`Master`、`Master 2`… */
 export function uniqueName(masters: SlideMaster[], base: string): string {
-  const names = new Set(masters.map((m) => m.name.toLowerCase()));
-  if (!names.has(base.toLowerCase())) return base;
-  for (let n = 2; ; n++) if (!names.has(`${base} ${n}`.toLowerCase())) return `${base} ${n}`;
+  return uniqueIn(
+    masters.map((m) => m.name),
+    base,
+  );
 }
 
 /** 加在 after 這個母片後面（沒有就是最後） */

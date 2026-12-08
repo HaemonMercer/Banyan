@@ -7,6 +7,7 @@
  * - 圖片交給 `image`（預設是 blob 網址，`Book.urls` 記著，關掉時 revoke）。
  * - 不支援：有 DRM 的書、HUFF／CDIC 壓縮的 Kindle 書（會丟出說明的錯誤）。
  */
+import { escapeAttr as esc, extOf } from "../util/basics";
 import { unzip } from "../sheet/importer";
 import { decodeText, resolvePart } from "./preview";
 
@@ -53,7 +54,6 @@ const MIME: Record<string, string> = {
   svg: "image/svg+xml",
   avif: "image/avif",
 };
-const extOf = (p: string) => (/\.([^./\\]+)$/.exec(p)?.[1] ?? "").toLowerCase();
 
 /** 從內容判斷圖片種類；不是圖片就是 null */
 export function sniffImage(b: Uint8Array): string | null {
@@ -107,7 +107,6 @@ const baseTitle = (name: string) => name.replace(/^.*[\\/]/, "").replace(/(\.fb2
 
 /* ─── 共用：把章節的 DOM 變成 HTML ─── */
 
-const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const PREFIX = "bk-";
 const idOf = (raw: string) => PREFIX + raw.replace(/\s+/g, "_");
 

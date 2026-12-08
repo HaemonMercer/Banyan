@@ -7,6 +7,7 @@
  * - 樣式：嵌入標題列的 Style 打開 `TableLookMenu`，只改這個位置的選項（`TableLook`），Excel 不變。
  * Editor 的按下處理認得 `.sheet-table [data-r]`、工具列的 `.xe-tool`／`.xe-chip`、`.xe-newrow` 與拖格線的細條，交給這裡（不會開始編輯那一行原始碼）。
  */
+import { trackPointer } from "../ui/track";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { sheetSource } from "../pages/embeds";
@@ -15,7 +16,7 @@ import { objectRef } from "../desk/docLinks";
 import { BLOCK_FONTS } from "../editor/blockStyle";
 import { ColorMenu } from "../editor/ColorPicker";
 import { inkCss, inkLabel } from "../editor/inline";
-import { insertRows, key, parseWorkbook, setCell, THEMES, type Theme, type Workbook } from "./model";
+import { insertRows, key, parseWorkbook, setCell, THEME_COLOR, THEMES, type Workbook } from "./model";
 import { CondEditor } from "./Panels";
 import { columnNames, defaultPivotFor, pivotFields } from "./sheetEmbed";
 import { isPivot } from "./pivot";
@@ -84,16 +85,11 @@ export function startEmbedResize(start: { clientX: number; clientY: number }, ha
     apply(ev);
   };
   const up = () => {
-    window.removeEventListener("pointermove", move);
-    window.removeEventListener("pointerup", up);
-    window.removeEventListener("pointercancel", up);
     for (const f of finish) f();
     const r = result();
     if (r) onDone(r);
   };
-  window.addEventListener("pointermove", move);
-  window.addEventListener("pointerup", up);
-  window.addEventListener("pointercancel", up);
+  trackPointer(move, up, { cancel: true });
 }
 
 /** 改一份 Excel 文件（`檔案/標題`）；找不到文件回傳 false */
@@ -233,7 +229,6 @@ export function editEmbedCell(td: HTMLElement): void {
 
 /* ─── 這個位置的樣子與資料檢視（參考 Notion 的 Linked database：Filter、Sort、Properties、欄的選單） ─── */
 
-const SWATCH: Record<Theme, string> = { gray: "#7a8088", blue: "#2f7fd8", green: "#2e9e65", orange: "#e08a1e", red: "#d9534f", purple: "#7d5bc9" };
 const SIZE_LABEL: Record<"small" | "normal" | "large", string> = { small: "Small", normal: "Normal", large: "Large" };
 
 type ViewProps = { look: TableLook; labels: string[]; onChange: (look: TableLook) => void };
@@ -542,7 +537,7 @@ export function TableStyleControls(props: {
               <button
                 key={t}
                 className={`xe-swatch${look.theme === t ? " on" : ""}`}
-                style={{ background: SWATCH[t] }}
+                style={{ background: THEME_COLOR[t] }}
                 title={t[0].toUpperCase() + t.slice(1)}
                 aria-label={t}
                 onClick={() => onChange({ ...look, theme: t })}

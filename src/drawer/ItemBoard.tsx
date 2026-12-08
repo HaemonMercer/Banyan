@@ -6,10 +6,12 @@ import { toast } from "../ui/dialogs";
 import type { Docs } from "../journal/useJournals";
 import type { Item } from "./model";
 import {
+  applyLinkedEdits,
   fileSections,
   filedSections,
   itemBoardContent,
   itemBoardName,
+  linkedEdits,
   parseItemBoard,
   removedSources,
   restoreCards,
@@ -47,7 +49,7 @@ export function ItemBoardView(
   const key = item?.key ?? "";
   const view = dayBoards.view;
   const sections = useMemo(() => (key && dayBoards.ready ? filedSections(view, key) : null), [key, dayBoards.ready, view]);
-  const content = useCallback((b: string | Board, filed: string[]) => itemBoardContent(b, filed), []);
+  const content = useCallback((b: string | Board, filed: string[], _prev: string, links?: Record<string, string>) => itemBoardContent(b, filed, links), []);
   if (!item) return <div className="journal-loading">This item isn't in your Drawer anymore.</div>;
   return <FiledBoardView {...props} name={itemBoardName(props.id)} sections={sections} content={content} />;
 }
@@ -63,7 +65,7 @@ export function FiledBoardView(
     name: string;
     /** 每天白板上要放上來的區段（null＝還沒準備好，不放） */
     sections: FiledSection[] | null;
-    content: (board: string | Board, filed: string[], prev: string) => string;
+    content: (board: string | Board, filed: string[], prev: string, links?: Record<string, string>) => string;
   },
 ) {
   const { id, boards, content } = props;
@@ -87,7 +89,7 @@ export function FiledBoardView(
       if (c.ref.kind === "daycard" && days[c.ref.date] === undefined && dayList && !dayList.has(c.ref.date)) days = { ...days, [c.ref.date]: "" };
     }
     const next = fileSections(parsed, filed, days);
-    if (next) update(id, content(next.board, next.filed, stored ?? ""));
+    if (next) update(id, content(next.board, next.filed, stored ?? "", next.links));
   }, [parsed, filed, view, dayList, id, update, content, stored]);
   // 白板上參照的那幾天要讀進來（用到才下載時，索引只有摘要）
   const { load: loadDay, dates: dayDates } = props.dayBoards;
@@ -95,6 +97,11 @@ export function FiledBoardView(
     if (!parsed) return;
     for (const c of parsed.board.cards) {
       if ((c.ref.kind === "daysection" || c.ref.kind === "daycard") && dayDates?.has(c.ref.date)) loadDay(c.ref.date);
+    }
+    // 連著那天的區段、心智圖
+    for (const to of Object.values(parsed.links ?? {})) {
+      const date = to.slice(0, to.indexOf("#"));
+      if (dayDates?.has(date)) loadDay(date);
     }
   }, [parsed, dayDates, loadDay]);
 
@@ -120,26 +127,64 @@ export function FiledBoardView(
       const cur = parseItemBoard(storedRef.current ?? "");
       const explicit = deleting.current;
       deleting.current = false;
-      for (const d of deletions.current.filter((d) => next.cards.some((c) => d.ids.has(c.id)))) {
+      const back = (d: { ids: Set<string> }) => [...next.cards, ...next.sections, ...next.maps].some((c) => d.ids.has(c.id));
+      for (const d of deletions.current.filter(back)) {
         deletions.current = deletions.current.filter((x) => x !== d);
         d.undo();
         d.close?.();
       }
-      if (!explicit) return modify(id, (t) => content(j, parseItemBoard(t).filed, t));
-      const { sources, drop } = removedSources(cur.board, next, cur.filed, daysRef.current);
+      // 連著那天的區段（名稱、顏色…）、心智圖（主題、樣式）改了：寫回那天的白板
+      const edits = linkedEdits(cur.board, next, cur.links);
+      for (const date of new Set(edits.map((e) => e.date))) {
+        const mine = edits.filter((e) => e.date === date);
+        modifyDay(date, (t) => {
+          const b = parseBoard(t || "{}");
+          const after = applyLinkedEdits(b, mine);
+          return after === b ? t : dayBoardContent(serializeBoard(after));
+        });
+      }
+      if (!explicit) {
+        return modify(id, (t) => {
+          const ib = parseItemBoard(t);
+          return content(j, ib.filed, t, ib.links);
+        });
+      }
+      const { sources, drop } = removedSources(cur.board, next, cur.filed, daysRef.current, cur.links);
       const dropped = new Set(drop);
-      modify(id, (t) => content(j, parseItemBoard(t).filed.filter((k) => !dropped.has(k)), t));
+      modify(id, (t) => {
+        const ib = parseItemBoard(t);
+        return content(
+          j,
+          ib.filed.filter((k) => !dropped.has(k)),
+          t,
+          ib.links,
+        );
+      });
       if (!sources.length) return;
       const restoreDays = deleteFromDays(modifyDay, sources);
-      // 條目白板上拿掉的、對到那天原本那張的卡片
+      // 條目白板上拿掉的卡片、連著那天的區段與心智圖
       const left = new Set(next.cards.map((c) => c.id));
       const removed = cur.board.cards.filter((c) => !left.has(c.id));
       const removedEdges = cur.board.edges.filter((e) => !left.has(e.from) || !left.has(e.to));
-      const mark = { ids: new Set(removed.map((c) => c.id)), undo: restoreDays, close: undefined as (() => void) | undefined };
+      const links = cur.links ?? {};
+      const removedSecs = cur.board.sections.filter((s) => links[s.id] && !next.sections.some((x) => x.id === s.id));
+      const removedMaps = cur.board.maps.filter((m) => links[m.id] && !next.maps.some((x) => x.id === m.id));
+      const mark = {
+        ids: new Set([...removed, ...removedSecs, ...removedMaps].map((c) => c.id)),
+        undo: restoreDays,
+        close: undefined as (() => void) | undefined,
+      };
       deletions.current = [...deletions.current, mark];
       const n = sources.length;
+      const onlyCards = !removedSecs.length && !removedMaps.length;
       mark.close = toast({
-        text: n === 1 ? "Deleted the card from its journal whiteboard too" : `Deleted ${n} cards from their journal whiteboards too`,
+        text: onlyCards
+          ? n === 1
+            ? "Deleted the card from its journal whiteboard too"
+            : `Deleted ${n} cards from their journal whiteboards too`
+          : n === 1
+            ? `Deleted the ${removedMaps.length ? "mind map" : removedSecs.length ? "section" : "card"} from its journal whiteboard too`
+            : `Deleted ${n} items from their journal whiteboards too`,
         action: {
           label: "Undo",
           run: () => {
@@ -147,7 +192,7 @@ export function FiledBoardView(
             restoreDays();
             modify(id, (t) => {
               const ib = parseItemBoard(t);
-              return content(restoreCards(ib.board, removed, removedEdges), [...new Set([...ib.filed, ...drop])], t);
+              return content(restoreCards(ib.board, removed, removedEdges, { sections: removedSecs, maps: removedMaps }), [...new Set([...ib.filed, ...drop])], t, ib.links);
             });
           },
         },
@@ -181,17 +226,25 @@ export function FiledBoardView(
 function deleteFromDays(modifyDay: Docs["modify"], sources: DaySource[]): () => void {
   const byDate = new Map<string, string[]>();
   for (const s of sources) byDate.set(s.date, [...(byDate.get(s.date) ?? []), s.card]);
-  const saved: { date: string; cards: ReturnType<typeof parseBoard>["cards"]; edges: ReturnType<typeof parseBoard>["edges"] }[] = [];
+  const saved: { date: string; board: Board }[] = [];
   for (const [date, ids] of byDate) {
     modifyDay(date, (t) => {
       const b = parseBoard(t || "{}");
       const set = new Set(ids);
-      saved.push({ date, cards: b.cards.filter((c) => set.has(c.id)), edges: b.edges.filter((e) => set.has(e.from) || set.has(e.to)) });
+      saved.push({
+        date,
+        board: {
+          cards: b.cards.filter((c) => set.has(c.id)),
+          edges: b.edges.filter((e) => set.has(e.from) || set.has(e.to)),
+          sections: b.sections.filter((x) => set.has(x.id)),
+          maps: b.maps.filter((x) => set.has(x.id)),
+        },
+      });
       return dayBoardContent(serializeBoard(removeItems(b, ids)));
     });
   }
   return () => {
-    for (const s of saved) modifyDay(s.date, (t) => dayBoardContent(serializeBoard(restoreCards(parseBoard(t || "{}"), s.cards, s.edges))));
+    for (const s of saved) modifyDay(s.date, (t) => dayBoardContent(serializeBoard(restoreCards(parseBoard(t || "{}"), s.board.cards, s.board.edges, s.board))));
   };
 }
 

@@ -1781,9 +1781,11 @@ kbd {
   border-bottom-color: var(--tb-line);
   border-right-color: color-mix(in srgb, var(--th) 30%, var(--ed-bg));
 }
-/* 隔列底色：從標題列下面的第二列開始（沒有標題列就是第二列） */
-.content table:not(.xl-table):not(:has(tr:first-child > th:not([scope="row"]))) tr:nth-child(even) > td,
-.content table:not(.xl-table):has(tr:first-child > th:not([scope="row"])) tr:nth-child(odd):not(:first-child) > td {
+/* 隔列底色：從標題列下面的第二列開始（沒有標題列就是第二列）；
+   Markdown 表格（`<thead>`＋`<tbody>`）的內容列在 tbody 裡從 1 數起，第二列是 even */
+.content table:not(.xl-table):not(:has(> thead)):not(:has(tr:first-child > th:not([scope="row"]))) tr:nth-child(even) > td,
+.content table:not(.xl-table):not(:has(> thead)):has(tr:first-child > th:not([scope="row"])) tr:nth-child(odd):not(:first-child) > td,
+.content table:not(.xl-table) > thead + tbody > tr:nth-child(even) > td {
   background: color-mix(in srgb, var(--th) 4%, var(--ed-bg));
 }
 /* 嵌入的 Excel 表格維持原本從這裡拿到的基本樣式（同樣的權重，`.xl-table` 的規則照樣蓋過） */
@@ -1824,6 +1826,10 @@ kbd {
 .tb-body {
   position: relative;
   width: fit-content;
+}
+/* 進階表格的公式格：算錯（#DIV/0! 這類）用紅字，滑過看公式 */
+.tb-body .tb-err {
+  color: var(--ed-danger);
 }
 /* 編輯時表格不自己捲動（整個 .table-edit 一起捲，欄名列、選取框才對得上） */
 .tb-body table {

@@ -119,3 +119,12 @@ describe("Catalog 的白板：和條目的白板同一套放卡片的規則", ()
     expect(removedSources(next.board, after, next.filed, days).sources).toEqual([{ date: "2026-12-01", card: "a" }]);
   });
 });
+
+describe("Catalog 的白板：區段裡的區段、心智圖", () => {
+  it("links 跟著存檔；改名留著", () => {
+    const text = catalogContent(dayBoard(), ["2026-12-01#s1/m"], "Ideas", { m: "2026-12-01#m" });
+    expect(parseCatalog(text).links).toEqual({ m: "2026-12-01#m" });
+    expect(parseCatalog(renameCatalogText(text, "New")).links).toEqual({ m: "2026-12-01#m" });
+    expect(catalogContent(dayBoard(), [], "Ideas")).not.toContain('"links"');
+  });
+});

@@ -1,3 +1,4 @@
+import { readPref, saveJson } from "../util/prefs";
 import type { Library } from "../drawer/model";
 import { purgeTrash } from "../drawer/files";
 import { cleanVaultCopies, vaultLazy } from "../drawer/vault";
@@ -46,27 +47,11 @@ export function parseCleanupPrefs(json: string | null): CleanupPrefs {
 /** 上次清理超過一天（或從來沒清過） */
 export const cleanupDue = (last: CleanupResult | null, now: number): boolean => !last || now - last.at >= DAY || last.at > now;
 
-function read(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function write(key: string, value: unknown) {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    /* 記不住就只在這次有效 */
-  }
-}
-
-export const loadCleanupPrefs = (): CleanupPrefs => parseCleanupPrefs(read(PREFS_KEY));
+export const loadCleanupPrefs = (): CleanupPrefs => parseCleanupPrefs(readPref(PREFS_KEY));
 
 export function lastCleanup(): CleanupResult | null {
   try {
-    const v = JSON.parse(read(LAST_KEY) ?? "null") as CleanupResult | null;
+    const v = JSON.parse(readPref(LAST_KEY) ?? "null") as CleanupResult | null;
     return v && typeof v.at === "number" ? v : null;
   } catch {
     return null;
@@ -81,7 +66,7 @@ export const subscribeCleanup = (l: () => void) => {
 const changed = () => listeners.forEach((l) => l());
 
 export function saveCleanupPrefs(p: CleanupPrefs) {
-  write(PREFS_KEY, p);
+  saveJson(PREFS_KEY, p);
   changed();
 }
 
@@ -115,7 +100,7 @@ export function runCleanup(force = false): Promise<CleanupResult | null> {
         return 0;
       });
     }
-    write(LAST_KEY, result);
+    saveJson(LAST_KEY, result);
     changed();
     return result;
   })().finally(() => (busy = null)));

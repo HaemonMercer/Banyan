@@ -10,6 +10,7 @@
  *
  * 純函式：資料從 App 的記憶體來（`useDocs` 的 contents），不讀檔。
  */
+import { searchWords } from "../util/basics";
 import { creatorSummary, parseCiteName, yearOf, type Item } from "./model";
 import { extractRefs, pageKey } from "../pages/pageRef";
 import { isDateKey } from "../journal/journal";
@@ -239,7 +240,7 @@ export function filterGraph(g: Graph, kinds: ReadonlySet<GraphKind>): Graph {
 
 /** 搜尋：每個詞都出現在名稱或第二行的節點 id */
 export function searchGraph(g: Graph, query: string): Set<string> {
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(query);
   const out = new Set<string>();
   if (!words.length) return out;
   for (const n of g.nodes) {

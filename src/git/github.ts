@@ -1,3 +1,4 @@
+import { searchWords } from "../util/basics";
 import type { GitAccount } from "./accounts";
 import { gitApi } from "./api";
 
@@ -122,7 +123,7 @@ export function rawCount(json: string): number {
 
 /** issues 清單裡的搜尋：每個字都要出現在標題、內文、號碼或標籤 */
 export function matchIssue(i: Issue, q: string): boolean {
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(q);
   if (!words.length) return true;
   const hay = [`#${i.number}`, i.title, i.body, i.user, ...i.labels.map((l) => l.name)].join("\n").toLowerCase();
   return words.every((w) => hay.includes(w));

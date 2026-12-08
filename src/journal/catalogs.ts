@@ -1,7 +1,7 @@
-import { call, hasBackend } from "../shell/backend";
-import { localDeskStore } from "../desk/store";
+import { searchWords } from "../util/basics";
+import { boardStore } from "../desk/store";
 import { boardData, newId, parseBoard, serializeBoard, type Board, type Section } from "../desk/board";
-import { parseItemBoard, sectionsWhere, type FiledSection, type ItemBoard } from "../drawer/itemBoards";
+import { linksData, parseItemBoard, sectionsWhere, type FiledSection, type ItemBoard } from "../drawer/itemBoards";
 import type { DocStore } from "./useJournals";
 
 /**
@@ -28,15 +28,7 @@ export interface CatalogHost {
   create: (name: string) => string;
 }
 
-export function defaultCatalogBoardStore(): DocStore {
-  return hasBackend()
-    ? {
-        list: () => call<string[]>("catalog_board_list"),
-        read: (id) => call<string>("catalog_board_read", { id }),
-        write: (id, content) => call<void>("catalog_board_write", { id, content }),
-      }
-    : localDeskStore(window.localStorage, "banyan.catalogBoard.");
-}
+export const defaultCatalogBoardStore = (): DocStore => boardStore("catalog_board", "id", "banyan.catalogBoard.");
 
 /** 記住畫面位置用的名稱（和 Desk 檔案共用 `desk/store.ts` 的 camera，加前綴才不會撞名） */
 export const catalogBoardName = (id: string) => `catalog:${id}`;
@@ -72,9 +64,9 @@ export function parseCatalog(text: string): CatalogBoard {
 }
 
 /** 要存的內容：名稱＋白板＋filed。Catalog 是使用者建的，白板空了也留著（刪掉 Catalog 才寫空字串） */
-export function catalogContent(board: string | Board, filed: string[], name: string): string {
+export function catalogContent(board: string | Board, filed: string[], name: string, links?: Record<string, string>): string {
   const b = typeof board === "string" ? parseBoard(board) : board;
-  return JSON.stringify({ name: cleanCatalogName(name) || UNTITLED_CATALOG, ...boardData(b), filed }, null, 2) + "\n";
+  return JSON.stringify({ name: cleanCatalogName(name) || UNTITLED_CATALOG, ...boardData(b), filed, ...linksData(links) }, null, 2) + "\n";
 }
 
 /** 新的 Catalog 的內容（空白板） */
@@ -104,7 +96,7 @@ export const catalogNamed = (list: Catalog[], name: string): Catalog | undefined
 
 /** 搜尋 Catalog（名稱含有每個字，不分大小寫）；沒有字就是全部 */
 export function matchCatalogs(list: Catalog[], query: string): Catalog[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(query);
   if (!words.length) return list;
   return list.filter((c) => words.every((w) => c.name.toLowerCase().includes(w)));
 }
@@ -164,5 +156,5 @@ export function setSectionsCatalog(json: string, sections: string[], catalog: st
 /** 改名（白板與 filed 不動） */
 export function renameCatalogText(text: string, name: string): string {
   const c = parseCatalog(text);
-  return catalogContent(c.board, c.filed, name);
+  return catalogContent(c.board, c.filed, name, c.links);
 }

@@ -1,3 +1,4 @@
+import { trackPointer } from "../ui/track";
 import DOMPurify from "dompurify";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DeckContext, slideStyle } from "./deckSetup";
@@ -303,16 +304,13 @@ export function SlideCanvas(props: {
       setMarks({ guides: r.guides, measures: r.measures });
     };
     const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
       setLive(null);
       setMarks({ guides: [], measures: [] });
       if (!moved) return onClick?.();
       if (!last.dx && !last.dy) return;
       onMeta((m) => applyFrames(m, new Map(frames.map((f) => [f.id, { x: f.x + last.dx, y: f.y + last.dy, w: f.w, h: f.h }]))));
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    trackPointer(move, up);
   };
 
   /** 拖控制點改大小（h 是 n、s、e、w 的組合）；圖片拖角保持比例 */
@@ -354,14 +352,11 @@ export function SlideCanvas(props: {
       setLive({ id, frame: cur });
     };
     const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
       setLive(null);
       setMarks({ guides: [], measures: [] });
       if (!sameFrame(cur, base)) onMeta((m) => applyFrames(m, new Map([[id, cur]])));
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    trackPointer(move, up);
   };
 
   /** 點一下文字方塊的空白處：跟點文件下方一樣，在最後面開始編輯 */
@@ -436,12 +431,9 @@ export function SlideCanvas(props: {
       onSel([...new Set([...keep, ...hit])]);
     };
     const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
       setMarquee(null);
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    trackPointer(move, up);
   };
 
   // 選了物件（沒在編輯文字、沒選編輯器裡的區塊）時的按鍵

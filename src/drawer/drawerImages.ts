@@ -4,10 +4,11 @@
  * Drawer 的圖片本來就存在 `media/`（檔案庫的檔案、條目的附件），插入只是在文件裡寫同一個
  * `media/檔名`，不複製檔案；之後在 Drawer 改名、搬動、刪掉紀錄都不影響已經插入的圖。
  *
- * App 載入文獻庫後呼叫 `setDrawerLibrary`，並用 `setImagePicker` 登記對話框（`ImagePicker.tsx`）；
+ * App 用 `setImagePicker` 登記對話框（`ImagePicker.tsx`）；
  * 編輯器、Word、簡報呼叫 `pickImages()`。編輯器只 import 這裡，不載入 Drawer 或 Desk 的其他模組。
  */
-import { emptyLibrary, type Library } from "./model";
+import { searchWords } from "../util/basics";
+import type { Library } from "./model";
 import { fingerprint, fileLocation } from "./files";
 
 export interface DrawerImage {
@@ -71,7 +72,7 @@ export function drawerImages(lib: Library): DrawerImage[] {
 
 /** 依名稱或位置搜尋（不分大小寫，空白分開的每個詞都要有） */
 export function searchImages(list: DrawerImage[], query: string): DrawerImage[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(query);
   if (!words.length) return list;
   return list.filter((img) => {
     const hay = `${img.name} ${img.where}`.toLowerCase();
@@ -97,7 +98,6 @@ export function urlImage(raw: string): PickedImage | null {
 
 /* ─── 登記處 ─── */
 
-let library: Library = emptyLibrary();
 export interface PickOptions {
   /** 一開始的分頁（預設 recent） */
   tab?: ImageTab;
@@ -105,12 +105,6 @@ export interface PickOptions {
   multiple?: boolean;
 }
 let picker: ((opts: PickOptions) => Promise<PickedImage[]>) | null = null;
-
-export function setDrawerLibrary(lib: Library): void {
-  library = lib;
-}
-
-export const getDrawerLibrary = () => library;
 
 /** App 登記對話框（選好回傳圖片，取消回傳空陣列） */
 export function setImagePicker(fn: typeof picker): void {

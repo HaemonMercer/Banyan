@@ -1,3 +1,6 @@
+import { trackPointer } from "../ui/track";
+import { useFlash } from "../ui/useFlash";
+import { errorMessage } from "../util/basics";
 import { restyleBoxes } from "../editor/layout";
 import { CollapseBtn, PaperColors, useEditorRun, useEditorStatus, usePanel, type ParaStyle, type StyleLib } from "./DocChrome";
 import { DocStyleBar, TextBar, showTextBar } from "./DocStyleBar";
@@ -162,7 +165,7 @@ export function Dock(props: {
       setImportNote({ text: `Imported ${f.name} as ${kindLabel(got.kind)}` });
     } catch (err) {
       console.error("Import failed", err);
-      setImportNote({ text: `Couldn't import ${f.name}: ${err instanceof Error ? err.message : String(err)}`, error: true });
+      setImportNote({ text: `Couldn't import ${f.name}: ${errorMessage(err)}`, error: true });
     }
   };
 
@@ -654,8 +657,6 @@ function DocList(props: {
       setDrag({ ids, drop });
     };
     const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
       setDrag(null);
       if (started && toPane && props.paneDrag?.drop(ids[0])) return;
       if (!started) {
@@ -672,8 +673,7 @@ function DocList(props: {
         if (to.folder) props.onToggle(to.folder, true);
       }
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    trackPointer(move, up);
   };
 
   /** 資料夾：點了收合／展開，拖曳排順序 */
@@ -694,14 +694,11 @@ function DocList(props: {
       setFdrag({ id: folder.id, before });
     };
     const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
       setFdrag(null);
       if (!started) return props.onToggle(folder.id);
       if (before >= 0) onChange((f) => moveFolder(f, folder.id, before));
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    trackPointer(move, up);
   };
 
   const key = (e: React.KeyboardEvent, d: DockDoc, folder: string | null) => {
@@ -1044,12 +1041,7 @@ function DocPane(props: {
   );
   const [present, setPresent] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
-  useEffect(() => {
-    if (!note) return;
-    const t = setTimeout(() => setNote(null), 5000);
-    return () => clearTimeout(t);
-  }, [note]);
+  const [note, setNote] = useFlash<string>(5000);
   const onContent = useCallback((content: string) => onChange({ content }), [onChange]);
   // 已存的區塊樣式：所有文件共用（styleLibrary.ts）
   const shared = useSavedStyles();
@@ -1152,7 +1144,7 @@ function DocPane(props: {
       setNote(path ? `Saved to ${path}` : `Downloaded ${name}`);
     } catch (err) {
       console.error("Export failed", err);
-      setNote(`Couldn't export: ${err instanceof Error ? err.message : String(err)}`);
+      setNote(`Couldn't export: ${errorMessage(err)}`);
     } finally {
       setBusy(false);
     }
@@ -1182,7 +1174,7 @@ function DocPane(props: {
         {doc.kind === "sheet" ? (
           <SheetView docId={doc.id} json={doc.content} onModify={props.onModifySheet} onSendNotes={props.onSendNotes} />
         ) : doc.kind === "draw" || doc.kind === "sketch" ? (
-          <DrawView key={doc.kind} docId={doc.id} title={doc.title} value={doc.content} onChange={onContent} mode={doc.kind} />
+          <DrawView key={doc.id} docId={doc.id} title={doc.title} value={doc.content} onChange={onContent} mode={doc.kind} />
         ) : doc.kind === "word" ? (
           <WordView
             docId={doc.id}

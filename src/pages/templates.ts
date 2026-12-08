@@ -1,3 +1,4 @@
+import { pad2 as pad } from "../util/basics";
 import { dayTitle, monthName, today, weekday } from "../journal/journal";
 import { pageKey } from "./pageRef";
 
@@ -52,8 +53,6 @@ export interface TemplateVars {
   /** 現在（`{{time}}`） */
   now?: Date;
 }
-
-const pad = (n: number) => String(n).padStart(2, "0");
 
 /** 換掉範本裡的變數（不認得的照舊），並去掉頭尾的空行 */
 export function expandTemplate(text: string, vars: TemplateVars = {}): string {

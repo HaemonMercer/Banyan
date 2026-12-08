@@ -1,3 +1,4 @@
+import { searchWords } from "../util/basics";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { objectEmbed } from "../desk/docLinks";
@@ -29,7 +30,7 @@ export function SheetPicker(props: { books: SheetBook[]; onDone: (md: string | n
   const previewRef = useRef<HTMLDivElement>(null);
 
   const objects = useMemo(() => books.map((b) => sheetObjects(parseWorkbook(b.json))), [books]);
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(query);
   const hit = (s: string) => words.every((w) => s.toLowerCase().includes(w));
   /** 搜尋：活頁簿名稱或裡面的表格、圖表名稱符合的 */
   const shown = books.map((_b, i) => i).filter((i) => !words.length || hit(`${books[i].file} ${books[i].title}`) || objects[i].some((o) => hit(o.name)));

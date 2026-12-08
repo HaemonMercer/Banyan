@@ -90,10 +90,6 @@ export function idbSet(key: string, value: unknown): Promise<void> {
   return idbWrite([[key, value]]);
 }
 
-export function idbDelete(key: string): Promise<void> {
-  return idbWrite([[key, undefined]]);
-}
-
 /**
  * 請瀏覽器不要在空間不夠時清掉這個網站的資料（快取裡可能有還沒送上去的修改）。
  * 瀏覽器不一定答應（Chrome 看使用情況，Safari 不支援）；回傳現在是不是受保護的。

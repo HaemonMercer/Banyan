@@ -1,3 +1,4 @@
+import { baseName } from "../util/basics";
 import { useEffect, useRef } from "react";
 import { importMediaPath, saveMedia } from "../editor/media";
 import { isDesktop } from "./platform";
@@ -17,8 +18,6 @@ export interface DroppedFile {
 }
 
 export type DropHandler = (files: DroppedFile[], x: number, y: number) => void;
-
-const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
 export const pathFile = (path: string): DroppedFile => ({ name: baseName(path), type: "", save: () => importMediaPath(path) });
 export const webFile = (file: File): DroppedFile => ({ name: file.name, type: file.type, save: () => saveMedia(file) });

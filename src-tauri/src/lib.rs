@@ -37,7 +37,7 @@ fn in_install_dir(dir: &Path) -> bool {
 const SHARED_ID: &str = if tauri::is_dev() { "com.banyan.test" } else { "com.banyan" };
 
 fn settings_file(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(app.path().config_dir().map_err(|e| e.to_string())?.join(SHARED_ID).join("settings.json"))
+    git::config_file(app, "settings.json")
 }
 
 fn default_root(app: &AppHandle) -> Result<PathBuf, String> {
@@ -192,11 +192,6 @@ async fn tailscale_peers() -> Vec<String> {
     .unwrap_or_default()
 }
 
-#[tauri::command]
-fn media_list(app: AppHandle) -> Result<Vec<String>, String> {
-    data::media_list(&data_root(&app)?)
-}
-
 /// media 資料夾的絕對路徑（前端用來組 asset 網址）。
 #[tauri::command]
 fn media_dir(app: AppHandle) -> Result<String, String> {
@@ -243,16 +238,6 @@ fn media_finish(app: AppHandle, id: String, ext: String) -> Result<String, Strin
     data::media_finish(&data_root(&app)?, &id, &ext)
 }
 
-#[tauri::command]
-fn media_cancel(app: AppHandle, id: String) -> Result<(), String> {
-    data::media_cancel(&data_root(&app)?, &id)
-}
-
-#[tauri::command]
-fn media_size(app: AppHandle, name: String) -> Result<u64, String> {
-    data::media_size(&data_root(&app)?, &name)
-}
-
 /// 讀媒體檔的一段（原始位元組，上傳到 Vault 用；asset protocol 一次只給 1000 KB）
 #[tauri::command(async)]
 fn media_read(app: AppHandle, name: String, offset: u64, len: u64) -> Result<tauri::ipc::Response, String> {
@@ -263,79 +248,54 @@ fn media_read(app: AppHandle, name: String, offset: u64, len: u64) -> Result<tau
 //
 // 規則都在 data.rs，這裡只換成目前的資料夾。
 
-#[tauri::command]
-fn journal_list(app: AppHandle) -> Result<Vec<String>, String> {
-    data::journal_list(&data_root(&app)?)
+/// 只把資料夾換成目前的、其他參數原樣交給 `data::同名函式` 的指令：一行一個「名稱(參數) -> 回傳」。
+/// 規則都在 banyan-core 的 data.rs；新的資料指令在這裡加一行，再加進 `run()` 的 `generate_handler!`。
+macro_rules! data_commands {
+    ($( $(#[$doc:meta])* $name:ident($($arg:ident: $ty:ty),*) -> $ret:ty; )*) => {$(
+        $(#[$doc])*
+        #[tauri::command]
+        fn $name(app: AppHandle $(, $arg: $ty)*) -> Result<$ret, String> {
+            data::$name(&data_root(&app)? $(, &$arg)*)
+        }
+    )*};
 }
 
-#[tauri::command]
-fn journal_read(app: AppHandle, date: String) -> Result<String, String> {
-    data::journal_read(&data_root(&app)?, &date)
-}
-
-#[tauri::command]
-fn journal_write(app: AppHandle, date: String, content: String) -> Result<(), String> {
-    data::journal_write(&data_root(&app)?, &date, &content)
-}
-
-#[tauri::command]
-fn item_board_list(app: AppHandle) -> Result<Vec<String>, String> {
-    data::item_board_list(&data_root(&app)?)
-}
-
-#[tauri::command]
-fn item_board_read(app: AppHandle, id: String) -> Result<String, String> {
-    data::item_board_read(&data_root(&app)?, &id)
-}
-
-#[tauri::command]
-fn item_board_write(app: AppHandle, id: String, content: String) -> Result<(), String> {
-    data::item_board_write(&data_root(&app)?, &id, &content)
-}
-
-#[tauri::command]
-fn catalog_board_list(app: AppHandle) -> Result<Vec<String>, String> {
-    data::catalog_board_list(&data_root(&app)?)
-}
-
-#[tauri::command]
-fn catalog_board_read(app: AppHandle, id: String) -> Result<String, String> {
-    data::catalog_board_read(&data_root(&app)?, &id)
-}
-
-#[tauri::command]
-fn catalog_board_write(app: AppHandle, id: String, content: String) -> Result<(), String> {
-    data::catalog_board_write(&data_root(&app)?, &id, &content)
-}
-
-#[tauri::command]
-fn day_board_list(app: AppHandle) -> Result<Vec<String>, String> {
-    data::day_board_list(&data_root(&app)?)
-}
-
-#[tauri::command]
-fn day_board_read(app: AppHandle, date: String) -> Result<String, String> {
-    data::day_board_read(&data_root(&app)?, &date)
-}
-
-#[tauri::command]
-fn day_board_write(app: AppHandle, date: String, content: String) -> Result<(), String> {
-    data::day_board_write(&data_root(&app)?, &date, &content)
-}
-
-#[tauri::command]
-fn page_list(app: AppHandle) -> Result<Vec<String>, String> {
-    data::page_list(&data_root(&app)?)
-}
-
-#[tauri::command]
-fn page_read(app: AppHandle, name: String) -> Result<String, String> {
-    data::page_read(&data_root(&app)?, &name)
-}
-
-#[tauri::command]
-fn page_write(app: AppHandle, name: String, content: String) -> Result<(), String> {
-    data::page_write(&data_root(&app)?, &name, &content)
+data_commands! {
+    media_list() -> Vec<String>;
+    media_cancel(id: String) -> ();
+    media_size(name: String) -> u64;
+    journal_list() -> Vec<String>;
+    journal_read(date: String) -> String;
+    journal_write(date: String, content: String) -> ();
+    item_board_list() -> Vec<String>;
+    item_board_read(id: String) -> String;
+    item_board_write(id: String, content: String) -> ();
+    catalog_board_list() -> Vec<String>;
+    catalog_board_read(id: String) -> String;
+    catalog_board_write(id: String, content: String) -> ();
+    day_board_list() -> Vec<String>;
+    day_board_read(date: String) -> String;
+    day_board_write(date: String, content: String) -> ();
+    page_list() -> Vec<String>;
+    page_read(name: String) -> String;
+    page_write(name: String, content: String) -> ();
+    desk_list() -> Vec<String>;
+    desk_read(name: String) -> String;
+    desk_write(name: String, content: String) -> ();
+    desk_rename(from: String, to: String) -> ();
+    desk_template_list() -> Vec<String>;
+    desk_template_read(name: String) -> String;
+    desk_template_write(name: String, content: String) -> ();
+    history_read(kind: String, key: String, file: String) -> String;
+    history_write(kind: String, key: String, file: String, content: String) -> ();
+    drawer_read() -> String;
+    drawer_write(content: String) -> ();
+    prefs_read() -> String;
+    prefs_write(content: String) -> ();
+    styles_read() -> String;
+    styles_write(content: String) -> ();
+    predict_model_read(lang: String) -> String;
+    predict_model_write(lang: String, content: String) -> ();
 }
 
 /// Banyan Git 的提交筆記（`git/notes/`）全部讀出來：`{ remote: { 遠端: 內容 }, local: { 本機路徑: 內容 } }`
@@ -358,71 +318,6 @@ fn git_note_files(app: AppHandle) -> Result<serde_json::Value, String> {
 fn git_note_write(app: AppHandle, key: String, local: bool, content: String) -> Result<(), String> {
     let root = data_root(&app)?;
     if local { data::git_local_note_write(&root, &key, &content) } else { data::git_note_write(&root, &key, &content) }
-}
-
-#[tauri::command]
-fn desk_list(app: AppHandle) -> Result<Vec<String>, String> {
-    data::desk_list(&data_root(&app)?)
-}
-
-#[tauri::command]
-fn desk_read(app: AppHandle, name: String) -> Result<String, String> {
-    data::desk_read(&data_root(&app)?, &name)
-}
-
-#[tauri::command]
-fn desk_write(app: AppHandle, name: String, content: String) -> Result<(), String> {
-    data::desk_write(&data_root(&app)?, &name, &content)
-}
-
-#[tauri::command]
-fn desk_rename(app: AppHandle, from: String, to: String) -> Result<(), String> {
-    data::desk_rename(&data_root(&app)?, &from, &to)
-}
-
-#[tauri::command]
-fn desk_template_list(app: AppHandle) -> Result<Vec<String>, String> {
-    data::desk_template_list(&data_root(&app)?)
-}
-
-#[tauri::command]
-fn desk_template_read(app: AppHandle, name: String) -> Result<String, String> {
-    data::desk_template_read(&data_root(&app)?, &name)
-}
-
-#[tauri::command]
-fn desk_template_write(app: AppHandle, name: String, content: String) -> Result<(), String> {
-    data::desk_template_write(&data_root(&app)?, &name, &content)
-}
-
-#[tauri::command]
-fn history_read(app: AppHandle, kind: String, key: String, file: String) -> Result<String, String> {
-    data::history_read(&data_root(&app)?, &kind, &key, &file)
-}
-
-#[tauri::command]
-fn history_write(app: AppHandle, kind: String, key: String, file: String, content: String) -> Result<(), String> {
-    data::history_write(&data_root(&app)?, &kind, &key, &file, &content)
-}
-
-#[tauri::command]
-fn drawer_read(app: AppHandle) -> Result<String, String> {
-    data::drawer_read(&data_root(&app)?)
-}
-
-#[tauri::command]
-fn drawer_write(app: AppHandle, content: String) -> Result<(), String> {
-    data::drawer_write(&data_root(&app)?, &content)
-}
-
-#[tauri::command]
-fn prefs_read(app: AppHandle) -> Result<String, String> {
-    data::prefs_read(&data_root(&app)?)
-}
-
-#[tauri::command]
-fn prefs_write(app: AppHandle, content: String) -> Result<(), String> {
-    data::prefs_write(&data_root(&app)?, &content)
 }
 
 // ─── 三個 App 同時開著：監看資料夾 ───────────────────────────────
@@ -493,39 +388,6 @@ fn open_app(app: AppHandle, target: String, view: String) -> Result<(), String> 
     }
     let url = format!("banyan-{target}://open?view={}", percent_encode(&view));
     app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
-}
-
-/// 網址參數用的編碼（英數與 -_.~ 以外的位元組都寫成 %XX）
-fn percent_encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
-
-#[tauri::command]
-fn styles_read(app: AppHandle) -> Result<String, String> {
-    data::styles_read(&data_root(&app)?)
-}
-
-#[tauri::command]
-fn styles_write(app: AppHandle, content: String) -> Result<(), String> {
-    data::styles_write(&data_root(&app)?, &content)
-}
-
-#[tauri::command]
-fn predict_model_read(app: AppHandle, lang: String) -> Result<String, String> {
-    data::predict_model_read(&data_root(&app)?, &lang)
-}
-
-#[tauri::command]
-fn predict_model_write(app: AppHandle, lang: String, content: String) -> Result<(), String> {
-    data::predict_model_write(&data_root(&app)?, &lang, &content)
 }
 
 // ─── 字預測：使用者自己的文本（只有桌面版能選本機資料夾） ──────────

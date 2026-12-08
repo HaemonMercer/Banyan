@@ -1,3 +1,5 @@
+import { loadJson, saveJson } from "./util/prefs";
+import { errorMessage } from "./util/basics";
 import { loadStyles, setRewriteDocs, setStylesText, stylesText, subscribeStyles } from "./desk/styleLibrary";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { countWords } from "./editor/words";
@@ -24,12 +26,10 @@ import {
   renameFileTargets,
   forgetTarget,
   isFavorite,
-  loadJson,
   loadTargets,
   loadTheme,
   pushRecent,
   RECENTS_KEY,
-  saveJson,
   sameTarget,
   SIDEBAR_KEY,
   targetKey,
@@ -41,9 +41,8 @@ import {
 import { matchShortcut, type ShortcutAction } from "./shell/shortcuts";
 import { Sidebar } from "./shell/Sidebar";
 import { ShortcutHelp } from "./shell/ShortcutHelp";
-import { setDrawerLibrary, setImagePicker, type PickedImage, type PickOptions } from "./drawer/drawerImages";
-import { useDocs } from "./journal/useJournals";
-import { APPEND_EVENT, appendItems, type AppendRequest } from "./bujo/tasks";
+import { setImagePicker, type PickedImage, type PickOptions } from "./drawer/drawerImages";
+import { useDocs, type Docs } from "./journal/useJournals";
 import { allPages, type Source } from "./pages/refIndex";
 import { Backlinks } from "./pages/Backlinks";
 import { OPEN_PAGE_EVENT, openPage, setPageNames } from "./pages/pageRef";
@@ -171,21 +170,21 @@ function App() {
   useEffect(() => {
     if (lazy) void storageInfo().then((s) => initVaultIndex(s?.dir ?? ""), () => initVaultIndex(""));
   }, [lazy]);
-  const journalStore = useMemo(() => (lazy ? vaultDocStore("journals", localStores.journals) : localStores.journals), [lazy, localStores]);
-  const pageStore = useMemo(() => (lazy ? vaultDocStore("pages", localStores.pages) : localStores.pages), [lazy, localStores]);
+  const stores = useMemo(() => {
+    const wrap = (kind: keyof typeof localStores) => (lazy ? vaultDocStore(kind, localStores[kind]) : localStores[kind]);
+    return { journals: wrap("journals"), pages: wrap("pages"), desk: wrap("desk"), dayboards: wrap("dayboards") };
+  }, [lazy, localStores]);
   // 版本歷史：每次存檔後記錄（同一段編輯合併成一個版本）
   const logs = useMemo(() => {
     const f = defaultHistoryFiles();
     return { journals: new VersionLog("journals", f), pages: new VersionLog("pages", f), desk: new VersionLog("desk", f) };
   }, []);
   const [history, setHistory] = useState(false);
-  const journals = useDocs(journalStore, (k, c, p) => void logs.journals.record(k, c, p), MERGE.journals);
-  const pages = useDocs(pageStore, (k, c, p) => void logs.pages.record(k, c, p), MERGE.pages);
-  const deskStore = useMemo(() => (lazy ? vaultDocStore("desk", localStores.desk) : localStores.desk), [lazy, localStores]);
-  const files = useDocs(deskStore, (k, c, p) => void logs.desk.record(k, c, p), MERGE.desk);
+  const journals = useDocs(stores.journals, (k, c, p) => void logs.journals.record(k, c, p), MERGE.journals);
+  const pages = useDocs(stores.pages, (k, c, p) => void logs.pages.record(k, c, p), MERGE.pages);
+  const files = useDocs(stores.desk, (k, c, p) => void logs.desk.record(k, c, p), MERGE.desk);
   // 日記每一天的白板（journals/boards/，鍵是日期）
-  const dayBoardStore = useMemo(() => (lazy ? vaultDocStore("dayboards", localStores.dayboards) : localStores.dayboards), [lazy, localStores]);
-  const dayBoards = useDocs(dayBoardStore, undefined, MERGE.dayboards);
+  const dayBoards = useDocs(stores.dayboards, undefined, MERGE.dayboards);
   const drawerStore = useMemo(defaultDrawerStore, []);
   const drawer = useDocs(drawerStore, undefined, MERGE.drawer);
   // Drawer 條目的白板（drawer/boards/，鍵是條目的 id；不多，整份同步）
@@ -242,20 +241,14 @@ function App() {
   // 三個 App 互相交接（桌面版的深層連結，`shell/appLink.ts`）
   useEffect(() => installAppLinks(navigate), [navigate]);
   // 別的 App 改了資料夾裡的文件：重新讀那幾份（`shell/dataWatch.ts`）
-  const watched = useRef({ journals, pages, dayBoards, files, drawer, itemBoards, catalogBoards });
-  watched.current = { journals, pages, dayBoards, files, drawer, itemBoards, catalogBoards };
+  const watched = useRef<Record<string, Docs>>({});
+  watched.current = { journals, pages, dayboards: dayBoards, desk: files, itemboards: itemBoards, catalogboards: catalogBoards, drawer };
   useEffect(
     () =>
       onDataChanged((docs) => {
-        const w = watched.current;
         for (const d of docs) {
-          if (d.kind === "journals") w.journals.refresh(d.key);
-          else if (d.kind === "pages") w.pages.refresh(d.key);
-          else if (d.kind === "dayboards") w.dayBoards.refresh(d.key);
-          else if (d.kind === "itemboards") w.itemBoards.refresh(d.key);
-          else if (d.kind === "catalogboards") w.catalogBoards.refresh(d.key);
-          else if (d.kind === "desk") w.files.refresh(d.key);
-          else if (d.kind === "drawer") w.drawer.refresh(LIBRARY);
+          if (d.kind === "drawer") watched.current.drawer.refresh(LIBRARY);
+          else if (d.kind in watched.current) watched.current[d.kind].refresh(d.key);
           else if (d.kind === "styles") reloadStyles();
           else if (d.kind === "prefs") void reloadSharedPrefs();
         }
@@ -295,7 +288,6 @@ function App() {
   const library = useMemo(() => parseLibrary(libraryJson ?? ""), [libraryJson]);
   const libraryItems = library.items;
   // 編輯器、Word、簡報的「插入圖片」對話框（`drawer/drawerImages.ts`、`ImagePicker.tsx`）
-  useEffect(() => setDrawerLibrary(library), [library]);
   const [imagePick, setImagePick] = useState<{ opts: PickOptions; done: (list: PickedImage[]) => void } | null>(null);
   useEffect(() => {
     setImagePicker((opts) => new Promise((done) => setImagePick({ opts, done })));
@@ -532,8 +524,8 @@ function App() {
   const templateSource = useDocSource(fileTemplates);
   const itemBoardSource = useDocSource(itemBoards);
   const catalogBoardSource = useDocSource(catalogBoards);
-  const allLoaded =
-    libraryLoaded && journals.ready && pages.ready && dayBoards.ready && files.ready && fileTemplates.ready && itemBoards.ready && catalogBoards.ready;
+  const synced = [journals, pages, dayBoards, files, fileTemplates, itemBoards, catalogBoards];
+  const allLoaded = libraryLoaded && synced.every((d) => d.ready);
   useEffect(() => {
     if (!allLoaded) return;
     let stop: (() => void) | null = null;
@@ -575,7 +567,8 @@ function App() {
   // 資料改了：幾秒後同步
   useEffect(() => {
     if (allLoaded) vaultDataChanged();
-  }, [allLoaded, libraryJson, journals.contents, pages.contents, dayBoards.contents, files.contents, fileTemplates.contents, itemBoards.contents, catalogBoards.contents]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allLoaded, libraryJson, ...synced.map((d) => d.contents)]);
   useEffect(() => {
     const off = subscribeStyles(vaultDataChanged);
     return () => void off();
@@ -807,17 +800,6 @@ function App() {
     window.addEventListener(CATALOG_EVENT, open);
     return () => window.removeEventListener(CATALOG_EVENT, open);
   }, [navigate]);
-
-  // 排程：把任務加到那天日記的最後面
-  const { modify } = journals;
-  useEffect(() => {
-    const append = (e: Event) => {
-      const { date, item } = (e as CustomEvent<AppendRequest>).detail;
-      if (isDateKey(date)) modify(date, (src) => appendItems(src, [item]));
-    };
-    window.addEventListener(APPEND_EVENT, append);
-    return () => window.removeEventListener(APPEND_EVENT, append);
-  }, [modify]);
 
   /** 打開某一天；在白板分頁時換天也停在白板 */
   const openDay = (date: string) => navigate(viewOfDay(date, view));
@@ -1114,7 +1096,7 @@ function App() {
     try {
       await files.rename(from, to);
     } catch (err) {
-      return `Couldn't rename “${from}”: ${err instanceof Error ? err.message : String(err)}`;
+      return `Couldn't rename “${from}”: ${errorMessage(err)}`;
     }
     // 只差大小寫時 App 裡是同一個資料夾，不用搬
     await logs.desk.move(from, to, !hasBackend()).catch((err) => console.error("Couldn't move the version history", err));

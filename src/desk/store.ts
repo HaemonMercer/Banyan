@@ -1,6 +1,6 @@
-import { call, hasBackend } from "../shell/backend";
+import { hasBackend } from "../shell/backend";
+import { commandDocStore, localDocStore } from "../shell/docStore";
 import type { DocStore } from "../journal/useJournals";
-import type { Camera } from "./board";
 import type { FileActivity } from "./home";
 import { parsePanes, tabCount, type Panes } from "./panes";
 
@@ -10,57 +10,17 @@ import { parsePanes, tabCount, type Panes } from "./panes";
  * 用和日記、頁面相同的 `useDocs` 管理（內容是 JSON 字串）。
  */
 
-export function localDeskStore(storage: Storage, prefix = "banyan.desk."): DocStore {
-  return {
-    async list() {
-      const names: string[] = [];
-      for (let i = 0; i < storage.length; i++) {
-        const k = storage.key(i);
-        if (k?.startsWith(prefix)) names.push(k.slice(prefix.length));
-      }
-      return names.sort();
-    },
-    async read(name) {
-      return storage.getItem(prefix + name) ?? "";
-    },
-    async write(name, content) {
-      if (!content.trim()) storage.removeItem(prefix + name);
-      else storage.setItem(prefix + name, content);
-    },
-    async rename(from, to) {
-      const v = storage.getItem(prefix + from);
-      if (from === to) return;
-      if (storage.getItem(prefix + to) !== null) throw new Error(`A file named ${to} already exists`);
-      if (v !== null) storage.setItem(prefix + to, v);
-      storage.removeItem(prefix + from);
-    },
-  };
-}
+export const localDeskStore = (storage: Storage, prefix = "banyan.desk."): DocStore => localDocStore(storage, prefix, { rename: true });
 
-function tauriDeskStore(): DocStore {
-  return {
-    list: () => call<string[]>("desk_list"),
-    read: (name) => call<string>("desk_read", { name }),
-    write: (name, content) => call<void>("desk_write", { name, content }),
-    // Rust 端連版本歷史的資料夾一起搬
-    rename: (from, to) => call<void>("desk_rename", { from, to }),
-  };
-}
-
-export function defaultDeskStore(): DocStore {
-  return hasBackend() ? tauriDeskStore() : localDeskStore(window.localStorage);
-}
+/** Rust 端改名時連版本歷史的資料夾一起搬 */
+export const defaultDeskStore = (): DocStore => (hasBackend() ? commandDocStore("desk", "name", { rename: true }) : localDeskStore(window.localStorage));
 
 /** 使用者存的 Desk 檔案範本（`desk/templates/名稱.json`，`deskTemplates.ts`） */
-export function defaultDeskTemplateStore(): DocStore {
-  return hasBackend()
-    ? {
-        list: () => call<string[]>("desk_template_list"),
-        read: (name) => call<string>("desk_template_read", { name }),
-        write: (name, content) => call<void>("desk_template_write", { name, content }),
-      }
-    : localDeskStore(window.localStorage, "banyan.deskTemplate.");
-}
+export const defaultDeskTemplateStore = (): DocStore => boardStore("desk_template", "name", "banyan.deskTemplate.");
+
+/** 白板這類 JSON 文件的儲存（每天的白板、Catalog、條目的白板、範本）：localStorage 那邊和 Desk 檔案一樣可以搬鍵 */
+export const boardStore = (cmd: string, arg: string, prefix: string): DocStore =>
+  hasBackend() ? commandDocStore(cmd, arg) : localDeskStore(window.localStorage, prefix);
 
 /* ─── 個人瀏覽狀態（不寫進檔案）：白板上次的畫面位置、Dock 上次開的文件 ─── */
 
@@ -109,23 +69,8 @@ export function saveCollapsed(name: string, ids: string[]): void {
   }
 }
 
-export function loadCamera(name: string): Camera | null {
-  try {
-    const v = JSON.parse(localStorage.getItem(CAM_PREFIX + name) ?? "null");
-    if (v && [v.x, v.y, v.zoom].every((n) => typeof n === "number" && Number.isFinite(n)) && v.zoom > 0) return v;
-  } catch {
-    /* 沒有就重新置中 */
-  }
-  return null;
-}
-
-export function saveCamera(name: string, cam: Camera): void {
-  try {
-    localStorage.setItem(CAM_PREFIX + name, JSON.stringify(cam));
-  } catch {
-    /* 記不住也沒關係 */
-  }
-}
+/** 白板畫面位置的 localStorage 鍵（`camera.ts` 的 `useCanvasCamera`） */
+export const deskCameraKey = (name: string) => CAM_PREFIX + name;
 
 export function loadDockDoc(name: string): string | null {
   try {

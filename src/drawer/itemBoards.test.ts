@@ -1,6 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { addSection, cardCites, emptyBoard, parseBoard, sectionCites, serializeBoard, type Board, type Card } from "../desk/board";
-import { fileSections, filedKey, filedSections, placedKey, itemBoardContent, parseItemBoard, removedSources, restoreCards, sectionOf } from "./itemBoards";
+import { newMap } from "../desk/mindmap";
+import {
+  applyLinkedEdits,
+  fileSections,
+  filedKey,
+  filedSections,
+  placedKey,
+  itemBoardContent,
+  linkedEdits,
+  parseItemBoard,
+  removedSources,
+  restoreCards,
+  sectionOf,
+} from "./itemBoards";
 
 const note = (id: string, x: number, y: number, text = id, cites?: string[]): Card => ({ id, ref: { kind: "note" }, x, y, w: 200, h: 100, color: null, text, ...(cites ? { cites } : {}) });
 
@@ -244,5 +257,112 @@ describe("條目的白板", () => {
     const b = parseBoard({ cards: [{ id: "q", ref: { kind: "daysection", date: "2026-12-01", section: "s1" } }] });
     expect(parseBoard(serializeBoard(b)).cards.map((c) => c.ref)).toEqual([{ kind: "daysection", date: "2026-12-01", section: "s1" }]);
     expect(parseBoard({ cards: [{ id: "q", ref: { kind: "daysection", date: "bad", section: "s1" } }] }).cards).toEqual([]);
+  });
+});
+
+describe("區段裡的其他組件：裡面的區段、心智圖", () => {
+  /** s1（引用 smith2020）裡有卡片 a、b，一個區段 inner（整個在裡面），一張心智圖 m1（中心主題在裡面）；外面還有一張心智圖 m2 */
+  function richDay(): Board {
+    const b = dayBoard();
+    const map = (id: string, x: number, y: number, text: string) => ({ ...newMap(x, y, 2), id, root: { ...newMap(x, y, 2).root, text } });
+    return {
+      ...b,
+      sections: [...b.sections, { id: "inner", title: "Inner", x: 10, y: 120, w: 240, h: 170, color: null }],
+      maps: [map("m1", 300, 200, "Idea"), map("m2", 3000, 0, "Elsewhere")],
+    };
+  }
+  const days = () => ({ "2026-12-01": serializeBoard(richDay()) });
+
+  it("找出區段裡的區段與心智圖（外面的不算）", () => {
+    const [f] = filedSections(days(), "smith2020");
+    expect(f.cards.map((c) => c.id)).toEqual(["a", "b"]);
+    expect(f.sections.map((s) => s.id)).toEqual(["inner"]);
+    expect(f.maps.map((m) => m.id)).toEqual(["m1"]);
+  });
+
+  it("照原本的相對位置放上來，是連著那天原本那個的複本（links），記進 filed；再放一次沒有要改的", () => {
+    const d = days();
+    const next = fileSections({ board: emptyBoard(), filed: [] }, filedSections(d, "smith2020"), d)!;
+    const a = next.board.cards.find((c) => c.ref.kind === "daycard" && c.ref.card === "a")!;
+    const inner = next.board.sections[0];
+    const m = next.board.maps[0];
+    expect(inner.title).toBe("Inner");
+    expect(m.root.text).toBe("Idea");
+    // 相對位置不變
+    expect([inner.x - a.x, inner.y - a.y]).toEqual([10 - 20, 120 - 60]);
+    expect([m.x - a.x, m.y - a.y]).toEqual([300 - 20, 200 - 60]);
+    expect(next.links).toEqual({ [inner.id]: filedKey("2026-12-01", "inner"), [m.id]: filedKey("2026-12-01", "m1") });
+    expect(next.filed).toContain(placedKey("2026-12-01", "s1", "inner"));
+    expect(next.filed).toContain(placedKey("2026-12-01", "s1", "m1"));
+    expect(fileSections(next, filedSections(d, "smith2020"), d)).toBeNull();
+    // 存檔讀回來 links 還在
+    expect(parseItemBoard(itemBoardContent(next.board, next.filed, next.links)).links).toEqual(next.links);
+  });
+
+  it("後來才放進區段的心智圖：照相對位置放在同一組旁邊", () => {
+    const first = { "2026-12-01": serializeBoard(dayBoard()) };
+    const one = fileSections({ board: emptyBoard(), filed: [] }, filedSections(first, "smith2020"), first)!;
+    const d = days();
+    const two = fileSections(one, filedSections(d, "smith2020"), d)!;
+    const a = two.board.cards.find((c) => c.ref.kind === "daycard" && c.ref.card === "a")!;
+    expect([two.board.maps[0].x - a.x, two.board.maps[0].y - a.y]).toEqual([280, 140]);
+  });
+
+  it("那天改了跟著改（位置不動）；那天刪掉了就拿掉，連結與 filed 一起拿掉", () => {
+    const d = days();
+    const placed = fileSections({ board: emptyBoard(), filed: [] }, filedSections(d, "smith2020"), d)!;
+    const moved = { ...placed.board, maps: placed.board.maps.map((m) => ({ ...m, x: m.x + 500 })) };
+    const day = richDay();
+    const changed = {
+      ...day,
+      sections: day.sections.map((s) => (s.id === "inner" ? { ...s, title: "Renamed", color: "blue" as const } : s)),
+      maps: day.maps.map((m) => (m.id === "m1" ? { ...m, root: { ...m.root, text: "Better idea" } } : m)),
+    };
+    const d2 = { "2026-12-01": serializeBoard(changed) };
+    const synced = fileSections({ ...placed, board: moved }, filedSections(d2, "smith2020"), d2)!;
+    expect(synced.board.sections[0].title).toBe("Renamed");
+    expect(synced.board.sections[0].color).toBe("blue");
+    expect(synced.board.maps[0].root.text).toBe("Better idea");
+    expect(synced.board.maps[0].x).toBe(moved.maps[0].x);
+    // 刪掉心智圖
+    const d3 = { "2026-12-01": serializeBoard({ ...changed, maps: changed.maps.filter((m) => m.id !== "m1") }) };
+    const gone = fileSections(synced, filedSections(d3, "smith2020"), d3)!;
+    expect(gone.board.maps).toEqual([]);
+    expect(Object.values(gone.links!)).toEqual([filedKey("2026-12-01", "inner")]);
+    expect(gone.filed).not.toContain(placedKey("2026-12-01", "s1", "m1"));
+  });
+
+  it("這裡改了寫回那天（名稱、主題；位置不寫回）", () => {
+    const d = days();
+    const placed = fileSections({ board: emptyBoard(), filed: [] }, filedSections(d, "smith2020"), d)!;
+    const next = {
+      ...placed.board,
+      sections: placed.board.sections.map((s) => ({ ...s, title: "From item", x: s.x + 99 })),
+      maps: placed.board.maps.map((m) => ({ ...m, x: m.x + 99, root: { ...m.root, text: "Edited here" } })),
+    };
+    const edits = linkedEdits(placed.board, next, placed.links);
+    expect(edits.map((e) => e.date)).toEqual(["2026-12-01", "2026-12-01"]);
+    const base = richDay();
+    const day = applyLinkedEdits(base, edits);
+    expect(day.sections.find((s) => s.id === "inner")).toMatchObject({ title: "From item", x: 10 });
+    expect(day.maps.find((m) => m.id === "m1")).toMatchObject({ x: 300, root: { text: "Edited here" } });
+    // 只動位置：不用寫回
+    expect(linkedEdits(placed.board, { ...placed.board, maps: placed.board.maps.map((m) => ({ ...m, x: 0 })) }, placed.links)).toEqual([]);
+    const same = richDay();
+    expect(applyLinkedEdits(same, [])).toBe(same);
+  });
+
+  it("條目白板上刪掉連著的心智圖：對到那天的原本那個；復原放回去", () => {
+    const d = days();
+    const placed = fileSections({ board: emptyBoard(), filed: [] }, filedSections(d, "smith2020"), d)!;
+    const after = { ...placed.board, maps: [] };
+    const r = removedSources(placed.board, after, placed.filed, d, placed.links);
+    expect(r.sources).toEqual([{ date: "2026-12-01", card: "m1" }]);
+    expect(r.drop).toEqual([placedKey("2026-12-01", "s1", "m1")]);
+    // 沒有 links（使用者自己放的複本）不算
+    expect(removedSources(placed.board, after, placed.filed, d).sources).toEqual([]);
+    const back = restoreCards(after, [], [], { maps: placed.board.maps, sections: placed.board.sections });
+    expect(back.maps.map((m) => m.id)).toEqual(placed.board.maps.map((m) => m.id));
+    expect(back.sections.length).toBe(1);
   });
 });

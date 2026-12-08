@@ -11,6 +11,7 @@
  * - 電子書（EPUB、MOBI／AZW／AZW3、FB2、CBZ）：`ebook.ts`，`BookView.tsx` 顯示。
  * - 其他副檔名：內容看起來是文字（`looksText`）就當純文字顯示。
  */
+import { escapeAttr as esc, extOf } from "../util/basics";
 import { normLang } from "../editor/codeHighlight";
 
 export type PreviewKind =
@@ -32,7 +33,6 @@ export type PreviewKind =
   | "ebook"
   | "other";
 
-const extOf = (name: string) => (/\.([^./\\]+)$/.exec(name)?.[1] ?? "").toLowerCase();
 
 /** 檔名是不是電子書（EPUB、Kindle、FictionBook 含 `.fb2.zip`、漫畫 .cbz；`ebook.ts` 讀） */
 export function isEbook(name: string): boolean {
@@ -160,7 +160,6 @@ function parseXml(files: Map<string, Uint8Array>, path: string): Document | null
   return d.getElementsByTagName("parsererror").length ? null : d;
 }
 
-const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const kids = (el: Element, ns: string, tag: string) => [...el.children].filter((c) => c.namespaceURI === ns && c.localName === tag);
 const kid = (el: Element | undefined, ns: string, tag: string) => (el ? kids(el, ns, tag)[0] : undefined);
 const wAttr = (el: Element | undefined, name: string) => el?.getAttributeNS(W, name) ?? el?.getAttribute(`w:${name}`) ?? null;

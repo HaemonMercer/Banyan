@@ -9,6 +9,35 @@ import { alertDialog } from "../ui/dialogs";
  * App 只 import 這裡，才不會把整個 Desk、Drawer 拉進每個 App 的主程式。樣式在 `shell.css`。
  */
 
+/* ─── 頂端列的分頁切換 ─── */
+
+type SwitchItem<T> = [tab: T, label: string, icon: ReactNode];
+interface SwitchProps<T> {
+  tab: T;
+  onTab: (t: T) => void;
+}
+
+/** 只有圖示的分段按鈕，放在 App 頂端列的標題後面（名稱在提示裡，Alt+D 輪流換）；每一區的切換都是它 */
+function TabSwitch<T extends string>(props: SwitchProps<T> & { label: string; items: SwitchItem<T>[] }) {
+  return (
+    <div className="desk-switch" role="tablist" aria-label={props.label}>
+      {props.items.map(([t, label, icon]) => (
+        <button
+          key={t}
+          className={props.tab === t ? "on" : ""}
+          role="tab"
+          aria-selected={props.tab === t}
+          aria-label={label}
+          title={`${label} (Alt+D to switch)`}
+          onClick={() => props.onTab(t)}
+        >
+          {icon}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /* ─── 日記：Journal／Whiteboard ─── */
 
 /**
@@ -18,26 +47,11 @@ export type DayTab = "journal" | "board";
 
 export const nextDayTab = (t: DayTab): DayTab => (t === "journal" ? "board" : "journal");
 
-export function DaySwitch(props: { tab: DayTab; onTab: (t: DayTab) => void }) {
-  const item = (t: DayTab, label: string, icon: ReactNode) => (
-    <button
-      className={props.tab === t ? "on" : ""}
-      role="tab"
-      aria-selected={props.tab === t}
-      aria-label={label}
-      title={`${label} (Alt+D to switch)`}
-      onClick={() => props.onTab(t)}
-    >
-      {icon}
-    </button>
-  );
-  return (
-    <div className="desk-switch" role="tablist" aria-label="Journal or Whiteboard">
-      {item("journal", "Journal", <CalendarIcon />)}
-      {item("board", "Whiteboard", <WhiteboardIcon />)}
-    </div>
-  );
-}
+const DAY_ITEMS: SwitchItem<DayTab>[] = [
+  ["journal", "Journal", <CalendarIcon />],
+  ["board", "Whiteboard", <WhiteboardIcon />],
+];
+export const DaySwitch = (props: SwitchProps<DayTab>) => <TabSwitch {...props} label="Journal or Whiteboard" items={DAY_ITEMS} />;
 
 /* ─── Card Library：Cards／Catalogs ─── */
 
@@ -46,26 +60,11 @@ export type CardsTab = "cards" | "catalogs";
 export const nextCardsTab = (t: CardsTab): CardsTab => (t === "cards" ? "catalogs" : "cards");
 
 /** Cards／Catalogs 切換（和 `DaySwitch` 一樣只有圖示；Alt+D 輪流換） */
-export function CardsSwitch(props: { tab: CardsTab; onTab: (t: CardsTab) => void }) {
-  const item = (t: CardsTab, label: string, icon: ReactNode) => (
-    <button
-      className={props.tab === t ? "on" : ""}
-      role="tab"
-      aria-selected={props.tab === t}
-      aria-label={label}
-      title={`${label} (Alt+D to switch)`}
-      onClick={() => props.onTab(t)}
-    >
-      {icon}
-    </button>
-  );
-  return (
-    <div className="desk-switch" role="tablist" aria-label="Cards or Catalogs">
-      {item("cards", "Cards", <GalleryIcon />)}
-      {item("catalogs", "Catalogs", <CatalogIcon />)}
-    </div>
-  );
-}
+const CARDS_ITEMS: SwitchItem<CardsTab>[] = [
+  ["cards", "Cards", <GalleryIcon />],
+  ["catalogs", "Catalogs", <CatalogIcon />],
+];
+export const CardsSwitch = (props: SwitchProps<CardsTab>) => <TabSwitch {...props} label="Cards or Catalogs" items={CARDS_ITEMS} />;
 
 /* ─── Desk 檔案：Whiteboard／Dock／Tasks ─── */
 
@@ -75,27 +74,12 @@ export type DeskTab = "board" | "dock" | "tasks";
 export const nextDeskTab = (t: DeskTab): DeskTab => (t === "board" ? "dock" : t === "dock" ? "tasks" : "board");
 
 /** Whiteboard／Dock／Tasks 切換：只有圖示的分段按鈕，放在 App 頂端列的標題後面（名稱在提示裡，Alt+D 輪流換） */
-export function DeskSwitch(props: { tab: DeskTab; onTab: (t: DeskTab) => void }) {
-  const item = (t: DeskTab, label: string, icon: ReactNode) => (
-    <button
-      className={props.tab === t ? "on" : ""}
-      role="tab"
-      aria-selected={props.tab === t}
-      aria-label={label}
-      title={`${label} (Alt+D to switch)`}
-      onClick={() => props.onTab(t)}
-    >
-      {icon}
-    </button>
-  );
-  return (
-    <div className="desk-switch" role="tablist" aria-label="Whiteboard, Dock or Tasks">
-      {item("board", "Whiteboard", <WhiteboardIcon />)}
-      {item("dock", "Dock", <DeskIcon />)}
-      {item("tasks", "Tasks", <BoardIcon />)}
-    </div>
-  );
-}
+const DESK_ITEMS: SwitchItem<DeskTab>[] = [
+  ["board", "Whiteboard", <WhiteboardIcon />],
+  ["dock", "Dock", <DeskIcon />],
+  ["tasks", "Tasks", <BoardIcon />],
+];
+export const DeskSwitch = (props: SwitchProps<DeskTab>) => <TabSwitch {...props} label="Whiteboard, Dock or Tasks" items={DESK_ITEMS} />;
 
 /** 改名的文字框：Enter 或離開時確定、Esc 取消（點擊不會傳到外面的卡片） */
 export function RenameField(props: { value: string; className?: string; onDone: (name: string | null) => void }) {
@@ -165,27 +149,12 @@ export const nextDrawerTab = (t: DrawerTab): DrawerTab => DRAWER_TABS[(DRAWER_TA
 export const drawerTabOf = (v: unknown): DrawerTab => (DRAWER_TABS.includes(v as DrawerTab) ? (v as DrawerTab) : "library");
 
 /** Library／Files／Graph 切換：跟 `DeskSwitch` 一樣只有圖示，放在 App 頂端列的標題後面（Alt+D 輪流換） */
-export function DrawerSwitch(props: { tab: DrawerTab; onTab: (t: DrawerTab) => void }) {
-  const item = (t: DrawerTab, label: string, icon: ReactNode) => (
-    <button
-      className={props.tab === t ? "on" : ""}
-      role="tab"
-      aria-selected={props.tab === t}
-      aria-label={label}
-      title={`${label} (Alt+D to switch)`}
-      onClick={() => props.onTab(t)}
-    >
-      {icon}
-    </button>
-  );
-  return (
-    <div className="desk-switch" role="tablist" aria-label="Library, Files or Graph">
-      {item("library", "Library", <DrawerIcon />)}
-      {item("files", "Files", <FolderIcon />)}
-      {item("graph", "Graph", <GraphIcon />)}
-    </div>
-  );
-}
+const DRAWER_ITEMS: SwitchItem<DrawerTab>[] = [
+  ["library", "Library", <DrawerIcon />],
+  ["files", "Files", <FolderIcon />],
+  ["graph", "Graph", <GraphIcon />],
+];
+export const DrawerSwitch = (props: SwitchProps<DrawerTab>) => <TabSwitch {...props} label="Library, Files or Graph" items={DRAWER_ITEMS} />;
 
 /* ─── Git：Changes／History／Tasks／Notes ─── */
 
@@ -193,25 +162,10 @@ export const GIT_TABS: readonly GitTab[] = ["changes", "history", "tasks", "note
 export const nextGitTab = (t: GitTab): GitTab => GIT_TABS[(GIT_TABS.indexOf(t) + 1) % GIT_TABS.length];
 
 /** Banyan Git 的變更／歷史／任務切換（和 `DrawerSwitch` 一樣只有圖示；Alt+D 輪流換） */
-export function GitSwitch(props: { tab: GitTab; onTab: (t: GitTab) => void }) {
-  const item = (t: GitTab, label: string, icon: ReactNode) => (
-    <button
-      className={props.tab === t ? "on" : ""}
-      role="tab"
-      aria-selected={props.tab === t}
-      aria-label={label}
-      title={`${label} (Alt+D to switch)`}
-      onClick={() => props.onTab(t)}
-    >
-      {icon}
-    </button>
-  );
-  return (
-    <div className="desk-switch" role="tablist" aria-label="Changes, History, Tasks or Notes">
-      {item("changes", "Changes", <ListIcon />)}
-      {item("history", "History", <CommitIcon />)}
-      {item("tasks", "Tasks", <BoardIcon />)}
-      {item("notes", "Notes", <NoteIcon />)}
-    </div>
-  );
-}
+const GIT_ITEMS: SwitchItem<GitTab>[] = [
+  ["changes", "Changes", <ListIcon />],
+  ["history", "History", <CommitIcon />],
+  ["tasks", "Tasks", <BoardIcon />],
+  ["notes", "Notes", <NoteIcon />],
+];
+export const GitSwitch = (props: SwitchProps<GitTab>) => <TabSwitch {...props} label="Changes, History, Tasks or Notes" items={GIT_ITEMS} />;

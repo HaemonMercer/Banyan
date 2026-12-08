@@ -30,7 +30,7 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::app::{station_env, App, Shared, VERSION};
 use crate::auth::{self, Session};
-use crate::db::{log, now};
+use crate::db::{log, now, rows};
 use crate::error::{Error, R, bad, conflict, forbidden, internal, not_found};
 use crate::hub::Person;
 use crate::protocol::{default_search_kinds, is_kind, kinds, pull_skip, valid_media_name};
@@ -291,17 +291,12 @@ async fn change_password(State(app): State<Shared>, Auth(se): Auth, Ip(ip): Ip, 
 }
 
 fn sessions(c: &rusqlite::Connection, user: Option<&str>) -> R<Vec<Value>> {
-    let mut st = c.prepare(
-        "SELECT substr(hash, 1, 12), user_name, device, label, ip, created_at, last_used FROM tokens WHERE ?1 IS NULL OR user_name = ?1 ORDER BY last_used DESC",
-    )?;
-    let rows = st
-        .query_map(params![user], |r| {
+    let rows = rows(c, "SELECT substr(hash, 1, 12), user_name, device, label, ip, created_at, last_used FROM tokens WHERE ?1 IS NULL OR user_name = ?1 ORDER BY last_used DESC", params![user], |r| {
             Ok(json!({
                 "id": r.get::<_, String>(0)?, "user": r.get::<_, String>(1)?, "device": r.get::<_, String>(2)?, "label": crate::web::session_label(&r.get::<_, String>(3)?),
                 "ip": r.get::<_, String>(4)?, "created_at": r.get::<_, i64>(5)?, "last_used": r.get::<_, i64>(6)?,
             }))
-        })?
-        .collect::<Result<_, _>>()?;
+        })?;
     Ok(rows)
 }
 
@@ -510,17 +505,13 @@ async fn media_link(State(app): State<Shared>, Auth(s): Auth, Path(name): Path<S
         return Err(not_found("not found"));
     }
     let token = links::sign(&app.secret, json!({ "u": s.user, "n": name }), 6 * 3_600_000);
-    Ok(Json(json!({ "url": format!("/api/v1/stream/{token}/{}", pct(&name)) })))
+    Ok(Json(json!({ "url": format!("/api/v1/stream/{token}/{}", banyan_core::data::percent_encode(&name)) })))
 }
 
 async fn stream_get(State(app): State<Shared>, Path((token, name)): Path<(String, String)>, method: Method, headers: HeaderMap) -> R<Response> {
     let claims = links::verify(&app.secret, &token).filter(|c| c["n"] == name).ok_or_else(|| forbidden("This link expired"))?;
     let user = claims["u"].as_str().unwrap_or("").to_string();
     send_media(&app, &user, &name, &method, &headers).await
-}
-
-fn pct(s: &str) -> String {
-    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
 /* ─── File Station ─── */
@@ -714,10 +705,7 @@ async fn overview(State(app): State<Shared>, Admin(_): Admin) -> R<Json<Value>> 
                 Some(t) if now() - t > 8 * 86_400_000 => notes.push(json!({ "level": "warn", "text": "The last backup is more than a week old", "page": "backup" })),
                 _ => {}
             }
-            let mut st = c.prepare("SELECT at, level, category, user_name, message FROM logs ORDER BY id DESC LIMIT 8")?;
-            let recent: Vec<Value> = st
-                .query_map([], |r| Ok(json!({ "at": r.get::<_, i64>(0)?, "level": r.get::<_, String>(1)?, "category": r.get::<_, String>(2)?, "user": r.get::<_, String>(3)?, "message": r.get::<_, String>(4)? })))?
-                .collect::<Result<_, _>>()?;
+            let recent: Vec<Value> = rows(c, "SELECT at, level, category, user_name, message FROM logs ORDER BY id DESC LIMIT 8", [], |r| Ok(json!({ "at": r.get::<_, i64>(0)?, "level": r.get::<_, String>(1)?, "category": r.get::<_, String>(2)?, "user": r.get::<_, String>(3)?, "message": r.get::<_, String>(4)? })))?;
             Ok(json!({
                 "name": App::server_name(c),
                 "counts": {
@@ -747,22 +735,17 @@ async fn users(State(app): State<Shared>, Admin(_): Admin) -> R<Json<Value>> {
     let rows = app
         .db
         .run(|c| {
-            let mut st = c.prepare(
-                "SELECT u.name, u.is_admin, u.disabled, u.email, u.description, u.created_at,
+            let mut rows: Vec<Value> = rows(c, "SELECT u.name, u.is_admin, u.disabled, u.email, u.description, u.created_at,
                         (SELECT count(*) FROM records r WHERE r.user_name = u.name AND NOT r.deleted),
                         (SELECT count(*) FROM tokens t WHERE t.user_name = u.name),
                         (SELECT max(last_used) FROM tokens t WHERE t.user_name = u.name)
-                   FROM users u ORDER BY u.name",
-            )?;
-            let mut rows: Vec<Value> = st
-                .query_map([], |r| {
+                   FROM users u ORDER BY u.name", [], |r| {
                     Ok(json!({
                         "name": r.get::<_, String>(0)?, "admin": r.get::<_, i64>(1)? != 0, "disabled": r.get::<_, i64>(2)? != 0,
                         "email": r.get::<_, String>(3)?, "description": r.get::<_, String>(4)?, "created_at": r.get::<_, i64>(5)?,
                         "records": r.get::<_, i64>(6)?, "devices": r.get::<_, i64>(7)?, "last_seen": r.get::<_, Option<i64>>(8)?,
                     }))
-                })?
-                .collect::<Result<_, _>>()?;
+                })?;
             for u in rows.iter_mut() {
                 let name = u["name"].as_str().unwrap_or("").to_string();
                 u["groups"] = json!(storage::groups_of(c, &name)?);
@@ -852,16 +835,12 @@ async fn groups(State(app): State<Shared>, Admin(_): Admin) -> R<Json<Value>> {
     let rows = app
         .db
         .run(|c| {
-            let mut st = c.prepare("SELECT name, description, created_at FROM groups ORDER BY name")?;
-            let mut rows: Vec<Value> = st
-                .query_map([], |r| Ok(json!({ "name": r.get::<_, String>(0)?, "description": r.get::<_, String>(1)?, "created_at": r.get::<_, i64>(2)? })))?
-                .collect::<Result<_, _>>()?;
-            for g in rows.iter_mut() {
-                let mut st = c.prepare("SELECT user_name FROM group_members WHERE group_name = ?1 ORDER BY user_name")?;
-                let members: Vec<String> = st.query_map([g["name"].as_str().unwrap_or("")], |r| r.get(0))?.collect::<Result<_, _>>()?;
+            let mut groups: Vec<Value> = rows(c, "SELECT name, description, created_at FROM groups ORDER BY name", [], |r| Ok(json!({ "name": r.get::<_, String>(0)?, "description": r.get::<_, String>(1)?, "created_at": r.get::<_, i64>(2)? })))?;
+            for g in groups.iter_mut() {
+                let members: Vec<String> = rows(c, "SELECT user_name FROM group_members WHERE group_name = ?1 ORDER BY user_name", [g["name"].as_str().unwrap_or("")], |r| r.get(0))?;
                 g["members"] = json!(members);
             }
-            Ok(rows)
+            Ok(groups)
         })
         .await?;
     Ok(Json(json!({ "groups": rows })))
@@ -941,14 +920,11 @@ async fn devices(State(app): State<Shared>, Admin(_): Admin) -> R<Json<Value>> {
                 let mut st = c.prepare("SELECT user_name, coalesce(max(rev), 0) FROM records GROUP BY 1")?;
                 st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?
             };
-            let mut st = c.prepare("SELECT user_name, device, name, last_seen, synced_to FROM devices ORDER BY last_seen DESC")?;
-            let rows: Vec<Value> = st
-                .query_map([], |r| {
+            let rows: Vec<Value> = rows(c, "SELECT user_name, device, name, last_seen, synced_to FROM devices ORDER BY last_seen DESC", [], |r| {
                     let user: String = r.get(0)?;
                     let synced: i64 = r.get(4)?;
                     Ok(json!({ "user": user, "device": r.get::<_, String>(1)?, "name": r.get::<_, String>(2)?, "last_seen": r.get::<_, i64>(3)?, "synced_to": synced, "behind": top.get(&user).map(|t| (t - synced).max(0)).unwrap_or(0) }))
-                })?
-                .collect::<Result<_, _>>()?;
+                })?;
             Ok(rows)
         })
         .await?;
@@ -1120,8 +1096,7 @@ async fn restore_snapshot(State(app): State<Shared>, Admin(who): Admin, Ip(ip): 
 }
 
 fn backup_targets(c: &mut rusqlite::Connection) -> R<Vec<(String, PathBuf)>> {
-    let mut st = c.prepare("SELECT name FROM shares ORDER BY name")?;
-    let names: Vec<String> = st.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    let names: Vec<String> = rows(c, "SELECT name FROM shares ORDER BY name", [], |r| r.get(0))?;
     names.into_iter().filter(|n| n != storage::HOMES).map(|n| Ok((n.clone(), storage::share_root(c, &n)?))).collect()
 }
 
@@ -1197,16 +1172,11 @@ async fn logs(State(app): State<Shared>, Admin(_): Admin, Query(qs): Q) -> R<Jso
         .db
         .run(move |c| {
             let pattern = format!("%{}%", term.replace('%', "").replace('_', ""));
-            let mut st = c.prepare(
-                "SELECT id, at, level, category, user_name, ip, message FROM logs
+            let rows: Vec<Value> = rows(c, "SELECT id, at, level, category, user_name, ip, message FROM logs
                   WHERE id < ?1 AND (?2 IS NULL OR level = ?2) AND (?3 IS NULL OR category = ?3) AND (message LIKE ?4 OR user_name LIKE ?4 OR ip LIKE ?4)
-                  ORDER BY id DESC LIMIT ?5",
-            )?;
-            let rows: Vec<Value> = st
-                .query_map(params![before, level, cat, pattern, limit], |r| {
+                  ORDER BY id DESC LIMIT ?5", params![before, level, cat, pattern, limit], |r| {
                     Ok(json!({ "id": r.get::<_, i64>(0)?, "at": r.get::<_, i64>(1)?, "level": r.get::<_, String>(2)?, "category": r.get::<_, String>(3)?, "user": r.get::<_, String>(4)?, "ip": r.get::<_, String>(5)?, "message": r.get::<_, String>(6)? }))
-                })?
-                .collect::<Result<_, _>>()?;
+                })?;
             Ok(rows)
         })
         .await?;

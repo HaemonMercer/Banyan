@@ -11,6 +11,7 @@
  * App 載入文獻庫後呼叫 `setCiteLibrary`；編輯器用 `subscribeCites`／`citeStamp` 在文獻庫或
  * 引用格式改變時重畫。
  */
+import { searchWords } from "../util/basics";
 import { bibliography, inText, reference, toMarkdown, toText, type Style } from "./cite";
 import { creatorSummary, isAnnotation, itemNote, matches, parseCiteName, yearOf, type Item, type Remark } from "./model";
 import { extractRefs } from "../pages/pageRef";
@@ -42,8 +43,6 @@ export function setCiteStyle(s: Style): void {
   style = s;
   changed();
 }
-
-export const citeStyle = () => style;
 
 export function subscribeCites(fn: () => void): () => void {
   listeners.add(fn);
@@ -144,7 +143,7 @@ export function suggestCites(query: string, limit = 8, list: Item[] = items): Ci
 
 /** 只找標註（白板的 Insert ▸ Annotation）：每個字都要出現在原文、評論、頁碼或條目的標題、作者裡；沒打字時新的在前。 */
 export function suggestAnnotations(query: string, limit = 30, list: Item[] = items): CiteSuggestion[] {
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(query);
   const out: { s: CiteSuggestion; at: number }[] = [];
   for (const it of list) {
     if (it.trashed || !it.key) continue;

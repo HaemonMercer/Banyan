@@ -341,6 +341,3 @@ export function useDocs(
 
   return { dates, contents, view, ready: dates !== null, load, update, modify, rename, refresh, saving, cleared };
 }
-
-/** 舊名稱 */
-export const useJournals = useDocs;

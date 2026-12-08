@@ -1,3 +1,4 @@
+import { errorMessage } from "../util/basics";
 import { useEffect, useMemo, useState } from "react";
 import DOMPurify from "dompurify";
 import { highlightCode } from "../editor/codeHighlight";
@@ -179,7 +180,7 @@ export function FilePreview(props: {
     setLoaded({ kind: "loading" });
     load(name, src, urls).then(
       (l) => live && setLoaded(l),
-      (e: unknown) => live && setLoaded({ kind: "error", message: e instanceof Error ? e.message : String(e) }),
+      (e: unknown) => live && setLoaded({ kind: "error", message: errorMessage(e) }),
     );
     return () => {
       live = false;

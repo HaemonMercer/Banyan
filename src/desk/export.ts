@@ -1,3 +1,4 @@
+import { readDataUrl } from "../util/basics";
 import { invoke } from "@tauri-apps/api/core";
 import { isDesktop, isMobileApp } from "../shell/platform";
 import { alertDialog } from "../ui/dialogs";
@@ -40,12 +41,7 @@ async function loadImage(src: string): Promise<Img | null> {
     if (!type) return null;
     const bmp = await createImageBitmap(blob);
     const data = await blob.arrayBuffer();
-    const dataUrl = await new Promise<string>((ok, bad) => {
-      const r = new FileReader();
-      r.onload = () => ok(String(r.result));
-      r.onerror = () => bad(r.error);
-      r.readAsDataURL(blob);
-    });
+    const dataUrl = await readDataUrl(blob);
     const out = { data, type, w: bmp.width, h: bmp.height, dataUrl } as Img;
     bmp.close();
     return out;

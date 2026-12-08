@@ -4,7 +4,7 @@ import { dedentLines, indentLines, itemIntoPrev, keepEmptyItems, unlistItem, unn
 import { joinGap, splitGap } from "./childGap";
 
 const LIST_TYPES = new Set<BlockType>(["bullet", "ordered", "task", "event", "todo"]);
-import { parseDoc, type ParsedDoc, type Unit, type UnitKind } from "./markdown";
+import { isBlank, parseDoc, type ParsedDoc, type Unit, type UnitKind } from "./markdown";
 
 /**
  * 編輯操作：全部是純函式，輸入舊狀態、回傳新狀態。
@@ -42,7 +42,6 @@ export type BlockType =
   | "event"
   | "todo";
 
-const isBlank = (line: string | undefined) => line !== undefined && /^[ \t]*$/.test(line);
 const join = (lines: string[]) => lines.join("\n");
 
 export function regionText(lines: string[], r: Region): string {

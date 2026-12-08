@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Calc } from "./calc";
-import { addChartCells, axisRoles, axisScale, axisStyle, axisText, barPath, chartData, chartRange, chartRefs, CHART_STYLES, plotBy, removeChartSeries, labelsOf, logAxis, lookPatch, minorTicks, scatterOf, smoothPath, stackRanges, styleOf, valueAxis, valueText, xGridOf, yLineOf } from "./chart";
+import { addChartCells, axisName, axisRoles, dropSeriesColor, isChartPart, legendCell, partLabel, partSeries, removePart, seriesColor, withSeriesColor, axisScale, axisStyle, axisText, barPath, chartData, chartRange, chartRefs, CHART_STYLES, plotBy, removeChartSeries, labelsOf, logAxis, lookPatch, minorTicks, scatterOf, smoothPath, stackRanges, styleOf, valueAxis, valueText, xGridOf, yLineOf } from "./chart";
 import { parseRange } from "./ChartMenu";
 import { chartBgClass, Plot } from "./ChartView";
 import { addChart, deleteCols, insertCols, moveLines, newWorkbook, parseWorkbook, setCell, styleRange, type Chart, type Workbook } from "./model";
@@ -187,10 +187,10 @@ describe("外觀（參考 Numbers、Excel、Google 試算表）", () => {
     expect(g).toMatch(/fill="url\(#scc[a-zA-Z0-9]+g0\)"/);
   });
   it("圓角、間距、資料點、平滑", () => {
-    expect(render({ corners: 100 })).toMatch(/<path d="M[^"]*A/);
-    expect(render({})).not.toMatch(/<g clip-path[^>]*><path d="M[^"]*A/);
+    expect(render({ corners: 100 })).toMatch(/<path (?:data-part="s\d+" )?d="M[^"]*A/);
+    expect(render({})).not.toMatch(/<g clip-path[^>]*><path (?:data-part="s\d+" )?d="M[^"]*A/);
     // 直角的長條是「M x,y h 寬 v 高 …」：間距越大長條越窄
-    const wide = (html: string) => Number(/<path d="M[\d.]+,[\d.]+h([\d.]+)v/.exec(html)?.[1] ?? 0);
+    const wide = (html: string) => Number(/<path (?:data-part="s\d+" )?d="M[\d.]+,[\d.]+h([\d.]+)v/.exec(html)?.[1] ?? 0);
     expect(wide(render({ gap: 0 }))).toBeGreaterThan(wide(render({})));
     expect(wide(render({}))).toBeGreaterThan(wide(render({ gap: 300 })));
     expect(render({ type: "line" }).match(/<circle /g)).toHaveLength(4);
@@ -408,5 +408,112 @@ describe("對數刻度與刻度記號", () => {
     wb = addChart(wb, wb.sheets[0].id, chart(tid, { yLog: true, yTicks: "in", xTicks: "none" })).wb;
     const back = parseWorkbook(JSON.stringify(wb)).sheets[0].charts[0];
     expect([back.yLog, back.yTicks, back.xTicks]).toEqual([true, "in", undefined]);
+  });
+});
+
+/** 圖上的各部分（像 Numbers：每一部分分別選取、修改）：顏色、圖例改名、Delete、名稱 */
+describe("圖上的各部分", () => {
+  function wide(): { wb: Workbook; tid: string } {
+    let wb = newWorkbook();
+    const tid = wb.sheets[0].tables[0].id;
+    const rows = [
+      ["Q", "North", "South", "East"],
+      ["Q1", "1", "2", "3"],
+      ["Q2", "5", "6", "7"],
+    ];
+    rows.forEach((row, r) => row.forEach((v, c) => (wb = setCell(wb, tid, r, c, v))));
+    return { wb, tid };
+  }
+  const ch = (tid: string, more: Partial<Chart> = {}): Chart => ({ id: "c", ...chart(tid, { c1: 3, ...more }) });
+
+  it("部分的名稱：s3 是第 3 組", () => {
+    expect(partSeries("s3")).toBe(3);
+    expect(partSeries("legend")).toBeNull();
+    expect(isChartPart("ytitle")).toBe(true);
+    expect(isChartPart("s12")).toBe(true);
+    expect(isChartPart("plot")).toBe(false);
+    expect(isChartPart(null)).toBe(false);
+  });
+  it("每組自己的顏色：設了用自己的、拿掉回到配色；拿掉一組後面的往前", () => {
+    const { tid } = wide();
+    let c = ch(tid);
+    const pal = seriesColor(c, 1);
+    c = { ...c, ...withSeriesColor(c, 1, "#FF0000") };
+    expect(c.colors).toEqual({ 1: "#ff0000" });
+    expect(seriesColor(c, 1)).toBe("#ff0000");
+    expect(seriesColor(c, 0)).not.toBe("#ff0000");
+    expect(withSeriesColor(c, 1, null)).toEqual({ colors: undefined });
+    expect(seriesColor({ ...c, colors: undefined }, 1)).toBe(pal);
+    expect(dropSeriesColor({ colors: { 0: "#000000", 1: "#111111", 2: "#222222" } }, 1)).toEqual({ colors: { 0: "#000000", 1: "#222222" } });
+  });
+  it("存檔：顏色只留 #rrggbb、圖例的位置是整數", () => {
+    const { wb, tid } = wide();
+    const added = addChart(wb, wb.sheets[0].id, ch(tid, { colors: { 0: "#ABCDEF", x: "#000000", 2: "red" } as Record<string, string>, legendXY: { x: 12.6, y: -3 } }));
+    const back = parseWorkbook(JSON.stringify(added.wb)).sheets[0].charts[0];
+    expect(back.colors).toEqual({ 0: "#abcdef" });
+    expect(back.legendXY).toEqual({ x: 13, y: 0 });
+    const plain = parseWorkbook(JSON.stringify(addChart(wb, wb.sheets[0].id, ch(tid)).wb)).sheets[0].charts[0];
+    expect(plain.colors).toBeUndefined();
+    expect(plain.legendXY).toBeUndefined();
+  });
+  it("圖例的名稱在哪一格：數列是標題列、圓餅是標題欄；沒有標題＝不能改", () => {
+    const { wb, tid } = wide();
+    const t = wb.sheets[0].tables[0];
+    const calc = new Calc(wb);
+    const c = ch(tid, { skip: [2] });
+    const refs = chartRefs(c, t, calc);
+    expect(legendCell(c, refs, 0)).toEqual({ r: 0, c: 1 });
+    expect(legendCell(c, refs, 1)).toEqual({ r: 0, c: 3 });
+    expect(legendCell(c, refs, 5)).toBeNull();
+    const pie = ch(tid, { type: "pie" });
+    expect(legendCell(pie, chartRefs(pie, t, calc), 1)).toEqual({ r: 2, c: 0 });
+    const byRow = ch(tid, { byRow: true });
+    expect(legendCell(byRow, chartRefs(byRow, t, calc), 0)).toEqual({ r: 1, c: 0 });
+    // 沒有標題列：名稱是自動的 Series 1…
+    const bare = ch(tid, { r0: 1 });
+    expect(legendCell(bare, chartRefs(bare, t, calc), 0)).toBeNull();
+  });
+  it("Delete：標題、軸的名稱拿掉，圖例、標籤藏起來，數列不畫（顏色跟著走），最後一組與圓餅的一塊不行", () => {
+    const { wb, tid } = wide();
+    const t = wb.sheets[0].tables[0];
+    const calc = new Calc(wb);
+    const c = ch(tid, { title: "Sales", yTitle: "Units", labels: "value", colors: { 2: "#ff0000" }, legendXY: { x: 1, y: 1 } });
+    const refs = chartRefs(c, t, calc);
+    expect(removePart(c, "title", refs)).toEqual({ title: "" });
+    expect(removePart({ ...c, title: "" }, "title", refs)).toBeNull();
+    expect(removePart(c, "ytitle", refs)).toEqual({ yTitle: undefined });
+    expect(removePart(c, "legend", refs)).toEqual({ legend: false, legendXY: undefined });
+    expect(removePart(c, "labels", refs)).toEqual({ labels: undefined });
+    expect(removePart({ ...c, type: "pie" }, "labels", refs)).toEqual({ labels: "none" });
+    expect(removePart(c, "y", refs)).toEqual({ yLabels: false });
+    expect(removePart(c, "s1", refs)).toEqual({ skip: [2], colors: { 1: "#ff0000" } });
+    expect(removePart({ ...c, type: "pie" }, "s1", refs)).toBeNull();
+    const one = ch(tid, { c1: 1 });
+    expect(removePart(one, "s0", chartRefs(one, t, calc))).toBeNull();
+  });
+  it("樣式列上的名稱：軸照畫的位置（橫條圖的數值軸是 X）、數列用名稱", () => {
+    const { wb, tid } = wide();
+    const c = ch(tid);
+    const data = chartData(c, wb.sheets[0].tables[0], new Calc(wb));
+    expect(axisName("column", "y")).toBe("Y Axis");
+    expect(axisName("bar", "y")).toBe("X Axis");
+    expect(axisName("scatter", "x")).toBe("X Axis");
+    expect(partLabel(c, "s1", data)).toBe("South");
+    expect(partLabel({ type: "pie" }, "s1", data)).toBe("Q2");
+    expect(partLabel({ type: "bar" }, "ytitle", data)).toBe("X Axis Name");
+    expect(partLabel(c, "s9", null)).toBe("Series 10");
+  });
+  it("畫出來：每一部分標 data-part（數列、軸、軸的名稱、數值標籤、圖例），顏色用自己的、拖過的圖例疊在圖上", () => {
+    const { wb, tid } = wide();
+    const c = ch(tid, { yTitle: "Units", xTitle: "Quarter", labels: "value", colors: { 1: "#ff0000" }, legendXY: { x: 30, y: 10 } });
+    const data = chartData(c, wb.sheets[0].tables[0], new Calc(wb));
+    const html = renderToStaticMarkup(createElement(Plot, { data, chart: c, w: 400, h: 240 }));
+    for (const p of ["s0", "s1", "s2", "x", "y", "xtitle", "ytitle", "labels", "legend"]) expect(html).toContain(`data-part="${p}"`);
+    expect(html).toContain('data-legend="2"');
+    expect(html).toContain('fill="#ff0000"');
+    expect(html).toMatch(/class="sc-legend free"[^>]*style="left:30px;top:10px"/);
+    // 圖例在旁邊時不是 free
+    const docked = renderToStaticMarkup(createElement(Plot, { data, chart: { ...c, legendXY: undefined }, w: 400, h: 240 }));
+    expect(docked).not.toContain("sc-legend free");
   });
 });

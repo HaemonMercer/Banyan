@@ -862,10 +862,6 @@ export function sameLook(root: HTMLElement, content: string, env: Record<string,
   return signature(htmlToNode(contentHtml(content, env))) === signature(plain);
 }
 
-export function isPalette(c: string | null): c is Color {
-  return !!c && PALETTE.includes(c);
-}
-
 /** 轉出一個節點的行內 Markdown（含格式一致性檢查）。 */
 function toMarkdown(node: Node, env: Record<string, unknown>): string {
   tidy(node);

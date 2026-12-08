@@ -1,3 +1,4 @@
+import { uniqueName } from "../util/basics";
 import { cleanStyles, type SavedStyle } from "../editor/blockStyle";
 import { cleanDeck, isDefaultDeck, type DeckSetup } from "./deckSetup";
 import { cleanAnim, trimAnim, type SlideAnim } from "./slideAnim";
@@ -188,11 +189,11 @@ function docData(d: DockDoc) {
 /* ─── Dock 的文件 ─── */
 
 /** 新文件的標題：「Untitled」，已經有了就「Untitled 2」… */
-export function freeTitle(f: DeskFile, base: string): string {
-  const used = new Set(f.docs.map((d) => d.title.toLowerCase()));
-  if (!used.has(base.toLowerCase())) return base;
-  for (let i = 2; ; i++) if (!used.has(`${base} ${i}`.toLowerCase())) return `${base} ${i}`;
-}
+export const freeTitle = (f: DeskFile, base: string) =>
+  uniqueName(
+    f.docs.map((d) => d.title),
+    base,
+  );
 
 const STARTER: Record<DockKind, (title: string) => string> = {
   note: () => "",
@@ -325,11 +326,11 @@ export function folderOf(f: DeskFile, d: DockDoc): DockFolder | null {
 }
 
 /** 新資料夾的名稱：「New folder」，已經有了就「New folder 2」… */
-export function freeFolderName(f: DeskFile, base = "New folder"): string {
-  const used = new Set((f.folders ?? []).map((x) => x.name.toLowerCase()));
-  if (!used.has(base.toLowerCase())) return base;
-  for (let i = 2; ; i++) if (!used.has(`${base} ${i}`.toLowerCase())) return `${base} ${i}`;
-}
+export const freeFolderName = (f: DeskFile, base = "New folder") =>
+  uniqueName(
+    (f.folders ?? []).map((x) => x.name),
+    base,
+  );
 
 /** 新增資料夾（排在最後）；給了 ids 就把那些文件搬進去。 */
 export function addFolder(f: DeskFile, name?: string, ids: Iterable<string> = [], id = newId()): { file: DeskFile; id: string } {
@@ -534,13 +535,6 @@ export function cardsDiagram(json: string, cards: Card[], source: CardSource): s
   if (items.length) d = cardsToShapes(d, items);
   for (const c of cards) if (c.ref.kind === "draw") d = appendDiagram(d, parseDiagram(c.text));
   return serializeDiagram(d);
-}
-
-/* ─── 統計（清單用） ─── */
-
-export function fileStats(json: string): { cards: number; docs: number } {
-  const f = parseFile(json);
-  return { cards: f.board.cards.length + f.board.maps.length, docs: f.docs.length };
 }
 
 /**

@@ -16,8 +16,6 @@ export const PAGE_W = 794;
 export const PAGE_H = 1123;
 /** 頁與頁之間的空隙 */
 export const GAP = 24;
-/** 一頁加空隙的高度（A4） */
-export const STEP = PAGE_H + GAP;
 
 /** 推下去的距離（區塊 → px）與原本的 margin-top */
 const pushed = new WeakMap<HTMLElement, { push: number; base: number }>();

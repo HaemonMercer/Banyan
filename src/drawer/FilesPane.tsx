@@ -1,3 +1,5 @@
+import { clickSelect, tilesPerRow } from "../ui/listSelect";
+import { readPref, saveJson, writePref } from "../util/prefs";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   BookIcon,
@@ -68,13 +70,7 @@ export type EntryDrag = { kind: "entries"; ids: string[]; label: string };
 type ViewMode = "icons" | "details";
 const VIEW_KEY = "banyan.drawerFilesView";
 const SORT_KEY = "banyan.drawerFilesSort";
-function loadView(): ViewMode {
-  try {
-    return localStorage.getItem(VIEW_KEY) === "details" ? "details" : "icons";
-  } catch {
-    return "icons";
-  }
-}
+const loadView = (): ViewMode => (readPref(VIEW_KEY) === "details" ? "details" : "icons");
 function loadSort(): { key: FileSortKey; desc: boolean } {
   try {
     const v = JSON.parse(localStorage.getItem(SORT_KEY) ?? "null");
@@ -84,13 +80,6 @@ function loadSort(): { key: FileSortKey; desc: boolean } {
   }
   return { key: "name", desc: false };
 }
-const save = (k: string, v: string) => {
-  try {
-    localStorage.setItem(k, v);
-  } catch {
-    /* 記不住也沒關係 */
-  }
-};
 
 const dateLabel = (ms: number, now: string) => (ms ? dayTitle(dateKey(new Date(ms)), now) : "");
 
@@ -149,8 +138,8 @@ export function FilesPane(props: {
   const bodyRef = useRef<HTMLDivElement>(null);
   const addRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => save(VIEW_KEY, view), [view]);
-  useEffect(() => save(SORT_KEY, JSON.stringify(sort)), [sort]);
+  useEffect(() => writePref(VIEW_KEY, view), [view]);
+  useEffect(() => saveJson(SORT_KEY, sort), [sort]);
   const scopeId = scope.kind === "folder" ? scope.id : scope.kind;
   useEffect(() => setQuery(""), [scopeId]);
 
@@ -174,22 +163,9 @@ export function FilesPane(props: {
   const one = sel.length === 1 ? (fileById.get(sel[0]) ?? null) : null;
 
   const pick = (e: React.PointerEvent | React.MouseEvent, id: string) => {
-    if (e.shiftKey && anchor.current) {
-      const a = order.indexOf(anchor.current);
-      const b = order.indexOf(id);
-      if (a >= 0 && b >= 0) {
-        const range = order.slice(Math.min(a, b), Math.max(a, b) + 1);
-        onSel(e.ctrlKey || e.metaKey ? [...new Set([...sel, ...range])] : range);
-        return;
-      }
-    }
-    if (e.ctrlKey || e.metaKey) {
-      onSel(sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]);
-      anchor.current = id;
-      return;
-    }
-    if (!sel.includes(id)) onSel([id]);
-    anchor.current = id;
+    const next = clickSelect(e, id, order, sel, anchor.current, true);
+    anchor.current = next.anchor;
+    if (next.sel !== sel) onSel(next.sel);
   };
 
   const open = (id: string) => {
@@ -266,18 +242,9 @@ export function FilesPane(props: {
       onSel(e.shiftKey ? [...new Set([...sel, next])] : [next]);
       bodyRef.current?.querySelector(`[data-entry="${next}"]`)?.scrollIntoView({ block: "nearest" });
     };
-    // 大圖示一列有幾個（左右是一格、上下是一列）
-    const perRow = () => {
-      const tiles = bodyRef.current?.querySelectorAll<HTMLElement>(".dr-tile");
-      if (!tiles?.length) return 1;
-      const top = tiles[0].offsetTop;
-      let n = 0;
-      for (const t of tiles) if (t.offsetTop === top) n++;
-      return Math.max(1, n);
-    };
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      const d = view === "icons" ? perRow() : 1;
+      const d = view === "icons" ? tilesPerRow(bodyRef.current) : 1;
       step(e.key === "ArrowDown" ? d : -d);
     } else if (view === "icons" && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
       e.preventDefault();

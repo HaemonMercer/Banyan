@@ -11,7 +11,7 @@ use std::path::{Component, Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
-use crate::db::now;
+use crate::db::{now, rows};
 use crate::error::{R, bad, conflict, forbidden, not_found};
 
 pub const HOMES: &str = "homes";
@@ -92,8 +92,7 @@ pub fn banyan_root(c: &Connection, user: &str) -> R<PathBuf> {
 }
 
 pub fn groups_of(c: &Connection, user: &str) -> R<Vec<String>> {
-    let mut st = c.prepare("SELECT group_name FROM group_members WHERE user_name = ?1 ORDER BY group_name")?;
-    let rows = st.query_map([user], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    let rows = rows(c, "SELECT group_name FROM group_members WHERE user_name = ?1 ORDER BY group_name", [user], |r| r.get(0))?;
     Ok(rows)
 }
 
@@ -104,8 +103,7 @@ pub fn perm(c: &Connection, user: &str, admin: bool, share: &str) -> R<Perm> {
     }
     let mut principals = vec![format!("u:{user}")];
     principals.extend(groups_of(c, user)?.into_iter().map(|g| format!("g:{g}")));
-    let mut st = c.prepare("SELECT perm FROM share_acl WHERE share = ?1 AND principal IN (SELECT value FROM json_each(?2))")?;
-    let perms: Vec<String> = st.query_map(params![share, serde_json::to_string(&principals)?], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    let perms: Vec<String> = rows(c, "SELECT perm FROM share_acl WHERE share = ?1 AND principal IN (SELECT value FROM json_each(?2))", params![share, serde_json::to_string(&principals)?], |r| r.get(0))?;
     if perms.iter().any(|p| p == "na") {
         return Ok(Perm::None);
     }
@@ -162,8 +160,7 @@ pub fn dir_size(path: &Path, max_files: u64) -> (u64, u64, bool) {
 /* ─── 控制台 ─── */
 
 pub fn list_volumes(c: &Connection) -> R<Vec<Value>> {
-    let mut st = c.prepare("SELECT name, path, description, created_at FROM volumes ORDER BY name")?;
-    let rows: Vec<(String, String, String, i64)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<_, _>>()?;
+    let rows: Vec<(String, String, String, i64)> = rows(c, "SELECT name, path, description, created_at FROM volumes ORDER BY name", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
     Ok(rows
         .into_iter()
         .map(|(name, path, description, created_at)| {

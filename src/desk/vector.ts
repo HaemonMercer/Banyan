@@ -8,6 +8,8 @@
  * - 編輯時先用 `toAbs` 換成畫布座標，改完用 `fromAbs` 換回來（重新算外框：曲線真正的範圍，不是控制點）。
  */
 
+import { round2 as r2 } from "../util/basics";
+
 export interface Pt {
   x: number;
   y: number;
@@ -35,7 +37,6 @@ export type VPath = SubPath[];
 export const MIN_BOX = 10;
 
 const r4 = (v: number) => Math.round(v * 10000) / 10000;
-const r2 = (v: number) => Math.round(v * 100) / 100;
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
 /* ─── 讀寫 ─── */

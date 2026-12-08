@@ -1,3 +1,4 @@
+import { clamp } from "../util/basics";
 import { BLOCK_TYPES } from "./blockTypes";
 import {
   NUMBER_LEVELS,
@@ -99,7 +100,6 @@ export const textColorCss = (c: string) => (HEX.test(c) ? c.toLowerCase() : `var
 
 const LIMIT = { space: 200, size: 200, border: 12, radius: 48 };
 
-const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 /** 小數最多兩位，去掉多餘的 0 */
 const fmt = (n: number) => String(+n.toFixed(2));
 
@@ -214,8 +214,6 @@ export function clean(s: BlockStyle): BlockStyle {
   if (ul.length) out.ul = Object.fromEntries(ul.sort(([a], [b]) => Number(a) - Number(b)));
   return out;
 }
-
-export const isEmptyStyle = (s: BlockStyle) => Object.keys(clean(s)).length === 0;
 
 /** 樣式 → style 屬性（固定的順序與寫法；空的樣式是空字串） */
 export function formatBlockStyle(s: BlockStyle): string {

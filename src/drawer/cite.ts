@@ -5,6 +5,7 @@
  * - CSL-JSON 匯入（DOI 查詢、Zotero 等軟體匯出的 .json）
  */
 
+import { escapeHtml as escHtml } from "../util/basics";
 import { blankItem, named, parseName, yearOf, type Creator, type Item, type ItemType } from "./model";
 
 export type Style = "apa" | "mla";
@@ -240,7 +241,6 @@ export function bibliography(items: Item[], style: Style): Part[][] {
 
 export const toText = (ps: Part[]) => ps.map((p) => p.text).join("");
 
-const escHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 export const toHtml = (ps: Part[]) => ps.map((p) => (p.italic ? `<i>${escHtml(p.text)}</i>` : escHtml(p.text))).join("");
 
 const escMd = (s: string) => s.replace(/([\\`*_[\]<>#])/g, "\\$1");

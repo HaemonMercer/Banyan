@@ -1,3 +1,4 @@
+import { trackPointer } from "../ui/track";
 import {
   forwardRef,
   useEffect,
@@ -10,6 +11,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { createPortal } from "react-dom";
+import { HandleGlyph } from "./icons";
 import type { Surface } from "./RichBlock";
 import {
   clearColWidths,
@@ -27,21 +29,28 @@ import {
   removeCols,
   removeRows,
   resizeTable,
+  setAlign,
   setCell,
   setColWidths,
   sortRows,
-  tableHtml,
+  tableSource,
+  toAdvancedTable,
+  toSimpleTable,
   toTsv,
+  type Align,
   type CellRect,
   type TableData,
 } from "./table";
+import { isFormula, tableValues } from "./tableCalc";
 import { useMenuPosition, usePopoverClose } from "../ui/popover";
 
 interface Props {
-  /** 表格的 HTML 區塊原始碼 */
+  /** 表格的原始碼（HTML 區塊或 Markdown 表格） */
   text: string;
   /** 點擊進入編輯時的滑鼠位置（選取點到的儲存格） */
   point: { x: number; y: number } | null;
+  /** 剛進入編輯時要選的格子（沒有點擊位置時，例如 `| 標題 |` 按 Enter 變成表格後選第一列內容） */
+  cell?: { r: number; c: number } | null;
   onChange: (text: string) => void;
   /** Esc：離開編輯並選取表格 */
   onLeave: () => void;
@@ -61,7 +70,9 @@ type Item = { label: string; hint?: string; danger?: boolean; disabled?: boolean
  * - 打字靠選取格上一個透明的 textarea 一直拿著焦點（輸入法、字預測才能用），和 Excel 的 `.st-input` 一樣。
  * - 四角的圓：右上 ‖ 拖曳增減欄、左下 = 增減列、右下兩個一起（點一下加一欄／一列）；
  *   欄名列、列號欄上的色條拖曳切換標題欄、標題列。右鍵選單：加減列欄、排序、填滿、清除、標題。
- * 文件本體仍是 `table.ts` 的 HTML 表格，每次改動都整個重寫那個區塊。
+ * 文件本體仍是原本的寫法（`table.ts` 的 HTML 表格或 Markdown 表格），每次改動都整個重寫那個區塊。
+ * Markdown 表格一定有標題列、沒有標題欄與欄寬（那兩個的控制項不出現），多了欄的對齊（右鍵選單）。
+ * 進階表格（HTML 表格）可以用 Excel 的公式：格子顯示算好的值（`tableCalc.ts`），編輯時是公式；右鍵選單兩種互換。
  */
 export const TableEditor = forwardRef<Surface, Props>(function TableEditor(p, ref) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -106,7 +117,7 @@ export const TableEditor = forwardRef<Surface, Props>(function TableEditor(p, re
 
   const emit = (next: TableData) => {
     data.current = next;
-    const html = tableHtml(next);
+    const html = tableSource(next);
     last.current = html;
     p.onChange(html);
     rerender();
@@ -223,6 +234,9 @@ export const TableEditor = forwardRef<Surface, Props>(function TableEditor(p, re
     if (hit && rootRef.current?.contains(hit)) {
       const at = { r: Number(hit.dataset.r), c: Number(hit.dataset.c) };
       setSel({ a: at, b: at });
+    } else if (p.cell) {
+      const at = clampPos(p.cell);
+      setSel({ a: at, b: at });
     }
     inputRef.current?.focus({ preventScroll: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -286,6 +300,13 @@ export const TableEditor = forwardRef<Surface, Props>(function TableEditor(p, re
     if (lost) flash(`Removed ${plural(n, "column")} with content · Ctrl+Z to undo`);
   };
 
+  const alignOf = (c: number): Align => d.align?.[c] ?? "";
+
+  // 進階表格的公式格顯示算好的值（同一份資料只算一次）
+  const calc = useRef<{ d: TableData; values: (string | null)[][] } | null>(null);
+  if (!d.md && calc.current?.d !== d) calc.current = { d, values: tableValues(d.rows, d.header) };
+  const values = d.md ? null : calc.current!.values;
+
   const openMenu = (x: number, y: number) => {
     const nr = rect.r1 - rect.r0 + 1;
     const nc = rect.c1 - rect.c0 + 1;
@@ -310,10 +331,39 @@ export const TableEditor = forwardRef<Surface, Props>(function TableEditor(p, re
         { label: "Fill Right", hint: "Ctrl+R", onClick: () => change(fillRange(d, rect, "right")), disabled: nc < 2 },
         { label: "Clear Contents", hint: "Del", onClick: () => change(clearRange(d, rect)) },
         "sep",
-        { label: "Reset Column Widths", onClick: () => change(clearColWidths(d)), disabled: !d.widths },
+        ...(d.md
+          ? // Markdown 表格：欄的對齊（分隔列的 :），沒有欄寬與標題列、標題欄的開關
+            (["left", "center", "right"] as const).map((a) => {
+              const on = alignOf(rect.c0) === a && alignOf(rect.c1) === a;
+              return {
+                label: `Align ${cols} ${a[0].toUpperCase() + a.slice(1)}`,
+                hint: on ? "✓" : "",
+                onClick: () => change(setAlign(d, rect.c0, rect.c1, on ? "" : a)),
+              };
+            })
+          : ([
+              { label: "Reset Column Widths", onClick: () => change(clearColWidths(d)), disabled: !d.widths },
+              "sep",
+              { label: "Header Row", hint: d.header ? "✓" : "", onClick: () => change({ ...d, header: !d.header }) },
+              { label: "Header Column", hint: d.headerCol ? "✓" : "", onClick: () => change({ ...d, headerCol: d.headerCol ? undefined : true }) },
+            ] as Item[])),
         "sep",
-        { label: "Header Row", hint: d.header ? "✓" : "", onClick: () => change({ ...d, header: !d.header }) },
-        { label: "Header Column", hint: d.headerCol ? "✓" : "", onClick: () => change({ ...d, headerCol: d.headerCol ? undefined : true }) },
+        // 兩種表格互換：簡單（Markdown 表格）↔ 進階（HTML 表格，可以用公式）
+        d.md
+          ? { label: "Convert to Advanced Table", hint: "formulas", onClick: () => change(toAdvancedTable(d)) }
+          : {
+              label: "Convert to Simple Table",
+              hint: "Markdown",
+              onClick: () => {
+                const lost = [
+                  d.rows.some((r) => r.some(isFormula)) && "formulas became their values",
+                  d.headerCol && "the header column was removed",
+                  d.widths && "column widths were reset",
+                ].filter(Boolean);
+                change(toSimpleTable(d));
+                if (lost.length) flash(`${lost.join("; ")} · Ctrl+Z to undo`.replace(/^./, (x) => x.toUpperCase()));
+              },
+            },
       ],
     });
   };
@@ -323,13 +373,7 @@ export const TableEditor = forwardRef<Surface, Props>(function TableEditor(p, re
   const drag = (e: ReactPointerEvent, move: (ev: PointerEvent) => void, up: (ev: PointerEvent) => void = () => {}) => {
     e.preventDefault();
     e.stopPropagation();
-    const end = (ev: PointerEvent) => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", end);
-      up(ev);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", end);
+    trackPointer(move, up);
   };
 
   /** 指標下的格子（拖曳選範圍） */
@@ -675,7 +719,7 @@ export const TableEditor = forwardRef<Surface, Props>(function TableEditor(p, re
                   {colName(c)}
                 </div>
               ))}
-              {Array.from({ length: nCols }, (_x, c) => (
+              {!d.md && Array.from({ length: nCols }, (_x, c) => (
                 <span
                   key={c}
                   className="tb-colrs"
@@ -684,12 +728,12 @@ export const TableEditor = forwardRef<Surface, Props>(function TableEditor(p, re
                   onPointerDown={(e) => widthDrag(e, c)}
                 />
               ))}
-              <span
+              {!d.md && <span
                 className={`tb-headh col${liveHead?.k === "col" ? " live" : ""}`}
                 style={{ left: (headerCol ? geo.xs[1] : geo.xs[0]) - X0 - 2 }}
                 title={`Header column: ${headerCol ? "on" : "off"} · drag to change`}
                 onPointerDown={(e) => headDrag(e, "col")}
-              />
+              />}
             </div>
             <div className="tb-rowbar" style={{ left: X0 - 28, top: Y0, height: H - Y0 }}>
               {d.rows.map((_r, r) => (
@@ -703,12 +747,12 @@ export const TableEditor = forwardRef<Surface, Props>(function TableEditor(p, re
                   {r + 1}
                 </div>
               ))}
-              <span
+              {!d.md && <span
                 className={`tb-headh row${liveHead?.k === "row" ? " live" : ""}`}
                 style={{ top: (headerRow ? geo.ys[1] : geo.ys[0]) - Y0 - 2 }}
                 title={`Header row: ${headerRow ? "on" : "off"} · drag to change`}
                 onPointerDown={(e) => headDrag(e, "row")}
-              />
+              />}
             </div>
             <button
               className={`tb-all${isAll ? " on" : ""}`}
@@ -738,9 +782,18 @@ export const TableEditor = forwardRef<Surface, Props>(function TableEditor(p, re
                   const hr = headerRow && r === 0;
                   const hc = !hr && headerCol && c === 0;
                   const Cell = hr || hc ? "th" : "td";
+                  const shown = values?.[r]?.[c] ?? null;
                   return (
-                    <Cell key={c} data-r={r} data-c={c} scope={hc ? "row" : undefined}>
-                      {v}
+                    <Cell
+                      key={c}
+                      data-r={r}
+                      data-c={c}
+                      scope={hc ? "row" : undefined}
+                      className={shown === null ? undefined : shown.startsWith("#") ? "tb-formula tb-err" : "tb-formula"}
+                      title={shown === null ? undefined : v}
+                      style={alignOf(c) ? { textAlign: alignOf(c) as Exclude<Align, ""> } : undefined}
+                    >
+                      {shown ?? v}
                     </Cell>
                   );
                 })}
@@ -821,15 +874,6 @@ function zoomOf(el: HTMLElement): number {
 
 /** `.table-edit` 四邊留給欄名列、列號欄、角落的圓的位置（px，和 editor.css 一致） */
 const PAD = { t: 26, r: 34, b: 34, l: 30 };
-
-/** 角落圓裡的小圖（‖、=、右下角），和 Excel 表格一樣 */
-function HandleGlyph({ d }: { d: string }) {
-  return (
-    <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-      <path d={d} />
-    </svg>
-  );
-}
 
 /** 右鍵選單（樣子同 Excel 的 `.sv-pop`）；按下時不搶走輸入框的焦點 */
 function TableMenu(props: { x: number; y: number; items: Item[]; onClose: () => void }) {

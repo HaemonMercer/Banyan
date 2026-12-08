@@ -1,3 +1,4 @@
+import { newId, numOr as num, round1 as round, strOr as str } from "../util/basics";
 import { COLORS, type Color } from "../editor/inline";
 import { pageKey } from "../pages/pageRef";
 import { mapsData, moveMap, parseMaps, type MindMap, type Shape } from "./mindmap";
@@ -220,14 +221,10 @@ export const citesMarkdown = (cites: string[] | undefined) => (cites ?? []).map(
 /** 白板上什麼都沒有（日記的白板空了就不存檔） */
 export const isEmptyBoard = (b: Board) => !b.cards.length && !b.edges.length && !b.sections.length && !b.maps.length;
 
-export function newId(): string {
-  return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
-}
+export { newId };
 
 /* ─── 讀寫 ─── */
 
-const num = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? v : d);
-const str = (v: unknown, d = "") => (typeof v === "string" ? v : d);
 /** Task 小組件的 ref（沒封存就不寫 archived） */
 export const taskRef = (archived: boolean): CardRef => (archived ? { kind: "task", archived: true } : { kind: "task" });
 
@@ -319,7 +316,6 @@ export function parseBoard(json: unknown): Board {
   return { cards, edges, sections, maps: parseMaps(raw.maps) };
 }
 
-const round = (n: number) => Math.round(n * 10) / 10;
 
 /** 白板 → 可以寫成 JSON 的物件（固定欄位順序、座標取到小數一位，方便比對與版本控制）。 */
 export function boardData(b: Board) {

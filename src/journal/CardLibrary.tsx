@@ -1,3 +1,4 @@
+import { trackPointer } from "../ui/track";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DeskMenu } from "../desk/DeskMenu";
 import { fetchMissingMedia, mediaUrl } from "../editor/media";
@@ -242,14 +243,11 @@ export function CardLibrary(props: {
       setSel([...new Set([...keep, ...cellsIn(root, r)])]);
     };
     const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
       root.classList.remove("boxing");
       setBox(null);
       if (!moved && !keep.length) setSel([]);
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    trackPointer(move, up);
   };
   const deleteSel = () => {
     if (!sel.length || !props.onDelete) return;

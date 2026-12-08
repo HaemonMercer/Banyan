@@ -10,7 +10,7 @@ use rand::RngCore;
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 
-use crate::db::{log, now};
+use crate::db::{log, now, rows};
 use crate::error::{R, bad, unauthorized};
 
 #[derive(Debug, Clone)]
@@ -45,9 +45,7 @@ pub fn check_password(pw: &str, stored: &str) -> bool {
     constant_eq(&got, &want)
 }
 
-pub fn constant_eq(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
-}
+pub use crate::common::constant_eq;
 
 pub fn token_hash(t: &str) -> String {
     hex::encode(Sha256::digest(t.as_bytes()))
@@ -106,8 +104,7 @@ pub fn login(c: &Connection, user: Option<&str>, password: &str, device: &str, l
     let name = match user.map(str::trim).filter(|s| !s.is_empty()) {
         Some(n) => n.to_string(),
         None => {
-            let mut st = c.prepare("SELECT name FROM users ORDER BY created_at LIMIT 2")?;
-            let names: Vec<String> = st.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+            let names: Vec<String> = rows(c, "SELECT name FROM users ORDER BY created_at LIMIT 2", [], |r| r.get(0))?;
             if names.len() != 1 {
                 return Err(unauthorized("Enter your username"));
             }

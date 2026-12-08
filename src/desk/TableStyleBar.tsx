@@ -2,7 +2,7 @@ import { useRef, type ReactNode } from "react";
 import { usePopup } from "./MindMapStyle";
 import { BarPop } from "./DocStyleBar";
 import { useBarFit } from "./barFit";
-import { THEMES, type Align, type Style, type Table, type Theme } from "../sheet/model";
+import { THEMES, type Align, type Style, type Table, type Theme, TEXT_COLORS, THEME_COLOR } from "../sheet/model";
 
 /**
  * 白板上表格的樣式列（和卡片、心智圖的樣式列同一個樣子：固定在畫面下方中央，按下時不搶焦點，選單往上打開）。
@@ -12,7 +12,6 @@ import { THEMES, type Align, type Style, type Table, type Theme } from "../sheet
  */
 
 const THEME_LABEL: Record<Theme, string> = { gray: "Gray", blue: "Blue", green: "Green", orange: "Orange", red: "Red", purple: "Purple" };
-const THEME_COLOR: Record<Theme, string> = { gray: "#7a8088", blue: "#2f7fd8", green: "#2e9e65", orange: "#e08a1e", red: "#d9534f", purple: "#7d5bc9" };
 
 /** 表格樣式列要改的東西 */
 export type TablePatch = Partial<Pick<Table, "theme" | "banded" | "hr" | "hc" | "fr" | "showName">>;
@@ -87,7 +86,6 @@ export function TableControls(props: { table: Table; onPatch: (patch: TablePatch
   );
 }
 
-const TEXT_COLORS = ["#e03e3e", "#d9730d", "#c29100", "#0f7b6c", "#0b6e99", "#6940a5", "#ad1a72", "#787774"];
 const FILL_COLORS = ["#fbe4e4", "#fbecdd", "#fbf3db", "#ddedea", "#ddebf1", "#eae4f2", "#f4dfeb", "#ebeced"];
 
 /** 樣式列上往上打開的選單裡的一項（null 是分隔線） */

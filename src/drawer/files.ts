@@ -9,6 +9,7 @@
  */
 
 import type { Attachment, Item, Library } from "./model";
+import { searchWords, stampId as newId, uniq } from "../util/basics";
 
 export interface Folder {
   id: string;
@@ -37,14 +38,8 @@ export interface FileEntry {
   modified: number;
 }
 
-let seq = 0;
-const newId = (prefix: string) => {
-  seq = (seq + 1) % 1e6;
-  return `${prefix}${Date.now().toString(36)}${seq.toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-};
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 const num = (v: unknown) => (typeof v === "number" && isFinite(v) ? v : 0);
-const uniq = (xs: string[]) => [...new Set(xs)];
 const collate = (a: string, b: string) => a.localeCompare(b, "zh-Hant", { numeric: true, sensitivity: "base" });
 
 /* ─── 讀檔 ─── */
@@ -197,7 +192,7 @@ export function inFileScope(lib: Library, scope: FileScope): (f: FileEntry) => b
 
 /** 搜尋：每個字都要出現在名稱或標籤裡（不分大小寫）。 */
 export function fileMatches(f: FileEntry, query: string): boolean {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(query);
   const hay = `${f.name}\n${f.tags.join(" ")}`.toLowerCase();
   return words.every((w) => hay.includes(w));
 }

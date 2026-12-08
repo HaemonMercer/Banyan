@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
-use crate::db::{current_seq, next_seq, now};
+use crate::db::{current_seq, next_seq, now, rows};
 use crate::error::{R, bad, not_found};
 use crate::protocol::{Decision, Op, Rec, Status, Stored, decide, is_kind, parse_op, snippet_of};
 
@@ -45,14 +45,9 @@ pub fn touch_device(c: &Connection, user: &str, device: &str, name: &str, synced
 pub fn pull(c: &Connection, user: &str, since: i64, skip: &[String], limit: i64) -> R<Value> {
     let top: i64 = c.query_row("SELECT coalesce(max(rev), 0) FROM records WHERE user_name = ?1", [user], |r| r.get(0))?;
     let skip_json = serde_json::to_string(skip)?;
-    let mut st = c.prepare(
-        "SELECT kind, id, rev, deleted, data FROM records
+    let mut rows: Vec<(String, String, i64, bool, String)> = rows(c, "SELECT kind, id, rev, deleted, data FROM records
           WHERE user_name = ?1 AND rev > ?2 AND kind NOT IN (SELECT value FROM json_each(?3))
-          ORDER BY rev LIMIT ?4",
-    )?;
-    let mut rows: Vec<(String, String, i64, bool, String)> = st
-        .query_map(params![user, since, skip_json, limit + 1], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i64>(3)? != 0, r.get(4)?)))?
-        .collect::<Result<_, _>>()?;
+          ORDER BY rev LIMIT ?4", params![user, since, skip_json, limit + 1], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i64>(3)? != 0, r.get(4)?)))?;
     let more = rows.len() as i64 > limit;
     if more {
         rows.truncate(limit as usize);
@@ -69,10 +64,7 @@ pub fn pull(c: &Connection, user: &str, since: i64, skip: &[String], limit: i64)
 }
 
 pub fn index(c: &Connection, user: &str, since: i64, limit: i64) -> R<Value> {
-    let mut st = c.prepare("SELECT kind, id, rev, deleted, meta, ix_seq FROM records WHERE user_name = ?1 AND ix_seq > ?2 ORDER BY ix_seq LIMIT ?3")?;
-    let mut rows: Vec<(String, String, i64, bool, Option<String>, i64)> = st
-        .query_map(params![user, since, limit + 1], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i64>(3)? != 0, r.get(4)?, r.get(5)?)))?
-        .collect::<Result<_, _>>()?;
+    let mut rows: Vec<(String, String, i64, bool, Option<String>, i64)> = rows(c, "SELECT kind, id, rev, deleted, meta, ix_seq FROM records WHERE user_name = ?1 AND ix_seq > ?2 ORDER BY ix_seq LIMIT ?3", params![user, since, limit + 1], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i64>(3)? != 0, r.get(4)?, r.get(5)?)))?;
     let more = rows.len() as i64 > limit;
     if more {
         rows.truncate(limit as usize);
@@ -189,18 +181,13 @@ pub fn push(c: &mut Connection, user: &str, device: &str, raw_ops: &[Value]) -> 
 /* ─── 衝突 ─── */
 
 pub fn list_conflicts(c: &Connection, user: Option<&str>) -> R<Vec<Value>> {
-    let mut st = c.prepare(
-        "SELECT cid, user_name, kind, id, field, kept, lost, at, device FROM conflicts WHERE ?1 IS NULL OR user_name = ?1 ORDER BY cid",
-    )?;
-    let rows = st
-        .query_map(params![user], |r| {
+    let rows = rows(c, "SELECT cid, user_name, kind, id, field, kept, lost, at, device FROM conflicts WHERE ?1 IS NULL OR user_name = ?1 ORDER BY cid", params![user], |r| {
             Ok(json!({
                 "cid": r.get::<_, i64>(0)?, "user": r.get::<_, String>(1)?, "kind": r.get::<_, String>(2)?, "id": r.get::<_, String>(3)?,
                 "field": r.get::<_, String>(4)?, "kept": parse_val(r.get(5)?), "lost": parse_val(r.get(6)?),
                 "at": r.get::<_, i64>(7)?, "device": r.get::<_, String>(8)?,
             }))
-        })?
-        .collect::<Result<_, _>>()?;
+        })?;
     Ok(rows)
 }
 
@@ -222,19 +209,14 @@ pub fn search(c: &Connection, user: &str, q: &str, limit: i64, kinds: &[String])
     let pattern = format!("%{}%", like_escape(term));
     let kinds: Vec<&String> = kinds.iter().filter(|k| is_kind(k)).collect();
     let kinds_json = if kinds.is_empty() { None } else { Some(serde_json::to_string(&kinds)?) };
-    let mut st = c.prepare(
-        "SELECT kind, id, json_extract(data, '$.text') FROM records
+    let rows = rows(c, "SELECT kind, id, json_extract(data, '$.text') FROM records
           WHERE user_name = ?1 AND NOT deleted
             AND (?4 IS NULL OR kind IN (SELECT value FROM json_each(?4)))
             AND (json_extract(data, '$.text') LIKE ?2 ESCAPE '\\' OR id LIKE ?2 ESCAPE '\\' OR json_extract(data, '$.title') LIKE ?2 ESCAPE '\\')
-          ORDER BY (id LIKE ?2 ESCAPE '\\') DESC, updated_at DESC LIMIT ?3",
-    )?;
-    let rows = st
-        .query_map(params![user, pattern, limit.clamp(1, 200), kinds_json], |r| {
+          ORDER BY (id LIKE ?2 ESCAPE '\\') DESC, updated_at DESC LIMIT ?3", params![user, pattern, limit.clamp(1, 200), kinds_json], |r| {
             let (kind, id, text): (String, String, Option<String>) = (r.get(0)?, r.get(1)?, r.get(2)?);
             Ok(json!({ "kind": kind, "snippet": snippet_of(text.as_deref().unwrap_or(&id), term, 60), "id": id }))
-        })?
-        .collect::<Result<_, _>>()?;
+        })?;
     Ok(rows)
 }
 
@@ -244,31 +226,23 @@ pub fn list_records(c: &Connection, user: &str, kind: Option<&str>, q: &str, del
     let pattern = format!("%{}%", like_escape(q.trim()));
     let filter = "user_name = ?1 AND (?2 IS NULL OR kind = ?2) AND (?3 = '%%' OR id LIKE ?3 ESCAPE '\\' OR json_extract(data, '$.text') LIKE ?3 ESCAPE '\\' OR json_extract(data, '$.title') LIKE ?3 ESCAPE '\\') AND deleted = ?4";
     let total: i64 = c.query_row(&format!("SELECT count(*) FROM records WHERE {filter}"), params![user, kind, pattern, deleted as i64], |r| r.get(0))?;
-    let mut st = c.prepare(&format!(
+    let rows: Vec<Value> = rows(c, &format!(
         "SELECT kind, id, rev, deleted, length(data), updated_at, updated_by, coalesce(json_extract(data, '$.title'), substr(json_extract(data, '$.text'), 1, 160), '')
            FROM records WHERE {filter} ORDER BY updated_at DESC LIMIT ?5 OFFSET ?6"
-    ))?;
-    let rows: Vec<Value> = st
-        .query_map(params![user, kind, pattern, deleted as i64, limit.clamp(1, 500), offset.max(0)], |r| {
+    ), params![user, kind, pattern, deleted as i64, limit.clamp(1, 500), offset.max(0)], |r| {
             Ok(json!({
                 "kind": r.get::<_, String>(0)?, "id": r.get::<_, String>(1)?, "rev": r.get::<_, i64>(2)?, "deleted": r.get::<_, i64>(3)? != 0,
                 "size": r.get::<_, i64>(4)?, "updated_at": r.get::<_, i64>(5)?, "updated_by": r.get::<_, String>(6)?,
                 "preview": r.get::<_, Option<String>>(7)?.unwrap_or_default(),
             }))
-        })?
-        .collect::<Result<_, _>>()?;
+        })?;
     Ok(json!({ "total": total, "records": rows }))
 }
 
 pub fn versions_of(c: &Connection, user: &str, kind: &str, id: &str) -> R<Vec<Value>> {
-    let mut st = c.prepare(
-        "SELECT vid, rev, deleted, length(data), at, by FROM versions WHERE user_name = ?1 AND kind = ?2 AND id = ?3 ORDER BY rev DESC LIMIT 500",
-    )?;
-    let rows = st
-        .query_map(params![user, kind, id], |r| {
+    let rows = rows(c, "SELECT vid, rev, deleted, length(data), at, by FROM versions WHERE user_name = ?1 AND kind = ?2 AND id = ?3 ORDER BY rev DESC LIMIT 500", params![user, kind, id], |r| {
             Ok(json!({ "vid": r.get::<_, i64>(0)?, "rev": r.get::<_, i64>(1)?, "deleted": r.get::<_, i64>(2)? != 0, "size": r.get::<_, i64>(3)?, "at": r.get::<_, i64>(4)?, "by": r.get::<_, String>(5)? }))
-        })?
-        .collect::<Result<_, _>>()?;
+        })?;
     Ok(rows)
 }
 
@@ -319,15 +293,12 @@ pub fn create_snapshot(c: &Connection, user: Option<&str>, label: &str, by: &str
 }
 
 pub fn list_snapshots(c: &Connection) -> R<Vec<Value>> {
-    let mut st = c.prepare("SELECT sid, user_name, rev, label, locked, created_at, created_by FROM snapshots ORDER BY sid DESC")?;
-    let rows = st
-        .query_map([], |r| {
+    let rows = rows(c, "SELECT sid, user_name, rev, label, locked, created_at, created_by FROM snapshots ORDER BY sid DESC", [], |r| {
             Ok(json!({
                 "sid": r.get::<_, i64>(0)?, "user": r.get::<_, Option<String>>(1)?, "rev": r.get::<_, i64>(2)?, "label": r.get::<_, String>(3)?,
                 "locked": r.get::<_, i64>(4)? != 0, "created_at": r.get::<_, i64>(5)?, "created_by": r.get::<_, String>(6)?,
             }))
-        })?
-        .collect::<Result<_, _>>()?;
+        })?;
     Ok(rows)
 }
 
@@ -438,14 +409,9 @@ pub fn prune_versions(c: &mut Connection, days: i64) -> R<usize> {
 /* ─── 統計 ─── */
 
 pub fn stats(c: &Connection, user: Option<&str>) -> R<Value> {
-    let mut st = c.prepare(
-        "SELECT user_name, kind, sum(NOT deleted), sum(deleted), sum(length(data)) FROM records WHERE ?1 IS NULL OR user_name = ?1 GROUP BY 1, 2 ORDER BY 1, 2",
-    )?;
-    let kinds: Vec<Value> = st
-        .query_map(params![user], |r| {
+    let kinds: Vec<Value> = rows(c, "SELECT user_name, kind, sum(NOT deleted), sum(deleted), sum(length(data)) FROM records WHERE ?1 IS NULL OR user_name = ?1 GROUP BY 1, 2 ORDER BY 1, 2", params![user], |r| {
             Ok(json!({ "user": r.get::<_, String>(0)?, "kind": r.get::<_, String>(1)?, "live": r.get::<_, i64>(2)?, "deleted": r.get::<_, i64>(3)?, "bytes": r.get::<_, i64>(4)? }))
-        })?
-        .collect::<Result<_, _>>()?;
+        })?;
     let versions: i64 = c.query_row("SELECT count(*) FROM versions WHERE ?1 IS NULL OR user_name = ?1", params![user], |r| r.get(0))?;
     let conflicts: i64 = c.query_row("SELECT count(*) FROM conflicts WHERE ?1 IS NULL OR user_name = ?1", params![user], |r| r.get(0))?;
     Ok(json!({ "seq": current_seq(c)?, "kinds": kinds, "versions": versions, "conflicts": conflicts }))

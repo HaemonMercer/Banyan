@@ -10,7 +10,8 @@ import { lineWhen, type When } from "../bujo/time";
  * 其他行一個字元都不動。
  */
 
-export const md = new MarkdownIt("commonmark");
+// 另外開了 GFM 的表格（| 表格，`table.ts`）：CommonMark 規格的 652 個範例沒有一個受影響（規格測試照樣逐字相同）。
+export const md = new MarkdownIt("commonmark").enable("table");
 
 // markdown-it 對空的 blockquote 輸出 `<blockquote></blockquote>`，
 // 規格要求中間有換行（規格範例 218、239、240）。
@@ -254,7 +255,7 @@ export interface ParsedDoc {
   html: string;
 }
 
-const isBlank = (line: string | undefined) => line !== undefined && /^[ \t]*$/.test(line);
+export const isBlank = (line: string | undefined) => line !== undefined && /^[ \t]*$/.test(line);
 
 function trimEnd(lines: string[], start: number, end: number): number {
   while (end > start + 1 && isBlank(lines[end - 1])) end--;
@@ -275,6 +276,8 @@ function kindOf(token: Token): UnitKind {
     case "hr":
       return "hr";
     case "html_block":
+    // Markdown 表格和 HTML 表格一樣：整個區塊用表格編輯器（`Editor.tsx` 的 tableMode）
+    case "table_open":
       return "html";
     default:
       return "paragraph";

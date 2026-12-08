@@ -1,3 +1,4 @@
+import { searchWords } from "../util/basics";
 import { codeHref, normRef, parseCodeHref, type CodeRef } from "./codeRef";
 import { noteSummary, type NoteDoc, type RepoNotes } from "./notes";
 
@@ -40,7 +41,7 @@ export function noteCodeRefs(text: string): CodeRef[] {
 
 /** 搜尋：每個字都要出現在標題、內容或 extra（提交的標題、作者、SHA）裡 */
 export function matchNote(e: NoteEntry, q: string, extra = ""): boolean {
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(q);
   if (!words.length) return true;
   const hay = `${e.note.title}\n${e.note.text}\n${e.sha}\n${extra}`.toLowerCase();
   return words.every((w) => hay.includes(w));

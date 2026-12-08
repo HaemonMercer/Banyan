@@ -1,4 +1,5 @@
-import { mapRefs, parseNumber, type Ref } from "./formula";
+import { newId, uniqueName } from "../util/basics";
+import { mapRefs, type Ref } from "./formula";
 
 /**
  * 試算表（參考 Numbers）：Dock 的一種文件（`kind: "sheet"`，介面叫 Excel）。純函式。
@@ -107,6 +108,10 @@ export interface Cell {
 
 export const THEMES = ["gray", "blue", "green", "orange", "red", "purple"] as const;
 export type Theme = (typeof THEMES)[number];
+/** 每個主題的代表色（選單的色塊；表格本身的顏色在 sheet.css 的 `--th`） */
+export const THEME_COLOR: Record<Theme, string> = { gray: "#7a8088", blue: "#2f7fd8", green: "#2e9e65", orange: "#e08a1e", red: "#d9534f", purple: "#7d5bc9" };
+/** 文字顏色的色盤（Excel 的格子與白板的表格共用） */
+export const TEXT_COLORS = ["#e03e3e", "#d9730d", "#c29100", "#0f7b6c", "#0b6e99", "#6940a5", "#ad1a72", "#787774"];
 
 /** 篩選與醒目提示的條件 */
 export const COND_OPS = ["gt", "gte", "lt", "lte", "eq", "neq", "between", "contains", "notContains", "begins", "empty", "notEmpty", "dup"] as const;
@@ -288,6 +293,13 @@ export interface Chart {
   /** 刻度記號（Numbers 的 Tick Marks）：沒有＝不畫 */
   yTicks?: TickMark;
   xTicks?: TickMark;
+  /**
+   * 每組數列（圓餅、環圈是每一塊）自己的顏色（Numbers 選了圖上的數列改填色）：鍵是畫出來的第幾組、值是 `#rrggbb`；
+   * 沒有的跟著配色（`chart.ts` 的 `seriesColor`）
+   */
+  colors?: Record<string, string>;
+  /** 圖例拖到圖裡的位置（像 Numbers，圖例是可以拖的一塊）：相對於圖（標題下面）的左上角，px；沒有＝照 `legendAt` 排在旁邊 */
+  legendXY?: { x: number; y: number };
 }
 
 /** 刻度記號：往外、往內、跨過軸線 */
@@ -322,7 +334,7 @@ export const MIN_ROW_H = 18;
 export const COL_W = 110;
 export const MIN_COL_W = 36;
 
-export const newId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+export { newId, uniqueName };
 export const key = (r: number, c: number) => `${r},${c}`;
 export const unkey = (k: string): [number, number] => {
   const [r, c] = k.split(",").map(Number);
@@ -582,6 +594,10 @@ function axisOf(o: Record<string, unknown>): Partial<Chart> {
   if (o.yLog === true) out.yLog = true;
   if (TICK_MARKS.includes(o.yTicks as TickMark) && o.yTicks !== "none") out.yTicks = o.yTicks as TickMark;
   if (TICK_MARKS.includes(o.xTicks as TickMark) && o.xTicks !== "none") out.xTicks = o.xTicks as TickMark;
+  const colors = Object.entries(obj(o.colors)).filter(([k, v]) => /^\d{1,3}$/.test(k) && typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v));
+  if (colors.length) out.colors = Object.fromEntries(colors.map(([k, v]) => [String(Number(k)), (v as string).toLowerCase()]));
+  const xy = obj(o.legendXY);
+  if (num(xy.x) !== undefined && num(xy.y) !== undefined) out.legendXY = { x: Math.max(0, Math.round(num(xy.x)!)), y: Math.max(0, Math.round(num(xy.y)!)) };
   return out;
 }
 
@@ -656,11 +672,6 @@ export function freeName(names: string[], base: string): string {
 }
 
 /** 沒用過就用 base，否則「base 2」、「base 3」… */
-export function uniqueName(names: string[], base: string): string {
-  const used = new Set(names.map((n) => n.toLowerCase()));
-  if (!used.has(base.toLowerCase())) return base;
-  for (let i = 2; ; i++) if (!used.has(`${base} ${i}`.toLowerCase())) return `${base} ${i}`;
-}
 
 export const allTableNames = (wb: Workbook) => wb.sheets.flatMap((s) => s.tables.map((t) => t.name));
 
@@ -799,56 +810,60 @@ export function fill(wb: Workbook, tid: string, rect: Rect, dir: "down" | "right
 /* ─── 插入、刪除列欄（連公式參照與圖表一起改） ─── */
 
 /**
+ * 改寫整本活頁簿裡的公式：`fn` 拿到去掉 `=` 的公式與所在的表格、工作表，回傳新的公式。
+ * 沒改到的格子、表格照舊（同一個物件），插入刪除列欄、搬動、改名都用它。
+ */
+function mapFormulas(wb: Workbook, fn: (src: string, t: Table, s: Sheet) => string): Workbook {
+  return mapTables(wb, (t, s) => {
+    let changed = false;
+    const cells: Record<string, Cell> = {};
+    for (const [k, cell] of Object.entries(t.cells)) {
+      const v = cell.v.startsWith("=") ? "=" + fn(cell.v.slice(1), t, s) : cell.v;
+      if (v !== cell.v) changed = true;
+      cells[k] = v === cell.v ? cell : { ...cell, v };
+    }
+    return changed ? { ...t, cells } : t;
+  });
+}
+
+/**
  * 整本活頁簿裡，指向表格 tid 的參照沿著 axis 調整：插入（n > 0）時 at 以後的往後移；
  * 刪除（n < 0，刪 [at, at−n)）時指向被刪格子的變成 #REF!，範圍縮小。
  */
 function shiftRefs(wb: Workbook, tid: string, axis: "row" | "col", at: number, n: number): Workbook {
   const move = (i: number): number | null => (n > 0 ? (i >= at ? i + n : i) : i < at ? i : i < at - n ? null : i + n);
-  return mapTables(wb, (t, s) => {
-    let changed = false;
-    const cells: Record<string, Cell> = {};
-    for (const [k, cell] of Object.entries(t.cells)) {
-      if (!cell.v.startsWith("=")) {
-        cells[k] = cell;
-        continue;
-      }
-      const hits = (ref: Ref) => resolveTable(wb, s, t, ref)?.table.id === tid;
-      const v =
-        "=" +
-        mapRefs(
-          cell.v.slice(1),
-          (ref) => {
-            if (!hits(ref)) return null;
-            const i = axis === "row" ? ref.row : ref.col;
-            if (i === null) return null;
-            const j = move(i);
-            if (j === null) return "#REF!";
-            if (j === i) return null;
-            return axis === "row" ? { ...ref, row: j } : { ...ref, col: j };
-          },
-          (a, b) => {
-            if (!hits(a)) return null;
-            const ia = axis === "row" ? a.row : a.col;
-            const ib = axis === "row" ? b.row : b.col;
-            if (ia === null || ib === null) return null;
-            let ja: number, jb: number;
-            if (n > 0) {
-              ja = ia >= at ? ia + n : ia;
-              jb = ib >= at ? ib + n : ib;
-            } else {
-              const end = at - n;
-              ja = ia < at ? ia : ia < end ? at : ia + n;
-              jb = ib < at ? ib : ib < end ? at - 1 : ib + n;
-              if (jb < ja) return "#REF!";
-            }
-            if (ja === ia && jb === ib) return null;
-            return axis === "row" ? [{ ...a, row: ja }, { ...b, row: jb }] : [{ ...a, col: ja }, { ...b, col: jb }];
-          },
-        );
-      if (v !== cell.v) changed = true;
-      cells[k] = v === cell.v ? cell : { ...cell, v };
-    }
-    return changed ? { ...t, cells } : t;
+  return mapFormulas(wb, (src, t, s) => {
+    const hits = (ref: Ref) => resolveTable(wb, s, t, ref)?.table.id === tid;
+    return mapRefs(
+      src,
+      (ref) => {
+        if (!hits(ref)) return null;
+        const i = axis === "row" ? ref.row : ref.col;
+        if (i === null) return null;
+        const j = move(i);
+        if (j === null) return "#REF!";
+        if (j === i) return null;
+        return axis === "row" ? { ...ref, row: j } : { ...ref, col: j };
+      },
+      (a, b) => {
+        if (!hits(a)) return null;
+        const ia = axis === "row" ? a.row : a.col;
+        const ib = axis === "row" ? b.row : b.col;
+        if (ia === null || ib === null) return null;
+        let ja: number, jb: number;
+        if (n > 0) {
+          ja = ia >= at ? ia + n : ia;
+          jb = ib >= at ? ib + n : ib;
+        } else {
+          const end = at - n;
+          ja = ia < at ? ia : ia < end ? at : ia + n;
+          jb = ib < at ? ib : ib < end ? at - 1 : ib + n;
+          if (jb < ja) return "#REF!";
+        }
+        if (ja === ia && jb === ib) return null;
+        return axis === "row" ? [{ ...a, row: ja }, { ...b, row: jb }] : [{ ...a, col: ja }, { ...b, col: jb }];
+      },
+    );
   });
 }
 
@@ -1104,38 +1119,25 @@ export function moveLines(wb: Workbook, tid: string, axis: "row" | "col", from: 
   const sel = (r: Ref) => (axis === "row" ? r.row : r.col);
   const put = (r: Ref, i: number): Ref => (axis === "row" ? { ...r, row: i } : { ...r, col: i });
   // 公式參照
-  let out = mapTables(wb, (x, s) => {
-    let changed = false;
-    const cells: Record<string, Cell> = {};
-    for (const [k, cell] of Object.entries(x.cells)) {
-      if (!cell.v.startsWith("=")) {
-        cells[k] = cell;
-        continue;
-      }
-      const hits = (ref: Ref) => resolveTable(wb, s, x, ref)?.table.id === tid;
-      const v =
-        "=" +
-        mapRefs(
-          cell.v.slice(1),
-          (ref) => {
-            const i = sel(ref);
-            if (!hits(ref) || i === null || f(i) === i) return null;
-            return put(ref, f(i));
-          },
-          (a, b) => {
-            const ia = sel(a);
-            const ib = sel(b);
-            if (!hits(a) || ia === null || ib === null) return null;
-            const ja = f(ia);
-            const jb = f(ib);
-            if (ja === ia && jb === ib) return null;
-            return [put(a, Math.min(ja, jb)), put(b, Math.max(ja, jb))];
-          },
-        );
-      if (v !== cell.v) changed = true;
-      cells[k] = v === cell.v ? cell : { ...cell, v };
-    }
-    return changed ? { ...x, cells } : x;
+  let out = mapFormulas(wb, (src, x, s) => {
+    const hits = (ref: Ref) => resolveTable(wb, s, x, ref)?.table.id === tid;
+    return mapRefs(
+      src,
+      (ref) => {
+        const i = sel(ref);
+        if (!hits(ref) || i === null || f(i) === i) return null;
+        return put(ref, f(i));
+      },
+      (a, b) => {
+        const ia = sel(a);
+        const ib = sel(b);
+        if (!hits(a) || ia === null || ib === null) return null;
+        const ja = f(ia);
+        const jb = f(ib);
+        if (ja === ia && jb === ib) return null;
+        return [put(a, Math.min(ja, jb)), put(b, Math.max(ja, jb))];
+      },
+    );
   });
   // 圖表的資料範圍
   out = {
@@ -1236,20 +1238,7 @@ export function renameTable(wb: Workbook, tid: string, name: string): Workbook {
   const hit = findTable(wb, tid);
   name = name.trim().replace(/::/g, ":");
   if (!hit || !name || hit.table.name === name) return wb;
-  const out = mapTables(wb, (t, s) => {
-    let changed = false;
-    const cells: Record<string, Cell> = {};
-    for (const [k, cell] of Object.entries(t.cells)) {
-      if (!cell.v.startsWith("=")) {
-        cells[k] = cell;
-        continue;
-      }
-      const v = "=" + mapRefs(cell.v.slice(1), (ref) => (ref.table && resolveTable(wb, s, t, ref)?.table.id === tid ? { ...ref, table: name } : null));
-      if (v !== cell.v) changed = true;
-      cells[k] = v === cell.v ? cell : { ...cell, v };
-    }
-    return changed ? { ...t, cells } : t;
-  });
+  const out = mapFormulas(wb, (src, t, s) => mapRefs(src, (ref) => (ref.table && resolveTable(wb, s, t, ref)?.table.id === tid ? { ...ref, table: name } : null)));
   return updTable(out, tid, (t) => ({ ...t, name }));
 }
 
@@ -1274,18 +1263,9 @@ export function renameSheet(wb: Workbook, sid: string, name: string): Workbook {
   const old = wb.sheets.find((s) => s.id === sid);
   name = name.trim().replace(/::/g, ":");
   if (!old || !name || old.name === name) return wb;
-  const out = mapTables(wb, (t, s) => {
-    let changed = false;
-    const cells: Record<string, Cell> = {};
-    for (const [k, cell] of Object.entries(t.cells)) {
-      const v = cell.v.startsWith("=")
-        ? "=" + mapRefs(cell.v.slice(1), (ref) => (ref.sheet && same(ref.sheet, old.name) && resolveTable(wb, s, t, ref) ? { ...ref, sheet: name } : null))
-        : cell.v;
-      if (v !== cell.v) changed = true;
-      cells[k] = v === cell.v ? cell : { ...cell, v };
-    }
-    return changed ? { ...t, cells } : t;
-  });
+  const out = mapFormulas(wb, (src, t, s) =>
+    mapRefs(src, (ref) => (ref.sheet && same(ref.sheet, old.name) && resolveTable(wb, s, t, ref) ? { ...ref, sheet: name } : null)),
+  );
   return updSheet(out, sid, (s) => ({ ...s, name }));
 }
 
@@ -1293,20 +1273,6 @@ export function removeSheet(wb: Workbook, sid: string): Workbook {
   if (wb.sheets.length <= 1) return wb;
   return { sheets: wb.sheets.filter((s) => s.id !== sid) };
 }
-
-export function moveSheet(wb: Workbook, sid: string, to: number): Workbook {
-  const from = wb.sheets.findIndex((s) => s.id === sid);
-  if (from < 0) return wb;
-  const sheets = [...wb.sheets];
-  const [s] = sheets.splice(from, 1);
-  sheets.splice(Math.max(0, Math.min(to, sheets.length)), 0, s);
-  return { sheets };
-}
-
-/* ─── 輸入的文字 ─── */
-
-/** 打字時依內容猜格式：「$5」→ 貨幣、「15%」→ 百分比、「2026-11-18」→ 日期（自動格式的格子才顯示成那樣） */
-export const looksNumeric = (v: string) => parseNumber(v) !== null;
 
 /* ─── 舊的資料庫轉成試算表 ─── */
 

@@ -1,3 +1,4 @@
+import { escapeAttr, readDataUrl } from "../util/basics";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { isNativeApp } from "../shell/platform";
 import { call, hasBackend, WEB } from "../shell/backend";
@@ -51,15 +52,6 @@ function extOf(file: File): string {
   return sub === "jpeg" ? "jpg" : sub.replace(/\W.*$/, "");
 }
 
-function dataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result));
-    r.onerror = () => reject(r.error);
-    r.readAsDataURL(file);
-  });
-}
-
 /** 大檔案一次送多少到 Rust（分段上傳 `media_part`） */
 export const MEDIA_PART = 8 * 1024 * 1024;
 
@@ -83,7 +75,7 @@ export function mediaWriter() {
 
 /** 存一個檔案（貼上、選擇檔案），回傳 Markdown 裡要寫的位置。 */
 export async function saveMedia(file: File): Promise<string> {
-  if (!hasBackend()) return dataUrl(file);
+  if (!hasBackend()) return readDataUrl(file);
   // 網頁版：直接送 File（瀏覽器從磁碟串流上傳，伺服器串流寫檔），不讀進記憶體
   if (WEB) return call<string>("save_media", file, { headers: { "x-ext": extOf(file) } });
   if (file.size <= MEDIA_PART) {
@@ -145,8 +137,6 @@ export const PURIFY = {
   ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|tel|asset|blob|code):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
 };
 
-const escapeAttr = (s: string) =>
-  s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const escapeAlt = (s: string) => s.replace(/[\\[\]]/g, "\\$&");
 
 /** 插入媒體時的 Markdown（圖片是一個只有圖片的段落，影片是 HTML 區塊）。 */

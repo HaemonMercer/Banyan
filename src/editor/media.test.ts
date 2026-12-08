@@ -38,8 +38,10 @@ describe("圖片、GIF、影片", () => {
 });
 
 describe("表格（HTML 區塊）", () => {
-  it("新表格是一個 HTML 區塊，渲染成表格", () => {
+  it("新表格是 Markdown 的 | 表格，和 HTML 表格一樣是一個表格區塊", () => {
     const t = newTable();
+    expect(t).toBe("| | | |\n|---|---|---|\n| | | |\n| | | |");
+    expect(parseTable(t)?.md).toBe(true);
     expect(t.split("\n").every((l) => l.trim())).toBe(true); // 沒有空行
     const doc = parseDoc(`前\n\n${t}\n\n後\n`);
     expect(doc.blocks.map((b) => b.kind)).toEqual(["paragraph", "html", "paragraph"]);

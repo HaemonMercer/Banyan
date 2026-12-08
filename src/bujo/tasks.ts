@@ -295,17 +295,3 @@ export function stripTaskHtml(html: string): string {
   // 渲染後 < 會變成 &lt;
   return html.replace(/^(\s*(?:<p>)?)(?:\{(?:[ xX<\-oO]|&lt;)?\}|\[[ xX]\])(?:[ \t]|(?=<\/p>|\n|$))/, "$1");
 }
-
-// ─── 排程：把任務加到另一天的日記 ───────────────────────────
-
-/** 要求把一個清單項目加到某天日記的最後面（App 監聽這個事件）。 */
-export const APPEND_EVENT = "banyan:append";
-
-export interface AppendRequest {
-  date: string;
-  item: string;
-}
-
-export function requestAppend(date: string, item: string): void {
-  window.dispatchEvent(new CustomEvent<AppendRequest>(APPEND_EVENT, { detail: { date, item } }));
-}

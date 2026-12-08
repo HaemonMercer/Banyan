@@ -1,3 +1,4 @@
+import { numOr as num, round2 as r2, strOr as str } from "../util/basics";
 import { COLORS, type Color } from "../editor/inline";
 import { boundsOf, newId, type Rect } from "./board";
 import { fromAbs, markSmooth, parseSvgD, parseVPath, toAbs, vpathD, type VNode, type VPath } from "./vector";
@@ -250,8 +251,6 @@ export const defaultEdgeStyle = (): EdgeStyle => ({
 
 /* ─── 讀寫 ─── */
 
-const num = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? v : d);
-const str = (v: unknown, d = "") => (typeof v === "string" ? v : d);
 const pick = <T extends string>(v: unknown, all: readonly T[], d: T): T => (all.includes(v as T) ? (v as T) : d);
 const paint = (v: unknown, d: Paint): Paint => (isHex(v) ? (v.toLowerCase() as Hex) : pick(v, PAINTS, d));
 const DASHES: Dash[] = ["solid", "dashed", "dotted"];
@@ -601,8 +600,6 @@ export function arrowHead(a: Arrow, tip: Pt, dir: Pt, width: number): { d: strin
   const c = { x: tip.x - dir.x * rr, y: tip.y - dir.y * rr };
   return { d: `M${r2(c.x - rr)} ${r2(c.y)}a${r2(rr)} ${r2(rr)} 0 1 0 ${r2(rr * 2)} 0a${r2(rr)} ${r2(rr)} 0 1 0 ${r2(-rr * 2)} 0Z`, filled: true };
 }
-
-const r2 = (v: number) => Math.round(v * 100) / 100;
 
 export interface EdgeGeo {
   /** 直角、直線：折線的點；曲線：起點、兩個控制點、終點 */
@@ -1095,8 +1092,6 @@ export function moveItems(d: Diagram, ids: Iterable<string>, dx: number, dy: num
 }
 
 export type Handle = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
-export const HANDLES: Handle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
-
 /** 拖曳控制點改大小；keep 是維持比例（Shift）。 */
 export function resizeRect(r: Rect, h: Handle, dx: number, dy: number, keep = false, min = MIN_SIZE): Rect {
   let { x, y, w, h: hh } = r;

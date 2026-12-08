@@ -1,4 +1,5 @@
-import { monthName } from "../journal/journal";
+import { dateKey, monthName } from "../journal/journal";
+import { pad2 as pad } from "../util/basics";
 
 /**
  * 版本歷史（參考 Google Docs 的 Version history）的純函式。
@@ -147,8 +148,6 @@ export function nameVersion(ix: VersionIndex, id: string, name: string): Version
 
 /* ─── 顯示 ─── */
 
-const pad = (n: number) => String(n).padStart(2, "0");
-const localKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
 /** 「3:45 PM」 */
 export function clockText(at: number): string {
@@ -167,13 +166,13 @@ export function versionTime(at: number, now = Date.now()): string {
 /** 依日期分組（新的在前）：「Today」「Yesterday」「November 17」 */
 export function groupByDay<T extends { at: number }>(items: T[], now = Date.now()): { label: string; items: T[] }[] {
   const out: { key: string; label: string; items: T[] }[] = [];
-  const today = localKey(new Date(now));
+  const today = dateKey(new Date(now));
   const y = new Date(now);
   y.setDate(y.getDate() - 1);
-  const yesterday = localKey(y);
+  const yesterday = dateKey(y);
   for (const it of [...items].sort((a, b) => b.at - a.at)) {
     const d = new Date(it.at);
-    const key = localKey(d);
+    const key = dateKey(d);
     let g = out[out.length - 1];
     if (!g || g.key !== key) {
       const label =

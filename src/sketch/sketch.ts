@@ -1,3 +1,4 @@
+import { uniqueName } from "../util/basics";
 import { boundsOf, newId } from "../desk/board";
 import { addShape, boxOf, emptyDiagram, rectOf, snap, type Component, type Diagram, type Pt, type Shape, type ShapeStyle } from "../desk/draw";
 import { MODULES, moduleShapes } from "./modules";
@@ -18,17 +19,14 @@ import { MODULES, moduleShapes } from "./modules";
 /** 元件的本體圖形（照上下層順序）。 */
 export const mainShapes = (d: Diagram, comp: string) => d.shapes.filter((s) => s.master === comp);
 
-/** 圖形所屬的元件（本體或實例）。 */
-export const compOf = (s: Shape | undefined) => s?.master ?? s?.inst?.comp;
-
 export const findComponent = (d: Diagram, id: string | undefined) => (id ? d.components?.find((c) => c.id === id) : undefined);
 
 /** 名稱不重複（「Button」已經有了就「Button 2」…）。 */
-function freeName(d: Diagram, base: string): string {
-  const used = new Set((d.components ?? []).map((c) => c.name.toLowerCase()));
-  if (!used.has(base.toLowerCase())) return base;
-  for (let i = 2; ; i++) if (!used.has(`${base} ${i}`.toLowerCase())) return `${base} ${i}`;
-}
+const freeName = (d: Diagram, base: string) =>
+  uniqueName(
+    (d.components ?? []).map((c) => c.name),
+    base,
+  );
 
 /** 可以做成元件：畫板以外、還不是元件本體或實例的圖形。 */
 export const canComponent = (s: Shape) => s.kind !== "frame" && !s.master && !s.inst;

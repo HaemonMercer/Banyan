@@ -7,54 +7,48 @@
 import { refsChanged } from "../drawer/citeRef";
 import { pageKey } from "./pageRef";
 
-let sources = new Map<string, string>();
-/** 顯示過的嵌入：頁面鍵 → 當時的內容 */
-const used = new Map<string, string | undefined>();
+/**
+ * 一種嵌入的內容來源：App 給全部（`set`），編輯器顯示時查（`get`）；
+ * 只有顯示過的那幾份內容改變時才讓編輯器重畫。鍵一律經過 `pageKey`。
+ */
+function embedSources() {
+  let all = new Map<string, string>();
+  /** 顯示過的：鍵 → 當時的內容 */
+  const used = new Map<string, string | undefined>();
+  return {
+    set(entries: Iterable<[string, string]>): void {
+      const next = new Map<string, string>();
+      for (const [name, content] of entries) next.set(pageKey(name), content);
+      all = next;
+      let changed = false;
+      for (const [k, v] of used) if (next.get(k) !== v) changed = true;
+      if (changed) {
+        used.clear();
+        refsChanged();
+      }
+    },
+    get(name: string): string | undefined {
+      const k = pageKey(name);
+      const v = all.get(k);
+      used.set(k, v);
+      return v;
+    },
+  };
+}
+
+const pages = embedSources();
+const sheets = embedSources();
 
 /** 設定可以嵌入的內容（鍵是頁面名稱或日記日期 `YYYY-MM-DD`）。 */
-export function setEmbedSources(entries: Iterable<[string, string]>): void {
-  const next = new Map<string, string>();
-  for (const [name, content] of entries) next.set(pageKey(name), content);
-  sources = next;
-  let changed = false;
-  for (const [k, v] of used) if (next.get(k) !== v) changed = true;
-  if (changed) {
-    used.clear();
-    refsChanged();
-  }
-}
+export const setEmbedSources = pages.set;
 
 /** 頁面或日記的原始碼（沒有這一頁就是 undefined）。 */
-export function embedSource(name: string): string | undefined {
-  const k = pageKey(name);
-  const v = sources.get(k);
-  used.set(k, v);
-  return v;
-}
+export const embedSource = pages.get;
 
 // ─── Excel 活頁簿（嵌入表格、圖表 `![[檔案/標題#^id]]` 用） ───
 
-let sheets = new Map<string, string>();
-/** 顯示過的活頁簿：文件名稱鍵 → 當時的 JSON */
-const usedSheets = new Map<string, string | undefined>();
-
 /** App 設定 Excel 文件的內容（鍵是 `檔案/標題`，值是活頁簿的 JSON）；顯示過的改了才通知編輯器重畫。 */
-export function setSheetSources(entries: Iterable<[string, string]>): void {
-  const next = new Map<string, string>();
-  for (const [name, json] of entries) next.set(pageKey(name), json);
-  sheets = next;
-  let changed = false;
-  for (const [k, v] of usedSheets) if (next.get(k) !== v) changed = true;
-  if (changed) {
-    usedSheets.clear();
-    refsChanged();
-  }
-}
+export const setSheetSources = sheets.set;
 
 /** Excel 文件的活頁簿 JSON（沒有就是 undefined）。 */
-export function sheetSource(name: string): string | undefined {
-  const k = pageKey(name);
-  const v = sheets.get(k);
-  usedSheets.set(k, v);
-  return v;
-}
+export const sheetSource = sheets.get;

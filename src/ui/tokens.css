@@ -4,7 +4,7 @@
  *
  * 斷點（media query 不能用變數，只能照抄）：
  *   560px 手機、760px 窄視窗（側邊欄變抽屜）、900px 平板、1100px 寬、1440px 很寬。
- *   Dock 文件看文件區寬度（DocChrome.tsx 的 useNarrowArea）；卡片清單用 container query（shell/library.css），不在此限。
+ *   Dock 文件看文件區寬度（DocChrome.tsx 的 useNarrowArea），不在此限。
  */
 :root {
   /* 桌面版底部頁面列（shell/PageBar.tsx）的高度；固定在視窗底部的東西加上它，才不會蓋住頁面列（560px 以下是 0） */

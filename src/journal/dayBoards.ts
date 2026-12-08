@@ -1,5 +1,5 @@
-import { call, hasBackend } from "../shell/backend";
-import { localDeskStore } from "../desk/store";
+import { searchWords } from "../util/basics";
+import { boardStore } from "../desk/store";
 import {
   addCard,
   addEdge,
@@ -17,6 +17,7 @@ import {
   type CardRef,
   type Edge,
 } from "../desk/board";
+import { daysBetween } from "./journal";
 import type { DocStore } from "./useJournals";
 import { citeRemark } from "../drawer/citeRef";
 import { isAnnotation } from "../drawer/model";
@@ -32,15 +33,7 @@ import { taskRows, taskTitle } from "../desk/taskCard";
  * - Cards 分頁把所有日子白板上的卡片集中在一起（`gatherCards`），可以搜尋。
  */
 
-export function defaultDayBoardStore(): DocStore {
-  return hasBackend()
-    ? {
-        list: () => call<string[]>("day_board_list"),
-        read: (date) => call<string>("day_board_read", { date }),
-        write: (date, content) => call<void>("day_board_write", { date, content }),
-      }
-    : localDeskStore(window.localStorage, "banyan.dayBoard.");
-}
+export const defaultDayBoardStore = (): DocStore => boardStore("day_board", "date", "banyan.dayBoard.");
 
 /** 記住畫面位置用的名稱（和 Desk 檔案共用 `desk/store.ts` 的 camera，加前綴才不會撞名） */
 export const dayBoardName = (date: string) => `day:${date}`;
@@ -165,7 +158,7 @@ export function dayCardOf(contents: Record<string, string>, date: string, id: st
 
 /** 搜尋：每個詞（空白分開）都要出現在標題、摘要、日期或內容裡（不分大小寫） */
 export function filterCards(list: GatheredCard[], query: string, src: CardSources): GatheredCard[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(query);
   if (!words.length) return list;
   return list.filter((g) => {
     const r = g.card.ref;
@@ -238,12 +231,6 @@ export interface LibraryFilter {
 export const NO_FILTER: LibraryFilter = { types: [], range: "any", tags: [] };
 export const isFiltered = (f: LibraryFilter) => f.types.length > 0 || f.range !== "any" || f.tags.length > 0;
 
-/** 兩個 `YYYY-MM-DD` 差幾天（a − b） */
-function daysBetween(a: string, b: string): number {
-  const t = (d: string) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10));
-  return Math.round((t(a) - t(b)) / 86400000);
-}
-
 /** 依種類、日期、標籤篩選（now 是今天） */
 export function applyLibraryFilter(list: GatheredCard[], f: LibraryFilter, now: string): GatheredCard[] {
   const kinds = new Set(CARD_TYPES.filter((t) => f.types.includes(t.id)).flatMap((t) => t.kinds));
@@ -252,7 +239,7 @@ export function applyLibraryFilter(list: GatheredCard[], f: LibraryFilter, now: 
   return list.filter(
     (g) =>
       (!kinds.size || kinds.has(g.kind)) &&
-      (days === Infinity || (daysBetween(now, g.date) < days && daysBetween(now, g.date) >= 0)) &&
+      (days === Infinity || (daysBetween(g.date, now) < days && daysBetween(g.date, now) >= 0)) &&
       (!tags.size || g.tags.some((t) => tags.has(t.toLowerCase()))),
   );
 }

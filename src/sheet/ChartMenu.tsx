@@ -3,7 +3,8 @@ import type { BarMenu } from "../desk/TableStyleBar";
 import { Field, Section, Seg, SegBtn } from "../desk/DocChrome";
 import { NumField } from "../ui/NumField";
 import { TrashIcon } from "../editor/icons";
-import { axisRoles, baseKind, CHART_GROUPS, CHART_LABEL, CHART_PALETTES, CHART_STYLES, chartRange, isRound, isStacked, labelsOf, lookPatch, plotBy, styleOf, xGridOf, yLineOf, type ChartData } from "./chart";
+import { CustomColor } from "../editor/ColorPicker";
+import { axisName, axisRoles, baseKind, CHART_GROUPS, CHART_LABEL, CHART_PALETTES, CHART_STYLES, chartColors, chartRange, isRound, isStacked, labelsOf, lookPatch, partSeries, plotBy, seriesColor, styleOf, withSeriesColor, xGridOf, yLineOf, type ChartData, type ChartPart } from "./chart";
 import { chartBgClass, Plot } from "./ChartView";
 import { cellName, colIndex } from "./formula";
 import { AXIS_ANGLES, AXIS_FMTS, TICK_MARKS, CHART_BGS, CHART_FILLS, CHART_PALETTE_NAMES, LEGEND_AT, type Chart, type ChartBg, type ChartFill, type ChartLabels, type ChartPalette, type LegendAt, type Table, type AxisFmt, type TickMark } from "./model";
@@ -36,7 +37,7 @@ function PaletteList(props: { ch: Chart; onPatch: (p: Patch) => void }) {
   return (
     <div className="sv-fmt-rows" role="radiogroup" aria-label="Chart colors">
       {CHART_PALETTE_NAMES.map((k) => (
-        <button key={k} role="radio" aria-checked={cur === k} className={cur === k ? "on" : undefined} onClick={() => props.onPatch({ palette: k === "default" ? undefined : k })}>
+        <button key={k} role="radio" aria-checked={cur === k} className={cur === k ? "on" : undefined} onClick={() => props.onPatch({ palette: k === "default" ? undefined : k, colors: undefined })}>
           <span className="mmb-check">{cur === k ? "✓" : ""}</span>
           <span className="label">{CHART_PALETTES[k].label}</span>
           <span className="hint">
@@ -134,9 +135,10 @@ export function AxisFields(props: { ch: Chart; onPatch: (p: Patch) => void; role
   const stacked = isStacked(ch.type);
   if (role === "value")
     return (
-      <>
+      <div className="sv-axis">
         <AxisName value={ch.yTitle} label="Value axis name" onSet={(v) => onPatch({ yTitle: v })} />
         <Check label="Value labels" title="Numbers next to the axis" on={ch.yLabels !== false} onSet={(v) => onPatch({ yLabels: v ? undefined : false })} />
+        <hr className="sv-axis-sep" />
         <Field label="Format">
           <Seg label="Value label format">
             {(["auto", ...AXIS_FMTS] as const).map((k) => (
@@ -162,20 +164,22 @@ export function AxisFields(props: { ch: Chart; onPatch: (p: Patch) => void; role
           </Seg>
         </Field>
         <NumField label="Decimals" title="Decimal places on the axis (empty is automatic)" value={ch.yDec} placeholder="Auto" empty min={0} max={6} digits={0} onSet={(v) => onPatch({ yDec: v })} />
+        <hr className="sv-axis-sep" />
         <NumField label="Minimum" title="Smallest value on the value axis (empty is automatic)" value={ch.yMin} placeholder="Auto" empty onSet={(v) => onPatch({ yMin: v })} />
         <NumField label="Maximum" title="Largest value on the value axis (empty is automatic)" value={ch.yMax} placeholder="Auto" empty onSet={(v) => onPatch({ yMax: v })} />
         {!(ch.yLog && !stacked) && (
           <NumField label="Steps" title="How many equal steps between the minimum and maximum (empty is automatic)" value={ch.ySteps} placeholder="Auto" empty min={1} max={20} digits={0} onSet={(v) => onPatch({ ySteps: v })} />
         )}
+        <hr className="sv-axis-sep" />
         <Check label="Major gridlines" on={ch.grid !== false} onSet={(v) => onPatch({ grid: v ? undefined : false })} />
         <Check label="Minor gridlines" title="A fainter line between each pair of major gridlines" on={!!ch.yMinor} onSet={(v) => onPatch({ yMinor: v || undefined })} />
         <Check label="Axis line" on={yLineOf(ch)} onSet={(v) => onPatch({ yLine: v === scatter ? undefined : v })} />
         <TickField value={ch.yTicks} onSet={(v) => onPatch({ yTicks: v })} />
-      </>
+      </div>
     );
   const angled = role === "xvalue" || baseKind(ch.type) !== "bar";
   return (
-    <>
+    <div className="sv-axis">
       <AxisName value={ch.xTitle} label={role === "xvalue" ? "X axis name" : "Category axis name"} onSet={(v) => onPatch({ xTitle: v })} />
       <Check label={role === "xvalue" ? "Value labels" : "Category labels"} on={ch.xLabels !== false} onSet={(v) => onPatch({ xLabels: v ? undefined : false })} />
       {angled && (
@@ -195,10 +199,11 @@ export function AxisFields(props: { ch: Chart; onPatch: (p: Patch) => void; role
           <NumField label="Maximum" title="Largest x value (empty is automatic)" value={ch.xMax} placeholder="Auto" empty onSet={(v) => onPatch({ xMax: v })} />
         </>
       )}
+      <hr className="sv-axis-sep" />
       <Check label="Gridlines" on={xGridOf(ch)} onSet={(v) => onPatch({ xGrid: v === (scatter && ch.grid !== false) ? undefined : v })} />
       <Check label="Axis line" on={ch.xLine !== false} onSet={(v) => onPatch({ xLine: v ? undefined : false })} />
       <TickField value={ch.xTicks} onSet={(v) => onPatch({ xTicks: v })} />
-    </>
+    </div>
   );
 }
 
@@ -340,7 +345,7 @@ export function chartBarMenus(p: { ch: Chart; data: ChartData | null; onPatch: (
       items: [
         { label: "None", on: !ch.legend, onClick: () => onPatch({ legend: false }) },
         null,
-        ...LEGEND_AT.map((k) => ({ label: LEGEND_LABEL[k], on: ch.legend && legendAt === k, onClick: () => onPatch({ legend: true, legendAt: k === "bottom" ? undefined : k }) })),
+        ...LEGEND_AT.map((k) => ({ label: LEGEND_LABEL[k], on: ch.legend && !ch.legendXY && legendAt === k, onClick: () => onPatch({ legend: true, legendAt: k === "bottom" ? undefined : k, legendXY: undefined }) })),
       ],
     },
   ];
@@ -503,4 +508,164 @@ export function ChartOptions(props: { ch: Chart; table: Table | undefined; onPat
       </Section>
     </>
   );
+}
+
+/* ─── 圖上選了某一部分時的樣式列（像 Numbers：選了數列、座標軸、圖例、標題，格式面板換成那一部分的設定） ─── */
+
+/** 數列顏色的色塊：目前的配色＋鮮豔的一組（重複的拿掉），第一個是「跟配色」 */
+function SeriesColors(props: { ch: Chart; i: number; onPatch: (p: Patch) => void }) {
+  const { ch, i, onPatch } = props;
+  const cur = seriesColor(ch, i);
+  const colors = [...new Set([...chartColors(ch.palette), ...CHART_PALETTES.bright.colors].map((c) => c.toLowerCase()))];
+  return (
+    <>
+      <div className="mmb-colors sv-series-colors">
+        <button className={`mmb-swatch none${ch.colors?.[i] ? "" : " on"}`} title="Palette color" onClick={() => onPatch(withSeriesColor(ch, i, null))} />
+        {colors.map((c) => (
+          <button key={c} className={`mmb-swatch${cur.toLowerCase() === c ? " on" : ""}`} style={{ background: c }} title={c} onClick={() => onPatch(withSeriesColor(ch, i, c))} />
+        ))}
+      </div>
+      <CustomColor value={ch.colors?.[i] ?? null} onPick={(c) => onPatch(withSeriesColor(ch, i, c))} />
+    </>
+  );
+}
+
+/**
+ * 選了圖上某一部分（`part`）時樣式列上的選單：最前面回到整張圖表（Esc），最後是拿掉它（Delete，不能拿掉＝沒有 `onRemove`）。
+ * 改字（標題、軸的名稱）由 `onEdit` 在圖上打開輸入框；沒有名稱的軸先放預設的名稱再打開。
+ */
+export function chartPartMenus(p: {
+  ch: Chart;
+  part: ChartPart;
+  data: ChartData | null;
+  onPatch: (patch: Patch) => void;
+  onEdit: (part: "title" | "xtitle" | "ytitle") => void;
+  onRemove: (() => void) | null;
+  onBack: () => void;
+}): BarMenu[] {
+  const { ch, part, onPatch } = p;
+  const text = (t: string) => <span className="mmb-text">{t}</span>;
+  const round = isRound(ch.type);
+  const out: BarMenu[] = [{ id: "whole", icon: text("‹ Chart"), title: "Select the whole chart (Esc)", wide: true, items: [], onClick: p.onBack }];
+  const toggle = (id: string, label: string, title: string, on: boolean, onClick: () => void, className?: string): BarMenu => ({
+    id,
+    icon: text(label),
+    title: `${title}: ${on ? "on" : "off"}`,
+    wide: true,
+    className: [className, on ? "on" : ""].filter(Boolean).join(" ") || undefined,
+    items: [],
+    onClick,
+  });
+  const removeBtn = (title: string): BarMenu[] =>
+    p.onRemove ? [{ id: "remove", icon: <TrashIcon />, title: `${title} (Delete)`, items: [], onClick: p.onRemove }] : [];
+
+  if (part === "title" || part === "xtitle" || part === "ytitle") {
+    out.push({ id: "edit", icon: text("Edit Text"), title: "Type a new name (or double-click it on the chart)", wide: true, items: [], onClick: () => p.onEdit(part) });
+    out.push(...removeBtn(part === "title" ? "Remove the title" : "Remove the axis name"));
+    return out;
+  }
+  if (part === "legend") {
+    const at = ch.legendAt ?? "bottom";
+    out.push({
+      id: "legend-at",
+      icon: text(ch.legendXY ? "Moved" : LEGEND_LABEL[at]),
+      title: "Legend position — or drag the legend anywhere on the chart",
+      wide: true,
+      items: LEGEND_AT.map((k) => ({ label: LEGEND_LABEL[k], on: !ch.legendXY && at === k, onClick: () => onPatch({ legendAt: k === "bottom" ? undefined : k, legendXY: undefined }) })),
+    });
+    out.push(...removeBtn("Hide the legend"));
+    return out;
+  }
+  if (part === "labels") {
+    const labels = labelsOf(ch);
+    out.push({
+      id: "labels",
+      icon: text(LABELS_LABEL[labels]),
+      title: `Value labels: ${LABELS_LABEL[labels]}`,
+      wide: true,
+      items: (round ? (["none", "value", "percent"] as const) : (["none", "value"] as const)).map((k) => ({
+        label: LABELS_LABEL[k],
+        on: labels === k,
+        onClick: () => onPatch({ labels: k === (round ? "percent" : "none") ? undefined : k }),
+      })),
+    });
+    out.push(...removeBtn("Hide the value labels"));
+    return out;
+  }
+  if (part === "x" || part === "y") {
+    const value = part === "y";
+    const role = value ? "value" : baseKind(ch.type) === "scatter" ? "xvalue" : "category";
+    const name = axisName(ch.type, part);
+    const titleKey = value ? "yTitle" : "xTitle";
+    out.push(
+      toggle("name", "Name", `${name} name`, !!ch[titleKey], () => (ch[titleKey] ? onPatch({ [titleKey]: undefined }) : p.onEdit(value ? "ytitle" : "xtitle"))),
+      toggle("lab", "Labels", value ? "Value labels next to the axis" : "Category labels", (value ? ch.yLabels : ch.xLabels) !== false, () =>
+        onPatch(value ? { yLabels: ch.yLabels === false ? undefined : false } : { xLabels: ch.xLabels === false ? undefined : false }),
+      ),
+      value
+        ? toggle("gridl", "Gridlines", "Major gridlines", ch.grid !== false, () => onPatch({ grid: ch.grid === false ? undefined : false }))
+        : toggle("gridl", "Gridlines", "Category gridlines", xGridOf(ch), () => onPatch({ xGrid: !xGridOf(ch) })),
+    );
+    if (value) out.push(toggle("minor", "Minor", "Minor gridlines", !!ch.yMinor, () => onPatch({ yMinor: ch.yMinor ? undefined : true }), "bar-opt1"));
+    out.push(
+      value
+        ? toggle("line", "Line", "Axis line", yLineOf(ch), () => onPatch({ yLine: !yLineOf(ch) }), "bar-opt2")
+        : toggle("line", "Line", "Axis line", ch.xLine !== false, () => onPatch({ xLine: ch.xLine === false ? undefined : false }), "bar-opt2"),
+    );
+    if (value) {
+      const stacked = isStacked(ch.type);
+      out.push(
+        {
+          id: "scale",
+          icon: text(ch.yLog && !stacked ? "Log" : "Linear"),
+          title: "Axis scale",
+          wide: true,
+          items: [
+            { label: "Linear", hint: "1, 2, 3", on: !ch.yLog || stacked, onClick: () => onPatch({ yLog: undefined }) },
+            { label: "Logarithmic", hint: "1, 10, 100", on: !!ch.yLog && !stacked, disabled: stacked, onClick: () => onPatch({ yLog: true }) },
+          ],
+        },
+        {
+          id: "fmt",
+          icon: text(AXIS_FMT_LABEL[ch.yFmt ?? "auto"]),
+          title: `Label format: ${AXIS_FMT_TITLE[ch.yFmt ?? "auto"]}`,
+          wide: true,
+          className: "bar-opt1",
+          items: (["auto", ...AXIS_FMTS] as const).map((k) => ({ label: AXIS_FMT_TITLE[k], hint: AXIS_FMT_LABEL[k], on: (ch.yFmt ?? "auto") === k, onClick: () => onPatch({ yFmt: k === "auto" ? undefined : k }) })),
+        },
+      );
+    } else if (baseKind(ch.type) !== "bar")
+      out.push({
+        id: "angle",
+        icon: text(`${ch.xAngle ?? 0}°`),
+        title: "Label angle",
+        wide: true,
+        className: "bar-opt1",
+        items: AXIS_ANGLES.map((k) => ({ label: k ? `${k}°` : "Horizontal", on: (ch.xAngle ?? 0) === k, onClick: () => onPatch({ xAngle: k ? k : undefined }) })),
+      });
+    const ticks = (value ? ch.yTicks : ch.xTicks) ?? "none";
+    out.push(
+      {
+        id: "ticks",
+        icon: text(ticks === "none" ? "No ticks" : `Ticks · ${TICK_LABEL[ticks]}`),
+        title: "Tick marks",
+        wide: true,
+        className: "bar-opt1",
+        items: TICK_MARKS.map((k) => ({ label: TICK_LABEL[k], hint: k === "none" ? undefined : TICK_TITLE[k], on: ticks === k, onClick: () => onPatch(value ? { yTicks: k === "none" ? undefined : k } : { xTicks: k === "none" ? undefined : k }) })),
+      },
+      { id: "axis-more", icon: text("Axis"), title: `${name} · ${ROLE_TITLE[role]}`, wide: true, panel: true, items: [], body: <AxisFields ch={ch} onPatch={onPatch} role={role} /> },
+    );
+    return out;
+  }
+  // 數列（圓餅、環圈是一塊）：顏色、拿掉這一組
+  const i = partSeries(part) ?? 0;
+  out.push({
+    id: "color",
+    icon: <span className="mmb-dot" style={{ background: seriesColor(ch, i) }} />,
+    title: round ? "Slice color" : "Series color",
+    items: [],
+    body: <SeriesColors ch={ch} i={i} onPatch={onPatch} />,
+  });
+  out.push(...removeBtn("Leave this series out of the chart"));
+  return out;
 }

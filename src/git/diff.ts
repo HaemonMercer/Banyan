@@ -149,11 +149,6 @@ export function hunkPatch(file: DiffFile, hunkIndex: number, picked?: ReadonlySe
   return [...file.header, head, ...out].join("\n") + "\n";
 }
 
-/** 整個檔案的 patch（每段都整段） */
-export function filePatch(file: DiffFile): string {
-  return [...file.header, ...file.hunks.flatMap((h) => [h.header, ...h.lines.map((l) => (l.kind === "meta" ? l.text : `${l.kind === "add" ? "+" : l.kind === "del" ? "-" : " "}${l.text}`))])].join("\n") + "\n";
-}
-
 /** 差異的統計（+n −m） */
 export function diffStat(files: DiffFile[]): { add: number; del: number } {
   let add = 0;

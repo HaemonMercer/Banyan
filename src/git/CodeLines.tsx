@@ -1,3 +1,4 @@
+import { trackPointer } from "../ui/track";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { spanOf, type LineSel } from "./codeText";
 
@@ -61,13 +62,8 @@ export function CodeLines(props: {
       if (at !== null) props.onSel?.(spanOf(from, at));
     };
     const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", up);
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", up);
+    trackPointer(move, up, { cancel: true });
   };
 
   const inside = (s: LineSel | null | undefined, n: number) => !!s && n >= s.start && n <= s.end;

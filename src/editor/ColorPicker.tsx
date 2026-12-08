@@ -1,3 +1,4 @@
+import { trackPointer } from "../ui/track";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { COLOR_LABELS, COLORS, inkCss, type Ink } from "./inline";
 import { useScrub } from "../ui/scrub";
@@ -160,11 +161,8 @@ function Picker(props: { initial: Hex; onApply: (c: Hex) => void }) {
     setText(null);
     const move = (ev: PointerEvent) => run(ev);
     const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    trackPointer(move, up);
   };
 
   /** 輸入框拿走焦點前的選取範圍（在可編輯的元素裡才記） */
@@ -311,11 +309,8 @@ function dragIn(e: React.PointerEvent<HTMLElement>, at: (x: number, y: number) =
   run(e);
   const move = (ev: PointerEvent) => run(ev);
   const up = () => {
-    window.removeEventListener("pointermove", move);
-    window.removeEventListener("pointerup", up);
   };
-  window.addEventListener("pointermove", move);
-  window.addEventListener("pointerup", up);
+  trackPointer(move, up);
 }
 
 /**

@@ -1,3 +1,7 @@
+import { useFlash } from "../ui/useFlash";
+import { clickSelect, tilesPerRow, useNow } from "../ui/listSelect";
+import { loadJson, saveJson } from "../util/prefs";
+import { plural, uniqueName } from "../util/basics";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ClockIcon,
@@ -17,13 +21,12 @@ import {
   TemplateIcon,
   TrashIcon,
 } from "../editor/icons";
-import { RenameField } from "./DeskView";
+import { RenameField } from "../shell/viewTabs";
 import type { Docs } from "../journal/useJournals";
 import { pageKey } from "../pages/pageRef";
 import { parseFile, type DeskFile, type DockDoc } from "./file";
 import {
   fileSummary,
-  freeName,
   isRecent,
   lastActive,
   matchFile,
@@ -36,7 +39,6 @@ import {
 } from "./home";
 import { loadActivity } from "./store";
 import { BoardThumb } from "./BoardThumb";
-export { BoardThumb };
 import { FILE_TEMPLATES, fileFromTemplate, templateOfFile } from "./deskTemplates";
 import { TemplateGallery, type GalleryItem } from "./TemplateGallery";
 import { boxSelect, Menu, MenuRow } from "../drawer/ui";
@@ -45,27 +47,11 @@ import "./desk.css";
 import "../drawer/drawer.css";
 import { confirmDialog } from "../ui/dialogs";
 
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 type ViewMode = "icons" | "details";
 const VIEW_KEY = "banyan.deskHomeView";
 const SORT_KEY = "banyan.deskHomeSort";
 const SCOPE_KEY = "banyan.deskHomeScope";
-function loadLocal<T>(key: string, ok: (v: unknown) => v is T, fallback: T): T {
-  try {
-    const v = JSON.parse(localStorage.getItem(key) ?? "null");
-    return ok(v) ? v : fallback;
-  } catch {
-    return fallback;
-  }
-}
-const saveLocal = (key: string, v: unknown) => {
-  try {
-    localStorage.setItem(key, JSON.stringify(v));
-  } catch {
-    /* 記不住也沒關係 */
-  }
-};
 const isView = (v: unknown): v is ViewMode => v === "icons" || v === "details";
 const isScope = (v: unknown): v is DeskScope => v === "all" || v === "recent" || v === "templates";
 const isSort = (v: unknown): v is { key: DeskSortKey; desc: boolean } =>
@@ -91,12 +77,12 @@ export function DeskView(props: {
   onRename: (from: string, to: string) => Promise<string | null>;
 }) {
   const { templates } = props;
-  const [scope, setScope] = useState<DeskScope>(() => loadLocal(SCOPE_KEY, isScope, "all"));
-  const [view, setView] = useState<ViewMode>(() => loadLocal(VIEW_KEY, isView, "icons"));
-  const [sort, setSort] = useState(() => loadLocal(SORT_KEY, isSort, { key: "active" as DeskSortKey, desc: true }));
-  useEffect(() => saveLocal(SCOPE_KEY, scope), [scope]);
-  useEffect(() => saveLocal(VIEW_KEY, view), [view]);
-  useEffect(() => saveLocal(SORT_KEY, sort), [sort]);
+  const [scope, setScope] = useState<DeskScope>(() => loadJson(SCOPE_KEY, "all", isScope));
+  const [view, setView] = useState<ViewMode>(() => loadJson(VIEW_KEY, "icons", isView));
+  const [sort, setSort] = useState(() => loadJson(SORT_KEY, { key: "active" as DeskSortKey, desc: true }, isSort));
+  useEffect(() => saveJson(SCOPE_KEY, scope), [scope]);
+  useEffect(() => saveJson(VIEW_KEY, view), [view]);
+  useEffect(() => saveJson(SORT_KEY, sort), [sort]);
   // 選取（可以好幾個，跟 Drawer 的檔案庫一樣）；anchor 是 Shift 選一段的起點
   const [sel, setSel] = useState<string[]>([]);
   const anchor = useRef<string | null>(null);
@@ -105,21 +91,12 @@ export function DeskView(props: {
   // New file：先挑範本（choosing），再打名稱（adding：預設名稱與檔案內容）
   const [choosing, setChoosing] = useState(false);
   const [adding, setAdding] = useState<{ base: string; content: string } | null>(null);
-  const [notice, setNotice] = useState("");
-  useEffect(() => {
-    if (!notice) return;
-    const t = window.setTimeout(() => setNotice(""), 3000);
-    return () => window.clearTimeout(t);
-  }, [notice]);
+  const [notice, setNotice] = useFlash(3000, "");
   const [query, setQuery] = useState("");
   useEffect(() => setQuery(""), [scope]);
   const bodyRef = useRef<HTMLDivElement>(null);
   // 相對時間每分鐘更新；活動紀錄在打開首頁時讀一次（檔案頁會更新它）
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = window.setInterval(() => setNow(Date.now()), 60_000);
-    return () => window.clearInterval(t);
-  }, []);
+  const now = useNow();
   const activity = useMemo<Record<string, FileActivity>>(loadActivity, [props.files.dates]);
 
   const names = useMemo(() => [...(props.files.dates ?? [])], [props.files.dates]);
@@ -155,16 +132,9 @@ export function DeskView(props: {
 
   /** 點一下：Shift 選一段、Ctrl 加選／取消、不按就只選它 */
   const pick = (e: React.PointerEvent | React.MouseEvent, name: string) => {
-    if (e.shiftKey && anchor.current && order.includes(anchor.current)) {
-      const a = order.indexOf(anchor.current);
-      const b = order.indexOf(name);
-      const range = order.slice(Math.min(a, b), Math.max(a, b) + 1);
-      setSel(e.ctrlKey || e.metaKey ? [...new Set([...sel, ...range])] : range);
-      return;
-    }
-    anchor.current = name;
-    if (e.ctrlKey || e.metaKey) setSel(sel.includes(name) ? sel.filter((x) => x !== name) : [...sel, name]);
-    else setSel([name]);
+    const next = clickSelect(e, name, order, sel, anchor.current);
+    anchor.current = next.anchor;
+    setSel(next.sel);
   };
 
   const gallery = useMemo<GalleryItem[]>(() => {
@@ -194,7 +164,7 @@ export function DeskView(props: {
   }
   /** 把檔案（白板＋Dock）存成範本 */
   const saveTemplate = (name: string) => {
-    const tn = freeName(userTemplates, name, pageKey);
+    const tn = uniqueName(userTemplates, name, pageKey);
     templates.update(tn, templateOfFile(contents[name] ?? ""));
     setNotice(`Saved “${tn}” as a template`);
   };
@@ -238,18 +208,9 @@ export function DeskView(props: {
       setSel(e.shiftKey ? [...new Set([...sel, next])] : [next]);
       bodyRef.current?.querySelector(`[data-entry="${CSS.escape(next)}"]`)?.scrollIntoView({ block: "nearest" });
     };
-    // 大圖示一列有幾個（左右是一格、上下是一列）
-    const perRow = () => {
-      const tiles = bodyRef.current?.querySelectorAll<HTMLElement>(".dr-tile");
-      if (!tiles?.length) return 1;
-      const top = tiles[0].offsetTop;
-      let n = 0;
-      for (const t of tiles) if (t.offsetTop === top) n++;
-      return Math.max(1, n);
-    };
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      const d = view === "icons" ? perRow() : 1;
+      const d = view === "icons" ? tilesPerRow(bodyRef.current) : 1;
       step(e.key === "ArrowDown" ? d : -d);
     } else if (view === "icons" && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
       e.preventDefault();
@@ -649,7 +610,7 @@ function FilePreview(props: { file: DeskFile }) {
 export function NewFile(props: { taken: string[]; base: string; placeholder?: string; onDone: (name: string) => void }) {
   const ref = useRef<HTMLInputElement>(null);
   const done = useRef(false);
-  const [value, setValue] = useState(() => freeName(props.taken, props.base, pageKey));
+  const [value, setValue] = useState(() => uniqueName(props.taken, props.base, pageKey));
   useEffect(() => ref.current?.select(), []);
   const finish = (v: string) => {
     if (done.current) return;

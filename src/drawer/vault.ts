@@ -1,3 +1,4 @@
+import { errorMessage } from "../util/basics";
 import { useMemo, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { isDesktop, isNativeApp, TEST_BUILD } from "../shell/platform";
@@ -1124,7 +1125,7 @@ async function syncMedia(cfg: VaultConfig, host: VaultHost): Promise<{ uploaded:
           return;
         }
         console.error(`Vault: couldn't sync media/${name}`, e);
-        mediaFailed.push({ name, error: e instanceof Error ? e.message : String(e) });
+        mediaFailed.push({ name, error: errorMessage(e) });
       }
     }
   };
@@ -1280,7 +1281,7 @@ async function run() {
   try {
     await syncOnce(cfg, host);
   } catch (e) {
-    setStatus({ phase: "error", error: e instanceof Error ? e.message : String(e) });
+    setStatus({ phase: "error", error: errorMessage(e) });
   } finally {
     running = false;
   }

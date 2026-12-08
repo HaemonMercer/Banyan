@@ -94,9 +94,6 @@ export function numberCards(t: RepoTasks): RepoTasks {
 
 export const taskKey = (num: number) => `T-${num}`;
 
-/** 卡片的編號與連結（還沒編號是 undefined） */
-export const linkOf = (t: RepoTasks, cardId: string): TaskLink | undefined => t.links[cardId];
-
 export function cardByNum(t: RepoTasks, num: number): TaskCard | undefined {
   const id = Object.keys(t.links).find((k) => t.links[k].num === num);
   return id ? parseTasks(t.board).cards.find((c) => c.id === id) : undefined;

@@ -1,3 +1,4 @@
+import { escapeHtml } from "../util/basics";
 import hljs from "highlight.js/lib/core";
 import bash from "highlight.js/lib/languages/bash";
 import c from "highlight.js/lib/languages/c";
@@ -98,7 +99,6 @@ function hlName(lang: string): string | null {
   return name && hljs.getLanguage(name) ? name : null;
 }
 
-export const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const unescapeHtml = (s: string) =>
   s
     .replace(/&lt;/g, "<")

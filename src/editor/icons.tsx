@@ -316,16 +316,6 @@ export const BoardIcon = (p: IconProps) => (
   </svg>
 );
 
-/** 屬性（幾條滑桿） */
-export const PropsIcon = (p: IconProps) => (
-  <svg {...base(p)}>
-    <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />
-    <circle cx="5.5" cy="4.5" r="1.25" fill="currentColor" />
-    <circle cx="10.5" cy="8" r="1.25" fill="currentColor" />
-    <circle cx="7" cy="11.5" r="1.25" fill="currentColor" />
-  </svg>
-);
-
 /** 勾選框 */
 export const CheckboxIcon = (p: IconProps) => (
   <svg {...base(p)}>
@@ -338,22 +328,6 @@ export const CheckboxIcon = (p: IconProps) => (
 export const HashIcon = (p: IconProps) => (
   <svg {...base(p)}>
     <path d="M6.25 2.5 5 13.5M11 2.5 9.75 13.5M3 6h10.5M2.5 10H13" />
-  </svg>
-);
-
-/** 單選（實心圓） */
-export const SelectIcon = (p: IconProps) => (
-  <svg {...base(p)}>
-    <circle cx="8" cy="8" r="5.25" />
-    <path d="m5.75 7 2.25 2.25L10.25 7" />
-  </svg>
-);
-
-/** 多選（幾條清單） */
-export const MultiIcon = (p: IconProps) => (
-  <svg {...base(p)}>
-    <path d="M6 4.5h7.5M6 8h7.5M6 11.5h7.5" />
-    <path d="m2.25 4.5.75.75 1.25-1.5M2.25 8l.75.75 1.25-1.5M2.25 11.5l.75.75 1.25-1.5" />
   </svg>
 );
 
@@ -493,32 +467,10 @@ export const MindMapIcon = (p: IconProps) => (
   </svg>
 );
 
-/** 電子郵件（@） */
-export const AtIcon = (p: IconProps) => (
-  <svg {...base(p)}>
-    <circle cx="8" cy="8" r="2.5" />
-    <path d="M10.5 8v1a1.75 1.75 0 0 0 3.5 0V8a6 6 0 1 0-2.4 4.8" />
-  </svg>
-);
-
-/** 電話 */
-export const PhoneIcon = (p: IconProps) => (
-  <svg {...base(p)}>
-    <path d="M5.2 2.5H3.5a1 1 0 0 0-1 1.1A10.5 10.5 0 0 0 12.4 13.5a1 1 0 0 0 1.1-1v-1.7a1 1 0 0 0-.8-1l-2-.5a1 1 0 0 0-1 .3l-.8.9a7.5 7.5 0 0 1-3.4-3.4l.9-.8a1 1 0 0 0 .3-1l-.5-2a1 1 0 0 0-1-.8Z" />
-  </svg>
-);
-
 /** 檔案與圖片（迴紋針） */
 export const ClipIcon = (p: IconProps) => (
   <svg {...base(p)}>
     <path d="m12.5 7.5-4.6 4.6a2.75 2.75 0 0 1-3.9-3.9l5-5a1.75 1.75 0 0 1 2.5 2.5l-4.9 4.9a.75.75 0 0 1-1.1-1.1L10 5" />
-  </svg>
-);
-
-/** 關聯（右上箭頭） */
-export const RelationIcon = (p: IconProps) => (
-  <svg {...base(p)}>
-    <path d="M4.5 11.5 11.5 4.5M6 4.5h5.5V10" />
   </svg>
 );
 
@@ -534,14 +486,6 @@ export const PencilIcon = (p: IconProps) => (
   <svg {...base(p)}>
     <path d="M3 13l.6-2.6L10.8 3.2a1.2 1.2 0 0 1 1.7 0l.3.3a1.2 1.2 0 0 1 0 1.7L5.6 12.4Z" />
     <path d="M9.6 4.4l2 2" />
-  </svg>
-);
-
-/** 最後修改（時鐘＋筆） */
-export const EditedIcon = (p: IconProps) => (
-  <svg {...base(p)}>
-    <path d="M7 13.25A5.25 5.25 0 1 1 12.25 8" />
-    <path d="M7 5v3l1.5 1M10 13.5l.4-1.6 2.6-2.6 1.2 1.2-2.6 2.6Z" />
   </svg>
 );
 
@@ -562,13 +506,6 @@ export const ListIcon = (p: IconProps) => (
     <circle cx="2.75" cy="4.5" r=".6" />
     <circle cx="2.75" cy="8" r=".6" />
     <circle cx="2.75" cy="11.5" r=".6" />
-  </svg>
-);
-
-/** 時間軸（錯開的長條） */
-export const TimelineIcon = (p: IconProps) => (
-  <svg {...base(p)}>
-    <path d="M2.5 4h6M5.5 8h7M3.5 12h5" strokeWidth="2.2" />
   </svg>
 );
 
@@ -997,3 +934,12 @@ export const TerminalIcon = (p: IconProps) => (
     <path d="M4.8 6.3 6.8 8l-2 1.7M8.3 10h3" />
   </svg>
 );
+
+/** 表格角落的圓裡的小圖（‖、=、右下角）；Excel 的表格與編輯器的表格共用 */
+export function HandleGlyph({ d }: { d: string }) {
+  return (
+    <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <path d={d} />
+    </svg>
+  );
+}

@@ -222,6 +222,13 @@ impl Db {
     }
 }
 
+/// 查詢的每一列換成 T（`prepare`＋`query_map`＋`collect` 一次做完）
+pub fn rows<T>(c: &Connection, sql: &str, p: impl rusqlite::Params, f: impl FnMut(&rusqlite::Row) -> rusqlite::Result<T>) -> R<Vec<T>> {
+    let mut st = c.prepare(sql)?;
+    let v = st.query_map(p, f)?.collect::<Result<Vec<_>, _>>()?;
+    Ok(v)
+}
+
 /// 全域序號的下一個
 pub fn next_seq(c: &Connection) -> R<i64> {
     Ok(c.query_row("UPDATE seq SET v = v + 1 WHERE id = 1 RETURNING v", [], |r| r.get(0))?)

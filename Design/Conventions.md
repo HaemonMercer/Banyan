@@ -24,6 +24,14 @@
 | CSS class | 模組前綴＋kebab-case | `desk-switch`、`sv-pop`、`mm-bar` |
 
 - **Windows 不分大小寫**：同一資料夾裡不能有只差大小寫的檔名（例如 `refIndex.ts` 與 `RefIndex.tsx`）。
+- **共用的小工具先找再寫**，不要在檔案裡再各寫一份：
+  - `src/util/basics.ts`（純函式，不 import 任何模組）：HTML 跳脫 `escapeHtml`／`escapeAttr`、`clamp`、`round1`／`round2`、`pad2`、`newId`／`stampId`、`uniqueName`（「Untitled 2」）、`uniq`、`extOf`、`baseName`、`colName`、`plural`、`searchWords`（搜尋的字）、`errorMessage`、`readDataUrl`、讀 JSON 的 `numOr`／`strOr`。
+  - `src/util/prefs.ts`：localStorage 的個人偏好 `readPref`／`writePref`／`loadJson`／`saveJson`（不丟錯）。
+  - `src/shell/docStore.ts`：`useDocs` 的儲存（資料指令 `<cmd>_list／read／write` 或 localStorage），新的文件種類用 `docStore`／`boardStore`（`desk/store.ts`）。
+  - `src/ui/listSelect.ts`：清單的點選（Shift 一段、Ctrl 加選）`clickSelect`、大圖示一列幾個 `tilesPerRow`、`useNow`；`src/ui/useFlash.ts`：幾秒後自己消失的提示。
+  - `src/ui/track.ts`：拖曳、框選、改大小一律用 `trackPointer(move, up, { cancel, key, keyCapture, target })`（放開時自己拿掉處理，回傳提早結束的 stop），不要再一對一對 addEventListener／removeEventListener。
+  - `src/ui/undo.ts`：復原歷史 `UndoHistory`＋`remember`（記復原點）／`undoStep`（復原、重做）；新的復原歷史用它（記得接 `sameGesture`）。
+  - `src/desk/camera.tsx`：可以平移縮放的畫布（白板、Draw／Sketch）的 `useCanvasCamera`（記住畫面位置、滾輪平移、Ctrl＋滾輪縮放、`worldAt`、`zoomBy`、`zoomTo`）與右下角的縮放按鈕 `CanvasZoom`。
 - 新的資料種類或子資料夾：使用者的內容放上層、Banyan 自己管理的放 `.banyan/` 底下，在 `lib.rs` 開頭加路徑常數並用 `data_dir()` 取得位置；新的上層資料夾要加進 `DATA_SUBDIRS`，搬了位置要加進 `MOVED_DIRS`。讀的時候不要建立資料夾。
 
 ## 3. TypeScript 與 React
@@ -62,11 +70,12 @@
 - 列表、符號排在 flex 流裡，不要用 `position: absolute` 疊在會移動的列上（WebView2 會留下殘影）。
 - 一頁有好幾個編輯器時，掛在 window／document 上的處理只交給 `currentEditor`，DOM 查詢限定在元件自己的根元素。
 - 自由擺放的物件要加進輔助對齊（`snapMove`、`snapResizeGrid`），座標用畫布座標並傳目前的 zoom。
-- 跨模組溝通用已有的視窗事件（`openPage()`、`OPEN_PAGE_EVENT`、`requestAppend()`）或 App 傳下來的 callback，不要讓模組直接 import 另一個模組的元件。
+- 跨模組溝通用已有的視窗事件（`openPage()`、`OPEN_PAGE_EVENT`、`openCatalog()`、`openItemBoard()`）或 App 傳下來的 callback，不要讓模組直接 import 另一個模組的元件。
 
 ## 6. Rust 後端
 
-- 指令寫在 `src-tauri/src/lib.rs`：`#[tauri::command]`，並加進 `generate_handler![...]`。
+- 指令寫在 `src-tauri/src/lib.rs`：`#[tauri::command]`，並加進 `generate_handler![...]`。只把資料夾換成目前的、其他原樣交給 `data::同名函式` 的指令，在 `data_commands!` 表裡加一行就好；Git 的指令用 `git.rs` 的 `in_repo`（背景執行緒＋檢查儲存庫路徑）。Station 讀好幾列用 `db.rs` 的 `rows(c, sql, params, |r| …)`（prepare＋query_map＋collect）。
+- Docker 版 `server/` 與 Station 共用的伺服器小工具（`env_or`、`healthcheck`、`shutdown`、`same_site`、`constant_eq`）在 `server/src/common.rs`（Station 用 `#[path]` 引入，`station/Dockerfile` 要一起複製）；網址的百分比編碼用 `banyan_core::data::percent_encode`。
 - 錯誤回傳 `Result<T, String>`（`map_err(|e| e.to_string())`），不要 `unwrap()` 讀檔、寫檔或解析的結果。
 - 回傳給前端的 struct 加 `#[derive(serde::Serialize)]` 與 `#[serde(rename_all = "camelCase")]`；前端參數用 camelCase。
 - 存檔位置一律從 `data_root()` 開始；檔名用既有的 URL 編碼函式，不要直接拼使用者輸入的名稱。

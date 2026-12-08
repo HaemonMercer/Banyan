@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { addCard, addEdge, addNote, addSection, emptyBoard } from "./board";
 import { addDoc, emptyFile, type DeskFile } from "./file";
-import { boardThumb, fileSummary, freeName, isRecent, matchFile, sortDesk, sortFiles, timeAgo } from "./home";
+import { boardThumb, fileSummary, isRecent, matchFile, sortDesk, sortFiles, timeAgo } from "./home";
+import { uniqueName as freeName } from "../util/basics";
 
 const withNote = (text: string): DeskFile => ({ ...emptyFile(), board: addNote(emptyBoard(), 0, 0, text).board });
 
