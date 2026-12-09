@@ -1,9 +1,10 @@
-// 畫面共用的狀態：目前的白板、選取、右側面板、和畫布的控制介面。
+// 畫面共用的狀態：目前的白板、選取、側欄、右側面板、和畫布的控制介面。
 import { createContext, useContext, useSyncExternalStore } from "react";
 import type { Store, Snapshot } from "../store/doc";
 import type { Rect } from "../store/model";
 
 export type Tool = "select" | "card" | "text" | "section" | "board";
+export type SidebarTab = "boards" | "cards";
 
 export interface CanvasApi {
   /** 畫面移到這個物件並閃一下 */
@@ -15,14 +16,20 @@ export interface CanvasApi {
 export interface AppState {
   store: Store;
   boardId: string;
+  /** 從最上層到目前白板的上層白板（麵包屑） */
+  trail: string[];
   openBoard(id: string, opts?: { push?: boolean; focusCard?: string }): void;
-  back: (() => void) | null;
+  /** 回到麵包屑上的第 index 層 */
+  backTo(index: number): void;
   selection: Set<string>;
   setSelection(s: Set<string>): void;
   openCard: string | null;
   setOpenCard(id: string | null): void;
   tool: Tool;
   setTool(t: Tool): void;
+  sidebarTab: SidebarTab;
+  /** 打開側欄並切到指定分頁 */
+  showSidebar(tab: SidebarTab): void;
   canvas: { current: CanvasApi | null };
 }
 

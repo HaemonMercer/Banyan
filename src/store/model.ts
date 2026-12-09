@@ -1,8 +1,12 @@
 // 白板的資料型別。這些是從 Yjs 讀出來的快照，畫面只讀這些，修改一律走 actions.ts。
 
-export type Color = "default" | "red" | "orange" | "yellow" | "green" | "blue" | "purple" | "gray";
+export type Color = "default" | "gray" | "brown" | "orange" | "yellow" | "green" | "blue" | "purple" | "pink" | "red";
 
-export const COLORS: Color[] = ["default", "red", "orange", "yellow", "green", "blue", "purple", "gray"];
+/** 卡片、文字、區塊可以用的顏色（照設計圖 00 視覺規範的順序） */
+export const COLORS: Color[] = ["default", "gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"];
+
+/** 連線可以用的顏色 */
+export const EDGE_COLORS: Color[] = ["default", "blue", "green", "red"];
 
 export interface Card {
   id: string;

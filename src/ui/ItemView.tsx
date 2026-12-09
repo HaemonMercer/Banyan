@@ -1,9 +1,14 @@
-// 白板上的一個方塊物件：卡片、文字、區塊、子白板入口。
-import { memo, useEffect, useLayoutEffect, useRef } from "react";
+// 白板上的一個方塊物件：卡片、文字、區塊、子白板入口（照設計圖 01–05）。
+import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import * as A from "../store/actions";
 import type { BoxItem, Rect } from "../store/model";
+import { isBox } from "../store/model";
 import { useApp, useSnapshot } from "./app-state";
 import { AutoTextarea } from "./AutoTextarea";
+import { bounds } from "./geometry";
+import { Icon } from "./Icon";
+
+export type Corner = "nw" | "ne" | "sw" | "se";
 
 interface Props {
   item: BoxItem;
@@ -16,7 +21,7 @@ interface Props {
   lod: boolean;
   dragging: boolean;
   onDown(e: React.PointerEvent, id: string): void;
-  onResizeDown(e: React.PointerEvent, id: string): void;
+  onResizeDown(e: React.PointerEvent, id: string, corner: Corner): void;
   onConnectDown(e: React.PointerEvent, id: string): void;
   setEditing(id: string | null): void;
   onMeasure(id: string, h: number): void;
@@ -62,14 +67,20 @@ export const ItemView = memo(function ItemView(p: Props) {
       }}
     >
       <Body {...p} />
-      {!p.editing && (
-        <>
-          {(["top", "right", "bottom", "left"] as const).map((s) => (
-            <div key={s} className={`connect connect-${s}`} title="拖到另一個物件建立連線" onPointerDown={(e) => p.onConnectDown(e, item.id)} />
-          ))}
-        </>
-      )}
-      {p.single && <div className="resize" title="調整大小" onPointerDown={(e) => p.onResizeDown(e, item.id)} />}
+      {!p.editing &&
+        (["top", "right", "bottom", "left"] as const).map((s) => (
+          <div
+            key={s}
+            className={`connect connect-${s}`}
+            title="拖到另一個物件建立連線"
+            onPointerDown={(e) => p.onConnectDown(e, item.id)}
+          />
+        ))}
+      {p.single &&
+        !p.editing &&
+        (["nw", "ne", "sw", "se"] as const).map((c) => (
+          <div key={c} className={`handle handle-${c}`} title="調整大小" onPointerDown={(e) => p.onResizeDown(e, item.id, c)} />
+        ))}
     </div>
   );
 });
@@ -86,14 +97,16 @@ function Body(p: Props) {
     if (p.lod) return <div className="lod-title">{card.title || "未命名卡片"}</div>;
     return (
       <>
-        <button
-          className="open-panel"
-          title="在右側面板打開"
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={() => setOpenCard(item.cardId)}
-        >
-          ⤢
-        </button>
+        {!p.editing && (
+          <button
+            className="open-panel"
+            title="在右側打開"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => setOpenCard(item.cardId)}
+          >
+            <Icon name="expand" size={16} />
+          </button>
+        )}
         {p.editing ? (
           <div onPointerDown={stop}>
             <input
@@ -107,7 +120,7 @@ function Body(p: Props) {
               className="card-body"
               autoFocus={!!card.title}
               value={card.body}
-              placeholder="內容"
+              placeholder="輸入 / 插入區塊"
               onChange={(v) => A.setCardBody(store, item.cardId, v)}
             />
           </div>
@@ -142,10 +155,13 @@ function Body(p: Props) {
     return (
       <div className="section-title" onPointerDown={stop}>
         {p.editing ? (
-          <SectionTitle value={item.title} onDone={(v) => {
-            A.updateItem(store, boardId, item.id, { title: v });
-            p.setEditing(null);
-          }} />
+          <SectionTitle
+            value={item.title}
+            onDone={(v) => {
+              A.updateItem(store, boardId, item.id, { title: v });
+              p.setEditing(null);
+            }}
+          />
         ) : (
           item.title || "區塊"
         )}
@@ -153,19 +169,57 @@ function Body(p: Props) {
     );
   }
 
-  const board = snap.boards[item.boardId];
-  const count = Object.values(snap.items[item.boardId] ?? {}).filter((i) => i.type !== "edge").length;
+  return <BoardEntry boardId={item.boardId} lod={p.lod} onOpen={() => openBoard(item.boardId, { push: true })} />;
+}
+
+/** 子白板入口：上方是子白板內容的縮圖，下方是名稱與卡片數 */
+function BoardEntry({ boardId, lod, onOpen }: { boardId: string; lod: boolean; onOpen(): void }) {
+  const { store } = useApp();
+  const snap = useSnapshot(store);
+  const board = snap.boards[boardId];
+  const inner = snap.items[boardId];
+  const thumbs = useMemo(() => {
+    const boxes = Object.values(inner ?? {}).filter(isBox);
+    const rects = boxes.map((b) => ({ b, r: { x: b.x, y: b.y, w: b.w, h: b.h ?? 100 } }));
+    const bb = bounds(rects.map((x) => x.r));
+    if (!bb) return [];
+    return rects.map(({ b, r }) => ({
+      id: b.id,
+      type: b.type,
+      color: b.color,
+      left: ((r.x - bb.x) / bb.w) * 100,
+      top: ((r.y - bb.y) / bb.h) * 100,
+      width: (r.w / bb.w) * 100,
+      height: (r.h / bb.h) * 100,
+    }));
+  }, [inner]);
+  const count = Object.values(inner ?? {}).filter((i) => i.type === "card").length;
+
+  if (lod) return <div className="lod-title">{board ? board.title || "未命名白板" : "白板已刪除"}</div>;
   return (
     <div
       className="board-entry"
       onDoubleClick={(e) => {
         e.stopPropagation();
-        if (board) openBoard(item.boardId, { push: true });
+        if (board) onOpen();
       }}
     >
-      <div className="board-icon">▦</div>
-      <div className="board-name">{board ? board.title || "未命名白板" : "白板已刪除"}</div>
-      {board && <div className="board-meta">{count} 個物件・雙擊進入</div>}
+      <div className="entry-thumb">
+        <div className="entry-thumb-inner">
+          {thumbs.map((t) => (
+            <i
+              key={t.id}
+              className={`t-${t.type} c-${t.color}`}
+              style={{ left: `${t.left}%`, top: `${t.top}%`, width: `${t.width}%`, height: `${t.height}%` }}
+            />
+          ))}
+        </div>
+      </div>
+      <div className="entry-name">
+        <Icon name="board" size={16} />
+        <span>{board ? board.title || "未命名白板" : "白板已刪除"}</span>
+      </div>
+      {board && <div className="entry-meta">{count} 張卡片・雙擊進入</div>}
     </div>
   );
 }

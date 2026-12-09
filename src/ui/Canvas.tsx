@@ -17,13 +17,38 @@ import {
   type Camera,
   type Point,
 } from "./geometry";
-import { ItemView } from "./ItemView";
+import { FloatingBar } from "./FloatingBar";
+import { Icon } from "./Icon";
+import { ItemView, type Corner } from "./ItemView";
+import { Tip } from "./Menu";
+import { Toolbar } from "./Toolbar";
 
 export const CARD_DRAG = "application/x-banyan-card";
 export const BOARD_DRAG = "application/x-banyan-board";
 
 /** 縮到比這個小，卡片只顯示標題 */
 const LOD_ZOOM = 0.45;
+const MIN_W = 80;
+const MIN_H = 40;
+
+/** 從某個角拖曳調整大小後的範圍，對角固定不動 */
+function resized(r: Rect, corner: Corner, dx: number, dy: number): Rect {
+  let { x, y, w, h } = r;
+  if (corner === "ne" || corner === "se") w = Math.max(MIN_W, w + dx);
+  else {
+    const nw = Math.max(MIN_W, w - dx);
+    x += w - nw;
+    w = nw;
+  }
+  if (corner === "sw" || corner === "se") h = Math.max(MIN_H, h + dy);
+  else {
+    const nh = Math.max(MIN_H, h - dy);
+    y += h - nh;
+    h = nh;
+  }
+  return { x, y, w, h };
+}
+
 const DEFAULT_SIZE: Record<BoxItem["type"], { w: number; h: number | null }> = {
   card: { w: 280, h: null },
   text: { w: 220, h: null },
@@ -35,7 +60,7 @@ type Drag =
   | { kind: "pan"; start: Point; cam: Camera }
   | { kind: "marquee"; start: Point; now: Point; base: Set<string> }
   | { kind: "move"; start: Point; ids: string[]; dx: number; dy: number; moved: boolean }
-  | { kind: "resize"; id: string; start: Point; w: number; h: number; dw: number; dh: number }
+  | { kind: "resize"; id: string; corner: Corner; start: Point; rect: Rect; dx: number; dy: number }
   | { kind: "connect"; from: string; now: Point };
 
 let clipboard: A.Clip | null = null;
@@ -66,6 +91,14 @@ export function Canvas() {
   const [flash, setFlash] = useState<string | null>(null);
   const [space, setSpace] = useState(false);
   const [heights, setHeights] = useState<Record<string, number>>({});
+  const [toast, setToast] = useState<string | null>(null);
+  const [dropHint, setDropHint] = useState<{ p: Point; label: string } | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), 2200);
+  }, []);
 
   // 切換白板時換成那個白板的相機位置
   useEffect(() => {
@@ -94,10 +127,7 @@ export function Canvas() {
         x += d.dx;
         y += d.dy;
       }
-      if (d?.kind === "resize" && d.id === it.id) {
-        w = Math.max(80, d.w + d.dw);
-        h = Math.max(40, d.h + d.dh);
-      }
+      if (d?.kind === "resize" && d.id === it.id) return resized(d.rect, d.corner, d.dx, d.dy);
       return { x, y, w, h };
     },
     [heights, drag],
@@ -204,6 +234,11 @@ export function Canvas() {
     if (type !== "board") setEditing(id);
   };
 
+  const placeAtCenter = (type: BoxItem["type"]) => {
+    const { w, h } = viewSize();
+    place(type, toWorld(camRef.current, { x: w / 2, y: h / 2 }));
+  };
+
   // ---------- 指標 ----------
   const topBoxAt = (p: Point, except?: string): BoxItem | null => {
     for (let i = boxes.length - 1; i >= 0; i--) {
@@ -269,13 +304,12 @@ export function Canvas() {
     setDrag({ kind: "move", start: worldPoint(e), ids: withSectionContents(moving), dx: 0, dy: 0, moved: false });
   };
 
-  const onResizeDown = (e: React.PointerEvent, id: string) => {
+  const onResizeDown = (e: React.PointerEvent, id: string, corner: Corner) => {
     e.stopPropagation();
     const it = items[id];
     if (!it || !isBox(it)) return;
     capture(e);
-    const r = rectOf(it);
-    setDrag({ kind: "resize", id, start: worldPoint(e), w: r.w, h: r.h, dw: 0, dh: 0 });
+    setDrag({ kind: "resize", id, corner, start: worldPoint(e), rect: rectOf(it), dx: 0, dy: 0 });
   };
 
   const onConnectDown = (e: React.PointerEvent, id: string) => {
@@ -307,7 +341,7 @@ export function Canvas() {
       const dy = p.y - d.start.y;
       setDrag({ ...d, dx, dy, moved: d.moved || Math.hypot(dx, dy) * cam.z > 3 });
     } else if (d.kind === "resize") {
-      setDrag({ ...d, dw: p.x - d.start.x, dh: p.y - d.start.y });
+      setDrag({ ...d, dx: p.x - d.start.x, dy: p.y - d.start.y });
     } else if (d.kind === "connect") {
       setDrag({ ...d, now: p });
     }
@@ -327,8 +361,8 @@ export function Canvas() {
       store.undo.stopCapturing();
     } else if (d.kind === "resize") {
       const it = items[d.id];
-      if (it && isBox(it)) {
-        A.updateItem(store, boardId, d.id, { w: Math.max(80, d.w + d.dw), h: Math.max(40, d.h + d.dh) });
+      if (it && isBox(it) && (d.dx || d.dy)) {
+        A.updateItem(store, boardId, d.id, resized(d.rect, d.corner, d.dx, d.dy));
         store.undo.stopCapturing();
       }
     } else if (d.kind === "connect") {
@@ -356,12 +390,18 @@ export function Canvas() {
 
   // ---------- 拖放（卡片庫、白板列表） ----------
   const onDragOver = (e: React.DragEvent) => {
-    if (e.dataTransfer.types.includes(CARD_DRAG) || e.dataTransfer.types.includes(BOARD_DRAG)) {
+    const card = e.dataTransfer.types.includes(CARD_DRAG);
+    if (card || e.dataTransfer.types.includes(BOARD_DRAG)) {
       e.preventDefault();
       e.dataTransfer.dropEffect = "copy";
+      setDropHint({ p: screenPoint(e), label: card ? "放開後加入這個白板" : "放開後放入子白板入口" });
     }
   };
+  const onDragLeave = (e: React.DragEvent) => {
+    if (!rootRef.current?.contains(e.relatedTarget as Node)) setDropHint(null);
+  };
   const onDrop = (e: React.DragEvent) => {
+    setDropHint(null);
     const p = worldPoint(e);
     const cardId = e.dataTransfer.getData(CARD_DRAG);
     const sub = e.dataTransfer.getData(BOARD_DRAG);
@@ -370,7 +410,10 @@ export function Canvas() {
       e.preventDefault();
       const size = DEFAULT_SIZE.card;
       const r = A.addItem(store, boardId, { type: "card", cardId, x: p.x - size.w / 2, y: p.y - 30, ...size });
-      if (r.existed) focusItem(r.id);
+      if (r.existed) {
+        focusItem(r.id);
+        showToast("這張卡片已經在這個白板上");
+      }
       else setSelection(new Set([r.id]));
     } else if (sub && sub !== boardId) {
       e.preventDefault();
@@ -497,6 +540,7 @@ export function Canvas() {
       onPointerCancel={() => setDrag(null)}
       onDoubleClick={onDoubleClick}
       onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
       <div className="world" style={{ transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.z})` }}>
@@ -597,18 +641,79 @@ export function Canvas() {
           <div className="marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />
         )}
       </div>
-      <div className="zoom" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
-        <button title="縮小" onClick={() => zoomAt({ x: viewSize().w / 2, y: viewSize().h / 2 }, cam.z / 1.25)}>
-          −
+      <BoardTitle />
+      {boxes.length === 0 && !drag && (
+        <EmptyState onNewCard={() => placeAtCenter("card")} onLibrary={() => app.showSidebar("cards")} />
+      )}
+      <div className="canvas-ui" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+        {selection.size > 0 ? <FloatingBar onOpenEditing={(id) => setEditing(id)} /> : <Toolbar />}
+        <div className="zoom float">
+          <Tip label="縮小">
+            <button className="icon-btn" onClick={() => zoomAt({ x: viewSize().w / 2, y: viewSize().h / 2 }, cam.z / 1.25)}>
+              <Icon name="minus" />
+            </button>
+          </Tip>
+          <Tip label="回到 100%" shortcut="⌘0">
+            <button className="zoom-value" onClick={resetZoom}>
+              {Math.round(cam.z * 100)}%
+            </button>
+          </Tip>
+          <Tip label="放大">
+            <button className="icon-btn" onClick={() => zoomAt({ x: viewSize().w / 2, y: viewSize().h / 2 }, cam.z * 1.25)}>
+              <Icon name="plus" />
+            </button>
+          </Tip>
+          <span className="sep" />
+          <Tip label="縮放到全部" shortcut="⇧1">
+            <button className="icon-btn" onClick={fitAll}>
+              <Icon name="fit" />
+            </button>
+          </Tip>
+        </div>
+      </div>
+      {toast && <div className="toast">{toast}</div>}
+      {dropHint && (
+        <div className="drop-hint" style={{ left: dropHint.p.x, top: dropHint.p.y - 44 }}>
+          {dropHint.label}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 畫布左上角的白板大標題，可以直接改名 */
+function BoardTitle() {
+  const { store, boardId } = useApp();
+  const snap = useSnapshot(store);
+  const board = snap.boards[boardId];
+  return (
+    <input
+      className="board-title"
+      value={board?.title ?? ""}
+      placeholder="未命名白板"
+      onPointerDown={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onChange={(e) => A.renameBoard(store, boardId, e.target.value)}
+      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+    />
+  );
+}
+
+/** 空白白板（設計圖 06） */
+function EmptyState({ onNewCard, onLibrary }: { onNewCard(): void; onLibrary(): void }) {
+  return (
+    <div className="empty-state">
+      <Icon name="board" size={48} />
+      <div className="empty-title">這個白板還是空的</div>
+      <div className="empty-text">雙擊任何地方新增卡片，或從左側的卡片庫把卡片拖進來</div>
+      <div className="empty-actions" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+        <button className="btn primary" onClick={onNewCard}>
+          <Icon name="plus" />
+          新增卡片
         </button>
-        <button className="zoom-value" title="回到 100%（⌘0）" onClick={resetZoom}>
-          {Math.round(cam.z * 100)}%
-        </button>
-        <button title="放大" onClick={() => zoomAt({ x: viewSize().w / 2, y: viewSize().h / 2 }, cam.z * 1.25)}>
-          +
-        </button>
-        <button title="縮放到全部（⇧1）" onClick={fitAll}>
-          全部
+        <button className="btn" onClick={onLibrary}>
+          <Icon name="cards" />
+          打開卡片庫
         </button>
       </div>
     </div>

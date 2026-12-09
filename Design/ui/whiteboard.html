@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Banyan Whiteboard UI 設計圖</title>
+<style>
+  /* ============ 設計圖頁面本身 ============ */
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", sans-serif; background: #e9e9ec; color: #222; }
+  .doc { max-width: 1480px; margin: 0 auto; padding: 32px 24px 80px; }
+  .doc > h1 { font-size: 26px; margin: 0 0 6px; }
+  .doc > p.lead { color: #555; margin: 0 0 20px; line-height: 1.6; }
+  .switch { position: sticky; top: 0; z-index: 50; display: flex; gap: 8px; padding: 10px 0; background: #e9e9ec; }
+  .switch button { font: inherit; border: 1px solid #c9c9cf; background: #fff; padding: 8px 16px; border-radius: 999px; cursor: pointer; }
+  .switch button.on { background: #222; color: #fff; border-color: #222; }
+  .direction { display: none; }
+  .direction.on { display: block; }
+  .direction h2 { font-size: 20px; margin: 18px 0 4px; }
+  .direction .why { color: #555; margin: 0 0 14px; line-height: 1.6; }
+  .direction .why b { color: #222; }
+  .label { font-size: 13px; font-weight: 600; color: #666; margin: 22px 0 8px; letter-spacing: .02em; }
+  .fit { width: 100%; overflow: hidden; border-radius: 12px; box-shadow: 0 10px 40px rgba(0,0,0,.18); }
+  .fit > .frame { transform-origin: 0 0; }
+  .states { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .states > div { min-width: 0; }
+  .states .fit { box-shadow: 0 4px 20px rgba(0,0,0,.14); }
+  .states .cap { font-size: 13px; color: #555; margin-top: 6px; line-height: 1.5; }
+  .notes { margin-top: 18px; background: #fff; border-radius: 10px; padding: 14px 18px; line-height: 1.7; font-size: 14px; }
+  .notes li { margin: 2px 0; }
+
+  /* ============ 共用結構（三個方案共用同一份標記，外觀由主題決定） ============ */
+  .frame { width: 1440px; height: 900px; position: relative; display: flex; overflow: hidden; font-family: var(--sans); color: var(--ink); background: var(--bg); font-size: 14px; }
+  .frame.small { width: 560px; height: 360px; }
+  .frame * { box-sizing: border-box; }
+  .rail, .side, .panel { flex: none; }
+  .stage { flex: 1; position: relative; overflow: hidden; background: var(--canvas); background-image: radial-gradient(circle, var(--dot) 1.2px, transparent 1.3px); background-size: 24px 24px; }
+  .canvas { position: absolute; inset: 0; }
+
+  .rail { width: 56px; display: none; flex-direction: column; align-items: center; gap: 6px; padding: 14px 0; background: var(--chrome); border-right: 1px solid var(--line); }
+  .rail .logo { width: 30px; height: 30px; border-radius: 8px; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; font-weight: 700; margin-bottom: 10px; }
+  .rail .ri { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; color: var(--muted); font-size: 17px; }
+  .rail .ri.on { background: var(--accent-soft); color: var(--accent); }
+  .rail .grow { flex: 1; }
+
+  .side { width: 252px; display: flex; flex-direction: column; background: var(--chrome); border-right: 1px solid var(--line); padding: 14px 12px; gap: 10px; }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; padding: 2px 4px 6px; }
+  .brand .mark { width: 24px; height: 24px; border-radius: 7px; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; font-size: 13px; }
+  .brand .sp { flex: 1; }
+  .brand .ic { color: var(--muted); font-weight: 400; }
+  .seg { display: flex; background: var(--seg); border-radius: 9px; padding: 3px; }
+  .seg span { flex: 1; text-align: center; padding: 5px 0; border-radius: 7px; color: var(--muted); font-size: 13px; }
+  .seg span.on { background: var(--chrome-hi); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.08); font-weight: 600; }
+  .search { display: flex; align-items: center; gap: 6px; padding: 7px 10px; border-radius: 8px; background: var(--seg); color: var(--muted); font-size: 13px; }
+  .search kbd { margin-left: auto; font-family: inherit; font-size: 11px; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+  .grp { font-size: 11px; font-weight: 600; color: var(--muted); letter-spacing: .06em; padding: 8px 6px 2px; display: flex; justify-content: space-between; }
+  .li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 7px; font-size: 13.5px; }
+  .li .g { width: 18px; text-align: center; color: var(--muted); }
+  .li .n { color: var(--muted); font-size: 12px; margin-left: auto; }
+  .li.on { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
+  .li.sub { padding-left: 30px; }
+  .cardli { padding: 8px 8px; border-radius: 8px; }
+  .cardli .t { font-size: 13.5px; font-weight: 600; }
+  .cardli .s { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .top { position: absolute; left: 0; right: 0; top: 0; height: 52px; display: flex; align-items: center; gap: 10px; padding: 0 16px; z-index: 5; }
+  .crumb { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); }
+  .crumb b { color: var(--ink); font-weight: 600; font-family: var(--title); font-size: 15px; }
+  .crumb .back { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--chrome); box-shadow: var(--shadow-sm); color: var(--ink); }
+  .top .sp { flex: 1; }
+  .top .meta { font-size: 12px; color: var(--muted); }
+  .pill { display: flex; align-items: center; gap: 2px; padding: 4px; background: var(--chrome); border-radius: 12px; box-shadow: var(--shadow); border: 1px solid var(--line); }
+  .tb { min-width: 34px; height: 34px; padding: 0 8px; border-radius: 8px; display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--ink-2); font-size: 13px; position: relative; white-space: nowrap; }
+  .tb.on { background: var(--accent); color: var(--on-accent); }
+  .tb .k { font-size: 10px; color: var(--muted); }
+  .tb.on .k { color: inherit; opacity: .7; }
+  .tsep { width: 1px; height: 20px; background: var(--line); margin: 0 4px; }
+
+  .tools { position: absolute; z-index: 6; }
+  .zoom { position: absolute; right: 16px; bottom: 16px; z-index: 6; }
+  .zoom .v { font-variant-numeric: tabular-nums; min-width: 52px; }
+  .mini { position: absolute; right: 16px; bottom: 66px; width: 168px; height: 108px; z-index: 6; border-radius: 10px; background: var(--chrome); border: 1px solid var(--line); box-shadow: var(--shadow); overflow: hidden; display: none; }
+  .mini i { position: absolute; background: var(--mini); border-radius: 2px; }
+  .mini .vp { position: absolute; border: 1.5px solid var(--accent); border-radius: 3px; }
+
+  .fbar { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 7; display: flex; align-items: center; gap: 2px; padding: 6px; border-radius: 14px; background: var(--chrome-hi); border: 1px solid var(--line); box-shadow: var(--shadow-lg); white-space: nowrap; }
+  .fbar .sw { width: 20px; height: 20px; border-radius: 50%; margin: 0 2px; border: 2px solid rgba(0,0,0,.12); }
+  .fbar .sw.on { box-shadow: 0 0 0 2px var(--chrome-hi), 0 0 0 4px var(--accent); }
+  .fbar .what { font-size: 12px; color: var(--muted); padding: 0 8px 0 6px; }
+
+  /* 物件 */
+  .it { position: absolute; }
+  .card { background: var(--card); border: 1px solid var(--card-line); border-radius: var(--r); box-shadow: var(--shadow-card); padding: 14px 16px 16px; }
+  .card .ct { font-family: var(--title); font-weight: 650; font-size: 15.5px; line-height: 1.35; margin-bottom: 6px; color: var(--ink); }
+  .card .cb { font-size: 13px; line-height: 1.6; color: var(--ink-2); }
+  .card .tag { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-ink); margin-top: 8px; }
+  .card .band { position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0; }
+  .card.sel { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .h { position: absolute; width: 10px; height: 10px; background: var(--chrome-hi); border: 2px solid var(--accent); border-radius: 3px; }
+  .dotc { position: absolute; width: 12px; height: 12px; border-radius: 50%; background: var(--chrome-hi); border: 2px solid var(--accent); }
+  .open { position: absolute; top: 8px; right: 8px; font-size: 12px; color: var(--muted); width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; background: var(--seg); }
+  .section { border-radius: calc(var(--r) + 6px); background: var(--sec-bg); border: 1.5px var(--sec-style) var(--sec-line); }
+  .section .st { position: absolute; left: 14px; top: -13px; padding: 2px 10px; font-size: 13px; font-weight: 600; border-radius: 999px; background: var(--sec-chip); color: var(--sec-ink); }
+  .text { font-family: var(--title); font-size: 22px; font-weight: 600; color: var(--ink); }
+  .entry { background: var(--card); border: 1px solid var(--card-line); border-radius: var(--r); box-shadow: var(--shadow-card), 5px 5px 0 -1px var(--canvas), 5px 5px 0 0 var(--card-line); padding: 14px 16px; }
+  .entry .eg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; height: 46px; margin-bottom: 10px; }
+  .entry .eg i { background: var(--mini); border-radius: 4px; }
+  .entry .et { font-family: var(--title); font-weight: 650; font-size: 15px; }
+  .entry .em { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .edges { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+  .edges path { fill: none; stroke: var(--edge); stroke-width: 1.8; }
+  .edges polygon { fill: var(--edge); }
+  .elabel { position: absolute; transform: translate(-50%, -50%); font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--canvas); color: var(--ink-2); border: 1px solid var(--line); }
+
+  /* 右側卡片面板 */
+  .panel { width: 400px; display: flex; flex-direction: column; background: var(--chrome-hi); border-left: 1px solid var(--line); }
+  .ph { height: 52px; display: flex; align-items: center; gap: 6px; padding: 0 14px; color: var(--muted); font-size: 13px; }
+  .ph .sp { flex: 1; }
+  .ph .x { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 7px; }
+  .pb { flex: 1; padding: 8px 32px; }
+  .pb h3 { font-family: var(--title); font-size: 26px; line-height: 1.3; margin: 6px 0 14px; }
+  .pb p { line-height: 1.8; color: var(--ink-2); margin: 0 0 12px; font-family: var(--body); font-size: 14.5px; }
+  .pb .q { border-left: 3px solid var(--accent); padding-left: 12px; color: var(--muted); }
+  .pf { border-top: 1px solid var(--line); padding: 14px 32px 18px; font-size: 13px; }
+  .pf .k { color: var(--muted); font-size: 12px; margin-bottom: 6px; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 999px; background: var(--seg); margin: 0 4px 4px 0; font-size: 12.5px; }
+
+  /* 狀態圖 */
+  .edit-caret { display: inline-block; width: 1.5px; height: 1.1em; background: var(--accent); vertical-align: text-bottom; animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .ph-text { color: var(--muted); }
+  .card.editing { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .mdbar { position: absolute; display: flex; gap: 2px; padding: 4px; border-radius: 10px; background: var(--chrome-hi); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: 12px; }
+  .mdbar span { padding: 3px 7px; border-radius: 6px; color: var(--ink-2); }
+  .lod { display: grid; place-items: center; text-align: center; font-family: var(--title); font-weight: 700; color: var(--ink); }
+  .empty { position: absolute; inset: 0; display: grid; place-items: center; }
+  .empty .box { text-align: center; color: var(--muted); line-height: 1.7; }
+  .empty .big { font-family: var(--title); font-size: 20px; color: var(--ink); font-weight: 600; margin-bottom: 6px; }
+  .empty .acts { display: flex; gap: 8px; justify-content: center; margin-top: 14px; }
+  .empty .acts span { padding: 7px 14px; border-radius: 9px; background: var(--chrome-hi); border: 1px solid var(--line); color: var(--ink); font-size: 13px; box-shadow: var(--shadow-sm); }
+  .empty .acts span.pri { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+
+  /* ============ 方案 A：紙本（暖色、襯線標題、像書桌上的索引卡） ============ */
+  .t-paper {
+    --sans: -apple-system, "PingFang TC", "Noto Sans TC", sans-serif;
+    --title: "Songti TC", "Noto Serif TC", "Source Han Serif TC", serif;
+    --body: "Songti TC", "Noto Serif TC", serif;
+    --bg: #efeae0; --chrome: #f6f2ea; --chrome-hi: #fffdf8; --canvas: #f3eee4; --dot: #d9d1c1;
+    --ink: #2c2822; --ink-2: #4a443b; --muted: #8f8676; --line: #e2dacb;
+    --accent: #b4532a; --accent-soft: rgba(180, 83, 42, .11); --accent-ink: #9a4420; --on-accent: #fff;
+    --card: #fffdf8; --card-line: #e6dece; --r: 6px; --seg: #ebe5d9; --mini: #e3dccd; --edge: #8f8676;
+    --sec-bg: rgba(180, 160, 120, .08); --sec-line: #cfc4ae; --sec-style: dashed; --sec-chip: #efe7d6; --sec-ink: #6b604d;
+    --shadow-sm: 0 1px 2px rgba(60, 40, 10, .08); --shadow: 0 2px 8px rgba(60, 40, 10, .08);
+    --shadow-lg: 0 8px 28px rgba(60, 40, 10, .16); --shadow-card: 0 1px 0 rgba(60, 40, 10, .05), 0 3px 10px rgba(60, 40, 10, .06);
+  }
+  .t-paper .stage-pad .canvas { left: 40px; }
+  .t-paper .tools { left: 16px; top: 50%; transform: translateY(-50%); }
+  .t-paper .tools .pill { flex-direction: column; }
+  .t-paper .tools .tb { width: 40px; height: 40px; }
+  .t-paper .tools .tb .k, .t-paper .tools .tb .w { display: none; }
+  .t-paper .tools .tsep { width: 20px; height: 1px; margin: 4px 0; }
+  .t-paper .card .ct { font-size: 16.5px; }
+
+  /* ============ 方案 B：夜間工作室（深色、專注、窄側欄） ============ */
+  .t-night {
+    --sans: -apple-system, "PingFang TC", "Noto Sans TC", "Inter", sans-serif;
+    --title: var(--sans); --body: var(--sans);
+    --bg: #131417; --chrome: #18191d; --chrome-hi: #202227; --canvas: #16171a; --dot: #2a2c32;
+    --ink: #ececef; --ink-2: #b9bac2; --muted: #7c7e88; --line: #2c2e35;
+    --accent: #8ea2ff; --accent-soft: rgba(142, 162, 255, .14); --accent-ink: #b4c1ff; --on-accent: #10121a;
+    --card: #1f2126; --card-line: #30333a; --r: 12px; --seg: #24262c; --mini: #2c2f36; --edge: #5d606b;
+    --sec-bg: rgba(142, 162, 255, .04); --sec-line: #2f3340; --sec-style: solid; --sec-chip: #262a36; --sec-ink: #b4c1ff;
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, .4); --shadow: 0 4px 14px rgba(0, 0, 0, .35);
+    --shadow-lg: 0 10px 36px rgba(0, 0, 0, .55); --shadow-card: 0 2px 10px rgba(0, 0, 0, .3);
+  }
+  .t-night .rail { display: flex; }
+  .t-night .side { display: none; }
+  .t-night .frame-side-open .side { display: flex; }
+  .t-night .tools { left: 16px; bottom: 16px; }
+  .t-night .tools .tb .w { display: none; }
+  .t-night .mini { display: block; }
+  .t-night .panel { position: absolute; right: 14px; top: 14px; bottom: 14px; width: 400px; border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow-lg); z-index: 8; }
+  .t-night .stage-pad .zoom { right: 430px; }
+  .t-night .stage-pad .mini { right: 430px; }
+  .t-night .stage-pad .fbar { left: calc(50% - 214px); }
+  .t-night .card .ct { font-weight: 600; }
+
+  /* ============ 方案 C：清爽（亮色、藍色重點、工具列在上方，接近 Heptabase） ============ */
+  .t-clean {
+    --sans: -apple-system, "PingFang TC", "Noto Sans TC", "Inter", sans-serif;
+    --title: var(--sans); --body: var(--sans);
+    --bg: #ffffff; --chrome: #fafafa; --chrome-hi: #ffffff; --canvas: #f5f6f8; --dot: #d7dae0;
+    --ink: #1d1f24; --ink-2: #454952; --muted: #8b909a; --line: #e6e8ec;
+    --accent: #2f6bff; --accent-soft: rgba(47, 107, 255, .1); --accent-ink: #2457d6; --on-accent: #fff;
+    --card: #ffffff; --card-line: #e3e6eb; --r: 10px; --seg: #f0f1f4; --mini: #e2e5ea; --edge: #a3a8b3;
+    --sec-bg: rgba(47, 107, 255, .035); --sec-line: #cfd8ee; --sec-style: solid; --sec-chip: #e7eeff; --sec-ink: #2457d6;
+    --shadow-sm: 0 1px 2px rgba(16, 24, 40, .06); --shadow: 0 2px 8px rgba(16, 24, 40, .07);
+    --shadow-lg: 0 10px 30px rgba(16, 24, 40, .14); --shadow-card: 0 1px 2px rgba(16, 24, 40, .05), 0 1px 6px rgba(16, 24, 40, .05);
+  }
+  .t-clean .top { background: var(--chrome-hi); border-bottom: 1px solid var(--line); }
+  .t-clean .canvas { top: 52px; }
+  .t-clean .tools { right: 70px; top: 9px; }
+  .t-clean .tools .pill { box-shadow: none; border: 0; background: transparent; }
+  .t-clean .tools .tb .k { display: none; }
+  .t-clean .mini { display: block; }
+</style>
+</head>
+<body>
+<div class="doc">
+  <h1>Banyan Whiteboard：UI 重新設計（方向提案）</h1>
+  <p class="lead">
+    三個方向用同一份內容畫（同樣的白板、同樣的卡片），只換版面與視覺，方便直接比較。每個方向都有主畫面（選取一張卡片、右側面板打開）和三個狀態：編輯卡片、縮小時只顯示標題、空白白板。<br />
+    選定方向後，我再把那個方向的細節畫完整（所有元件狀態、深淺色、尺寸規範），確認後才實作。
+  </p>
+  <div class="switch">
+    <button data-d="paper" class="on">A　紙本</button>
+    <button data-d="night">B　夜間工作室</button>
+    <button data-d="clean">C　清爽</button>
+  </div>
+  <div id="out"></div>
+</div>
+
+<!-- ============ 主畫面標記 ============ -->
+<template id="main">
+  <div class="frame">
+    <nav class="rail">
+      <div class="logo">B</div>
+      <div class="ri on">▦</div>
+      <div class="ri">❏</div>
+      <div class="ri">⌕</div>
+      <div class="grow"></div>
+      <div class="ri">⚙</div>
+    </nav>
+    <aside class="side">
+      <div class="brand"><span class="mark">B</span>Banyan<span class="sp"></span><span class="ic">⟨</span></div>
+      <div class="seg"><span class="on">白板</span><span>卡片庫</span></div>
+      <div class="search">⌕ 搜尋標題 <kbd>⌘K</kbd></div>
+      <div class="grp"><span>白板</span><span>＋</span></div>
+      <div class="li"><span class="g">▦</span>論文寫作<span class="n">3</span></div>
+      <div class="li on"><span class="g">▦</span>第二章 文獻回顧<span class="n">7</span></div>
+      <div class="li"><span class="g">▦</span>第三章 研究方法<span class="n">4</span></div>
+      <div class="li"><span class="g">▦</span>閱讀筆記<span class="n">12</span></div>
+      <div class="li"><span class="g">▦</span>投稿計畫<span class="n">2</span></div>
+      <div class="grp"><span>最近編輯的卡片</span></div>
+      <div class="cardli"><div class="t">研究問題</div><div class="s">敘事如何影響研究生的寫作拖延？</div></div>
+      <div class="cardli"><div class="t">文獻 A：Smith 2021</div><div class="s">以 120 位研究生為樣本的追蹤研究…</div></div>
+      <div class="cardli"><div class="t">反例：Lee 2019</div><div class="s">在理工科樣本中沒有觀察到…</div></div>
+    </aside>
+    <main class="stage stage-pad">
+      <header class="top">
+        <div class="crumb"><span class="back">←</span>論文寫作 <span>/</span> <b>第二章 文獻回顧</b></div>
+        <span class="sp"></span>
+        <span class="meta">已儲存</span>
+      </header>
+      <div class="canvas">
+        <div class="it section" style="left:48px;top:124px;width:478px;height:290px"><span class="st">研究動機</span></div>
+        <svg class="edges" width="100%" height="100%">
+          <path d="M498,196 C540,196 548,178 594,178" />
+          <polygon points="594,178 584,173 584,183" />
+          <path d="M408,488 C408,440 392,330 392,300" />
+          <polygon points="392,300 387,310 397,310" />
+          <path d="M700,272 L700,430" />
+          <polygon points="700,430 695,420 705,420" />
+        </svg>
+        <span class="elabel" style="left:546px;top:187px">延伸</span>
+        <span class="elabel" style="left:400px;top:404px">反駁</span>
+        <div class="it card sel" style="left:72px;top:150px;width:206px">
+          <span class="open">⤢</span>
+          <div class="ct">研究問題</div>
+          <div class="cb">敘事如何影響研究生的寫作拖延？</div>
+          <span class="tag">核心</span>
+          <span class="h" style="left:-7px;top:-7px"></span><span class="h" style="right:-7px;top:-7px"></span>
+          <span class="h" style="left:-7px;bottom:-7px"></span><span class="h" style="right:-7px;bottom:-7px"></span>
+          <span class="dotc" style="left:calc(50% - 6px);top:-22px;display:none"></span>
+        </div>
+        <div class="it card" style="left:292px;top:150px;width:206px">
+          <span class="band" style="background:#3f8f5a"></span>
+          <div class="ct">文獻 A：Smith 2021</div>
+          <div class="cb">以 120 位研究生為樣本的追蹤研究，發現自我敘事與完稿時間相關。</div>
+        </div>
+        <div class="it text" style="left:80px;top:332px">核心論點？</div>
+        <div class="it card" style="left:596px;top:130px;width:212px">
+          <div class="ct">想法：用敘事分析</div>
+          <div class="cb">訪談 10 位研究生，比較他們描述「卡住」的方式。</div>
+        </div>
+        <div class="it card" style="left:300px;top:488px;width:216px">
+          <span class="band" style="background:#c0392b"></span>
+          <div class="ct">反例：Lee 2019</div>
+          <div class="cb">在理工科樣本中沒有觀察到同樣的關係。</div>
+        </div>
+        <div class="it entry" style="left:596px;top:432px;width:212px">
+          <div class="eg"><i></i><i></i><i></i></div>
+          <div class="et">第三章 研究方法</div>
+          <div class="em">4 張卡片・雙擊進入</div>
+        </div>
+      </div>
+      <div class="tools"><div class="pill">
+        <span class="tb on">↖<span class="w">選取</span><span class="k">V</span></span>
+        <span class="tb">▭<span class="w">卡片</span><span class="k">C</span></span>
+        <span class="tb">T<span class="w">文字</span><span class="k">T</span></span>
+        <span class="tb">⬚<span class="w">區塊</span><span class="k">S</span></span>
+        <span class="tb">▦<span class="w">子白板</span><span class="k">B</span></span>
+        <span class="tsep"></span>
+        <span class="tb">↶</span><span class="tb">↷</span>
+      </div></div>
+      <div class="mini">
+        <i style="left:14px;top:22px;width:70px;height:48px;opacity:.6"></i>
+        <i style="left:96px;top:18px;width:30px;height:18px"></i>
+        <i style="left:60px;top:76px;width:32px;height:16px"></i>
+        <i style="left:96px;top:70px;width:30px;height:20px"></i>
+        <span class="vp" style="left:8px;top:10px;width:128px;height:88px"></span>
+      </div>
+      <div class="zoom"><div class="pill"><span class="tb">−</span><span class="tb v">100%</span><span class="tb">＋</span><span class="tsep"></span><span class="tb">全部</span></div></div>
+      <div class="fbar">
+        <span class="what">卡片</span>
+        <span class="sw on" style="background:var(--card)"></span>
+        <span class="sw" style="background:#f6d5cf"></span>
+        <span class="sw" style="background:#f7e3c4"></span>
+        <span class="sw" style="background:#f4ecbd"></span>
+        <span class="sw" style="background:#d3ead8"></span>
+        <span class="sw" style="background:#d5e3f8"></span>
+        <span class="sw" style="background:#e3d8f2"></span>
+        <span class="tsep"></span>
+        <span class="tb">⤢ 打開</span>
+        <span class="tb">高度自動</span>
+        <span class="tsep"></span>
+        <span class="tb">從白板移除</span>
+      </div>
+    </main>
+    <aside class="panel">
+      <div class="ph">卡片<span class="sp"></span><span>在 2 個白板上</span><span class="x">⋯</span><span class="x">×</span></div>
+      <div class="pb">
+        <h3>研究問題</h3>
+        <p>敘事如何影響研究生的寫作拖延？</p>
+        <p>想釐清的是：研究生怎麼「講」自己卡住的經驗，會不會反過來影響他們後續的寫作行為。</p>
+        <p class="q">先界定「拖延」：在自己設定的期限之後才完成初稿。</p>
+        <p>相關文獻見 Smith 2021、Lee 2019。</p>
+      </div>
+      <div class="pf">
+        <div class="k">出現在</div>
+        <span class="chip">▦ 第二章 文獻回顧</span><span class="chip">▦ 論文寫作</span>
+      </div>
+    </aside>
+  </div>
+</template>
+
+<!-- 狀態：編輯卡片 -->
+<template id="s-edit">
+  <div class="frame small"><main class="stage"><div class="canvas">
+    <div class="it card editing" style="left:150px;top:70px;width:260px">
+      <div class="ct">研究問題</div>
+      <div class="cb">敘事如何影響研究生的<b>寫作拖延</b>？<span class="edit-caret"></span></div>
+      <div class="cb ph-text" style="margin-top:6px">輸入 / 插入區塊</div>
+    </div>
+    <div class="mdbar" style="left:176px;top:28px"><span><b>B</b></span><span><i>I</i></span><span>U</span><span>S</span><span>‹›</span><span>∑</span><span>🔗</span></div>
+  </div></main></div>
+</template>
+
+<!-- 狀態：縮小時只顯示標題 -->
+<template id="s-lod">
+  <div class="frame small"><main class="stage" style="background-size:8px 8px"><div class="canvas">
+    <div class="it section" style="left:30px;top:56px;width:250px;height:160px"><span class="st">研究動機</span></div>
+    <div class="it card lod" style="left:46px;top:78px;width:104px;height:70px;padding:6px;font-size:15px">研究問題</div>
+    <div class="it card lod" style="left:160px;top:78px;width:104px;height:70px;padding:6px;font-size:13px">文獻 A：Smith 2021</div>
+    <div class="it card lod" style="left:320px;top:64px;width:104px;height:70px;padding:6px;font-size:13px">想法：用敘事分析</div>
+    <div class="it card lod" style="left:166px;top:250px;width:104px;height:66px;padding:6px;font-size:13px">反例：Lee 2019</div>
+    <div class="it card lod" style="left:320px;top:220px;width:104px;height:70px;padding:6px;font-size:13px">第三章 研究方法</div>
+    <div class="it card lod" style="left:440px;top:140px;width:96px;height:60px;padding:6px;font-size:13px">投稿期限</div>
+    <div class="zoom" style="right:10px;bottom:10px"><div class="pill"><span class="tb v">30%</span></div></div>
+  </div></main></div>
+</template>
+
+<!-- 狀態：空白白板 -->
+<template id="s-empty">
+  <div class="frame small"><main class="stage"><div class="empty"><div class="box">
+    <div class="big">這個白板還是空的</div>
+    雙擊任何地方新增卡片<br />或從左側的卡片庫把卡片拖進來
+    <div class="acts"><span class="pri">＋ 新增卡片</span><span>打開卡片庫</span></div>
+  </div></div></main></div>
+</template>
+
+<script>
+  const DIRS = {
+    paper: {
+      name: "A　紙本",
+      why: "<b>感覺：</b>像在書桌上攤開索引卡。暖色紙張底、襯線標題、細邊框和淡陰影，適合長時間閱讀與寫作。<br /><b>版面：</b>完整的左側欄（白板列表＋最近編輯的卡片）；工具列直立貼在畫布左邊，只放圖示；卡片面板固定在右邊，內文用襯線字，讀起來像稿紙。",
+      notes: ["重點色：赭紅 #B4532A；標題襯線（宋體），介面文字無襯線。", "卡片左邊的細色條代表卡片顏色，不整張塗色，畫面比較安靜。", "缺點：直立工具列沒有文字標籤，新使用者要靠滑過去的提示。"],
+    },
+    night: {
+      name: "B　夜間工作室",
+      why: "<b>感覺：</b>深色、低對比的背景讓卡片內容跳出來，適合晚上長時間整理。<br /><b>版面：</b>左邊只留 56px 的圖示欄，點了才展開白板列表與卡片庫，畫布空間最大；工具列放左下角；卡片面板浮在畫布上（圓角浮層），關掉後畫布完全不被擋；右下角多一個小地圖。",
+      notes: ["重點色：淡藍紫 #8EA2FF；全部無襯線字。", "第一版只做深色；之後要不要加淺色版本可以再決定。", "缺點：側欄預設收起，切換白板要多點一下（也可以用 ⌘K 搜尋）。"],
+    },
+    clean: {
+      name: "C　清爽",
+      why: "<b>感覺：</b>明亮、乾淨、資訊清楚，最接近 Heptabase 和一般生產力工具，學習成本最低。<br /><b>版面：</b>上方是一條固定的標題列，左邊是麵包屑（論文寫作 / 第二章），右邊是有文字標籤的工具列；左側欄完整；卡片面板固定在右邊；右下角有小地圖。",
+      notes: ["重點色：藍 #2F6BFF；全部無襯線字。", "工具列和標題合在同一條，畫布上方不會有浮動元件擋住卡片。", "缺點：視覺上最「一般」，個性比較少。"],
+    },
+  };
+
+  const out = document.getElementById("out");
+  const tpl = (id) => document.getElementById(id).content.firstElementChild.cloneNode(true);
+
+  function fitAll() {
+    document.querySelectorAll(".fit").forEach((f) => {
+      const fr = f.firstElementChild;
+      const s = f.clientWidth / fr.offsetWidth;
+      fr.style.transform = `scale(${s})`;
+      f.style.height = fr.offsetHeight * s + "px";
+    });
+  }
+
+  for (const [key, d] of Object.entries(DIRS)) {
+    const sec = document.createElement("section");
+    sec.className = "direction" + (key === "paper" ? " on" : "");
+    sec.dataset.d = key;
+    sec.innerHTML = `<h2>${d.name}</h2><p class="why">${d.why}</p><div class="label">主畫面：選取「研究問題」卡片，右側面板打開</div>`;
+    const wrap = (el) => { const f = document.createElement("div"); f.className = "fit t-" + key; f.appendChild(el); return f; };
+    sec.appendChild(wrap(tpl("main")));
+    const lab = document.createElement("div"); lab.className = "label"; lab.textContent = "狀態"; sec.appendChild(lab);
+    const grid = document.createElement("div"); grid.className = "states";
+    for (const [id, cap] of [["s-edit", "編輯卡片：直接在卡片上打字，選取文字時出現格式小工具列（之後換成 Markdown Editor）"], ["s-lod", "縮小到 45% 以下：卡片只顯示放大的標題，看整體結構"], ["s-empty", "空白白板：提示怎麼開始，給兩個主要動作"]]) {
+      const cell = document.createElement("div");
+      cell.appendChild(wrap(tpl(id)));
+      const c = document.createElement("div"); c.className = "cap"; c.textContent = cap; cell.appendChild(c);
+      grid.appendChild(cell);
+    }
+    sec.appendChild(grid);
+    const notes = document.createElement("div"); notes.className = "notes";
+    notes.innerHTML = "<ul>" + d.notes.map((n) => `<li>${n}</li>`).join("") + "</ul>";
+    sec.appendChild(notes);
+    out.appendChild(sec);
+  }
+
+  document.querySelectorAll(".switch button").forEach((b) =>
+    b.addEventListener("click", () => {
+      document.querySelectorAll(".switch button").forEach((x) => x.classList.toggle("on", x === b));
+      document.querySelectorAll(".direction").forEach((s) => s.classList.toggle("on", s.dataset.d === b.dataset.d));
+      fitAll();
+    }),
+  );
+  addEventListener("resize", fitAll);
+  fitAll();
+</script>
+</body>
+</html>

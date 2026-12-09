@@ -1,23 +1,30 @@
-// 畫面下方的 Floating Bar：依目前選取的物件顯示可以調整的格式。
+// Floating Bar（設計圖 02、03）：選取物件時出現在畫布下方中間，依選取的東西顯示可以調整的格式。
 import * as A from "../store/actions";
-import { COLORS, isBox, type Arrow, type BoxItem, type Color, type EdgeItem, type Item, type Rect } from "../store/model";
+import { COLORS, EDGE_COLORS, isBox, type Arrow, type BoxItem, type Color, type EdgeItem, type EdgeStyle, type Item, type Rect } from "../store/model";
 import { useApp, useSnapshot } from "./app-state";
+import { Icon, type IconName } from "./Icon";
+import { Tip } from "./Menu";
 
 const COLOR_NAMES: Record<Color, string> = {
-  default: "預設",
-  red: "紅",
-  orange: "橙",
-  yellow: "黃",
-  green: "綠",
-  blue: "藍",
-  purple: "紫",
-  gray: "灰",
+  default: "預設", gray: "灰", brown: "棕", orange: "橙", yellow: "黃",
+  green: "綠", blue: "藍", purple: "紫", pink: "粉", red: "紅",
 };
+const KIND_NAMES: Record<Item["type"], string> = { card: "卡片", text: "文字", section: "區塊", board: "子白板", edge: "連線" };
 
 type Align = "left" | "hcenter" | "right" | "top" | "vcenter" | "bottom";
+const ALIGNS: { how: Align; label: string; icon: IconName }[] = [
+  { how: "left", label: "靠左對齊", icon: "alignLeft" },
+  { how: "hcenter", label: "水平置中", icon: "alignHCenter" },
+  { how: "right", label: "靠右對齊", icon: "alignRight" },
+  { how: "top", label: "靠上對齊", icon: "alignTop" },
+  { how: "vcenter", label: "垂直置中", icon: "alignVCenter" },
+  { how: "bottom", label: "靠下對齊", icon: "alignBottom" },
+];
+const ARROWS: [Arrow, string][] = [["none", "—"], ["end", "→"], ["start", "←"], ["both", "↔"]];
+const STYLES: [EdgeStyle, string][] = [["straight", "直線"], ["curve", "曲線"]];
 
-export function FloatingBar() {
-  const { store, boardId, selection, setSelection, canvas } = useApp();
+export function FloatingBar({ onOpenEditing }: { onOpenEditing(id: string): void }) {
+  const { store, boardId, selection, setSelection, setOpenCard, openBoard, canvas } = useApp();
   const snap = useSnapshot(store);
   const items = snap.items[boardId] ?? {};
   const picked = [...selection].map((id) => items[id]).filter(Boolean) as Item[];
@@ -25,11 +32,15 @@ export function FloatingBar() {
 
   const boxes = picked.filter(isBox);
   const edges = picked.filter((i): i is EdgeItem => i.type === "edge");
+  const onlyEdges = boxes.length === 0;
   const patchAll = (patch: Partial<Item>, list: Item[] = picked) => {
     store.undo.stopCapturing();
     A.updateItems(store, boardId, Object.fromEntries(list.map((i) => [i.id, patch])));
   };
   const color = picked[0].color;
+  const kinds = new Set(picked.map((i) => i.type));
+  const label = picked.length === 1 || kinds.size === 1 ? KIND_NAMES[picked[0].type] : `${picked.length} 個物件`;
+  const single = picked.length === 1 ? picked[0] : null;
 
   const rects = () =>
     boxes.map((b) => ({ b, r: canvas.current?.rectOf(b.id) ?? { x: b.x, y: b.y, w: b.w, h: b.h ?? 0 } }));
@@ -71,61 +82,113 @@ export function FloatingBar() {
   };
 
   const fixed = boxes.filter((b) => (b.type === "card" || b.type === "text") && b.h !== null);
-  const edge = edges.length === 1 && boxes.length === 0 ? edges[0] : null;
+  const edge = onlyEdges && edges.length === 1 ? edges[0] : null;
 
   return (
-    <div className="floating-bar" onPointerDown={(e) => e.stopPropagation()}>
-      <div className="group swatches" title="顏色">
-        {COLORS.map((c) => (
-          <button
-            key={c}
-            className={`swatch c-${c}${c === color ? " on" : ""}`}
-            title={COLOR_NAMES[c]}
-            onClick={() => patchAll({ color: c })}
-          />
-        ))}
-      </div>
+    <div className="fbar float">
+      <span className="fbar-kind">{label}</span>
 
-      {edge && (
+      {edge ? (
         <>
-          <div className="group">
-            <Seg value={edge.style} onChange={(v) => patchAll({ style: v })} options={[["straight", "直線"], ["curve", "曲線"]]} />
+          <div className="fbar-group">
+            {STYLES.map(([v, t]) => (
+              <button key={v} className={`seg${edge.style === v ? " on" : ""}`} onClick={() => patchAll({ style: v })}>
+                {t}
+              </button>
+            ))}
           </div>
-          <div className="group">
-            <Seg<Arrow>
-              value={edge.arrow}
-              onChange={(v) => patchAll({ arrow: v })}
-              options={[["none", "—"], ["end", "→"], ["start", "←"], ["both", "↔"]]}
-            />
+          <div className="fbar-group">
+            {ARROWS.map(([v, t]) => (
+              <button key={v} className={`seg arrow${edge.arrow === v ? " on" : ""}`} title="箭頭" onClick={() => patchAll({ arrow: v })}>
+                {t}
+              </button>
+            ))}
+          </div>
+          <div className="fbar-group">
+            {EDGE_COLORS.map((c) => (
+              <button
+                key={c}
+                className={`swatch line c-${c}${c === color ? " on" : ""}`}
+                title={COLOR_NAMES[c]}
+                onClick={() => patchAll({ color: c })}
+              />
+            ))}
           </div>
         </>
+      ) : (
+        <div className="fbar-group">
+          {COLORS.map((c) => (
+            <button
+              key={c}
+              className={`swatch c-${c}${c === color ? " on" : ""}`}
+              title={COLOR_NAMES[c]}
+              onClick={() => patchAll({ color: c }, boxes.length ? boxes : picked)}
+            />
+          ))}
+        </div>
       )}
 
+      {single?.type === "card" && (
+        <div className="fbar-group">
+          <button className="fbar-btn" onClick={() => setOpenCard(single.cardId)}>
+            <Icon name="expand" />
+            打開
+          </button>
+        </div>
+      )}
+      {single?.type === "board" && (
+        <div className="fbar-group">
+          <button className="fbar-btn" onClick={() => openBoard(single.boardId, { push: true })}>
+            <Icon name="enter" />
+            進入
+          </button>
+        </div>
+      )}
+      {single?.type === "section" && (
+        <div className="fbar-group">
+          <button className="fbar-btn" onClick={() => onOpenEditing(single.id)}>
+            <Icon name="pencil" />
+            改名
+          </button>
+        </div>
+      )}
       {fixed.length > 0 && (
-        <div className="group">
-          <button onClick={() => patchAll({ h: null }, fixed)}>高度自動</button>
+        <div className="fbar-group">
+          <button className="fbar-btn" onClick={() => patchAll({ h: null }, fixed)}>
+            <Icon name="height" />
+            高度自動
+          </button>
         </div>
       )}
-
       {boxes.length >= 2 && (
-        <div className="group" title="對齊">
-          <button title="靠左對齊" onClick={() => align("left")}>⇤</button>
-          <button title="水平置中" onClick={() => align("hcenter")}>↔</button>
-          <button title="靠右對齊" onClick={() => align("right")}>⇥</button>
-          <button title="靠上對齊" onClick={() => align("top")}>⤒</button>
-          <button title="垂直置中" onClick={() => align("vcenter")}>↕</button>
-          <button title="靠下對齊" onClick={() => align("bottom")}>⤓</button>
-        </div>
-      )}
-      {boxes.length >= 3 && (
-        <div className="group" title="平均分布">
-          <button title="水平平均分布" onClick={() => distribute("x")}>⋯</button>
-          <button title="垂直平均分布" onClick={() => distribute("y")}>⋮</button>
+        <div className="fbar-group">
+          {ALIGNS.map((a) => (
+            <Tip key={a.how} label={a.label}>
+              <button className="icon-btn" onClick={() => align(a.how)}>
+                <Icon name={a.icon} />
+              </button>
+            </Tip>
+          ))}
+          {boxes.length >= 3 && (
+            <>
+              <Tip label="水平平均分布">
+                <button className="icon-btn" onClick={() => distribute("x")}>
+                  <Icon name="distH" />
+                </button>
+              </Tip>
+              <Tip label="垂直平均分布">
+                <button className="icon-btn" onClick={() => distribute("y")}>
+                  <Icon name="distV" />
+                </button>
+              </Tip>
+            </>
+          )}
         </div>
       )}
 
-      <div className="group">
+      <div className="fbar-group">
         <button
+          className="fbar-btn"
           title="從白板移除（卡片會留在卡片庫）"
           onClick={() => {
             store.undo.stopCapturing();
@@ -133,21 +196,10 @@ export function FloatingBar() {
             setSelection(new Set());
           }}
         >
+          <Icon name="trash" />
           從白板移除
         </button>
       </div>
     </div>
-  );
-}
-
-function Seg<T extends string>({ value, onChange, options }: { value: T; onChange(v: T): void; options: [T, string][] }) {
-  return (
-    <>
-      {options.map(([v, label]) => (
-        <button key={v} className={v === value ? "on" : ""} onClick={() => onChange(v)}>
-          {label}
-        </button>
-      ))}
-    </>
   );
 }

@@ -1,0 +1,52 @@
+// 細線條的單色圖示（和 Penpot 設計圖用的是同一組路徑）。
+const PATHS = {
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  minus: '<path d="M5 12h14"/>',
+  more: '<circle cx="6" cy="12" r="0.9" fill="currentColor"/><circle cx="12" cy="12" r="0.9" fill="currentColor"/><circle cx="18" cy="12" r="0.9" fill="currentColor"/>',
+  dblL: '<path d="M12 6l-6 6 6 6M18 6l-6 6 6 6"/>',
+  dblR: '<path d="M6 6l6 6-6 6M12 6l6 6-6 6"/>',
+  board: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M10 9.5v10"/>',
+  cards: '<rect x="4" y="6" width="13" height="14" rx="2"/><path d="M8 3.5h10a2 2 0 0 1 2 2V16"/>',
+  cursor: '<path d="M6 4l12 7.5-5.5 1.3L10 18.5z"/>',
+  card: '<rect x="4" y="5" width="16" height="14" rx="2.5"/><path d="M8 10h8M8 14h5"/>',
+  text: '<path d="M6 6h12M12 6v13"/>',
+  section: '<rect x="3.5" y="5.5" width="17" height="13" rx="2.5" stroke-dasharray="3 2.5"/>',
+  undo: '<path d="M9 7L5 11l4 4"/><path d="M5 11h9a5 5 0 0 1 0 10h-2"/>',
+  redo: '<path d="M15 7l4 4-4 4"/><path d="M19 11h-9a5 5 0 0 0 0 10h2"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  expand: '<path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/>',
+  trash: '<path d="M5 7h14M10 11v6M14 11v6M7 7l1 12h8l1-12M9.5 7V4.5h5V7"/>',
+  fit: '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>',
+  alignLeft: '<path d="M5 4v16M9 8h10M9 15h6"/>',
+  alignHCenter: '<path d="M12 4v16M6 8h12M8 15h8"/>',
+  alignRight: '<path d="M19 4v16M5 8h10M9 15h6"/>',
+  alignTop: '<path d="M4 5h16M8 9v10M15 9v6"/>',
+  alignVCenter: '<path d="M4 12h16M8 6v12M15 8v8"/>',
+  alignBottom: '<path d="M4 19h16M8 5v10M15 9v6"/>',
+  distH: '<path d="M4 4v16M20 4v16M10 8h4v8h-4z"/>',
+  distV: '<path d="M4 4h16M4 20h16M8 10h8v4H8z"/>',
+  height: '<path d="M12 4v16M8 8l4-4 4 4M8 16l4 4 4-4"/>',
+  enter: '<path d="M10 4h8a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-8"/><path d="M4 12h11M11 8l4 4-4 4"/>',
+  pencil: '<path d="M5 19l1-4L16 5l3 3L9 18z"/>',
+} as const;
+
+export type IconName = keyof typeof PATHS;
+
+export function Icon({ name, size = 18, className }: { name: IconName; size?: number; className?: string }) {
+  return (
+    <svg
+      className={`icon${className ? ` ${className}` : ""}`}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={(1.45 * 24) / size}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+      dangerouslySetInnerHTML={{ __html: PATHS[name] }}
+    />
+  );
+}
