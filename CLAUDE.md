@@ -4,7 +4,21 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 目前狀態：從頭重寫
 
-`rewrite` 分支在 `0b67f54`（"Initi"）刪掉了整個舊程式碼，Banyan 正從零開始重寫。現在還沒有任何程式碼、`package.json` 或 Cargo 專案，所以也還沒有建置、測試或 lint 指令；等專案建立後再把指令補進這份文件。
+`rewrite` 分支在 `0b67f54`（"Initi"）刪掉了整個舊程式碼，Banyan 正從零開始重寫。目前做好的是 Whiteboard 第一版。
+
+## 專案結構與指令
+
+- 前端：React + TypeScript + Vite，在 `src/`。資料用 Yjs（CRDT），存在本機 IndexedDB。
+  - `src/store/`：資料層。`doc.ts` 是 Yjs 文件結構與快照，`actions.ts` 是所有修改操作（畫面不直接改 Yjs），`model.ts` 是型別。
+  - `src/ui/`：畫面元件。`Canvas.tsx` 是白板畫布，`FloatingBar.tsx` 是下方的 Floating Bar。
+- 桌面版：Tauri 2，在 `src-tauri/`。
+
+```bash
+npm run dev          # 網頁版開發伺服器（port 1420）
+npm run tauri dev    # 桌面版
+npm test             # Vitest 測試
+npm run build        # 型別檢查與建置
+```
 
 需求以 `Design/spec.md` 為準（還在寫）：
 
@@ -15,14 +29,24 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 spec 沒寫清楚的設計決定先問使用者，不要沿用舊版的做法。
 
+## 工作流程：先寫 spec，確認後才實作
+
+做任何功能（新功能、改既有功能的行為或外觀）都照這個順序，不可以跳步：
+
+1. **先寫 spec**：把這個功能的規格寫進 `Design/spec.md` 對應的段落（沒有就新增），內容包含要做什麼、怎麼操作、畫面與行為、邊界情況、不做什麼。還沒決定的地方列成待確認問題，不要自己假設。
+2. **停下來等確認**：寫完 spec 就結束這一輪，請使用者看過並確認。這一步不寫任何程式碼、不建立專案檔案。
+3. **確認後才實作**：使用者明確說可以（例如「確認」、「OK，做吧」）才開始寫程式碼。實作時以 spec 為準；途中發現 spec 要改，先回去改 spec 並再確認一次。
+
+修錯字、修明顯的 bug、調整設定檔這類不改變功能規格的小事不需要走這個流程。
+
+## 工作紀錄：每次任務都要記
+
+工作紀錄以日報形式存放，一天一個檔案：`Design/worklog/YYYY-MM-DD.md`（檔頭是 `# YYYY-MM-DD 日報`）。每次任務（使用者的每一則指令，包含只寫 spec 或只回答問題的）結束前，在當天的日報最下面新增一筆，當天還沒有檔案就新建：
+
+- 標題：`## 任務名稱`。
+- 做了什麼：改了哪些檔案、做了哪些決定，條列簡短寫。
+- Token：執行 `scripts/task-tokens.sh`，把輸出原樣貼上。這是從使用者下指令到執行當下的用量，不含最後的回覆與子代理。
+
 ## 舊版的參考資料
 
 舊的實作還留在 git 歷史裡，最後一版是 `ac76019`。需要參考時用 `git show ac76019:<路徑>` 或 `git ls-tree -r ac76019 --name-only` 查看，不要整批還原。舊版的 `CLAUDE.md`、`Design/DesignGuide.md` 和 `Design/Conventions.md` 也都在那一版。
-
-下面這些設定檔是舊版留下來的，還指向已經不存在的指令與資料夾。新專案建好之後，要嘛改成新的結構，要嘛刪掉：
-
-- `.claude/launch.json`：`npm run dev`（port 1420）、demo、web 模式，還有 `../banyan-vault` 的 PowerShell 腳本。
-- `.github/workflows/demo.yml`：手動觸發，用 `npm run build:demo` 把 `dist-demo` 發佈到 GitHub Pages。
-- `.env.demo`（`VITE_DEMO`）、`.env.web`（`VITE_WEB`）：舊版網頁 Demo 與 Docker 版的 Vite 模式旗標。
-- `.gitignore`、`.dockerignore`：裡面有 `core/`、`server/`、`station/`、`src-tauri/` 等舊路徑。
-- `.vite/deps/`：Vite 的快取，不小心提交進來了。

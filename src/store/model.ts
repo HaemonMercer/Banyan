@@ -1,0 +1,78 @@
+// 白板的資料型別。這些是從 Yjs 讀出來的快照，畫面只讀這些，修改一律走 actions.ts。
+
+export type Color = "default" | "red" | "orange" | "yellow" | "green" | "blue" | "purple" | "gray";
+
+export const COLORS: Color[] = ["default", "red", "orange", "yellow", "green", "blue", "purple", "gray"];
+
+export interface Card {
+  id: string;
+  title: string;
+  body: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface Board {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+interface Box {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  /** null：高度跟著內容（只有卡片與文字可以） */
+  h: number | null;
+  color: Color;
+  /** 堆疊順序，數字大的在上面 */
+  z: number;
+}
+
+export interface CardItem extends Box {
+  type: "card";
+  cardId: string;
+}
+
+export interface TextItem extends Box {
+  type: "text";
+  text: string;
+}
+
+export interface SectionItem extends Box {
+  type: "section";
+  title: string;
+}
+
+export interface BoardItem extends Box {
+  type: "board";
+  boardId: string;
+}
+
+export type Arrow = "none" | "end" | "start" | "both";
+export type EdgeStyle = "straight" | "curve";
+
+export interface EdgeItem {
+  id: string;
+  type: "edge";
+  from: string;
+  to: string;
+  label: string;
+  arrow: Arrow;
+  style: EdgeStyle;
+  color: Color;
+}
+
+export type BoxItem = CardItem | TextItem | SectionItem | BoardItem;
+export type Item = BoxItem | EdgeItem;
+
+export const isBox = (i: Item): i is BoxItem => i.type !== "edge";
+
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
