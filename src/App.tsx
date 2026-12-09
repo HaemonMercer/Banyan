@@ -1,93 +1,207 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as A from "./store/actions";
 import type { Store } from "./store/doc";
-import { AppCtx, useSnapshot, type AppState, type CanvasApi, type SidebarTab, type Tool } from "./ui/app-state";
+import {
+  AppCtx,
+  confirmDeleteBoard,
+  loadLocal,
+  saveLocal,
+  useSnapshot,
+  type AppState,
+  type CanvasApi,
+  type ConfirmOpts,
+  type Page,
+  type RecentItem,
+  type Tool,
+} from "./ui/app-state";
+import { BoardsPage } from "./ui/BoardsPage";
 import { Canvas } from "./ui/Canvas";
-import { CardPanel } from "./ui/CardPanel";
-import { Icon } from "./ui/Icon";
+import { CardFocus, CardPanel } from "./ui/CardPanel";
+import { CardsPage } from "./ui/CardsPage";
+import { ConfirmDialog } from "./ui/Dialog";
+import { Icon, type IconName } from "./ui/Icon";
+import { LibraryColumn } from "./ui/LibraryColumn";
 import { MoreMenu } from "./ui/Menu";
-import { confirmDeleteBoard, Sidebar } from "./ui/Sidebar";
+import { Sidebar } from "./ui/Sidebar";
 
-const LAST_BOARD = "banyan.board";
+const PAGE = "banyan.page";
+const RECENT = "banyan.recent";
+const LIB_OPEN = "banyan.libOpen";
+const RECENT_MAX = 15;
+
+const typing = (t: EventTarget | null) =>
+  t instanceof HTMLElement && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable);
 
 export function App({ store }: { store: Store }) {
   const snap = useSnapshot(store);
-  const [boardId, setBoardId] = useState(() => localStorage.getItem(LAST_BOARD) ?? "");
-  const [trail, setTrail] = useState<string[]>([]);
+  const [page, setPage] = useState<Page>(() => loadLocal<Page>(PAGE, { kind: "boards" }));
   const [selection, setSelection] = useState<Set<string>>(new Set());
-  const [openCard, setOpenCard] = useState<string | null>(null);
+  const [openCard, setOpenCardRaw] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>("select");
   const [sidebar, setSidebar] = useState(true);
-  const [sidebarTab, setSidebarTab] = useState<SidebarTab>("boards");
+  const [libOpen, setLibOpenRaw] = useState(() => loadLocal(LIB_OPEN, true));
+  const [recent, setRecent] = useState<RecentItem[]>(() => loadLocal(RECENT, []));
+  const [dialog, setDialog] = useState<{ opts: ConfirmOpts; resolve(ok: boolean): void } | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const [focus, setFocus] = useState<{ cardId: string; from: Page } | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const canvas = useRef<CanvasApi | null>(null);
   const pendingFocus = useRef<string | null>(null);
 
-  // 目前的白板不存在（第一次打開、或被刪掉）時，換到最近修改的白板，一個都沒有就建一個
-  useEffect(() => {
-    if (snap.boards[boardId]) return;
-    const latest = Object.values(snap.boards).sort((a, b) => b.updatedAt - a.updatedAt)[0];
-    setBoardId(latest ? latest.id : A.createBoard(store, "我的白板"));
-    setTrail((t) => t.filter((id) => snap.boards[id]));
-  }, [snap.boards, boardId, store]);
+  const boardId = page.kind === "board" ? page.id : "";
 
+  // 打開的白板被刪掉（或第一次打開）時回到白板頁
   useEffect(() => {
-    if (boardId) localStorage.setItem(LAST_BOARD, boardId);
-  }, [boardId]);
+    if (page.kind === "board" && !snap.boards[page.id]) setPage({ kind: "boards" });
+  }, [page, snap.boards]);
+  useEffect(() => saveLocal(PAGE, page), [page]);
+  useEffect(() => saveLocal(RECENT, recent), [recent]);
+
+  const touchRecent = useCallback((item: RecentItem) => {
+    setRecent((r) => [item, ...r.filter((x) => !(x.kind === item.kind && x.id === item.id))].slice(0, RECENT_MAX));
+  }, []);
+  const forgetRecent = useCallback((item: RecentItem) => {
+    setRecent((r) => r.filter((x) => !(x.kind === item.kind && x.id === item.id)));
+  }, []);
 
   const openBoard = useCallback<AppState["openBoard"]>(
     (id, opts) => {
       if (id !== boardId) {
-        setTrail((t) => (opts?.push ? [...t, boardId] : []));
-        setBoardId(id);
+        setPage({ kind: "board", id });
         setSelection(new Set());
         setTool("select");
       }
+      touchRecent({ kind: "board", id });
       pendingFocus.current = opts?.focusCard ?? null;
     },
-    [boardId],
+    [boardId, touchRecent],
   );
 
-  const backTo = useCallback(
-    (index: number) => {
-      const id = trail[index];
-      if (!id) return;
-      setTrail(trail.slice(0, index));
-      setBoardId(id);
-      setSelection(new Set());
+  const openPage = useCallback((kind: "boards" | "cards") => {
+    setPage({ kind });
+    setSelection(new Set());
+    setOpenCardRaw(null);
+  }, []);
+
+  const setOpenCard = useCallback(
+    (id: string | null) => {
+      setOpenCardRaw(id);
+      if (id) touchRecent({ kind: "card", id });
     },
-    [trail],
+    [touchRecent],
   );
+
+  const openFocus = useCallback(
+    (cardId: string) => {
+      setFocus({ cardId, from: page });
+      touchRecent({ kind: "card", id: cardId });
+    },
+    [page, touchRecent],
+  );
+
+  // 離開專注畫面：回到原本的白板時移到這張卡片並閃一下
+  const closeFocus = useCallback(() => {
+    setFocus((f) => {
+      if (f && f.from.kind === "board") pendingFocus.current = f.cardId;
+      return null;
+    });
+  }, []);
+
+  const setLibOpen = useCallback((v: boolean) => {
+    setLibOpenRaw(v);
+    saveLocal(LIB_OPEN, v);
+  }, []);
+
+  const confirm = useCallback((opts: ConfirmOpts) => new Promise<boolean>((resolve) => setDialog({ opts, resolve })), []);
+
+  const toast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToastMsg(null), 2400);
+  }, []);
+
+  // 專注編輯的卡片被刪除（例如在別的裝置）
+  useEffect(() => {
+    if (focus && !snap.cards[focus.cardId]) {
+      setFocus(null);
+      toast("這張卡片已經被刪除");
+    }
+  }, [focus, snap.cards, toast]);
 
   // 從卡片面板跳到某個白板時，畫面移到那張卡片
   useEffect(() => {
     const cardId = pendingFocus.current;
-    if (!cardId) return;
+    if (!cardId || !boardId) return;
     const id = A.findCardItem(store, boardId, cardId);
     pendingFocus.current = null;
     if (id) requestAnimationFrame(() => canvas.current?.focusItem(id));
   });
 
-  const showSidebar = useCallback((tab: SidebarTab) => {
-    setSidebar(true);
-    setSidebarTab(tab);
-  }, []);
+  // 復原、重做在每一頁都可以用；L 切換白板上的卡片庫右欄
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (dialog || focus) {
+        if (focus && (e.metaKey || e.ctrlKey) && ["z", "y"].includes(e.key.toLowerCase())) {
+          e.preventDefault();
+          if (e.key.toLowerCase() === "y" || e.shiftKey) store.undo.redo();
+          else store.undo.undo();
+        }
+        return;
+      }
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) store.undo.redo();
+        else store.undo.undo();
+      } else if (mod && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        store.undo.redo();
+      } else if (!mod && !e.altKey && e.key.toLowerCase() === "l" && page.kind === "board" && !typing(e.target)) {
+        if (openCard) {
+          setOpenCardRaw(null);
+          setLibOpen(true);
+        } else setLibOpen(!libOpen);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [store, dialog, focus, page.kind, libOpen, openCard, setLibOpen]);
+
+  const recentAlive = useMemo(
+    () => recent.filter((r) => (r.kind === "board" ? snap.boards[r.id] : snap.cards[r.id])),
+    [recent, snap.boards, snap.cards],
+  );
 
   const state = useMemo<AppState>(
     () => ({
-      store, boardId, trail, openBoard, backTo, selection, setSelection, openCard, setOpenCard,
-      tool, setTool, sidebarTab, showSidebar, canvas,
+      store, page, boardId, openBoard, openPage, selection, setSelection, openCard, setOpenCard, tool, setTool,
+      focusCard: focus?.cardId ?? null, openFocus, closeFocus,
+      libOpen, setLibOpen, recent: recentAlive, forgetRecent, confirm, toast, canvas,
     }),
-    [store, boardId, trail, openBoard, backTo, selection, openCard, tool, sidebarTab, showSidebar],
+    [store, page, boardId, openBoard, openPage, selection, openCard, setOpenCard, tool, focus, openFocus, closeFocus, libOpen, setLibOpen, recentAlive, forgetRecent, confirm, toast],
   );
 
-  const board = snap.boards[boardId];
-  if (!board) return null;
-  const crumbs = [...trail, boardId].filter((id) => snap.boards[id]);
+  if (page.kind === "board" && !snap.boards[page.id]) return null;
+
+  const crumbs: { label: string; icon: IconName; go?: () => void }[] =
+    page.kind === "cards"
+      ? [{ label: "卡片庫", icon: "cards" }]
+      : page.kind === "boards"
+        ? [{ label: "白板", icon: "board" }]
+        : [
+            { label: "白板", icon: "board", go: () => openPage("boards") },
+            ...[...A.ancestorsOf(store, page.id), page.id].map((id) => ({
+              label: snap.boards[id]?.title || "未命名白板",
+              icon: "board" as IconName,
+              go: () => openBoard(id),
+            })),
+          ];
 
   return (
     <AppCtx.Provider value={state}>
       <div className="app">
-        {sidebar && <Sidebar tab={sidebarTab} setTab={setSidebarTab} onCollapse={() => setSidebar(false)} />}
+        {sidebar && <Sidebar onCollapse={() => setSidebar(false)} />}
         <main className="main">
           <header className="topbar">
             {!sidebar && (
@@ -96,32 +210,136 @@ export function App({ store }: { store: Store }) {
               </button>
             )}
             <nav className="crumbs">
-              {crumbs.map((id, i) => {
+              {crumbs.map((c, i) => {
                 const last = i === crumbs.length - 1;
                 return (
-                  <span key={id} className="crumb-wrap">
+                  <span key={i} className="crumb-wrap">
                     {i > 0 && <span className="crumb-sep">/</span>}
-                    <button className={`crumb${last ? " current" : ""}`} disabled={last} onClick={() => backTo(i)}>
-                      <Icon name="board" size={16} />
-                      <span>{snap.boards[id].title || "未命名白板"}</span>
-                    </button>
+                    {last && page.kind === "board" ? (
+                      <BoardNameCrumb
+                        key={page.id}
+                        store={store}
+                        id={page.id}
+                        title={snap.boards[page.id]?.title ?? ""}
+                        editing={renaming}
+                        setEditing={setRenaming}
+                      />
+                    ) : (
+                      <button className={`crumb${last ? " current" : ""}`} disabled={last || !c.go} onClick={c.go}>
+                        <Icon name={c.icon} size={16} />
+                        <span>{c.label}</span>
+                      </button>
+                    )}
                   </span>
                 );
               })}
             </nav>
             <span className="grow" />
-            <MoreMenu
-              title="白板選項"
-              items={[
-                { label: "重新命名", onSelect: () => document.querySelector<HTMLInputElement>(".board-title")?.select() },
-                { label: "刪除白板", danger: true, onSelect: () => confirmDeleteBoard(store, boardId) },
-              ]}
-            />
+            {page.kind === "board" && (
+              <MoreMenu
+                title="白板選項"
+                items={[
+                  { label: "重新命名", onSelect: () => setRenaming(true) },
+                  {
+                    label: "刪除白板",
+                    danger: true,
+                    onSelect: async () => {
+                      if (await confirmDeleteBoard(state, page.id, A.descendantsOf(store, page.id))) {
+                        store.undo.stopCapturing();
+                        A.deleteBoard(store, page.id);
+                      }
+                    },
+                  },
+                ]}
+              />
+            )}
           </header>
-          <Canvas />
+          {page.kind === "board" ? <Canvas /> : page.kind === "boards" ? <BoardsPage /> : <CardsPage />}
+          {toastMsg && <div className="toast">{toastMsg}</div>}
         </main>
-        {openCard && snap.cards[openCard] && <CardPanel cardId={openCard} />}
+        {page.kind === "board" ? (
+          <LibraryColumn />
+        ) : (
+          openCard && snap.cards[openCard] && <CardPanel cardId={openCard} />
+        )}
+        {focus && snap.cards[focus.cardId] && (
+          <CardFocus
+            cardId={focus.cardId}
+            backLabel={
+              focus.from.kind === "board"
+                ? snap.boards[focus.from.id]?.title || "未命名白板"
+                : focus.from.kind === "cards"
+                  ? "卡片庫"
+                  : "白板"
+            }
+          />
+        )}
+        {dialog && (
+          <ConfirmDialog
+            opts={dialog.opts}
+            onClose={(ok) => {
+              dialog.resolve(ok);
+              setDialog(null);
+            }}
+          />
+        )}
       </div>
     </AppCtx.Provider>
+  );
+}
+
+/** 麵包屑最後一段：目前白板的名稱，點一下就地改名（設計圖 14） */
+function BoardNameCrumb({
+  store,
+  id,
+  title,
+  editing,
+  setEditing,
+}: {
+  store: Store;
+  id: string;
+  title: string;
+  editing: boolean;
+  setEditing(v: boolean): void;
+}) {
+  const cancelled = useRef(false);
+  if (!editing) {
+    return (
+      <button className={`crumb current editable${title ? "" : " empty"}`} title="點一下改名" onClick={() => setEditing(true)}>
+        <Icon name="board" size={16} />
+        <span>{title || "未命名白板"}</span>
+      </button>
+    );
+  }
+  return (
+    <>
+      <label className="crumb-edit">
+        <Icon name="board" size={16} />
+        <input
+          autoFocus
+          defaultValue={title}
+          placeholder="未命名白板"
+          onFocus={(e) => {
+            cancelled.current = false;
+            e.currentTarget.select();
+          }}
+          onBlur={(e) => {
+            if (!cancelled.current && e.currentTarget.value !== title) {
+              store.undo.stopCapturing();
+              A.renameBoard(store, id, e.currentTarget.value);
+            }
+            setEditing(false);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") e.currentTarget.blur();
+            if (e.key === "Escape") {
+              cancelled.current = true;
+              e.currentTarget.blur();
+            }
+          }}
+        />
+      </label>
+      <span className="crumb-tip">Enter 儲存・Esc 取消</span>
+    </>
   );
 }

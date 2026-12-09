@@ -87,7 +87,7 @@ export const ItemView = memo(function ItemView(p: Props) {
 
 function Body(p: Props) {
   const { item } = p;
-  const { store, boardId, setOpenCard, openBoard } = useApp();
+  const { store, boardId, openFocus, openBoard } = useApp();
   const snap = useSnapshot(store);
   const stop = (e: React.PointerEvent) => p.editing && e.stopPropagation();
 
@@ -100,9 +100,9 @@ function Body(p: Props) {
         {!p.editing && (
           <button
             className="open-panel"
-            title="在右側打開"
+            title="打開"
             onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => setOpenCard(item.cardId)}
+            onClick={() => openFocus(item.cardId)}
           >
             <Icon name="expand" size={16} />
           </button>
@@ -169,7 +169,7 @@ function Body(p: Props) {
     );
   }
 
-  return <BoardEntry boardId={item.boardId} lod={p.lod} onOpen={() => openBoard(item.boardId, { push: true })} />;
+  return <BoardEntry boardId={item.boardId} lod={p.lod} onOpen={() => openBoard(item.boardId)} />;
 }
 
 /** 子白板入口：上方是子白板內容的縮圖，下方是名稱與卡片數 */

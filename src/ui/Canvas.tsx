@@ -91,14 +91,8 @@ export function Canvas() {
   const [flash, setFlash] = useState<string | null>(null);
   const [space, setSpace] = useState(false);
   const [heights, setHeights] = useState<Record<string, number>>({});
-  const [toast, setToast] = useState<string | null>(null);
   const [dropHint, setDropHint] = useState<{ p: Point; label: string } | null>(null);
-  const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 2200);
-  }, []);
+  const showToast = app.toast;
 
   // 切換白板時換成那個白板的相機位置
   useEffect(() => {
@@ -227,8 +221,7 @@ export function Canvas() {
     } else if (type === "section") {
       id = A.addItem(store, boardId, { type, title: "區塊", ...pos }).id;
     } else {
-      const sub = A.createBoard(store);
-      id = A.addItem(store, boardId, { type, boardId: sub, ...pos }).id;
+      id = A.createBoardIn(store, "", { parent: boardId, at }).entryId!;
     }
     setSelection(new Set([id]));
     if (type !== "board") setEditing(id);
@@ -384,6 +377,14 @@ export function Canvas() {
   };
 
   const onDoubleClick = (e: React.MouseEvent) => {
+    // 按下時畫布抓住了指標，雙擊會送到畫布本身；改送給指標下面真正的元素（白板入口、卡片…）
+    if (e.target === e.currentTarget) {
+      const hit = document.elementFromPoint(e.clientX, e.clientY);
+      if (hit && hit !== e.currentTarget && e.currentTarget.contains(hit) && !hit.classList.contains("world")) {
+        hit.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: e.clientX, clientY: e.clientY }));
+        return;
+      }
+    }
     if (e.target !== e.currentTarget && !(e.target as HTMLElement).classList.contains("world")) return;
     place("card", worldPoint(e));
   };
@@ -415,11 +416,12 @@ export function Canvas() {
         showToast("這張卡片已經在這個白板上");
       }
       else setSelection(new Set([r.id]));
-    } else if (sub && sub !== boardId) {
+    } else if (sub) {
       e.preventDefault();
-      const size = DEFAULT_SIZE.board;
-      const r = A.addItem(store, boardId, { type: "board", boardId: sub, x: p.x - size.w / 2, y: p.y - 60, ...size });
-      setSelection(new Set([r.id]));
+      // 把白板拖進畫布＝搬家到這個白板底下
+      const r = A.moveBoard(store, sub, boardId, { at: p });
+      if (!r.ok) showToast("不能把白板搬到它自己的下層");
+      else if (r.entryId) setSelection(new Set([r.entryId]));
     }
   };
 
@@ -429,17 +431,7 @@ export function Canvas() {
       t instanceof HTMLElement && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable);
     const onKey = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
-      if (mod && e.key.toLowerCase() === "z") {
-        e.preventDefault();
-        if (e.shiftKey) store.undo.redo();
-        else store.undo.undo();
-        return;
-      }
-      if (mod && e.key.toLowerCase() === "y") {
-        e.preventDefault();
-        store.undo.redo();
-        return;
-      }
+      if (mod && (e.key.toLowerCase() === "z" || e.key.toLowerCase() === "y")) return; // 復原在 App 處理
       if (typing(e.target)) {
         if (e.key === "Escape") (e.target as HTMLElement).blur();
         return;
@@ -483,6 +475,7 @@ export function Canvas() {
           }
         }
         const created = A.paste(store, boardId, clipboard, dx, dy);
+        if (clipboard.items.some((i) => i.type === "board")) showToast("要搬家請把白板拖進畫布");
         if (clipboard.sourceBoard === boardId) {
           // 再貼一次時接著往下排
           clipboard = {
@@ -641,9 +634,8 @@ export function Canvas() {
           <div className="marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />
         )}
       </div>
-      <BoardTitle />
       {boxes.length === 0 && !drag && (
-        <EmptyState onNewCard={() => placeAtCenter("card")} onLibrary={() => app.showSidebar("cards")} />
+        <EmptyState onNewCard={() => placeAtCenter("card")} onLibrary={() => app.setLibOpen(true)} />
       )}
       <div className="canvas-ui" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
         {selection.size > 0 ? <FloatingBar onOpenEditing={(id) => setEditing(id)} /> : <Toolbar />}
@@ -671,31 +663,12 @@ export function Canvas() {
           </Tip>
         </div>
       </div>
-      {toast && <div className="toast">{toast}</div>}
       {dropHint && (
         <div className="drop-hint" style={{ left: dropHint.p.x, top: dropHint.p.y - 44 }}>
           {dropHint.label}
         </div>
       )}
     </div>
-  );
-}
-
-/** 畫布左上角的白板大標題，可以直接改名 */
-function BoardTitle() {
-  const { store, boardId } = useApp();
-  const snap = useSnapshot(store);
-  const board = snap.boards[boardId];
-  return (
-    <input
-      className="board-title"
-      value={board?.title ?? ""}
-      placeholder="未命名白板"
-      onPointerDown={(e) => e.stopPropagation()}
-      onDoubleClick={(e) => e.stopPropagation()}
-      onChange={(e) => A.renameBoard(store, boardId, e.target.value)}
-      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-    />
   );
 }
 

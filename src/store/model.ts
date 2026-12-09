@@ -19,6 +19,10 @@ export interface Card {
 export interface Board {
   id: string;
   title: string;
+  /** 上層白板；null 是最上層 */
+  parentId: string | null;
+  /** 同一層裡的排序位置，數字小的在前 */
+  order: number;
   createdAt: number;
   updatedAt: number;
 }

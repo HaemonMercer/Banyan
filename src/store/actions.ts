@@ -41,17 +41,118 @@ export function setText(t: Y.Text, next: string) {
 
 // ---------- 白板 ----------
 
-export function createBoard(s: Store, title = "未命名白板"): string {
+const parentOf = (s: Store, id: string) => (s.boards.get(id)?.get("parent") as string | null | undefined) ?? null;
+
+/** 同一層的白板，依順序排好 */
+export function childrenOf(s: Store, parent: string | null): string[] {
+  const out: { id: string; order: number; created: number }[] = [];
+  s.boards.forEach((m, id) => {
+    if (((m.get("parent") as string | null | undefined) ?? null) === parent)
+      out.push({ id, order: (m.get("order") as number) ?? 0, created: (m.get("createdAt") as number) ?? 0 });
+  });
+  return out.sort((a, b) => a.order - b.order || a.created - b.created).map((x) => x.id);
+}
+
+/** 這個白板底下所有的下層白板（不含自己） */
+export function descendantsOf(s: Store, id: string): string[] {
+  const out: string[] = [];
+  const walk = (p: string) =>
+    childrenOf(s, p).forEach((c) => {
+      out.push(c);
+      walk(c);
+    });
+  walk(id);
+  return out;
+}
+
+/** 從最上層到這個白板的上層（不含自己） */
+export function ancestorsOf(s: Store, id: string): string[] {
+  const out: string[] = [];
+  const seen = new Set([id]);
+  let p = parentOf(s, id);
+  while (p && !seen.has(p) && s.boards.has(p)) {
+    out.unshift(p);
+    seen.add(p);
+    p = parentOf(s, p);
+  }
+  return out;
+}
+
+/** target 是不是 id 自己或它的下層 */
+export function isSelfOrDescendant(s: Store, id: string, target: string | null): boolean {
+  return target !== null && (target === id || ancestorsOf(s, target).includes(id));
+}
+
+/** 放在 parent 這一層第 index 個位置（不算自己）的 order 值 */
+function orderAt(s: Store, parent: string | null, index: number | undefined, self?: string): number {
+  const sibs = childrenOf(s, parent).filter((x) => x !== self);
+  const ord = (id: string) => (s.boards.get(id)?.get("order") as number) ?? 0;
+  if (!sibs.length) return 0;
+  const i = index === undefined ? sibs.length : Math.max(0, Math.min(index, sibs.length));
+  if (i === 0) return ord(sibs[0]) - 1;
+  if (i === sibs.length) return ord(sibs[sibs.length - 1]) + 1;
+  return (ord(sibs[i - 1]) + ord(sibs[i])) / 2;
+}
+
+const ENTRY = { w: 220, h: 120 };
+
+/** 上層畫布上找一個不跟其他物件重疊的位置放入口：放在現有物件的右邊 */
+function emptySpot(s: Store, boardId: string): { x: number; y: number } {
+  let right = -Infinity;
+  let top = Infinity;
+  itemsOf(s, boardId)?.forEach((m) => {
+    if (m.get("type") === "edge") return;
+    right = Math.max(right, (m.get("x") as number) + (m.get("w") as number));
+    top = Math.min(top, m.get("y") as number);
+  });
+  return right === -Infinity ? { x: 0, y: 0 } : { x: right + 40, y: top };
+}
+
+/** 上層畫布上指向這個白板的入口 */
+function entriesOf(s: Store, onBoard: string, target: string): string[] {
+  return itemIdsWhere(s, onBoard, (m) => m.get("type") === "board" && m.get("boardId") === target);
+}
+
+function placeEntry(s: Store, parent: string, child: string, at?: { x: number; y: number }): string {
+  const existing = entriesOf(s, parent, child)[0];
+  if (existing) return existing;
+  const pos = at ? { x: at.x - ENTRY.w / 2, y: at.y - ENTRY.h / 2 } : emptySpot(s, parent);
   const id = uid();
+  itemsOf(s, parent)?.set(
+    id,
+    toYMap({ type: "board", boardId: child, ...pos, ...ENTRY, color: "default", z: maxZ(s, parent) + 1 }),
+  );
+  touchBoard(s, parent);
+  return id;
+}
+
+export interface NewBoardOpts {
+  parent?: string | null;
+  /** 入口放在上層畫布的這個位置；沒給就找空位 */
+  at?: { x: number; y: number };
+}
+
+/** 建立白板。有上層時在上層畫布放入口。回傳新白板與入口的 id。 */
+export function createBoardIn(s: Store, title = "", opts: NewBoardOpts = {}): { id: string; entryId: string | null } {
+  const id = uid();
+  const parent = opts.parent ?? null;
+  let entryId: string | null = null;
   s.transact(() => {
     const m = new Y.Map<unknown>();
     m.set("title", title);
+    m.set("parent", parent);
+    m.set("order", orderAt(s, parent, undefined));
     m.set("createdAt", now());
     m.set("updatedAt", now());
     m.set("items", new Y.Map());
     s.boards.set(id, m);
+    if (parent && s.boards.has(parent)) entryId = placeEntry(s, parent, id, opts.at);
   });
-  return id;
+  return { id, entryId };
+}
+
+export function createBoard(s: Store, title = "未命名白板", parent: string | null = null): string {
+  return createBoardIn(s, title, { parent }).id;
 }
 
 export function renameBoard(s: Store, id: string, title: string) {
@@ -61,24 +162,84 @@ export function renameBoard(s: Store, id: string, title: string) {
   });
 }
 
-/** 刪除白板：卡片留在卡片庫；其他白板裡指向它的子白板入口（和相連的線）一起移除。 */
+export type MoveResult = { ok: true; entryId: string | null } | { ok: false; reason: "cycle" };
+
+/**
+ * 搬家：把白板移到 parent 底下第 index 個位置（index 不給就放最後）。
+ * 換了上層時，舊上層的入口拿掉，新上層放一個入口（at 給了就放在那裡）。
+ * 搬到自己或自己的下層底下會被擋下。
+ */
+export function moveBoard(s: Store, id: string, parent: string | null, opts: { index?: number; at?: { x: number; y: number } } = {}): MoveResult {
+  if (isSelfOrDescendant(s, id, parent)) return { ok: false, reason: "cycle" };
+  let entryId: string | null = null;
+  s.transact(() => {
+    const m = s.boards.get(id);
+    if (!m) return;
+    const old = parentOf(s, id);
+    if (old !== parent || opts.index !== undefined) m.set("order", orderAt(s, parent, opts.index, id));
+    if (old !== parent) {
+      m.set("parent", parent);
+      s.boards.forEach((_, bid) => {
+        if (bid === parent) return;
+        const ids = entriesOf(s, bid, id);
+        if (ids.length) removeItemsRaw(s, bid, ids);
+      });
+    }
+    if (parent && (old !== parent || opts.at)) {
+      const existing = entriesOf(s, parent, id)[0];
+      if (existing && opts.at) {
+        const e = itemsOf(s, parent)!.get(existing)!;
+        e.set("x", opts.at.x - ENTRY.w / 2);
+        e.set("y", opts.at.y - ENTRY.h / 2);
+        entryId = existing;
+      } else entryId = placeEntry(s, parent, id, opts.at);
+    }
+  });
+  return { ok: true, entryId };
+}
+
+/** 刪除白板：它的下層白板一起刪除；卡片留在卡片庫；指向它們的入口（和相連的線）一起移除。 */
 export function deleteBoard(s: Store, id: string) {
   s.transact(() => {
-    s.boards.delete(id);
+    const gone = new Set([id, ...descendantsOf(s, id)]);
+    gone.forEach((b) => s.boards.delete(b));
     s.boards.forEach((_, bid) => {
-      const ids = itemIdsWhere(s, bid, (m) => m.get("type") === "board" && m.get("boardId") === id);
+      const ids = itemIdsWhere(s, bid, (m) => m.get("type") === "board" && gone.has(m.get("boardId") as string));
       if (ids.length) removeItemsRaw(s, bid, ids);
     });
   });
 }
 
-/** 有幾個白板放了指向這個白板的入口 */
-export function boardEntryCount(s: Store, id: string): number {
-  let n = 0;
-  s.boards.forEach((_, bid) => {
-    if (itemIdsWhere(s, bid, (m) => m.get("type") === "board" && m.get("boardId") === id).length) n++;
-  });
-  return n;
+/**
+ * 舊資料轉換（沒有 parent 欄位的白板）：以最早建立、放了它入口的白板當上層；
+ * 會形成循環就放最上層；其他白板上多出來的入口拿掉。這一步不進復原紀錄。
+ */
+export function migrateBoardTree(s: Store) {
+  const todo: string[] = [];
+  s.boards.forEach((m, id) => !m.has("parent") && todo.push(id));
+  if (!todo.length) return;
+  const created = (id: string) => (s.boards.get(id)?.get("createdAt") as number) ?? 0;
+  todo.sort((a, b) => created(a) - created(b));
+  s.doc.transact(() => {
+    for (const id of todo) {
+      const holders: string[] = [];
+      s.boards.forEach((_, bid) => bid !== id && entriesOf(s, bid, id).length && holders.push(bid));
+      holders.sort((a, b) => created(a) - created(b));
+      const m = s.boards.get(id)!;
+      m.set("parent", null);
+      const parent = holders.find((h) => !isSelfOrDescendant(s, id, h)) ?? null;
+      m.set("parent", parent);
+      for (const h of holders) {
+        const ids = entriesOf(s, h, id);
+        removeItemsRaw(s, h, h === parent ? ids.slice(1) : ids);
+      }
+      const ids = entriesOf(s, id, id);
+      if (ids.length) removeItemsRaw(s, id, ids);
+    }
+    const parents = new Set<string | null>();
+    s.boards.forEach((m) => parents.add((m.get("parent") as string | null) ?? null));
+    parents.forEach((p) => childrenOf(s, p).forEach((c, i) => s.boards.get(c)!.set("order", i)));
+  }, "migrate");
 }
 
 // ---------- 卡片 ----------
@@ -126,6 +287,11 @@ export function boardsWithCard(s: Store, cardId: string): string[] {
   return out;
 }
 
+/** 白板上有幾張卡片 */
+export function cardCount(s: Store, boardId: string): number {
+  return itemIdsWhere(s, boardId, (m) => m.get("type") === "card").length;
+}
+
 /** 刪除卡片：所有白板上的引用和相連的線一起刪除。 */
 export function deleteCard(s: Store, id: string) {
   s.transact(() => {
@@ -165,6 +331,10 @@ export type AddResult = { id: string; existed: boolean };
 export function addItem(s: Store, boardId: string, item: NewItem): AddResult {
   if (item.type === "card") {
     const existing = findCardItem(s, boardId, item.cardId);
+    if (existing) return { id: existing, existed: true };
+  }
+  if (item.type === "board") {
+    const existing = entriesOf(s, boardId, item.boardId)[0];
     if (existing) return { id: existing, existed: true };
   }
   const id = uid();
@@ -238,7 +408,7 @@ export interface Clip {
 
 /**
  * 貼上：卡片貼到別的白板放引用（那個白板已經有就略過），貼回同一個白板就建內容相同的新卡片。
- * 線只有兩端都有貼上時才一起貼。回傳新物件的 id。
+ * 子白板入口不貼。線只有兩端都有貼上時才一起貼。回傳新物件的 id。
  */
 export function paste(s: Store, boardId: string, clip: Clip, dx: number, dy: number): string[] {
   const idMap = new Map<string, string>();
@@ -260,7 +430,8 @@ export function paste(s: Store, boardId: string, clip: Clip, dx: number, dy: num
           continue;
         }
       }
-      if (it.type === "board" && !s.boards.has(it.boardId)) continue;
+      // 子白板只有一個上層，入口不能複製；要搬家請把白板拖進畫布
+      if (it.type === "board") continue;
       const id = uid();
       idMap.set(it.id, id);
       const zz = it.type === "section" ? it.z : ++z;

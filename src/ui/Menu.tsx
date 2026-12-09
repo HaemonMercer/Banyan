@@ -1,14 +1,28 @@
 // 「⋯」按鈕打開的小選單，點外面或按 Esc 會關掉。
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Icon } from "./Icon";
+import { Icon, type IconName } from "./Icon";
 
 export interface MenuItem {
   label: string;
+  icon?: IconName;
   danger?: boolean;
   onSelect(): void;
 }
 
-export function MoreMenu({ items, title = "更多", className, align = "right" }: { items: MenuItem[]; title?: string; className?: string; align?: "left" | "right" }) {
+export function MoreMenu({
+  items,
+  title = "更多",
+  className,
+  align = "right",
+  up,
+}: {
+  items: MenuItem[];
+  title?: string;
+  className?: string;
+  align?: "left" | "right";
+  /** 選單往上打開（畫面下方的 Floating Bar 用） */
+  up?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -29,7 +43,7 @@ export function MoreMenu({ items, title = "更多", className, align = "right" }
         <Icon name="more" size={16} />
       </button>
       {open && (
-        <div className={`menu menu-${align}`}>
+        <div className={`menu menu-${align}${up ? " menu-up" : ""}`}>
           {items.map((it) => (
             <button
               key={it.label}
@@ -39,6 +53,7 @@ export function MoreMenu({ items, title = "更多", className, align = "right" }
                 it.onSelect();
               }}
             >
+              {it.icon && <Icon name={it.icon} size={16} />}
               {it.label}
             </button>
           ))}
@@ -58,5 +73,47 @@ export function Tip({ label, shortcut, children }: { label: string; shortcut?: s
         {shortcut && <kbd>{shortcut}</kbd>}
       </span>
     </span>
+  );
+}
+
+/** 點按鈕打開的浮動選單，內容自己畫；點外面或按 Esc 關掉 */
+export function Popover({
+  button,
+  children,
+  className,
+  align = "left",
+  up,
+  open: openProp,
+  onOpenChange,
+}: {
+  button: (open: boolean, toggle: () => void) => ReactNode;
+  children: (close: () => void) => ReactNode;
+  className?: string;
+  align?: "left" | "right";
+  up?: boolean;
+  open?: boolean;
+  onOpenChange?(v: boolean): void;
+}) {
+  const [own, setOwn] = useState(false);
+  const open = openProp ?? own;
+  const setOpen = (v: boolean) => (onOpenChange ? onOpenChange(v) : setOwn(v));
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener("pointerdown", close, true);
+    window.addEventListener("keydown", close, true);
+    return () => {
+      window.removeEventListener("pointerdown", close, true);
+      window.removeEventListener("keydown", close, true);
+    };
+  });
+  return (
+    <div className={`popover-wrap${className ? ` ${className}` : ""}`} ref={ref}>
+      {button(open, () => setOpen(!open))}
+      {open && <div className={`popover menu-${align}${up ? " menu-up" : ""}`}>{children(() => setOpen(false))}</div>}
+    </div>
   );
 }

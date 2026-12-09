@@ -1,9 +1,9 @@
-// Floating Bar（設計圖 02、03）：選取物件時出現在畫布下方中間，依選取的東西顯示可以調整的格式。
+// Floating Bar（設計圖 03、15）：選取物件時出現在畫布下方中間，依選取的東西顯示可以調整的格式。
 import * as A from "../store/actions";
 import { COLORS, EDGE_COLORS, isBox, type Arrow, type BoxItem, type Color, type EdgeItem, type EdgeStyle, type Item, type Rect } from "../store/model";
 import { useApp, useSnapshot } from "./app-state";
 import { Icon, type IconName } from "./Icon";
-import { Tip } from "./Menu";
+import { MoreMenu, Popover, Tip, type MenuItem } from "./Menu";
 
 const COLOR_NAMES: Record<Color, string> = {
   default: "預設", gray: "灰", brown: "棕", orange: "橙", yellow: "黃",
@@ -24,7 +24,7 @@ const ARROWS: [Arrow, string][] = [["none", "—"], ["end", "→"], ["start", "�
 const STYLES: [EdgeStyle, string][] = [["straight", "直線"], ["curve", "曲線"]];
 
 export function FloatingBar({ onOpenEditing }: { onOpenEditing(id: string): void }) {
-  const { store, boardId, selection, setSelection, setOpenCard, openBoard, canvas } = useApp();
+  const { store, boardId, selection, setSelection, openFocus, openBoard, canvas } = useApp();
   const snap = useSnapshot(store);
   const items = snap.items[boardId] ?? {};
   const picked = [...selection].map((id) => items[id]).filter(Boolean) as Item[];
@@ -84,6 +84,16 @@ export function FloatingBar({ onOpenEditing }: { onOpenEditing(id: string): void
   const fixed = boxes.filter((b) => (b.type === "card" || b.type === "text") && b.h !== null);
   const edge = onlyEdges && edges.length === 1 ? edges[0] : null;
 
+  const remove = () => {
+    store.undo.stopCapturing();
+    A.removeItems(store, boardId, picked.map((i) => i.id));
+    setSelection(new Set());
+  };
+  const moreItems: MenuItem[] = [
+    ...(fixed.length ? [{ label: "高度自動", icon: "height" as IconName, onSelect: () => patchAll({ h: null }, fixed) }] : []),
+    { label: "從白板移除", icon: "trash" as IconName, onSelect: remove },
+  ];
+
   return (
     <div className="fbar float">
       <span className="fbar-kind">{label}</span>
@@ -114,92 +124,104 @@ export function FloatingBar({ onOpenEditing }: { onOpenEditing(id: string): void
               />
             ))}
           </div>
+          <div className="fbar-group">
+            <button className="fbar-btn" title="從白板移除" onClick={remove}>
+              <Icon name="trash" />
+              從白板移除
+            </button>
+          </div>
         </>
       ) : (
-        <div className="fbar-group">
-          {COLORS.map((c) => (
-            <button
-              key={c}
-              className={`swatch c-${c}${c === color ? " on" : ""}`}
-              title={COLOR_NAMES[c]}
-              onClick={() => patchAll({ color: c }, boxes.length ? boxes : picked)}
-            />
-          ))}
-        </div>
-      )}
+        <>
+          <div className="fbar-group">
+            <Popover
+              className="color-pop"
+              align="left"
+              up
+              button={(open, toggle) => (
+                <Tip label="顏色">
+                  <button className={`color-btn${open ? " on" : ""}`} onClick={toggle}>
+                    <span className={`swatch c-${color}`} />
+                    <Icon name="chevD" size={12} />
+                  </button>
+                </Tip>
+              )}
+            >
+              {(close) => (
+                <div className="color-menu">
+                  <div className="menu-label">顏色</div>
+                  <div className="color-grid">
+                    {COLORS.map((c) => (
+                      <Tip key={c} label={`${COLOR_NAMES[c]}色`.replace("預設色", "預設")}>
+                        <button
+                          className={`swatch big c-${c}${c === color ? " on" : ""}`}
+                          onClick={() => {
+                            patchAll({ color: c }, boxes);
+                            close();
+                          }}
+                        />
+                      </Tip>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </Popover>
+          </div>
 
-      {single?.type === "card" && (
-        <div className="fbar-group">
-          <button className="fbar-btn" onClick={() => setOpenCard(single.cardId)}>
-            <Icon name="expand" />
-            打開
-          </button>
-        </div>
-      )}
-      {single?.type === "board" && (
-        <div className="fbar-group">
-          <button className="fbar-btn" onClick={() => openBoard(single.boardId, { push: true })}>
-            <Icon name="enter" />
-            進入
-          </button>
-        </div>
-      )}
-      {single?.type === "section" && (
-        <div className="fbar-group">
-          <button className="fbar-btn" onClick={() => onOpenEditing(single.id)}>
-            <Icon name="pencil" />
-            改名
-          </button>
-        </div>
-      )}
-      {fixed.length > 0 && (
-        <div className="fbar-group">
-          <button className="fbar-btn" onClick={() => patchAll({ h: null }, fixed)}>
-            <Icon name="height" />
-            高度自動
-          </button>
-        </div>
-      )}
-      {boxes.length >= 2 && (
-        <div className="fbar-group">
-          {ALIGNS.map((a) => (
-            <Tip key={a.how} label={a.label}>
-              <button className="icon-btn" onClick={() => align(a.how)}>
-                <Icon name={a.icon} />
+          {single?.type === "card" && (
+            <div className="fbar-group">
+              <button className="fbar-btn" onClick={() => openFocus(single.cardId)}>
+                <Icon name="expand" />
+                打開
               </button>
-            </Tip>
-          ))}
-          {boxes.length >= 3 && (
-            <>
-              <Tip label="水平平均分布">
-                <button className="icon-btn" onClick={() => distribute("x")}>
-                  <Icon name="distH" />
-                </button>
-              </Tip>
-              <Tip label="垂直平均分布">
-                <button className="icon-btn" onClick={() => distribute("y")}>
-                  <Icon name="distV" />
-                </button>
-              </Tip>
-            </>
+            </div>
           )}
-        </div>
+          {single?.type === "board" && (
+            <div className="fbar-group">
+              <button className="fbar-btn" onClick={() => openBoard(single.boardId)}>
+                <Icon name="enter" />
+                進入
+              </button>
+            </div>
+          )}
+          {single?.type === "section" && (
+            <div className="fbar-group">
+              <button className="fbar-btn" onClick={() => onOpenEditing(single.id)}>
+                <Icon name="pencil" />
+                改名
+              </button>
+            </div>
+          )}
+          {boxes.length >= 2 && (
+            <div className="fbar-group">
+              {ALIGNS.map((a) => (
+                <Tip key={a.how} label={a.label}>
+                  <button className="icon-btn" onClick={() => align(a.how)}>
+                    <Icon name={a.icon} />
+                  </button>
+                </Tip>
+              ))}
+              {boxes.length >= 3 && (
+                <>
+                  <Tip label="水平平均分布">
+                    <button className="icon-btn" onClick={() => distribute("x")}>
+                      <Icon name="distH" />
+                    </button>
+                  </Tip>
+                  <Tip label="垂直平均分布">
+                    <button className="icon-btn" onClick={() => distribute("y")}>
+                      <Icon name="distV" />
+                    </button>
+                  </Tip>
+                </>
+              )}
+            </div>
+          )}
+          <div className="fbar-group">
+            <MoreMenu title="更多" items={moreItems} up />
+          </div>
+        </>
       )}
-
-      <div className="fbar-group">
-        <button
-          className="fbar-btn"
-          title="從白板移除（卡片會留在卡片庫）"
-          onClick={() => {
-            store.undo.stopCapturing();
-            A.removeItems(store, boardId, picked.map((i) => i.id));
-            setSelection(new Set());
-          }}
-        >
-          <Icon name="trash" />
-          從白板移除
-        </button>
-      </div>
     </div>
   );
 }

@@ -1,7 +1,9 @@
 // Yjs 文件的結構與快照。
 //
 //   cards  : Y.Map<cardId, Y.Map{ title, body: Y.Text, createdAt, updatedAt }>
-//   boards : Y.Map<boardId, Y.Map{ title, createdAt, updatedAt, items: Y.Map<itemId, Y.Map<欄位>> }>
+//   boards : Y.Map<boardId, Y.Map{ title, parent, order, createdAt, updatedAt, items: Y.Map<itemId, Y.Map<欄位>> }>
+//
+// 白板組成一棵樹：parent 是上層白板的 id（最上層是 null），order 是同一層裡的順序。
 //
 // 白板上的物件每個欄位分開存，兩台裝置同時改同一個物件的不同欄位不會互相蓋掉；
 // 同一個欄位同時被改，以最後寫入的為準。
@@ -70,6 +72,8 @@ export class Store {
       boards[id] = {
         id,
         title: (m.get("title") as string) ?? "",
+        parentId: (m.get("parent") as string | null) ?? null,
+        order: (m.get("order") as number) ?? 0,
         createdAt: (m.get("createdAt") as number) ?? 0,
         updatedAt: (m.get("updatedAt") as number) ?? 0,
       };

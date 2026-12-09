@@ -100,3 +100,95 @@ describe("白板操作", () => {
     expect(snap.cards[c].body).toBe("前面內容後面");
   });
 });
+
+describe("白板層級", () => {
+  const titles = (s: Store, ids: string[]) => ids.map((id) => s.getSnapshot().boards[id].title);
+
+  it("在白板裡建子白板：是它的下層，上層畫布有入口", () => {
+    const s = new Store();
+    const p = A.createBoard(s, "P");
+    const { id, entryId } = A.createBoardIn(s, "C", { parent: p, at: { x: 100, y: 100 } });
+    expect(s.getSnapshot().boards[id].parentId).toBe(p);
+    expect(s.getSnapshot().items[p][entryId!]).toMatchObject({ type: "board", boardId: id, x: -10, y: 40 });
+    expect(A.childrenOf(s, p)).toEqual([id]);
+    expect(A.ancestorsOf(s, id)).toEqual([p]);
+  });
+
+  it("搬家：舊上層的入口拿掉，新上層放入口；不能搬到自己的下層", () => {
+    const s = new Store();
+    const a = A.createBoard(s, "A");
+    const b = A.createBoard(s, "B");
+    const c = A.createBoardIn(s, "C", { parent: a }).id;
+    const d = A.createBoardIn(s, "D", { parent: c }).id;
+    expect(A.moveBoard(s, c, b, { at: { x: 0, y: 0 } }).ok).toBe(true);
+    const snap = s.getSnapshot();
+    expect(snap.items[a]).toEqual({});
+    expect(Object.values(snap.items[b]).map((i) => i.type === "board" && i.boardId)).toEqual([c]);
+    expect(A.moveBoard(s, b, d)).toEqual({ ok: false, reason: "cycle" });
+    expect(A.moveBoard(s, b, b)).toEqual({ ok: false, reason: "cycle" });
+  });
+
+  it("同一層手動排序", () => {
+    const s = new Store();
+    const a = A.createBoard(s, "A");
+    const b = A.createBoard(s, "B");
+    const c = A.createBoard(s, "C");
+    A.moveBoard(s, c, null, { index: 0 });
+    expect(titles(s, A.childrenOf(s, null))).toEqual(["C", "A", "B"]);
+    A.moveBoard(s, c, null, { index: 1 });
+    expect(titles(s, A.childrenOf(s, null))).toEqual(["A", "C", "B"]);
+    void a;
+    void b;
+  });
+
+  it("刪除白板：下層整棵一起刪除，卡片留著，可以復原", () => {
+    const s = new Store();
+    const a = A.createBoard(s, "A");
+    const c = A.createBoardIn(s, "C", { parent: a }).id;
+    const d = A.createBoardIn(s, "D", { parent: c }).id;
+    const card = A.createCard(s, "卡");
+    A.addItem(s, d, { type: "card", cardId: card, ...box });
+    s.undo.stopCapturing();
+    A.deleteBoard(s, c);
+    let snap = s.getSnapshot();
+    expect(Object.keys(snap.boards)).toEqual([a]);
+    expect(snap.items[a]).toEqual({});
+    expect(snap.cards[card]).toBeDefined();
+    s.undo.undo();
+    snap = s.getSnapshot();
+    expect(snap.boards[d]?.parentId).toBe(c);
+  });
+
+  it("子白板入口不能複製貼上", () => {
+    const s = new Store();
+    const a = A.createBoard(s, "A");
+    const b = A.createBoard(s, "B");
+    const { entryId } = A.createBoardIn(s, "C", { parent: a });
+    const clip = { sourceBoard: a, items: [s.getSnapshot().items[a][entryId!]] };
+    expect(A.paste(s, b, clip, 0, 0)).toEqual([]);
+    expect(A.paste(s, a, clip, 0, 0)).toEqual([]);
+  });
+
+  it("舊資料轉換：最早放了入口的白板當上層，循環的放最上層，多的入口拿掉", () => {
+    const s = new Store();
+    const a = A.createBoard(s, "A");
+    const b = A.createBoard(s, "B");
+    const c = A.createBoard(s, "C");
+    s.boards.forEach((m) => {
+      m.delete("parent");
+      m.delete("order");
+    });
+    A.addItem(s, a, { type: "board", boardId: b, ...box });
+    A.addItem(s, b, { type: "board", boardId: a, ...box }); // 循環
+    A.addItem(s, a, { type: "board", boardId: c, ...box });
+    A.addItem(s, b, { type: "board", boardId: c, ...box }); // 多的入口
+    A.migrateBoardTree(s);
+    const snap = s.getSnapshot();
+    expect(snap.boards[a].parentId).toBe(b);
+    expect(snap.boards[b].parentId).toBe(null);
+    expect(snap.boards[c].parentId).toBe(a);
+    const entries = (id: string) => Object.values(snap.items[id]).map((i) => i.type === "board" && i.boardId);
+    expect(entries(a)).toEqual([c]);
+    expect(entries(b)).toEqual([a]);
+  });
+});
