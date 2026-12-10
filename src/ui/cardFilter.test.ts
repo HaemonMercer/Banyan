@@ -4,10 +4,11 @@ import { applyCards, filterLabel, newFilter, type Filter } from "./cardFilter";
 
 const day = 86400000;
 const now = new Date(2026, 11, 10, 15, 0).getTime();
-const card = (id: string, title: string, body: string, updatedAgo: number, createdAgo = 100): Card => ({
+const card = (id: string, name: string, rest: string, updatedAgo: number, createdAgo = 100): Card => ({
   id,
-  title,
-  body,
+  name,
+  rest,
+  body: `${name}\n${rest}`,
   updatedAt: now - updatedAgo * day,
   createdAt: now - createdAgo * day,
 });

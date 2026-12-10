@@ -1,5 +1,6 @@
 // 卡片庫頁（設計圖 11、11b、11c、11d）：Notion 式的檢視工具列、清單／圖示兩種檢視、篩選、排序、搜尋。
 import { useMemo, useState } from "react";
+import { RichView } from "../editor/RichEditor";
 import * as A from "../store/actions";
 import type { Card, Color } from "../store/model";
 import { formatTime, loadLocal, saveLocal, useApp, useSnapshot } from "./app-state";
@@ -281,7 +282,7 @@ export function CardsPage() {
           <div className="ctable">
             <div className="ctable-head">
               <button className="col-title" onClick={() => sortBy("title")}>
-                標題{arrow("title")}
+                名字{arrow("title")}
               </button>
               {!narrow && <span className="col-body">內容</span>}
               <span className="col-boards">所在白板</span>
@@ -295,9 +296,9 @@ export function CardsPage() {
                 <div key={c.id} className={`ctable-row${openCard === c.id ? " on" : ""}`} onClick={() => setOpenCard(c.id)}>
                   <span className="col-title">
                     {u && u.color !== "default" && <span className={`bar c-${u.color}`} />}
-                    <span className={c.title ? "" : "empty"}>{c.title || "未命名卡片"}</span>
+                    <span className={c.name ? "" : "empty"}>{c.name || "未命名卡片"}</span>
                   </span>
-                  {!narrow && <span className="col-body">{c.body.split("\n")[0]}</span>}
+                  {!narrow && <span className="col-body">{c.rest.split("\n")[0]}</span>}
                   <span className="col-boards">
                     <BoardChips ids={boardsOf(c.id)} max={narrow ? 1 : 2} cardId={c.id} />
                   </span>
@@ -312,14 +313,21 @@ export function CardsPage() {
             {list.map((c) => {
               const u = usage[c.id];
               const bs = boardsOf(c.id);
+              const body = A.cardBody(store, c.id);
               return (
                 <div
                   key={c.id}
                   className={`cgrid-card c-${u?.color ?? "default"}${openCard === c.id ? " on" : ""}`}
                   onClick={() => setOpenCard(c.id)}
                 >
-                  <div className={`cgrid-title${c.title ? "" : " empty"}`}>{c.title || "未命名卡片"}</div>
-                  <div className="cgrid-body">{c.body}</div>
+                  {/* 和白板卡片一樣顯示整份內容，標題照級別放大 */}
+                  {c.name && body ? (
+                    <div className="cgrid-body">
+                      <RichView fragment={body} className="card-body" />
+                    </div>
+                  ) : (
+                    <div className="cgrid-title empty">未命名卡片</div>
+                  )}
                   <div className="cgrid-meta">
                     {bs.length ? `${boardName(bs[0])}${bs.length > 1 ? ` +${bs.length - 1}` : ""}` : "不在白板上"}・{formatTime(c.updatedAt)}
                   </div>

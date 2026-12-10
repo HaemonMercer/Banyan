@@ -21,11 +21,11 @@ export const FIELD_NAMES: Record<FilterField, string> = {
   board: "所在白板",
   updatedAt: "最後修改",
   createdAt: "建立時間",
-  title: "標題",
+  title: "名字",
   body: "內容",
 };
 
-export const SORT_NAMES: Record<Sort["field"], string> = { title: "標題", updatedAt: "最後修改", createdAt: "建立時間" };
+export const SORT_NAMES: Record<Sort["field"], string> = { title: "名字", updatedAt: "最後修改", createdAt: "建立時間" };
 
 export const DATE_OPS: Record<DateOp, string> = {
   today: "今天",
@@ -60,7 +60,7 @@ function match(f: Filter, card: Card, boards: string[], now: number): boolean {
   if (!isActive(f)) return true;
   if (f.field === "board") return f.mode === "none" ? boards.length === 0 : f.boards.some((b) => boards.includes(b));
   if (f.field === "title" || f.field === "body") {
-    const has = card[f.field].toLowerCase().includes(f.text.trim().toLowerCase());
+    const has = card[f.field === "title" ? "name" : "body"].toLowerCase().includes(f.text.trim().toLowerCase());
     return f.op === "contains" ? has : !has;
   }
   const d = f as DateFilter;
@@ -92,14 +92,14 @@ export function applyCards(
   const q = opts.query.trim().toLowerCase();
   const out = cards.filter(
     (c) =>
-      (!q || c.title.toLowerCase().includes(q) || c.body.toLowerCase().includes(q)) &&
+      (!q || c.body.toLowerCase().includes(q)) &&
       opts.filters.every((f) => match(f, c, boardsOf(c.id), now)),
   );
   const { field, dir } = opts.sort;
   const sign = dir === "asc" ? 1 : -1;
   return out.sort((a, b) =>
     field === "title"
-      ? sign * (a.title || "未命名卡片").localeCompare(b.title || "未命名卡片", "zh-Hant")
+      ? sign * (a.name || "未命名卡片").localeCompare(b.name || "未命名卡片", "zh-Hant")
       : sign * (a[field] - b[field]),
   );
 }

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { Store } from "./doc";
 import * as A from "./actions";
+import { fragmentFromMarkdown } from "../editor/markdown";
 
 const box = { x: 0, y: 0, w: 200, h: null };
 
@@ -9,7 +10,7 @@ function setup() {
   const s = new Store();
   const b1 = A.createBoard(s, "A");
   const b2 = A.createBoard(s, "B");
-  const c = A.createCard(s, "卡", "內容");
+  const c = A.createCard(s, "內容");
   return { s, b1, b2, c };
 }
 
@@ -167,7 +168,7 @@ describe("白板層級", () => {
     const a = A.createBoard(s, "A");
     const c = A.createBoardIn(s, "C", { parent: a }).id;
     const d = A.createBoardIn(s, "D", { parent: c }).id;
-    const card = A.createCard(s, "卡");
+    const card = A.createCard(s, "# 卡");
     A.addItem(s, d, { type: "card", cardId: card, ...box });
     s.undo.stopCapturing();
     A.deleteBoard(s, c);
@@ -214,10 +215,60 @@ describe("白板層級", () => {
   });
 });
 
+describe("卡片名字", () => {
+  it("名字是整份內容的第一個標題；摘要不含名字", () => {
+    const s = new Store();
+    const c = A.createCard(s, "前言段落\n\n## 研究問題\n\n敘事與拖延\n\n### 方法");
+    expect(s.getSnapshot().cards[c]).toMatchObject({ name: "研究問題", rest: "前言段落\n敘事與拖延\n方法" });
+  });
+
+  it("沒有標題時用第一個非空白行；全空是空字串", () => {
+    const s = new Store();
+    const a = A.createCard(s, "\n\n隨手記一行\n第二行");
+    const b = A.createCard(s);
+    expect(s.getSnapshot().cards[a].name).toBe("隨手記一行");
+    expect(s.getSnapshot().cards[b].name).toBe("");
+    expect((A.cardBody(s, b)!.get(0) as Y.XmlElement).nodeName).toBe("heading");
+  });
+
+  it("改內容的標題，名字跟著變", () => {
+    const s = new Store();
+    const c = A.createCard(s, "# 舊名");
+    A.setCardBody(s, c, "# 新名\n\n內容");
+    expect(s.getSnapshot().cards[c].name).toBe("新名");
+  });
+
+  it("舊資料搬移：標題變成內容最前面的標題 1，拿掉 title，不進復原紀錄", () => {
+    const s = new Store();
+    s.transact(() => {
+      const withBody = new Y.Map<unknown>();
+      withBody.set("title", "研究問題");
+      withBody.set("body", fragmentFromMarkdown("敘事與拖延"));
+      s.cards.set("a", withBody);
+      const empty = new Y.Map<unknown>();
+      empty.set("title", "只有標題");
+      empty.set("body", fragmentFromMarkdown(""));
+      s.cards.set("b", empty);
+      const none = new Y.Map<unknown>();
+      none.set("title", "");
+      none.set("body", fragmentFromMarkdown("沒有標題"));
+      s.cards.set("c", none);
+    });
+    s.undo.clear();
+    A.migrateCardTitles(s);
+    const cards = s.getSnapshot().cards;
+    expect(cards.a).toMatchObject({ name: "研究問題", body: "研究問題\n敘事與拖延" });
+    expect(cards.b).toMatchObject({ name: "只有標題", body: "只有標題" });
+    expect(cards.c).toMatchObject({ name: "沒有標題", body: "沒有標題" });
+    expect(s.cards.get("a")!.has("title")).toBe(false);
+    expect(s.undo.undoStack).toHaveLength(0);
+  });
+});
+
 describe("Markdown 內文", () => {
   it("建卡片時把 Markdown 轉成文件，快照是每個區塊一行的純文字", () => {
     const s = new Store();
-    const c = A.createCard(s, "卡", "# 標題\n\n有 **粗體** 的段落\n\n- 一\n- 二\n\n- [x] 完成");
+    const c = A.createCard(s, "# 標題\n\n有 **粗體** 的段落\n\n- 一\n- 二\n\n- [x] 完成");
     const frag = A.cardBody(s, c)!;
     expect(frag.toArray().map((e) => (e as Y.XmlElement).nodeName)).toEqual(["heading", "paragraph", "bulletList", "taskList"]);
     expect(s.getSnapshot().cards[c].body).toBe("標題\n有 粗體 的段落\n一\n二\n完成");
@@ -225,7 +276,7 @@ describe("Markdown 內文", () => {
 
   it("#### 以下當成標題 3", () => {
     const s = new Store();
-    const c = A.createCard(s, "", "#### 小標");
+    const c = A.createCard(s, "#### 小標");
     expect((A.cardBody(s, c)!.get(0) as Y.XmlElement).getAttribute("level")).toBe(3);
   });
 
@@ -255,7 +306,7 @@ describe("Markdown 內文", () => {
   it("貼回同一個白板：卡片與文字都複製格式", () => {
     const s = new Store();
     const b = A.createBoard(s, "A");
-    const c = A.createCard(s, "卡", "**粗**");
+    const c = A.createCard(s, "**粗**");
     const a = A.addItem(s, b, { type: "card", cardId: c, ...box }).id;
     const t = A.addItem(s, b, { type: "text", text: "# 大標", ...box }).id;
     const snap = s.getSnapshot();

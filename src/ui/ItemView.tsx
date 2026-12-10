@@ -4,7 +4,7 @@ import * as A from "../store/actions";
 import type { BoxItem, Rect } from "../store/model";
 import { isBox } from "../store/model";
 import { useApp, useSnapshot } from "./app-state";
-import { RichEditor, RichView } from "../editor/RichEditor";
+import { RichEditor, RichView, type CaretAt } from "../editor/RichEditor";
 import { bounds } from "./geometry";
 import { Icon, type IconName } from "./Icon";
 import { Tip } from "./Menu";
@@ -36,6 +36,8 @@ export const ItemView = memo(function ItemView(p: Props) {
   const collapsed = item.type === "card" && !!item.collapsed;
   const ref = useRef<HTMLDivElement>(null);
   const auto = p.autoHeight && !lod;
+  // 雙擊的位置：進入編輯時游標放在這裡
+  const caretAt = useRef<CaretAt | null>(null);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -69,12 +71,16 @@ export const ItemView = memo(function ItemView(p: Props) {
       onPointerDown={(e) => p.onDown(e, item.id)}
       onDoubleClick={(e) => {
         e.stopPropagation();
+        if (p.editing) return;
+        // 摺疊或縮小時看不到內文，游標放在最後
+        const scrollTop = ref.current?.querySelector(".scrollable")?.scrollTop ?? 0;
+        caretAt.current = collapsed || lod ? null : { x: e.clientX, y: e.clientY, scrollTop };
         // 雙擊摺疊的卡片：展開並開始編輯
         if (collapsed) A.setCollapsed(store, boardId, [item.id], false);
         if (item.type !== "board") p.setEditing(item.id);
       }}
     >
-      <Body {...p} />
+      <Body {...p} caretAt={caretAt.current} />
       {!p.editing &&
         (["top", "right", "bottom", "left"] as const).map((s) => (
           <div
@@ -92,7 +98,7 @@ export const ItemView = memo(function ItemView(p: Props) {
   );
 });
 
-function Body(p: Props) {
+function Body(p: Props & { caretAt: CaretAt | null }) {
   const { item } = p;
   const { store, boardId, openFocus, openBoard } = useApp();
   const snap = useSnapshot(store);
@@ -101,40 +107,38 @@ function Body(p: Props) {
   if (item.type === "card") {
     const card = snap.cards[item.cardId];
     if (!card) return <div className="card-missing">卡片已刪除</div>;
-    if (p.lod) return <div className="lod-title">{card.title || "未命名卡片"}</div>;
+    if (p.lod) return <div className="lod-title">{card.name || "未命名卡片"}</div>;
     const body = A.cardBody(store, item.cardId);
     return (
       <>
         <CardHead
           collapsed={!!item.collapsed}
           hidden={p.editing}
-          title={card.title}
+          title={card.name}
           onToggle={() => A.setCollapsed(store, boardId, [item.id], !item.collapsed)}
           onOpen={() => openFocus(item.cardId)}
           onMore={(r) => p.onMore(item.id, r)}
         />
         {item.collapsed ? null : p.editing ? (
-          <div onPointerDown={stop}>
-            <input
-              className="card-title"
-              autoFocus={!card.title}
-              value={card.title}
-              placeholder="標題"
-              onChange={(e) => A.setCardTitle(store, item.cardId, e.target.value)}
-            />
+          <div className={p.autoHeight ? "" : "scrollable"} onPointerDown={stop}>
             {body && (
               <RichEditor
                 fragment={body}
                 className="card-body"
-                autoFocus={!!card.title}
+                autoFocus
+                caretAt={p.caretAt}
                 onChange={() => A.touchCard(store, item.cardId)}
               />
             )}
           </div>
         ) : (
           <div className={p.autoHeight ? "" : "scrollable"}>
-            <div className={`card-title view${card.title ? "" : " empty"}`}>{card.title || "未命名卡片"}</div>
-            {card.body && body && <RichView fragment={body} className="card-body" />}
+            {/* 名字就是內容的第一個標題，內容整份顯示；沒有內容時顯示淡色的「未命名卡片」 */}
+            {card.body.trim() && body ? (
+              <RichView fragment={body} className="card-body" />
+            ) : (
+              <div className="card-title view empty">未命名卡片</div>
+            )}
           </div>
         )}
       </>
@@ -151,7 +155,7 @@ function Body(p: Props) {
     if (!doc) return <div className="text-body view empty">輸入文字</div>;
     return p.editing ? (
       <div onPointerDown={stop}>
-        <RichEditor fragment={doc} className="text-body" placeholder="輸入文字" autoFocus onBlur={removeIfEmpty} />
+        <RichEditor fragment={doc} className="text-body" placeholder="輸入文字" autoFocus caretAt={p.caretAt} onBlur={removeIfEmpty} handles={false} />
       </div>
     ) : item.text ? (
       <RichView fragment={doc} className="text-body" />

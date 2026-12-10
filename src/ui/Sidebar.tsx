@@ -21,7 +21,7 @@ export function Sidebar({ onCollapse }: { onCollapse(): void }) {
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .map((b) => ({ kind: "board" as const, id: b.id }));
     const cards = Object.values(snap.cards)
-      .filter((c) => hit(c.title || "未命名卡片"))
+      .filter((c) => hit(c.name || "未命名卡片"))
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .map((c) => ({ kind: "card" as const, id: c.id }));
     return [...boards, ...cards].slice(0, SEARCH_MAX);
@@ -73,7 +73,7 @@ function RecentRow({ item, removable }: { item: RecentItem; removable: boolean }
   const { store, page, openBoard, openCard, setOpenCard, forgetRecent } = useApp();
   const snap = useSnapshot(store);
   const isBoard = item.kind === "board";
-  const name = isBoard ? snap.boards[item.id]?.title || "未命名白板" : snap.cards[item.id]?.title || "未命名卡片";
+  const name = isBoard ? snap.boards[item.id]?.title || "未命名白板" : snap.cards[item.id]?.name || "未命名卡片";
   const on = isBoard ? page.kind === "board" && page.id === item.id : openCard === item.id;
   return (
     <li

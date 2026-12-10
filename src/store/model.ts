@@ -10,8 +10,12 @@ export const EDGE_COLORS: Color[] = ["default", "blue", "green", "red"];
 
 export interface Card {
   id: string;
-  title: string;
+  /** 名字：內容的第一個標題，沒有標題時是第一個非空白行（spec「卡片名字改成內容的第一個標題」） */
+  name: string;
+  /** 純文字的全部內容（搜尋用） */
   body: string;
+  /** 名字那一行之後的純文字（摘要用） */
+  rest: string;
   createdAt: number;
   updatedAt: number;
 }

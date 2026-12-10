@@ -51,6 +51,77 @@ export function fragmentFromMarkdown(text: string): Y.XmlFragment {
   return frag.clone();
 }
 
+/** 新建一個裝好這份文件內容的 Yjs 文件片段 */
+export function fragmentFromJSON(json: JSONContent): Y.XmlFragment {
+  const tmp = new Y.Doc();
+  const frag = tmp.getXmlFragment("tmp");
+  prosemirrorJSONToYXmlFragment(schema, json, frag);
+  return frag.clone();
+}
+
+/** 把已經在文件裡的片段整個換成這份內容（還沒放進文件的片段讀不到子節點，所以直接寫進目標） */
+export function writeFragment(frag: Y.XmlFragment, json: JSONContent) {
+  if (frag.length) frag.delete(0, frag.length);
+  prosemirrorJSONToYXmlFragment(schema, json, frag);
+}
+
+/** 新卡片的內容：一個空的標題 1，游標放進去打字就是名字 */
+export const NEW_CARD: JSONContent = { type: "doc", content: [{ type: "heading", attrs: { level: 1 } }] };
+
+/** 一個區塊（段落、標題、清單…）的純文字，每行一個元素 */
+function blockLines(el: Y.XmlElement): string[] {
+  const lines: string[] = [];
+  const walk = (e: Y.XmlElement) => {
+    let line = "";
+    let inline = false;
+    for (const child of e.toArray()) {
+      if (child instanceof Y.XmlText) {
+        inline = true;
+        for (const op of child.toDelta() as { insert: unknown }[]) if (typeof op.insert === "string") line += op.insert;
+      } else if (child instanceof Y.XmlElement) {
+        if (child.nodeName === "hardBreak") {
+          inline = true;
+          line += "\n";
+        } else walk(child);
+      }
+    }
+    if (inline) lines.push(...line.split("\n"));
+  };
+  walk(el);
+  return lines;
+}
+
+/**
+ * 卡片的名字與名字之後的內容（spec「卡片名字改成內容的第一個標題」）。
+ * 名字＝整份內容的第一個標題；沒有標題時用第一個非空白行；都沒有是空字串。
+ * rest＝拿掉名字那一行之後的純文字，給列表的摘要用。
+ */
+export function cardOutline(frag: Y.XmlFragment): { name: string; rest: string } {
+  const hit = outlineCache.get(frag);
+  if (hit) return hit;
+  const blocks = frag.toArray().filter((c): c is Y.XmlElement => c instanceof Y.XmlElement).map((el) => ({ heading: el.nodeName === "heading", lines: blockLines(el) }));
+  const all = blocks.flatMap((b, bi) => b.lines.map((text, li) => ({ text, bi, li, heading: b.heading })));
+  const pick = all.find((l) => l.heading && l.text.trim()) ?? all.find((l) => l.text.trim());
+  const out = {
+    name: pick?.text.trim() ?? "",
+    rest: all
+      .filter((l) => l !== pick)
+      .map((l) => l.text)
+      .join("\n")
+      .trim(),
+  };
+  if (frag.doc) {
+    outlineCache.set(frag, out);
+    const clear = () => {
+      outlineCache.delete(frag);
+      frag.unobserveDeep(clear);
+    };
+    frag.observeDeep(clear);
+  }
+  return out;
+}
+const outlineCache = new WeakMap<Y.XmlFragment, { name: string; rest: string }>();
+
 export function fragmentToJSON(frag: Y.XmlFragment): JSONContent {
   return yXmlFragmentToProsemirrorJSON(frag);
 }

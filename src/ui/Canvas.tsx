@@ -189,9 +189,22 @@ export function Canvas() {
   useEffect(() => {
     const el = rootRef.current!;
     const onWheel = (e: WheelEvent) => {
-      // 卡片內容可以捲動時讓它自己捲
-      if (!e.ctrlKey && !e.metaKey && (e.target as HTMLElement).closest(".scrollable")) return;
       e.preventDefault();
+      // 卡片內容放不下時捲卡片。樣式是 overflow: hidden，所以要自己捲（原因見 styles.css 的 .world）
+      if (!e.ctrlKey && !e.metaKey) {
+        const t = e.target as Element;
+        const z = camRef.current.z;
+        const pre = t.closest<HTMLElement>(".item pre");
+        if (pre && Math.abs(e.deltaX) > Math.abs(e.deltaY) && pre.scrollWidth > pre.clientWidth) {
+          pre.scrollLeft += e.deltaX / z;
+          return;
+        }
+        const box = t.closest<HTMLElement>(".item .scrollable");
+        if (box && box.scrollHeight > box.clientHeight) {
+          box.scrollTop += e.deltaY / z;
+          return;
+        }
+      }
       if (e.ctrlKey || e.metaKey) {
         const r = el.getBoundingClientRect();
         zoomAt({ x: e.clientX - r.left, y: e.clientY - r.top }, camRef.current.z * Math.exp(-e.deltaY * 0.01));
@@ -676,15 +689,12 @@ export function Canvas() {
               }}
             >
               {editing === ed.id ? (
-                <input
-                  autoFocus
-                  defaultValue={ed.label}
-                  placeholder="標籤"
-                  onBlur={(e) => {
-                    A.updateItem(store, boardId, ed.id, { label: e.currentTarget.value });
+                <EdgeLabelInput
+                  value={ed.label}
+                  onDone={(label) => {
+                    A.updateItem(store, boardId, ed.id, { label });
                     setEditing(null);
                   }}
-                  onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
                 />
               ) : (
                 ed.label
@@ -799,5 +809,24 @@ function EmptyState({ onNewCard, onLibrary }: { onNewCard(): void; onLibrary(): 
         </Tip>
       </div>
     </div>
+  );
+}
+
+/** 連線標籤的輸入框：看不見的同一段文字把框撐到剛好的寬度 */
+function EdgeLabelInput({ value, onDone }: { value: string; onDone(v: string): void }) {
+  const [text, setText] = useState(value);
+  return (
+    <span className="edge-label-edit">
+      <span aria-hidden="true">{text || "標籤"}</span>
+      <input
+        autoFocus
+        size={1}
+        value={text}
+        placeholder="標籤"
+        onChange={(e) => setText(e.target.value)}
+        onBlur={() => onDone(text)}
+        onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && e.currentTarget.blur()}
+      />
+    </span>
   );
 }

@@ -30,7 +30,7 @@ export function LibraryColumn() {
   const list = useMemo(() => {
     const q = query.trim().toLowerCase();
     return Object.values(snap.cards)
-      .filter((c) => !q || c.title.toLowerCase().includes(q) || c.body.toLowerCase().includes(q))
+      .filter((c) => !q || c.body.toLowerCase().includes(q))
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }, [snap.cards, query]);
 
@@ -86,8 +86,8 @@ export function LibraryColumn() {
               }}
               onClick={() => setOpenCard(c.id)}
             >
-              <div className={`lib-item-title${c.title ? "" : " empty"}`}>{c.title || "未命名卡片"}</div>
-              {c.body && <div className="lib-item-body">{c.body.split("\n")[0]}</div>}
+              <div className={`lib-item-title${c.name ? "" : " empty"}`}>{c.name || "未命名卡片"}</div>
+              {c.rest && <div className="lib-item-body">{c.rest.split("\n")[0]}</div>}
               <div className="lib-item-meta">
                 {u ? `${u.n} 個白板` : "不在白板上"}
                 {u?.here && (

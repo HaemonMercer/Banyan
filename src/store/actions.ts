@@ -1,6 +1,6 @@
 // 所有修改資料的操作。每個操作都是一個 Yjs transaction，可以整筆復原。
 import * as Y from "yjs";
-import { fragmentFromMarkdown } from "../editor/markdown";
+import { fragmentFromJSON, fragmentFromMarkdown, fragmentToJSON, markdownToJSON, NEW_CARD, writeFragment } from "../editor/markdown";
 import { UNTRACKED, type Store } from "./doc";
 import type { BoxItem, Color, EdgeItem, Item } from "./model";
 
@@ -229,13 +229,12 @@ export function migrateBoardTree(s: Store) {
 
 // ---------- 卡片 ----------
 
-/** body 是 Markdown 文字，或要複製的內文 */
-export function createCard(s: Store, title = "", body: string | Y.XmlFragment = ""): string {
+/** body 是 Markdown 文字，或要複製的內文；不給就是空的標題 1（打字就是名字） */
+export function createCard(s: Store, body?: string | Y.XmlFragment): string {
   const id = uid();
   s.transact(() => {
     const m = new Y.Map<unknown>();
-    m.set("title", title);
-    m.set("body", typeof body === "string" ? fragmentFromMarkdown(body) : body.clone());
+    m.set("body", body === undefined ? fragmentFromJSON(NEW_CARD) : typeof body === "string" ? fragmentFromMarkdown(body) : body.clone());
     m.set("createdAt", now());
     m.set("updatedAt", now());
     s.cards.set(id, m);
@@ -257,9 +256,7 @@ export function textDoc(s: Store, boardId: string, itemId: string): Y.XmlFragmen
 
 /** 把片段的內容整個換成這段 Markdown */
 function replaceFragment(frag: Y.XmlFragment, markdown: string) {
-  const next = fragmentFromMarkdown(markdown);
-  if (frag.length) frag.delete(0, frag.length);
-  frag.insert(0, next.toArray().map((c) => c.clone()) as (Y.XmlElement | Y.XmlText)[]);
+  writeFragment(frag, markdownToJSON(markdown));
 }
 
 /** 編輯器改了內文：只更新最後修改時間，不進復原紀錄（內文的復原由編輯器自己處理） */
@@ -267,13 +264,25 @@ export function touchCard(s: Store, id: string) {
   s.doc.transact(() => s.cards.get(id)?.set("updatedAt", now()), UNTRACKED);
 }
 
-export function setCardTitle(s: Store, id: string, title: string) {
-  s.transact(() => {
-    const m = s.cards.get(id);
-    if (!m || m.get("title") === title) return;
-    m.set("title", title);
-    m.set("updatedAt", now());
-  });
+/**
+ * 舊資料搬移：卡片不再有標題欄位，名字是內容的第一個標題。
+ * 有標題的卡片，內容最前面加一個標題 1；然後拿掉 title。要在 migrateRichText 之後跑。不進復原紀錄。
+ */
+export function migrateCardTitles(s: Store) {
+  s.doc.transact(() => {
+    s.cards.forEach((m) => {
+      if (!m.has("title")) return;
+      const title = String(m.get("title") ?? "").trim();
+      const body = m.get("body");
+      if (title && body instanceof Y.XmlFragment) {
+        const head = { type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: title }] };
+        // 原本的內容是空的（只有一個空段落）就只留標題
+        const old = (fragmentToJSON(body).content ?? []).filter((n) => !(n.type === "paragraph" && !n.content?.length));
+        writeFragment(body, { type: "doc", content: [head, ...old] });
+      }
+      m.delete("title");
+    });
+  }, UNTRACKED);
 }
 
 /** 用 Markdown 整個取代內文（編輯器以外的地方用，例如測試、匯入） */
@@ -466,8 +475,7 @@ export function paste(s: Store, boardId: string, clip: Clip, dx: number, dy: num
         const src = s.cards.get(it.cardId);
         if (!src) continue;
         if (boardId === clip.sourceBoard) {
-          const title = src.get("title") as string;
-          extra = { cardId: createCard(s, title, cardBody(s, it.cardId) ?? "") };
+          extra = { cardId: createCard(s, cardBody(s, it.cardId) ?? "") };
         } else if (findCardItem(s, boardId, it.cardId)) {
           continue;
         }

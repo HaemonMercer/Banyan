@@ -14,6 +14,8 @@ import type * as Y from "yjs";
 import { syntaxExtensions } from "./extensions";
 import { fragmentToJSON, jsonToMarkdown, markdownToJSON, schema } from "./markdown";
 import { openUrl } from "./openUrl";
+import { BlockHandles, SlashMenu } from "./BlockTools";
+import { createBlockUi, type SlashKeys } from "./blockUi";
 
 const MARKDOWN_HINT =
   /(^|\n)\s{0,3}(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s?|```|~~~|\[[ xX]?\]\s)|\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|`[^`]+`|\[[^\]]+\]\([^)]+\)|(^|\n)(-{3,}|\*{3,}|_{3,})\s*(\n|$)/;
@@ -60,20 +62,31 @@ const EditorOnly = Extension.create({
   },
 });
 
+export interface CaretAt {
+  x: number;
+  y: number;
+  scrollTop: number;
+}
+
 interface EditorProps {
   fragment: Y.XmlFragment;
   className?: string;
   /** 整份是空的時候顯示的佔位字 */
   placeholder?: string;
   autoFocus?: boolean;
+  /** 開始編輯時游標落在畫面上的這個位置（雙擊的地方），scrollTop 是當時捲到哪裡；沒有就放在最後 */
+  caretAt?: CaretAt | null;
   /** 這台裝置改了內容（別的裝置同步過來的、復原的不算） */
   onChange?(): void;
   onBlur?(): void;
+  /** 顯示區塊把手（白板上的文字物件不顯示） */
+  handles?: boolean;
 }
 
-export function RichEditor({ fragment, className, placeholder, autoFocus, onChange, onBlur }: EditorProps) {
+export function RichEditor({ fragment, className, placeholder, autoFocus, caretAt, onChange, onBlur, handles = true }: EditorProps) {
   const cb = useRef({ onChange, onBlur });
   cb.current = { onChange, onBlur };
+  const slashKeys = useRef<SlashKeys>({ current: null }).current;
   const editor = useEditor(
     {
       extensions: [
@@ -84,8 +97,22 @@ export function RichEditor({ fragment, className, placeholder, autoFocus, onChan
             node.type.name === "heading" ? `標題 ${node.attrs.level}` : editor.isEmpty ? (placeholder ?? "") : "",
         }),
         EditorOnly,
+        createBlockUi(slashKeys),
       ],
       autofocus: autoFocus ? "end" : false,
+      onCreate: ({ editor }) => {
+        if (!autoFocus || !caretAt) return;
+        const scroller = editor.view.dom.closest(".scrollable");
+        if (scroller) scroller.scrollTop = caretAt.scrollTop;
+        // 點在內容外面（卡片的留白）時，算到最靠近的文字
+        const r = editor.view.dom.getBoundingClientRect();
+        const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
+        const hit = editor.view.posAtCoords({
+          left: clamp(caretAt.x, r.left + 1, r.right - 1),
+          top: clamp(caretAt.y, r.top + 1, r.bottom - 1),
+        });
+        if (hit) editor.chain().setTextSelection(hit.pos).focus(null, { scrollIntoView: false }).run();
+      },
       editorProps: { attributes: { class: `md ${className ?? ""}`, spellcheck: "false" } },
       onUpdate: ({ transaction }) => {
         if (!transaction.getMeta(ySyncPluginKey)?.isChangeOrigin) cb.current.onChange?.();
@@ -97,6 +124,8 @@ export function RichEditor({ fragment, className, placeholder, autoFocus, onChan
   return (
     <LinkTips>
       <EditorContent editor={editor} />
+      {editor && handles && <BlockHandles editor={editor} />}
+      {editor && <SlashMenu editor={editor} keys={slashKeys} />}
     </LinkTips>
   );
 }

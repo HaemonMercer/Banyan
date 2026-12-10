@@ -136,6 +136,8 @@ input, textarea { font: inherit; color: inherit; }
   background-color: var(--bg);
   background-image: radial-gradient(circle, #d3d2ce 1px, transparent 1.2px);
 }
+/* .world 裡面不要用 overflow: auto／scroll、will-change、opacity 或 transform 的動畫：
+   桌面版（WebKit）會因此把整個白板先畫成圖再放大，縮放後就糊了 */
 .world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
 .edges { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
 
@@ -151,14 +153,14 @@ input, textarea { font: inherit; color: inherit; }
 }
 
 .item-card { background: var(--tint); box-shadow: var(--shadow-card); padding: 6px 16px 14px; display: flex; flex-direction: column; }
-.item-card .scrollable { flex: 1; min-height: 0; overflow: auto; }
+.item-card .scrollable { flex: 1; min-height: 0; overflow: hidden; }
 .card-title { display: block; width: 100%; border: 0; background: transparent; outline: none; padding: 0; margin-bottom: 6px; font-size: 15px; font-weight: 600; color: var(--text); line-height: 1.4; }
 .card-title.empty { color: var(--muted); }
 .card-body { display: block; width: 100%; border: 0; background: transparent; outline: none; padding: 0; resize: none; font-size: 13px; line-height: 1.7; color: var(--text-2); white-space: pre-wrap; word-break: break-word; overflow: hidden; }
 .card-body::placeholder, .card-title::placeholder { color: #c7c6c3; }
 .card-missing { color: var(--muted); }
-.item-card.lod, .item-board.lod { display: flex; align-items: center; justify-content: center; padding: 16px; overflow: hidden; }
-.lod-title { font-size: 34px; font-weight: 700; text-align: center; line-height: 1.25; overflow: hidden; word-break: break-word; color: var(--text); }
+.item-card.lod, .item-board.lod { display: flex; align-items: center; justify-content: center; padding: 16px; }
+.lod-title { max-height: 100%; font-size: 34px; font-weight: 700; text-align: center; line-height: 1.25; overflow: hidden; word-break: break-word; color: var(--text); }
 
 .item-text { padding: 2px 4px; }
 .text-body { display: block; width: 100%; border: 0; background: transparent; outline: none; padding: 0; resize: none; font-size: 20px; font-weight: 700; line-height: 1.4; color: var(--ink); white-space: pre-wrap; word-break: break-word; overflow: hidden; }
@@ -170,7 +172,8 @@ input, textarea { font: inherit; color: inherit; }
 .item-section.c-default .section-title { color: var(--text-2); }
 .section-title input { border: 1px solid var(--accent); border-radius: 4px; padding: 1px 4px; outline: none; background: var(--panel); font-weight: 600; }
 
-.item-board { background: var(--panel); box-shadow: var(--shadow-card); overflow: hidden; }
+.item-board { background: var(--panel); box-shadow: var(--shadow-card); } /* 不能 overflow: hidden，連接點在框外 */
+.board-entry { border-radius: 8px; overflow: hidden; }
 .board-entry { height: 100%; display: flex; flex-direction: column; cursor: pointer; }
 .entry-thumb { flex: 1; min-height: 40px; background: var(--sidebar); border-bottom: 1px solid var(--line); padding: 12px 16px; }
 .entry-thumb-inner { position: relative; width: 100%; height: 100%; }
@@ -202,10 +205,14 @@ input, textarea { font: inherit; color: inherit; }
 .edge-line.connecting { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 5 4; }
 .edge-label {
   position: absolute; transform: translate(-50%, -50%); z-index: 100000; cursor: pointer; white-space: nowrap;
-  background: var(--panel); color: var(--text-2); font-size: 12px; padding: 2px 8px; border-radius: 10px; box-shadow: 0 0 0 1px var(--line-strong);
+  background: var(--panel); color: var(--text-2); font-size: 12px; padding: 1px 7px; border-radius: 10px;
+  border: 1px solid var(--line-strong); /* 用 border，不用 box-shadow：WebKit 放大後陰影會和底色錯開 */
 }
-.edge-label.selected { box-shadow: 0 0 0 1.5px var(--accent); color: var(--accent); }
-.edge-label input { border: 0; outline: none; background: transparent; width: 110px; text-align: center; font-size: 12px; }
+.edge-label.selected { border-width: 2px; border-color: var(--accent); padding: 0 6px; color: var(--accent); }
+.edge-label-edit { display: inline-grid; grid-template-columns: max-content; vertical-align: top; }
+.edge-label-edit > * { grid-area: 1 / 1; font: inherit; white-space: pre; }
+.edge-label-edit > span { visibility: hidden; padding-right: 2px; /* 留給游標 */ }
+.edge-label-edit > input { width: 0; min-width: 100%; border: 0; outline: none; background: transparent; padding: 0; color: inherit; }
 
 .marquee { position: absolute; border: 1px solid var(--accent); background: var(--accent-soft); pointer-events: none; z-index: 100001; }
 
@@ -408,9 +415,8 @@ button.twisty:hover { background: var(--active); color: var(--text); }
 .cgrid-card { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; height: 150px; border-radius: 8px; background: var(--tint); box-shadow: var(--shadow-card); cursor: pointer; }
 .cgrid-card:hover { box-shadow: 0 0 0 1px rgba(15, 15, 15, 0.08), 0 3px 10px rgba(15, 15, 15, 0.1); }
 .cgrid-card.on { box-shadow: 0 0 0 2px var(--accent); }
-.cgrid-title { font-weight: 700; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 20px; }
-.cgrid-title.empty { color: var(--muted); font-weight: 400; }
-.cgrid-body { flex: 1; font-size: 13px; line-height: 1.5; color: var(--text-2); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; white-space: pre-line; }
+.cgrid-title.empty { flex: 1; color: var(--muted); }
+.cgrid-body { flex: 1; min-height: 0; overflow: hidden; pointer-events: none; }
 .cgrid-meta { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cgrid-card .row-more { position: absolute; top: 8px; right: 8px; }
 
@@ -479,7 +485,7 @@ button.twisty:hover { background: var(--active); color: var(--text); }
 
 /* ---------- 卡片按鈕列與摺疊（spec「卡片的摺疊、全螢幕與更多選項按鈕」，設計圖 20–20c） ---------- */
 .card-head { display: flex; align-items: center; gap: 2px; height: 24px; margin: 0 -10px 2px; flex: none; }
-.card-head .card-btn { opacity: 0; transition: opacity 0.1s; }
+.card-head .card-btn { opacity: 0; }
 .item-card:hover .card-head .card-btn, .item-card.selected .card-head .card-btn { opacity: 1; }
 .card-head.hidden .card-btn { visibility: hidden; }
 .card-btn { width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; border-radius: 5px; color: var(--muted); }
@@ -497,13 +503,14 @@ button.twisty:hover { background: var(--active); color: var(--text); }
 .md > :last-child { margin-bottom: 0; }
 .md p { margin: 0 0 0.25em; min-height: 1em; }
 .md h1, .md h2, .md h3 { font-weight: 700; line-height: 1.3; margin: 0.9em 0 0.3em; }
-.md h1 { font-size: 1.5em; }
-.md h2 { font-size: 1.25em; }
-.md h3 { font-size: 1.1em; font-weight: 600; }
+.md h1 { font-size: 2em; }
+.md h2 { font-size: 1.5em; }
+.md h3 { font-size: 1.2em; font-weight: 600; }
 .md strong { font-weight: 700; }
 .md a { color: var(--text-2); text-decoration: underline; text-decoration-color: rgba(55, 53, 47, 0.4); text-underline-offset: 2px; cursor: text; }
 .md code { font-family: "JetBrains Mono", "SF Mono", Menlo, monospace; font-size: 0.85em; color: #eb5757; background: var(--hover); border-radius: 4px; padding: 0.15em 0.35em; }
 .md pre { background: var(--sidebar); border-radius: 6px; padding: 1em 1.25em; margin: 0.5em 0; overflow-x: auto; white-space: pre; }
+.world .md pre { overflow: hidden; }
 .md pre code { color: var(--text); background: none; padding: 0; font-size: 0.875em; line-height: 1.6; }
 .md blockquote { border-left: 3px solid var(--text); padding-left: 0.85em; margin: 0.4em 0; }
 .md hr { border: 0; border-top: 1px solid var(--line); margin: 1em 0; }
@@ -539,3 +546,37 @@ button.twisty:hover { background: var(--active); color: var(--text); }
   pointer-events: none; z-index: 200; background: #2f2f2f; color: #fff; font-size: 12px; font-weight: 600; padding: 5px 9px; border-radius: 6px;
 }
 .link-tip kbd { font: inherit; font-weight: 400; color: rgba(255, 255, 255, 0.55); }
+
+/* ---------- 區塊把手、拖曳、區塊選單、斜線選單（設計圖 23–23f） ---------- */
+.block-handles { position: fixed; z-index: 70; display: flex; align-items: center; gap: 2px; transform: translate(-100%, -50%); }
+.block-btn { width: 22px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; color: var(--muted); }
+.block-btn:hover { background: var(--hover); color: var(--text); }
+.block-btn.grip { width: 18px; cursor: grab; }
+.block-btn.grip.on { background: var(--hover); color: var(--text); }
+.block-handles.compact { gap: 0; }
+.block-handles.compact .block-btn.grip { width: 14px; height: 20px; border-radius: 3px; }
+body.block-dragging, body.block-dragging * { cursor: grabbing !important; user-select: none; }
+.md .block-dim { opacity: 0.3; }
+.md .block-selected { background: var(--accent-soft); border-radius: 4px; }
+.block-ghost {
+  position: fixed; left: 0; top: 0; z-index: 300; pointer-events: none; transform-origin: 0 0; opacity: 0.85;
+  background: var(--panel); border-radius: 6px; box-shadow: var(--shadow-float); padding: 2px 6px; margin: -2px -6px;
+}
+.block-ghost > .md { min-height: 0 !important; }
+.block-ghost > .md > * { margin: 0 !important; }
+.block-drop { position: fixed; z-index: 290; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; }
+.block-menu, .slash-menu {
+  position: fixed; z-index: 310; width: 240px; overflow-y: auto; padding: 4px;
+  display: flex; flex-direction: column; font-size: 14px; color: var(--text);
+}
+.block-menu button, .slash-menu button { display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 8px; border-radius: 5px; text-align: left; flex: none; }
+.block-menu button.on, .slash-menu button.on { background: var(--hover); }
+.block-menu button.danger { color: var(--danger); }
+.block-menu .grow, .slash-menu .grow { flex: 1; min-width: 0; }
+.block-menu .check { color: var(--accent); }
+.block-menu kbd, .slash-menu .md-hint { font: inherit; font-size: 12px; color: var(--muted); font-family: "JetBrains Mono", "SF Mono", Menlo, monospace; }
+.kind-glyph { width: 20px; flex: none; display: inline-flex; justify-content: center; font-size: 11px; font-weight: 700; color: var(--text-2); }
+.block-menu .danger .kind-glyph { color: var(--danger); }
+.slash-menu { max-height: 320px; }
+.block-menu { max-height: calc(100vh - 16px); }
+.slash-none { padding: 6px 8px; color: var(--muted); }

@@ -1,6 +1,6 @@
 // Yjs 文件的結構與快照。
 //
-//   cards  : Y.Map<cardId, Y.Map{ title, body: Y.XmlFragment（編輯器的文件）, createdAt, updatedAt }>
+//   cards  : Y.Map<cardId, Y.Map{ body: Y.XmlFragment（編輯器的文件；第一個標題是名字）, createdAt, updatedAt }>
 //   boards : Y.Map<boardId, Y.Map{ title, parent, order, createdAt, updatedAt, items: Y.Map<itemId, Y.Map<欄位>> }>
 //
 // 白板組成一棵樹：parent 是上層白板的 id（最上層是 null），order 是同一層裡的順序。
@@ -10,7 +10,7 @@
 // 白板上的物件每個欄位分開存，兩台裝置同時改同一個物件的不同欄位不會互相蓋掉；
 // 同一個欄位同時被改，以最後寫入的為準。
 import * as Y from "yjs";
-import { fragmentText } from "../editor/markdown";
+import { cardOutline, fragmentText } from "../editor/markdown";
 import type { Board, Card, Item } from "./model";
 
 export const LOCAL = "local";
@@ -65,7 +65,7 @@ export class Store {
     this.cards.forEach((m, id) => {
       cards[id] = {
         id,
-        title: (m.get("title") as string) ?? "",
+        ...outline(m.get("body")),
         body: plain(m.get("body")),
         createdAt: (m.get("createdAt") as number) ?? 0,
         updatedAt: (m.get("updatedAt") as number) ?? 0,
@@ -95,6 +95,11 @@ export class Store {
     });
     return { cards, boards, items };
   }
+}
+
+/** 卡片的名字與摘要；舊資料（還沒搬移）當成沒有 */
+function outline(v: unknown): { name: string; rest: string } {
+  return v instanceof Y.XmlFragment ? cardOutline(v) : { name: "", rest: plain(v) };
 }
 
 /** 內文的純文字；舊資料（還沒搬移）是 Y.Text 或字串 */

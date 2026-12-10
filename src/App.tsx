@@ -209,7 +209,7 @@ export function App({ store }: { store: Store }) {
   if (focused) {
     const last = crumbs[crumbs.length - 1];
     last.go = closeFocus;
-    crumbs.push({ label: snap.cards[focused.cardId].title || "未命名卡片", icon: "card" });
+    crumbs.push({ label: snap.cards[focused.cardId].name || "未命名卡片", icon: "card" });
   }
 
   return (
