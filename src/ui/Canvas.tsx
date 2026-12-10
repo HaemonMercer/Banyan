@@ -22,6 +22,8 @@ import { Icon } from "./Icon";
 import { ItemView, type Corner } from "./ItemView";
 import { Tip } from "./Menu";
 import { Toolbar } from "./Toolbar";
+import { snapMove, snapResize, type Guide } from "./snap";
+import { SnapGuides } from "./SnapGuides";
 
 export const CARD_DRAG = "application/x-banyan-card";
 export const BOARD_DRAG = "application/x-banyan-board";
@@ -59,8 +61,8 @@ const DEFAULT_SIZE: Record<BoxItem["type"], { w: number; h: number | null }> = {
 type Drag =
   | { kind: "pan"; start: Point; cam: Camera }
   | { kind: "marquee"; start: Point; now: Point; base: Set<string> }
-  | { kind: "move"; start: Point; ids: string[]; dx: number; dy: number; moved: boolean }
-  | { kind: "resize"; id: string; corner: Corner; start: Point; rect: Rect; dx: number; dy: number }
+  | { kind: "move"; start: Point; ids: string[]; dx: number; dy: number; moved: boolean; base: Rect; others: Rect[]; guides: Guide[] }
+  | { kind: "resize"; id: string; corner: Corner; start: Point; rect: Rect; cur: Rect; others: Rect[]; guides: Guide[] }
   | { kind: "connect"; from: string; now: Point };
 
 let clipboard: A.Clip | null = null;
@@ -121,7 +123,7 @@ export function Canvas() {
         x += d.dx;
         y += d.dy;
       }
-      if (d?.kind === "resize" && d.id === it.id) return resized(d.rect, d.corner, d.dx, d.dy);
+      if (d?.kind === "resize" && d.id === it.id) return d.cur;
       return { x, y, w, h };
     },
     [heights, drag],
@@ -274,6 +276,14 @@ export function Canvas() {
     return [...out];
   };
 
+  /** 可以對齊的框：畫面內看得到、不在拖曳中的物件（輔助對齊） */
+  const snapTargets = (exclude: Set<string>): Rect[] => {
+    const { w, h } = viewSize();
+    const c = camRef.current;
+    const view = { x: -c.x / c.z, y: -c.y / c.z, w: w / c.z, h: h / c.z };
+    return boxes.filter((b) => !exclude.has(b.id)).map(rectOf).filter((r) => intersects(view, r));
+  };
+
   const onItemDown = (e: React.PointerEvent, id: string) => {
     if (e.button === 1 || space) return onBackgroundDown(e);
     if (e.button !== 0 || editing === id) return;
@@ -294,7 +304,10 @@ export function Canvas() {
     if (!moving.length || !sel.has(id)) return;
     store.undo.stopCapturing();
     A.bringToFront(store, boardId, moving);
-    setDrag({ kind: "move", start: worldPoint(e), ids: withSectionContents(moving), dx: 0, dy: 0, moved: false });
+    const ids = withSectionContents(moving);
+    const base = bounds(ids.map((i) => rectOf(items[i] as BoxItem)))!;
+    const others = snapTargets(new Set(ids));
+    setDrag({ kind: "move", start: worldPoint(e), ids, dx: 0, dy: 0, moved: false, base, others, guides: [] });
   };
 
   const onResizeDown = (e: React.PointerEvent, id: string, corner: Corner) => {
@@ -302,7 +315,8 @@ export function Canvas() {
     const it = items[id];
     if (!it || !isBox(it)) return;
     capture(e);
-    setDrag({ kind: "resize", id, corner, start: worldPoint(e), rect: rectOf(it), dx: 0, dy: 0 });
+    const rect = rectOf(it);
+    setDrag({ kind: "resize", id, corner, start: worldPoint(e), rect, cur: rect, others: snapTargets(new Set([id])), guides: [] });
   };
 
   const onConnectDown = (e: React.PointerEvent, id: string) => {
@@ -330,11 +344,25 @@ export function Canvas() {
       setSelection(sel);
       setDrag({ ...d, now: p });
     } else if (d.kind === "move") {
-      const dx = p.x - d.start.x;
-      const dy = p.y - d.start.y;
-      setDrag({ ...d, dx, dy, moved: d.moved || Math.hypot(dx, dy) * cam.z > 3 });
+      let dx = p.x - d.start.x;
+      let dy = p.y - d.start.y;
+      const moved = d.moved || Math.hypot(dx, dy) * cam.z > 3;
+      let guides: Guide[] = [];
+      // 按住 ⌘／Ctrl 暫時不吸附
+      if (moved && !(e.metaKey || e.ctrlKey)) {
+        const s = snapMove({ ...d.base, x: d.base.x + dx, y: d.base.y + dy }, d.others, { zoom: cam.z });
+        dx += s.dx;
+        dy += s.dy;
+        guides = s.guides;
+      }
+      setDrag({ ...d, dx, dy, moved, guides });
     } else if (d.kind === "resize") {
-      setDrag({ ...d, dx: p.x - d.start.x, dy: p.y - d.start.y });
+      const raw = resized(d.rect, d.corner, p.x - d.start.x, p.y - d.start.y);
+      if (e.metaKey || e.ctrlKey) setDrag({ ...d, cur: raw, guides: [] });
+      else {
+        const s = snapResize(raw, d.corner, d.others, { zoom: cam.z, minW: MIN_W, minH: MIN_H });
+        setDrag({ ...d, cur: s.rect, guides: s.guides });
+      }
     } else if (d.kind === "connect") {
       setDrag({ ...d, now: p });
     }
@@ -354,8 +382,9 @@ export function Canvas() {
       store.undo.stopCapturing();
     } else if (d.kind === "resize") {
       const it = items[d.id];
-      if (it && isBox(it) && (d.dx || d.dy)) {
-        A.updateItem(store, boardId, d.id, resized(d.rect, d.corner, d.dx, d.dy));
+      const { cur, rect } = d;
+      if (it && isBox(it) && (cur.x !== rect.x || cur.y !== rect.y || cur.w !== rect.w || cur.h !== rect.h)) {
+        A.updateItem(store, boardId, d.id, cur);
         store.undo.stopCapturing();
       }
     } else if (d.kind === "connect") {
@@ -634,6 +663,9 @@ export function Canvas() {
           <div className="marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />
         )}
       </div>
+      {(drag?.kind === "move" || drag?.kind === "resize") && (
+        <SnapGuides guides={drag.guides} toScreen={(p) => ({ x: p.x * cam.z + cam.x, y: p.y * cam.z + cam.y })} />
+      )}
       {boxes.length === 0 && !drag && (
         <EmptyState onNewCard={() => placeAtCenter("card")} onLibrary={() => app.setLibOpen(true)} />
       )}

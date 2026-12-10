@@ -67,6 +67,7 @@ export function App({ store }: { store: Store }) {
 
   const openBoard = useCallback<AppState["openBoard"]>(
     (id, opts) => {
+      setFocus(null);
       if (id !== boardId) {
         setPage({ kind: "board", id });
         setSelection(new Set());
@@ -79,6 +80,7 @@ export function App({ store }: { store: Store }) {
   );
 
   const openPage = useCallback((kind: "boards" | "cards") => {
+    setFocus(null);
     setPage({ kind });
     setSelection(new Set());
     setOpenCardRaw(null);
@@ -87,7 +89,10 @@ export function App({ store }: { store: Store }) {
   const setOpenCard = useCallback(
     (id: string | null) => {
       setOpenCardRaw(id);
-      if (id) touchRecent({ kind: "card", id });
+      if (id) {
+        setFocus(null);
+        touchRecent({ kind: "card", id });
+      }
     },
     [touchRecent],
   );
@@ -198,6 +203,14 @@ export function App({ store }: { store: Store }) {
             })),
           ];
 
+  // 專注編輯時導航列多一段卡片標題；點前面打開它的那一段等於返回（spec「專注編輯畫面」）
+  const focused = focus && snap.cards[focus.cardId] ? focus : null;
+  if (focused) {
+    const last = crumbs[crumbs.length - 1];
+    last.go = closeFocus;
+    crumbs.push({ label: snap.cards[focused.cardId].title || "未命名卡片", icon: "card" });
+  }
+
   return (
     <AppCtx.Provider value={state}>
       <div className="app">
@@ -215,7 +228,7 @@ export function App({ store }: { store: Store }) {
                 return (
                   <span key={i} className="crumb-wrap">
                     {i > 0 && <span className="crumb-sep">/</span>}
-                    {last && page.kind === "board" ? (
+                    {last && page.kind === "board" && !focused ? (
                       <BoardNameCrumb
                         key={page.id}
                         store={store}
@@ -255,24 +268,25 @@ export function App({ store }: { store: Store }) {
             )}
           </header>
           {page.kind === "board" ? <Canvas /> : page.kind === "boards" ? <BoardsPage /> : <CardsPage />}
+          {/* 專注畫面只佔滿導航列下面的區域，蓋住畫布或卡片庫頁；右欄收起（方案 A，設計圖 16a） */}
+          {focused && (
+            <CardFocus
+              cardId={focused.cardId}
+              backLabel={
+                focused.from.kind === "board"
+                  ? snap.boards[focused.from.id]?.title || "未命名白板"
+                  : focused.from.kind === "cards"
+                    ? "卡片庫"
+                    : "白板"
+              }
+            />
+          )}
           {toastMsg && <div className="toast">{toastMsg}</div>}
         </main>
-        {page.kind === "board" ? (
+        {focused ? null : page.kind === "board" ? (
           <LibraryColumn />
         ) : (
           openCard && snap.cards[openCard] && <CardPanel cardId={openCard} />
-        )}
-        {focus && snap.cards[focus.cardId] && (
-          <CardFocus
-            cardId={focus.cardId}
-            backLabel={
-              focus.from.kind === "board"
-                ? snap.boards[focus.from.id]?.title || "未命名白板"
-                : focus.from.kind === "cards"
-                  ? "卡片庫"
-                  : "白板"
-            }
-          />
         )}
         {dialog && (
           <ConfirmDialog
