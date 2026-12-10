@@ -35,7 +35,7 @@ export interface AppState {
   page: Page;
   /** 目前打開的白板；不在白板上時是空字串 */
   boardId: string;
-  openBoard(id: string, opts?: { focusCard?: string }): void;
+  openBoard(id: string, opts?: { focusCard?: string; focusItem?: string }): void;
   openPage(kind: "boards" | "cards"): void;
   selection: Set<string>;
   setSelection(s: Set<string>): void;
@@ -44,7 +44,10 @@ export interface AppState {
   /** 專注編輯畫面打開的卡片（設計圖 16） */
   focusCard: string | null;
   openFocus(cardId: string): void;
+  /** 返回：點連結過來的先回到上一張卡片，最後才離開專注畫面 */
   closeFocus(): void;
+  /** 打開 @ 連結的卡片：專注編輯中就換成那張，否則開在卡片面板 */
+  openLink(cardId: string): void;
   tool: Tool;
   setTool(t: Tool): void;
   /** 白板上的卡片庫右欄是否展開 */

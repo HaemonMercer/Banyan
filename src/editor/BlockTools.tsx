@@ -1,7 +1,7 @@
 // 區塊把手、拖曳、區塊選單與斜線選單（spec「第二步：區塊把手、拖曳與斜線命令」，設計圖 23–23f）。
 // 全部畫在 body 上（position: fixed），不會被捲動區域切掉，在白板上也不跟著縮放。
 import type { Editor } from "@tiptap/core";
-import { TextSelection } from "@tiptap/pm/state";
+import { TextSelection, type PluginKey } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -23,7 +23,7 @@ import {
   type Block,
   type BlockKind,
 } from "./blocks";
-import { blockUiKey, slashKey, type SlashKeys } from "./blockUi";
+import { blockUiKey, slashKey, type SlashKeys, type TriggerState } from "./blockUi";
 
 // ── 區塊類型（斜線選單與「轉換成」共用） ──
 
@@ -497,39 +497,78 @@ function BlockMenu({ editor, pos, x, y, onClose }: { editor: Editor; pos: number
 
 // ── 斜線選單 ──
 
-export function SlashMenu({ editor, keys }: { editor: Editor; keys: SlashKeys }) {
+/** 斜線選單與 @ 選單共用：跟著編輯器的狀態打開關掉、放在觸發字元下面、鍵盤操作 */
+export function useTriggerMenu<T>(
+  editor: Editor,
+  key: PluginKey<TriggerState | null>,
+  keys: SlashKeys,
+  itemsOf: (query: string) => T[],
+  apply: (item: T, state: TriggerState) => void,
+) {
   const view = editor.view;
-  const [slash, setSlash] = useState(() => slashKey.getState(view.state) ?? null);
+  const [state, setState] = useState(() => key.getState(view.state) ?? null);
   const [active, setActive] = useState(0);
   const ref = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
 
   useEffect(() => {
-    const on = () => setSlash(view.isDestroyed ? null : (slashKey.getState(view.state) ?? null));
+    const on = () => setState(view.isDestroyed ? null : (key.getState(view.state) ?? null));
     editor.on("transaction", on);
     return () => {
       editor.off("transaction", on);
     };
-  }, [editor, view]);
+  }, [editor, view, key]);
 
-  const items = slash ? filterKinds(slash.query) : [];
-  useEffect(() => setActive(0), [slash?.query]);
+  const items = state ? itemsOf(state.query) : [];
+  useEffect(() => setActive(0), [state?.query]);
 
   useLayoutEffect(() => {
-    if (!slash) return setPlace(null);
-    const c = view.coordsAtPos(slash.from);
+    if (!state) return setPlace(null);
+    const c = view.coordsAtPos(state.from);
     const h = ref.current?.offsetHeight ?? 0;
+    const left = Math.max(8, Math.min(c.left, window.innerWidth - (ref.current?.offsetWidth ?? 0) - 8));
     const below = c.bottom + 6;
-    setPlace({ left: c.left, top: below + h > window.innerHeight - 8 ? Math.max(8, c.top - h - 6) : below });
-  }, [slash, items.length, view]);
+    setPlace({ left, top: below + h > window.innerHeight - 8 ? Math.max(8, c.top - h - 6) : below });
+  }, [state, items.length, view]);
 
   useEffect(() => {
     ref.current?.querySelector(".on")?.scrollIntoView({ block: "nearest" });
   }, [active]);
 
-  const apply = (k: Kind) => {
-    const s = slashKey.getState(view.state);
-    if (!s) return;
+  const close = () => view.dispatch(view.state.tr.setMeta(key, { close: true }));
+  const pick = (item: T) => {
+    const now = key.getState(view.state);
+    if (now) apply(item, now);
+  };
+
+  keys.current = (e) => {
+    if (e.isComposing) return false;
+    if (e.key === "Escape") {
+      // 只關選單，不讓外面收到 Esc 而離開編輯（ProseMirror 對所有 Esc 都會 preventDefault，外面不能靠 defaultPrevented 判斷）
+      e.stopPropagation();
+      close();
+      return true;
+    }
+    if (!items.length) return false;
+    if (e.key === "ArrowDown") return setActive((a) => (a + 1) % items.length), true;
+    if (e.key === "ArrowUp") return setActive((a) => (a - 1 + items.length) % items.length), true;
+    if (e.key === "Enter" || e.key === "Tab") return pick(items[Math.min(active, items.length - 1)]), true;
+    return false;
+  };
+
+  const box = {
+    className: "float slash-menu",
+    ref,
+    style: place ? { left: place.left, top: place.top } : { visibility: "hidden" as const },
+    onPointerDown: (e: React.PointerEvent) => e.preventDefault(),
+    onMouseDown: (e: React.MouseEvent) => e.preventDefault(),
+  };
+  return { state, items, active, setActive, pick, close, box };
+}
+
+export function SlashMenu({ editor, keys }: { editor: Editor; keys: SlashKeys }) {
+  const view = editor.view;
+  const apply = (k: Kind, s: TriggerState) => {
     const tr = view.state.tr.delete(s.from, view.state.selection.head).setMeta(slashKey, { close: true });
     view.dispatch(tr);
     const state = view.state;
@@ -563,34 +602,15 @@ export function SlashMenu({ editor, keys }: { editor: Editor; keys: SlashKeys })
     if (nb) convertBlock(editor, nb, k.kind);
   };
 
-  keys.current = (e) => {
-    if (e.isComposing) return false;
-    if (e.key === "Escape") {
-      // 只關選單，不讓外面收到 Esc 而離開編輯（ProseMirror 對所有 Esc 都會 preventDefault，外面不能靠 defaultPrevented 判斷）
-      e.stopPropagation();
-      view.dispatch(view.state.tr.setMeta(slashKey, { close: true }));
-      return true;
-    }
-    if (!items.length) return false;
-    if (e.key === "ArrowDown") return setActive((a) => (a + 1) % items.length), true;
-    if (e.key === "ArrowUp") return setActive((a) => (a - 1 + items.length) % items.length), true;
-    if (e.key === "Enter" || e.key === "Tab") return apply(items[Math.min(active, items.length - 1)]), true;
-    return false;
-  };
-
-  if (!slash) return null;
+  const { state, items, active, setActive, pick, box } = useTriggerMenu(editor, slashKey, keys, filterKinds, apply);
+  if (!state) return null;
   return createPortal(
-    <div
-      className="float slash-menu"
-      ref={ref}
-      style={place ? { left: place.left, top: place.top } : { visibility: "hidden" }}
-      onPointerDown={(e) => e.preventDefault()}
-    >
+    <div {...box}>
       {items.length ? (
         <>
           <div className="menu-label">基本區塊</div>
           {items.map((k, i) => (
-            <button key={k.kind} className={i === active ? "on" : ""} onMouseEnter={() => setActive(i)} onClick={() => apply(k)}>
+            <button key={k.kind} className={i === active ? "on" : ""} onMouseEnter={() => setActive(i)} onClick={() => pick(k)}>
               <Glyph k={k} />
               <span className="grow">{k.label}</span>
               {k.md && <span className="md-hint">{k.md}</span>}

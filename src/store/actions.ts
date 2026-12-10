@@ -1,6 +1,6 @@
 // 所有修改資料的操作。每個操作都是一個 Yjs transaction，可以整筆復原。
 import * as Y from "yjs";
-import { fragmentFromJSON, fragmentFromMarkdown, fragmentToJSON, markdownToJSON, NEW_CARD, writeFragment } from "../editor/markdown";
+import { fragmentFromJSON, fragmentFromMarkdown, fragmentToJSON, markdownToJSON, mentionOf, NEW_CARD, writeFragment } from "../editor/markdown";
 import { UNTRACKED, type Store } from "./doc";
 import type { BoxItem, Color, EdgeItem, Item } from "./model";
 
@@ -240,6 +240,44 @@ export function createCard(s: Store, body?: string | Y.XmlFragment): string {
     s.cards.set(id, m);
   });
   return id;
+}
+
+/** 新增一張以這段文字為名字的卡片（打 @ 時用）；文字原樣當名字，不當 Markdown 解讀 */
+export function createNamedCard(s: Store, name: string): string {
+  const id = uid();
+  s.undo.stopCapturing();
+  s.transact(() => {
+    const m = new Y.Map<unknown>();
+    const head = { type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: name }] };
+    m.set("body", fragmentFromJSON({ type: "doc", content: [head] }));
+    m.set("createdAt", now());
+    m.set("updatedAt", now());
+    s.cards.set(id, m);
+  });
+  return id;
+}
+
+/** 連到某張卡片的地方：別張卡片的內文，或白板上的文字物件 */
+export interface Backlink {
+  /** 卡片 id，或文字物件的 id */
+  id: string;
+  /** 文字物件在哪個白板；卡片是 null */
+  boardId: string | null;
+  /** 提到它的那一段 */
+  text: string;
+  updatedAt: number;
+}
+
+/** 反向連結：從所有內文算出來，最近改過的在前面 */
+export function backlinksOf(s: Store, cardId: string): Backlink[] {
+  const out: Backlink[] = [];
+  const add = (frag: unknown, id: string, boardId: string | null, updatedAt: unknown) => {
+    const text = frag instanceof Y.XmlFragment ? mentionOf(frag, cardId) : null;
+    if (text !== null) out.push({ id, boardId, text, updatedAt: (updatedAt as number) ?? 0 });
+  };
+  s.cards.forEach((m, id) => id !== cardId && add(m.get("body"), id, null, m.get("updatedAt")));
+  s.boards.forEach((b, bid) => itemsOf(s, bid)?.forEach((m, id) => m.get("type") === "text" && add(m.get("doc"), id, bid, b.get("updatedAt"))));
+  return out.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 /** 卡片的內文（給編輯器綁定）。舊資料還沒搬移時是 undefined。 */

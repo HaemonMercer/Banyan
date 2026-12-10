@@ -1,4 +1,4 @@
-// 編輯器裡跟區塊操作有關的外掛：拖曳／選單時區塊的樣子、鍵盤移動與複製、斜線命令的狀態。
+// 編輯器裡跟區塊操作有關的外掛：拖曳／選單時區塊的樣子、鍵盤移動與複製、斜線命令與 @ 的狀態。
 import { Extension } from "@tiptap/core";
 import { Plugin, PluginKey, TextSelection, type EditorState } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
@@ -19,19 +19,42 @@ const mapPos = (p: number | null, tr: { mapping: { mapResult(p: number, a: numbe
   return r.deleted ? null : r.pos;
 };
 
-// ── 斜線命令 ──
+// ── 打一個字元叫出選單：斜線命令（/）與雙向連結（@） ──
 
-export interface SlashState {
-  /** 「/」的位置 */
+export interface TriggerState {
+  /** 觸發字元的位置 */
   from: number;
-  /** 「/」後面打的字 */
+  /** 觸發字元後面打的字 */
   query: string;
 }
-export const slashKey = new PluginKey<SlashState | null>("banyanSlash");
+export const slashKey = new PluginKey<TriggerState | null>("banyanSlash");
+export const mentionKey = new PluginKey<TriggerState | null>("banyanMention");
 
-const SLASH = new Set(["/", "／"]);
-// 「/」前面可以是行首、空白或標點
-const OPENER = /^$|[\s\p{P}]$/u;
+interface Trigger {
+  key: PluginKey<TriggerState | null>;
+  /** 另一個選單開著時不打開 */
+  other: PluginKey<TriggerState | null>;
+  chars: Set<string>;
+  /** 觸發字元前面的文字要符合 */
+  opener: RegExp;
+  /** 打的字變成這樣就關掉 */
+  closer: RegExp;
+}
+
+const SLASH: Trigger = {
+  key: slashKey,
+  other: mentionKey,
+  chars: new Set(["/", "／"]),
+  opener: /^$|[\s\p{P}]$/u, // 行首、空白或標點後面
+  closer: /\s/,
+};
+const MENTION: Trigger = {
+  key: mentionKey,
+  other: slashKey,
+  chars: new Set(["@", "＠"]),
+  opener: /(^|[^A-Za-z0-9])$/, // 英文字母和數字後面不打開，免得打 email 時跳出來
+  closer: /^\s/, // 名字可以含空白
+};
 
 function inCode(state: EditorState, pos: number) {
   const $ = state.doc.resolve(pos);
@@ -39,12 +62,50 @@ function inCode(state: EditorState, pos: number) {
   return $.marks().some((m) => m.type.name === "code");
 }
 
-/** 斜線選單的鍵盤處理（由畫面提供） */
+function triggerPlugin({ key, other, chars, opener, closer }: Trigger, keys: SlashKeys) {
+  return new Plugin<TriggerState | null>({
+    key,
+    state: {
+      init: () => null,
+      apply(tr, prev, old, state) {
+        const meta = tr.getMeta(key) as { close?: true; open?: number } | undefined;
+        if (meta?.close) return null;
+        const sel = state.selection;
+        let from: number | null = meta?.open ?? (prev ? tr.mapping.map(prev.from) : null);
+        // 剛打了一個觸發字元，而且不在程式碼裡
+        if (from == null && tr.docChanged && sel.empty && !tr.getMeta(ySyncPluginKey) && !other.getState(old)) {
+          const $ = sel.$head;
+          const before = $.parent.textBetween(0, $.parentOffset, "\n", "\n");
+          const typed = tr.steps.length === 1 && (tr.steps[0].toJSON() as { slice?: { content?: { text?: string }[] } }).slice?.content;
+          const one = typed && typed.length === 1 && typed[0].text;
+          if (one && chars.has(one) && chars.has(before.slice(-1)) && opener.test(before.slice(0, -1)) && !inCode(state, sel.head - 1)) {
+            from = sel.head - 1;
+          }
+        }
+        if (from == null) return null;
+        if (!sel.empty || sel.head <= from) return null;
+        const $from = state.doc.resolve(from);
+        if ($from.parent !== sel.$head.parent) return null;
+        const text = state.doc.textBetween(from, sel.head, "\n", "\n");
+        if (!chars.has(text[0]) || closer.test(text.slice(1)) || text.includes("\n")) return null;
+        return { from, query: text.slice(1) };
+      },
+    },
+    props: {
+      handleKeyDown(view, event) {
+        if (!key.getState(view.state)) return false;
+        return keys.current?.(event) ?? false;
+      },
+    },
+  });
+}
+
+/** 斜線、@ 選單的鍵盤處理（由畫面提供） */
 export interface SlashKeys {
   current: ((e: KeyboardEvent) => boolean) | null;
 }
 
-export function createBlockUi(slashKeys: SlashKeys) {
+export function createBlockUi(slashKeys: SlashKeys, mentionKeys: SlashKeys) {
   return Extension.create({
     name: "banyanBlockUi",
     priority: 1100, // 斜線選單開著時，Enter、↑↓ 要比其他按鍵處理先拿到
@@ -99,44 +160,9 @@ export function createBlockUi(slashKeys: SlashKeys) {
             },
           },
         }),
-        new Plugin<SlashState | null>({
-          key: slashKey,
-          state: {
-            init: () => null,
-            apply(tr, prev, _old, state) {
-              const meta = tr.getMeta(slashKey) as { close?: true; open?: number } | undefined;
-              if (meta?.close) return null;
-              const sel = state.selection;
-              let from: number | null = meta?.open ?? (prev ? tr.mapping.map(prev.from) : null);
-              // 剛打了一個「/」：在行首、空白或標點後面，而且不在程式碼裡
-              if (from == null && tr.docChanged && sel.empty && !tr.getMeta(ySyncPluginKey)) {
-                const $ = sel.$head;
-                const before = $.parent.textBetween(0, $.parentOffset, "\n", "\n");
-                const typed = tr.steps.length === 1 && (tr.steps[0].toJSON() as { slice?: { content?: { text?: string }[] } }).slice?.content;
-                const one = typed && typed.length === 1 && typed[0].text;
-                if (one && SLASH.has(one) && SLASH.has(before.slice(-1)) && OPENER.test(before.slice(0, -1)) && !inCode(state, sel.head - 1)) {
-                  from = sel.head - 1;
-                }
-              }
-              if (from == null) return null;
-              if (!sel.empty || sel.head <= from) return null;
-              const $from = state.doc.resolve(from);
-              if ($from.parent !== sel.$head.parent) return null;
-              const text = state.doc.textBetween(from, sel.head, "\n", "\n");
-              if (!SLASH.has(text[0]) || /\s/.test(text)) return null;
-              return { from, query: text.slice(1) };
-            },
-          },
-          props: {
-            handleKeyDown(view, event) {
-              if (!slashKey.getState(view.state)) return false;
-              return slashKeys.current?.(event) ?? false;
-            },
-          },
-        }),
+        triggerPlugin(SLASH, slashKeys),
+        triggerPlugin(MENTION, mentionKeys),
       ];
     },
   });
 }
-
-export const closeSlash = (state: EditorState) => state.tr.setMeta(slashKey, { close: true });

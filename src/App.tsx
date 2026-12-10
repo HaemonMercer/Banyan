@@ -44,10 +44,10 @@ export function App({ store }: { store: Store }) {
   const [dialog, setDialog] = useState<{ opts: ConfirmOpts; resolve(ok: boolean): void } | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
-  const [focus, setFocus] = useState<{ cardId: string; from: Page } | null>(null);
+  const [focus, setFocus] = useState<{ cardId: string; from: Page; trail: string[] } | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const canvas = useRef<CanvasApi | null>(null);
-  const pendingFocus = useRef<string | null>(null);
+  const pendingFocus = useRef<{ card?: string; item?: string } | null>(null);
 
   const boardId = page.kind === "board" ? page.id : "";
 
@@ -74,7 +74,7 @@ export function App({ store }: { store: Store }) {
         setTool("select");
       }
       touchRecent({ kind: "board", id });
-      pendingFocus.current = opts?.focusCard ?? null;
+      pendingFocus.current = opts ? { card: opts.focusCard, item: opts.focusItem } : null;
     },
     [boardId, touchRecent],
   );
@@ -99,19 +99,38 @@ export function App({ store }: { store: Store }) {
 
   const openFocus = useCallback(
     (cardId: string) => {
-      setFocus({ cardId, from: page });
+      setFocus({ cardId, from: page, trail: [] });
       touchRecent({ kind: "card", id: cardId });
     },
     [page, touchRecent],
   );
 
   // 離開專注畫面：回到原本的白板時移到這張卡片並閃一下
-  const closeFocus = useCallback(() => {
+  const exitFocus = useCallback(() => {
     setFocus((f) => {
-      if (f && f.from.kind === "board") pendingFocus.current = f.cardId;
+      if (f && f.from.kind === "board") pendingFocus.current = { card: f.trail[0] ?? f.cardId };
       return null;
     });
   }, []);
+
+  // 返回：從連結點過來的，先回到上一張（中途被刪掉的跳過）
+  const trail = focus?.trail.filter((id) => snap.cards[id]) ?? [];
+  const prevCard = trail[trail.length - 1];
+  const closeFocus = useCallback(() => {
+    if (prevCard) setFocus((f) => f && { ...f, cardId: prevCard, trail: f.trail.slice(0, f.trail.lastIndexOf(prevCard)) });
+    else exitFocus();
+  }, [prevCard, exitFocus]);
+
+  const openLink = useCallback(
+    (id: string) => {
+      if (!store.cards.has(id)) return;
+      if (!focus) return setOpenCard(id);
+      if (id === focus.cardId) return;
+      setFocus({ ...focus, cardId: id, trail: [...focus.trail, focus.cardId] });
+      touchRecent({ kind: "card", id });
+    },
+    [focus, setOpenCard, store, touchRecent],
+  );
 
   const setLibOpen = useCallback((v: boolean) => {
     setLibOpenRaw(v);
@@ -136,9 +155,9 @@ export function App({ store }: { store: Store }) {
 
   // 從卡片面板跳到某個白板時，畫面移到那張卡片
   useEffect(() => {
-    const cardId = pendingFocus.current;
-    if (!cardId || !boardId) return;
-    const id = A.findCardItem(store, boardId, cardId);
+    const want = pendingFocus.current;
+    if (!want || !boardId) return;
+    const id = want.item ?? (want.card ? A.findCardItem(store, boardId, want.card) : null);
     pendingFocus.current = null;
     if (id) requestAnimationFrame(() => canvas.current?.focusItem(id));
   });
@@ -182,10 +201,10 @@ export function App({ store }: { store: Store }) {
   const state = useMemo<AppState>(
     () => ({
       store, page, boardId, openBoard, openPage, selection, setSelection, openCard, setOpenCard, tool, setTool,
-      focusCard: focus?.cardId ?? null, openFocus, closeFocus,
+      focusCard: focus?.cardId ?? null, openFocus, closeFocus, openLink,
       libOpen, setLibOpen, recent: recentAlive, forgetRecent, confirm, toast, canvas,
     }),
-    [store, page, boardId, openBoard, openPage, selection, openCard, setOpenCard, tool, focus, openFocus, closeFocus, libOpen, setLibOpen, recentAlive, forgetRecent, confirm, toast],
+    [store, page, boardId, openBoard, openPage, selection, openCard, setOpenCard, tool, focus, openFocus, closeFocus, openLink, libOpen, setLibOpen, recentAlive, forgetRecent, confirm, toast],
   );
 
   if (page.kind === "board" && !snap.boards[page.id]) return null;
@@ -208,7 +227,7 @@ export function App({ store }: { store: Store }) {
   const focused = focus && snap.cards[focus.cardId] ? focus : null;
   if (focused) {
     const last = crumbs[crumbs.length - 1];
-    last.go = closeFocus;
+    last.go = exitFocus;
     crumbs.push({ label: snap.cards[focused.cardId].name || "未命名卡片", icon: "card" });
   }
 
@@ -272,9 +291,12 @@ export function App({ store }: { store: Store }) {
           {/* 專注畫面只佔滿導航列下面的區域，蓋住畫布或卡片庫頁；右欄收起（方案 A，設計圖 16a） */}
           {focused && (
             <CardFocus
+              key={focused.cardId}
               cardId={focused.cardId}
               backLabel={
-                focused.from.kind === "board"
+                prevCard
+                  ? snap.cards[prevCard].name || "未命名卡片"
+                  : focused.from.kind === "board"
                   ? snap.boards[focused.from.id]?.title || "未命名白板"
                   : focused.from.kind === "cards"
                     ? "卡片庫"

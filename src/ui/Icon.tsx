@@ -45,6 +45,10 @@ const PATHS = {
 
 export type IconName = keyof typeof PATHS;
 
+/** 圖示的 SVG 原始碼，大小跟著文字（給不是 React 畫的地方用，例如內文裡的連結） */
+export const iconSvg = (name: IconName) =>
+  `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PATHS[name]}</svg>`;
+
 export function Icon({ name, size = 18, className }: { name: IconName; size?: number; className?: string }) {
   return (
     <svg

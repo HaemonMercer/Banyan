@@ -1,6 +1,6 @@
 // 卡片面板（設計圖 02、11b、12c）與專注編輯畫面（設計圖 16）：像打開一頁筆記，大標題、寬鬆的內文；上方是「出現在」哪些白板。
 // 在卡片庫頁是右側面板（可以關閉、放寬）；在白板上放在卡片庫右欄裡，上方是「← 卡片庫」。
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import * as A from "../store/actions";
 import { useApp, useSnapshot, type AppState } from "./app-state";
 import { RichEditor } from "../editor/RichEditor";
@@ -10,11 +10,13 @@ import { MoreMenu, Tip } from "./Menu";
 /** 刪除卡片前提示它出現在幾個白板上 */
 export async function confirmDeleteCard(app: Pick<AppState, "store" | "confirm">, cardId: string): Promise<boolean> {
   const { store } = app;
-  const title = (store.cards.get(cardId)?.get("title") as string) || "未命名卡片";
+  const title = store.getSnapshot().cards[cardId]?.name || "未命名卡片";
   const n = A.boardsWithCard(store, cardId).length;
+  const links = A.backlinksOf(store, cardId).length;
   const ok = await app.confirm({
     title: `永久刪除卡片「${title}」？`,
     body: n ? `它出現在 ${n} 個白板上，會從這些白板一起移除。` : "它不在任何白板上。",
+    detail: links ? `有 ${links} 個地方連到它。` : undefined,
     note: "刪除後可以用 ⌘Z 復原。",
     confirmLabel: "刪除",
     danger: true,
@@ -25,11 +27,12 @@ export async function confirmDeleteCard(app: Pick<AppState, "store" | "confirm">
   return true;
 }
 
-/** 卡片內容：「出現在」、標題、內文。右側面板和專注編輯畫面共用。 */
+/** 卡片內容：「出現在」、內文、反向連結。右側面板和專注編輯畫面共用。 */
 function CardBody({ cardId, autoFocus }: { cardId: string; autoFocus?: boolean }) {
   const { store, openBoard, closeFocus, focusCard } = useApp();
   const snap = useSnapshot(store);
   const card = snap.cards[cardId];
+  const links = useMemo(() => A.backlinksOf(store, cardId), [store, snap, cardId]);
   if (!card) return null;
   const body = A.cardBody(store, cardId);
   const boards = A.boardsWithCard(store, cardId).map((id) => snap.boards[id]).filter(Boolean);
@@ -54,9 +57,32 @@ function CardBody({ cardId, autoFocus }: { cardId: string; autoFocus?: boolean }
       )}
       {/* 沒有另外的標題欄：內容的第一個標題就是名字，用大字顯示（設計圖 22b） */}
       {body && (
-        <RichEditor key={cardId} fragment={body} className="panel-text" autoFocus={autoFocus} onChange={() => A.touchCard(store, cardId)} />
+        <div className={`card-doc${links.length ? " linked" : ""}`}>
+          <RichEditor key={cardId} fragment={body} className="panel-text" autoFocus={autoFocus} onChange={() => A.touchCard(store, cardId)} />
+        </div>
       )}
+      {links.length > 0 && <Backlinks links={links} />}
     </>
+  );
+}
+
+/** 反向連結：哪些地方連到這張卡片（spec「雙向連結（@）」，設計圖 25c） */
+function Backlinks({ links }: { links: A.Backlink[] }) {
+  const { store, openLink, openBoard } = useApp();
+  const snap = useSnapshot(store);
+  return (
+    <section className="backlinks">
+      <h4>
+        反向連結<span>{links.length}</span>
+      </h4>
+      {links.map((l) => (
+        <button key={l.id} onClick={() => (l.boardId ? openBoard(l.boardId, { focusItem: l.id }) : openLink(l.id))}>
+          <Icon name={l.boardId ? "board" : "card"} size={16} />
+          <span className="bl-name">{l.boardId ? snap.boards[l.boardId]?.title || "未命名白板" : snap.cards[l.id]?.name || "未命名卡片"}</span>
+          <span className="bl-text">{l.text}</span>
+        </button>
+      ))}
+    </section>
   );
 }
 
@@ -106,7 +132,7 @@ export function CardPanel({ cardId, inColumn }: { cardId: string; inColumn?: boo
           </button>
         </Tip>
       </div>
-      <div className="panel-body">
+      <div className="panel-body" key={cardId}>
         <CardBody cardId={cardId} />
       </div>
     </aside>

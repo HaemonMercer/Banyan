@@ -3,6 +3,7 @@ import { getSchema, type JSONContent } from "@tiptap/core";
 import { MarkdownManager } from "@tiptap/markdown";
 import { prosemirrorJSONToYXmlFragment, yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
+import { CARD_LINK } from "./cardLink";
 import { syntaxExtensions } from "./extensions";
 
 export const schema = getSchema(syntaxExtensions);
@@ -38,8 +39,13 @@ export function markdownToJSON(text: string): JSONContent {
   return doc.content?.length ? doc : EMPTY;
 }
 
-export function jsonToMarkdown(doc: JSONContent): string {
-  return md().serialize(doc);
+/** 連結寫成「@名字」；doc 是資料所在的 Yjs 文件，用來查名字 */
+export function jsonToMarkdown(json: JSONContent, doc: Y.Doc | null = null): string {
+  const plain = (n: JSONContent): JSONContent => {
+    if (n.type === CARD_LINK) return { type: "text", text: `@${linkName(linkTarget(doc, n.attrs?.id))}`, marks: n.marks };
+    return n.content ? { ...n, content: n.content.map(plain) } : n;
+  };
+  return md().serialize(plain(json));
 }
 
 /** 新建一個裝好 Markdown 內容的 Yjs 文件片段（還沒放進文件，放進 Y.Map 時才生效） */
@@ -68,39 +74,98 @@ export function writeFragment(frag: Y.XmlFragment, json: JSONContent) {
 /** 新卡片的內容：一個空的標題 1，游標放進去打字就是名字 */
 export const NEW_CARD: JSONContent = { type: "doc", content: [{ type: "heading", attrs: { level: 1 } }] };
 
-/** 一個區塊（段落、標題、清單…）的純文字，每行一個元素 */
-function blockLines(el: Y.XmlElement): string[] {
-  const lines: string[] = [];
-  const walk = (e: Y.XmlElement) => {
-    let line = "";
+/** 一段文字（段落、標題、清單項目裡的段落…），連結已經換成對方的名字 */
+interface Para {
+  /** 在文件最外層的標題裡 */
+  heading: boolean;
+  text: string;
+  /** 這一段連到的卡片 */
+  links: string[];
+}
+
+/** 把內文拆成一段一段；depth 是第幾層（名字裡的連結只展開一層，互相連到也不會無限循環） */
+function paragraphs(frag: Y.XmlFragment, depth: number): Para[] {
+  const out: Para[] = [];
+  const walk = (el: Y.XmlFragment | Y.XmlElement, heading: boolean) => {
+    let text = "";
     let inline = false;
-    for (const child of e.toArray()) {
+    const links: string[] = [];
+    for (const child of el.toArray()) {
       if (child instanceof Y.XmlText) {
         inline = true;
-        for (const op of child.toDelta() as { insert: unknown }[]) if (typeof op.insert === "string") line += op.insert;
+        for (const op of child.toDelta() as { insert: unknown }[]) if (typeof op.insert === "string") text += op.insert;
       } else if (child instanceof Y.XmlElement) {
         if (child.nodeName === "hardBreak") {
           inline = true;
-          line += "\n";
-        } else walk(child);
+          text += "\n";
+        } else if (child.nodeName === CARD_LINK) {
+          inline = true;
+          const id = child.getAttribute("id") ?? "";
+          links.push(id);
+          if (depth < 1) text += linkName(linkTarget(frag.doc, id));
+        } else walk(child, heading || (el === frag && child.nodeName === "heading"));
       }
     }
-    if (inline) lines.push(...line.split("\n"));
+    if (inline) out.push({ heading, text, links });
   };
-  walk(el);
-  return lines;
+  walk(frag, false);
+  return out;
 }
+
+/** 連結的對象：名字（沒有名字是空字串）；卡片不在了是 null */
+export function linkTarget(doc: Y.Doc | null, id: string): string | null {
+  const card = doc?.getMap("cards").get(id);
+  if (!(card instanceof Y.Map)) return null;
+  const body = card.get("body");
+  return body instanceof Y.XmlFragment ? cardOutline(body, 1).name : "";
+}
+
+/** 連結顯示的文字 */
+export const linkName = (target: string | null) => (target === null ? "已刪除的卡片" : target || "未命名卡片");
+
+/** 內容裡面有連結的，文字會跟著別張卡片變，不能記住 */
+const hasLinks = (ps: Para[]) => ps.some((p) => p.links.length > 0);
+
+/** 記住算好的結果，內容改了就忘掉 */
+function remember<T>(cache: WeakMap<Y.XmlFragment, T>, frag: Y.XmlFragment, value: T) {
+  if (!frag.doc) return;
+  cache.set(frag, value);
+  const clear = () => {
+    cache.delete(frag);
+    frag.unobserveDeep(clear);
+  };
+  frag.observeDeep(clear);
+}
+
+const linksCache = new WeakMap<Y.XmlFragment, string[]>();
+
+/** 內文連到哪些卡片（照出現順序，可能重複） */
+export function linkIds(frag: Y.XmlFragment): string[] {
+  const hit = linksCache.get(frag);
+  if (hit) return hit;
+  const ids = paragraphs(frag, 1).flatMap((p) => p.links);
+  remember(linksCache, frag, ids);
+  return ids;
+}
+
+/** 第一段提到這張卡片的文字；沒有提到是 null */
+export function mentionOf(frag: Y.XmlFragment, cardId: string): string | null {
+  if (!linkIds(frag).includes(cardId)) return null;
+  return paragraphs(frag, 0).find((p) => p.links.includes(cardId))?.text.trim() ?? null;
+}
+
+const outlineCache = new WeakMap<Y.XmlFragment, { name: string; rest: string }>();
 
 /**
  * 卡片的名字與名字之後的內容（spec「卡片名字改成內容的第一個標題」）。
  * 名字＝整份內容的第一個標題；沒有標題時用第一個非空白行；都沒有是空字串。
  * rest＝拿掉名字那一行之後的純文字，給列表的摘要用。
  */
-export function cardOutline(frag: Y.XmlFragment): { name: string; rest: string } {
+export function cardOutline(frag: Y.XmlFragment, depth = 0): { name: string; rest: string } {
   const hit = outlineCache.get(frag);
   if (hit) return hit;
-  const blocks = frag.toArray().filter((c): c is Y.XmlElement => c instanceof Y.XmlElement).map((el) => ({ heading: el.nodeName === "heading", lines: blockLines(el) }));
-  const all = blocks.flatMap((b, bi) => b.lines.map((text, li) => ({ text, bi, li, heading: b.heading })));
+  const ps = paragraphs(frag, depth);
+  const all = ps.flatMap((p) => p.text.split("\n").map((text) => ({ text, heading: p.heading })));
   const pick = all.find((l) => l.heading && l.text.trim()) ?? all.find((l) => l.text.trim());
   const out = {
     name: pick?.text.trim() ?? "",
@@ -110,24 +175,16 @@ export function cardOutline(frag: Y.XmlFragment): { name: string; rest: string }
       .join("\n")
       .trim(),
   };
-  if (frag.doc) {
-    outlineCache.set(frag, out);
-    const clear = () => {
-      outlineCache.delete(frag);
-      frag.unobserveDeep(clear);
-    };
-    frag.observeDeep(clear);
-  }
+  if (!hasLinks(ps)) remember(outlineCache, frag, out);
   return out;
 }
-const outlineCache = new WeakMap<Y.XmlFragment, { name: string; rest: string }>();
 
 export function fragmentToJSON(frag: Y.XmlFragment): JSONContent {
   return yXmlFragmentToProsemirrorJSON(frag);
 }
 
 export function fragmentToMarkdown(frag: Y.XmlFragment): string {
-  return jsonToMarkdown(fragmentToJSON(frag));
+  return jsonToMarkdown(fragmentToJSON(frag), frag.doc);
 }
 
 const textCache = new WeakMap<Y.XmlFragment, string>();
@@ -136,32 +193,8 @@ const textCache = new WeakMap<Y.XmlFragment, string>();
 export function fragmentText(frag: Y.XmlFragment): string {
   const hit = textCache.get(frag);
   if (hit !== undefined) return hit;
-  const lines: string[] = [];
-  const walk = (el: Y.XmlFragment | Y.XmlElement) => {
-    let line = "";
-    let inline = false;
-    for (const child of el.toArray()) {
-      if (child instanceof Y.XmlText) {
-        inline = true;
-        for (const op of child.toDelta() as { insert: unknown }[]) if (typeof op.insert === "string") line += op.insert;
-      } else if (child instanceof Y.XmlElement) {
-        if (child.nodeName === "hardBreak") {
-          inline = true;
-          line += "\n";
-        } else walk(child);
-      }
-    }
-    if (inline) lines.push(line);
-  };
-  walk(frag);
-  const text = lines.join("\n");
-  if (frag.doc) {
-    textCache.set(frag, text);
-    const clear = () => {
-      textCache.delete(frag);
-      frag.unobserveDeep(clear);
-    };
-    frag.observeDeep(clear);
-  }
+  const ps = paragraphs(frag, 0);
+  const text = ps.map((p) => p.text).join("\n");
+  if (!hasLinks(ps)) remember(textCache, frag, text);
   return text;
 }

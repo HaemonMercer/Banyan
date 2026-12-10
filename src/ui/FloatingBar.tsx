@@ -1,6 +1,7 @@
 // Floating Bar（設計圖 03、15；spec「Floating Bar 只放樣式」）：選取物件時出現在畫布下方中間，只放可以調整外觀的東西。
+import type { ReactNode, SVGProps } from "react";
 import * as A from "../store/actions";
-import { COLORS, EDGE_COLORS, isBox, type Arrow, type Color, type EdgeItem, type EdgeStyle, type Item } from "../store/model";
+import { COLORS, EDGE_COLORS, EDGE_WIDTH, edgeDashArray, isBox, type Arrow, type Color, type EdgeDash, type EdgeItem, type EdgeStyle, type EdgeWeight, type Item } from "../store/model";
 import { useApp, useSnapshot } from "./app-state";
 import { Icon } from "./Icon";
 import { Popover, Tip } from "./Menu";
@@ -10,8 +11,115 @@ const COLOR_NAMES: Record<Color, string> = {
   green: "綠", blue: "藍", purple: "紫", pink: "粉", red: "紅",
 };
 
-const ARROWS: [Arrow, string][] = [["none", "—"], ["end", "→"], ["start", "←"], ["both", "↔"]];
-const STYLES: [EdgeStyle, string][] = [["straight", "直線"], ["curve", "曲線"]];
+type Opt<T> = [value: T, name: string, sample: ReactNode];
+
+/** 線的示意圖：w 寬、d 路徑 */
+const draw = (w: number, d: string, more: SVGProps<SVGPathElement> = {}) => (
+  <svg width={w} height={24} viewBox={`0 0 ${w} 24`} fill="none" stroke="currentColor" strokeWidth={1.6} aria-hidden="true">
+    <path d={d} {...more} />
+  </svg>
+);
+const LINE = "M2 12H58";
+const dashed = (w: number, d: string, dash: EdgeDash) =>
+  draw(w, d, { strokeWidth: 2, strokeDasharray: edgeDashArray(dash, 2), strokeLinecap: dash === "dot" ? "round" : "butt" });
+
+const STYLES: Opt<EdgeStyle>[] = [
+  ["curve", "曲線", draw(24, "M3 6C13 6 11 18 21 18")],
+  ["straight", "直線", draw(24, "M3 6L21 18")],
+  ["elbow", "折線", draw(24, "M3 6h6a3 3 0 0 1 3 3v6a3 3 0 0 0 3 3h6")],
+];
+const DASHES: Opt<EdgeDash>[] = [
+  ["solid", "實線", dashed(60, LINE, "solid")],
+  ["dash", "虛線", dashed(60, LINE, "dash")],
+  ["dot", "點線", dashed(60, LINE, "dot")],
+];
+const WEIGHTS: Opt<EdgeWeight>[] = [
+  ["thin", "細", draw(60, LINE, { strokeWidth: EDGE_WIDTH.thin })],
+  ["medium", "中", draw(60, LINE, { strokeWidth: EDGE_WIDTH.medium })],
+  ["thick", "粗", draw(60, LINE, { strokeWidth: EDGE_WIDTH.thick })],
+];
+const ARROWS: Opt<Arrow>[] = [
+  ["none", "沒有箭頭", draw(24, "M3 12H21")],
+  ["end", "終點箭頭", draw(24, "M3 12H20M15 7l5 5-5 5")],
+  ["start", "起點箭頭", draw(24, "M21 12H4M9 7l-5 5 5 5")],
+  ["both", "兩端箭頭", draw(24, "M4 12H20M8 8l-4 4 4 4M16 8l4 4-4 4")],
+];
+
+/** 一個圖示按鈕，點了往上彈出選單；按鈕的圖示就是目前的樣式 */
+function StyleMenu<T extends string>(p: { label: string; options: Opt<T>[]; value: T; icon?: ReactNode; onPick(v: T): void }) {
+  return (
+    <Popover
+      className="edge-pop"
+      align="left"
+      up
+      button={(open, toggle) => (
+        <Tip label={p.label}>
+          <button className={`color-btn edge-btn${open ? " on" : ""}`} aria-label={p.label} onClick={toggle}>
+            {p.icon ?? p.options.find(([v]) => v === p.value)?.[2]}
+            <Icon name="chevD" size={12} />
+          </button>
+        </Tip>
+      )}
+    >
+      {(close) => (
+        <div className="edge-opts">
+          {p.options.map(([v, name, sample]) => (
+            <button
+              key={v}
+              className={`edge-opt${v === p.value ? " on" : ""}`}
+              onClick={() => {
+                p.onPick(v);
+                close();
+              }}
+            >
+              {sample}
+              {name}
+            </button>
+          ))}
+        </div>
+      )}
+    </Popover>
+  );
+}
+
+/** 顏色按鈕：點了往上彈出色點 */
+function ColorMenu(p: { colors: Color[]; value: Color; line?: boolean; onPick(c: Color): void }) {
+  const line = p.line ? " line" : "";
+  return (
+    <Popover
+      className="color-pop"
+      align="left"
+      up
+      button={(open, toggle) => (
+        <Tip label="顏色">
+          <button className={`color-btn${open ? " on" : ""}`} aria-label="顏色" onClick={toggle}>
+            <span className={`swatch${line} c-${p.value}`} />
+            <Icon name="chevD" size={12} />
+          </button>
+        </Tip>
+      )}
+    >
+      {(close) => (
+        <div className="color-menu">
+          <div className="menu-label">顏色</div>
+          <div className="color-grid" style={{ gridTemplateColumns: `repeat(${Math.min(p.colors.length, 5)}, 24px)` }}>
+            {p.colors.map((c) => (
+              <Tip key={c} label={`${COLOR_NAMES[c]}色`.replace("預設色", "預設")}>
+                <button
+                  className={`swatch${line} big c-${c}${c === p.value ? " on" : ""}`}
+                  onClick={() => {
+                    p.onPick(c);
+                    close();
+                  }}
+                />
+              </Tip>
+            ))}
+          </div>
+        </div>
+      )}
+    </Popover>
+  );
+}
 
 /** 只放可以調整外觀的東西；動作（打開、進入、改名、移除、對齊）在右鍵選單 */
 export function FloatingBar() {
@@ -30,76 +138,38 @@ export function FloatingBar() {
   };
   const color = (onlyEdges ? picked[0] : boxes[0]).color;
   const fixed = boxes.filter((b) => (b.type === "card" || b.type === "text") && b.h !== null);
-  const edge = onlyEdges && edges.length === 1 ? edges[0] : null;
+  const edge = onlyEdges ? edges[0] : null;
 
   return (
     <div className="fbar float">
-      {onlyEdges ? (
+      {edge ? (
         <>
-          {edge && (
-            <>
-              <div className="fbar-group">
-                {STYLES.map(([v, t]) => (
-                  <button key={v} className={`seg${edge.style === v ? " on" : ""}`} onClick={() => patchAll({ style: v })}>
-                    {t}
-                  </button>
-                ))}
-              </div>
-              <div className="fbar-group">
-                {ARROWS.map(([v, t]) => (
-                  <button key={v} className={`seg arrow${edge.arrow === v ? " on" : ""}`} title="箭頭" onClick={() => patchAll({ arrow: v })}>
-                    {t}
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
           <div className="fbar-group">
-            {EDGE_COLORS.map((c) => (
-              <button
-                key={c}
-                className={`swatch line c-${c}${c === color ? " on" : ""}`}
-                title={COLOR_NAMES[c]}
-                onClick={() => patchAll({ color: c })}
-              />
-            ))}
+            <StyleMenu label="走法" options={STYLES} value={edge.style} onPick={(style) => patchAll({ style }, edges)} />
+            <StyleMenu
+              label="線型"
+              options={DASHES}
+              value={edge.dash ?? "solid"}
+              icon={dashed(24, "M1 12H23", edge.dash ?? "solid")}
+              onPick={(dash) => patchAll({ dash }, edges)}
+            />
+            <StyleMenu
+              label="粗細"
+              options={WEIGHTS}
+              value={edge.weight ?? "thin"}
+              icon={draw(24, "M2 5.5h20v1.5H2zM2 10.5h20v3H2zM2 17h20v4.5H2z", { fill: "currentColor", stroke: "none" })}
+              onPick={(weight) => patchAll({ weight }, edges)}
+            />
+            <StyleMenu label="箭頭" options={ARROWS} value={edge.arrow} onPick={(arrow) => patchAll({ arrow }, edges)} />
+          </div>
+          <div className="fbar-group">
+            <ColorMenu colors={EDGE_COLORS} value={color} line onPick={(c) => patchAll({ color: c }, edges)} />
           </div>
         </>
       ) : (
         <>
           <div className="fbar-group">
-            <Popover
-              className="color-pop"
-              align="left"
-              up
-              button={(open, toggle) => (
-                <Tip label="顏色">
-                  <button className={`color-btn${open ? " on" : ""}`} onClick={toggle}>
-                    <span className={`swatch c-${color}`} />
-                    <Icon name="chevD" size={12} />
-                  </button>
-                </Tip>
-              )}
-            >
-              {(close) => (
-                <div className="color-menu">
-                  <div className="menu-label">顏色</div>
-                  <div className="color-grid">
-                    {COLORS.map((c) => (
-                      <Tip key={c} label={`${COLOR_NAMES[c]}色`.replace("預設色", "預設")}>
-                        <button
-                          className={`swatch big c-${c}${c === color ? " on" : ""}`}
-                          onClick={() => {
-                            patchAll({ color: c }, boxes);
-                            close();
-                          }}
-                        />
-                      </Tip>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </Popover>
+            <ColorMenu colors={COLORS} value={color} onPick={(c) => patchAll({ color: c }, boxes)} />
           </div>
           {fixed.length > 0 && (
             <div className="fbar-group">

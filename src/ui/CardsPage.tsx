@@ -1,9 +1,10 @@
-// 卡片庫頁（設計圖 11、11b、11c、11d）：Notion 式的檢視工具列、清單／圖示兩種檢視、篩選、排序、搜尋。
-import { useMemo, useState } from "react";
+// 卡片庫頁（設計圖 11、11b、11c、11d）與白板右欄的卡片庫（設計圖 27、27b）共用：Notion 式的檢視工具列、清單／圖示兩種檢視、篩選、排序、搜尋。
+import { useMemo, useState, type DragEvent } from "react";
 import { RichView } from "../editor/RichEditor";
 import * as A from "../store/actions";
 import type { Card, Color } from "../store/model";
 import { formatTime, loadLocal, saveLocal, useApp, useSnapshot } from "./app-state";
+import { CARD_DRAG } from "./Canvas";
 import { confirmDeleteCard } from "./CardPanel";
 import {
   applyCards,
@@ -24,7 +25,9 @@ import {
 import { Icon } from "./Icon";
 import { MoreMenu, Popover, Tip } from "./Menu";
 
+/** 檢視、篩選、排序：卡片庫頁和白板右欄各自記住 */
 const VIEW = "banyan.cardsView";
+const COLUMN_VIEW = "banyan.libraryView";
 
 interface ViewState {
   view: "list" | "grid";
@@ -35,18 +38,33 @@ interface ViewState {
 const DEFAULT_VIEW: ViewState = { view: "list", sort: { field: "updatedAt", dir: "desc" }, filters: [] };
 
 export function CardsPage() {
-  const app = useApp();
-  const { store, openCard, setOpenCard } = app;
-  const snap = useSnapshot(store);
-  const [vs, setVs] = useState<ViewState>(() => ({ ...DEFAULT_VIEW, ...loadLocal<Partial<ViewState>>(VIEW, {}) }));
   const [query, setQuery] = useState("");
+  return <CardLibrary query={query} setQuery={setQuery} />;
+}
+
+interface LibraryProps {
+  query: string;
+  setQuery(q: string): void;
+  /** 放在白板右欄：一欄寬，卡片可以拖進畫布 */
+  column?: boolean;
+}
+
+export function CardLibrary({ query, setQuery, column }: LibraryProps) {
+  const app = useApp();
+  const { store, boardId, openCard, setOpenCard } = app;
+  const snap = useSnapshot(store);
+  const [vs, setVs] = useState<ViewState>(() => ({
+    ...DEFAULT_VIEW,
+    ...(column && { view: "grid" }),
+    ...loadLocal<Partial<ViewState>>(column ? COLUMN_VIEW : VIEW, {}),
+  }));
   const [searchOpen, setSearchOpen] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
 
   const update = (patch: Partial<ViewState>) => {
     const next = { ...vs, ...patch };
     setVs(next);
-    saveLocal(VIEW, next);
+    saveLocal(column ? COLUMN_VIEW : VIEW, next);
   };
   const setFilter = (f: Filter) => update({ filters: vs.filters.map((x) => (x.id === f.id ? f : x)) });
   const addFilter = (field: FilterField) => {
@@ -77,7 +95,23 @@ export function CardsPage() {
     [snap.cards, usage, query, vs.filters, vs.sort],
   );
   const filtering = vs.filters.some(isActive);
-  const narrow = !!openCard;
+  const narrow = !!openCard && !column;
+  const searching = searchOpen || !!query;
+  const here = (id: string) =>
+    column && boardsOf(id).includes(boardId) ? (
+      <span className="here" title="在這個白板上" aria-label="在這個白板上">
+        <Icon name="board" size={14} />
+      </span>
+    ) : null;
+  const drag = column
+    ? (id: string) => ({
+        draggable: true,
+        onDragStart: (e: DragEvent) => {
+          e.dataTransfer.setData(CARD_DRAG, id);
+          e.dataTransfer.effectAllowed = "copy";
+        },
+      })
+    : () => ({});
 
   const newCard = () => {
     store.undo.stopCapturing();
@@ -102,13 +136,42 @@ export function CardsPage() {
     update({ sort: { field, dir: vs.sort.field === field && vs.sort.dir === "desc" ? "asc" : "desc" } });
   const arrow = (field: Sort["field"]) => (vs.sort.field === field ? (vs.sort.dir === "desc" ? " ↓" : " ↑") : "");
 
-  return (
-    <div className={`page${narrow ? " narrow" : ""}`}>
-      <div className="page-inner">
-        <div className="page-head">
-          <h1 className="page-title">卡片庫</h1>
-        </div>
+  const searchBox = (
+    <label className="view-search">
+      <Icon name="search" size={16} />
+      <input
+        autoFocus={searchOpen}
+        placeholder="搜尋"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        onBlur={() => !query && setSearchOpen(false)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            setQuery("");
+            setSearchOpen(false);
+          }
+        }}
+      />
+      {column && query && (
+        <button
+          className="icon-btn"
+          aria-label="清除搜尋"
+          onPointerDown={(e) => e.preventDefault()}
+          onClick={() => {
+            setQuery("");
+            setSearchOpen(false);
+          }}
+        >
+          <Icon name="x" size={14} />
+        </button>
+      )}
+    </label>
+  );
 
+  const bar =
+    column && searching ? (
+        <div className="view-bar">{searchBox}</div>
+    ) : (
         <div className="view-bar">
           {(["list", "grid"] as const).map((v) => (
             <Tip key={v} label={v === "list" ? "清單" : "方格"}>
@@ -174,23 +237,8 @@ export function CardsPage() {
               </div>
             )}
           </Popover>
-          {searchOpen || query ? (
-            <label className="view-search">
-              <Icon name="search" size={16} />
-              <input
-                autoFocus
-                placeholder="搜尋"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onBlur={() => !query && setSearchOpen(false)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") {
-                    setQuery("");
-                    setSearchOpen(false);
-                  }
-                }}
-              />
-            </label>
+          {searching ? (
+            searchBox
           ) : (
             <Tip label="搜尋">
               <button className="icon-btn" onClick={() => setSearchOpen(true)}>
@@ -204,8 +252,9 @@ export function CardsPage() {
             </button>
           </Tip>
         </div>
+    );
 
-        {vs.filters.length > 0 && (
+  const pills = vs.filters.length > 0 && (
           <div className="pills">
             {vs.filters.map((f) => (
               <Popover
@@ -258,9 +307,10 @@ export function CardsPage() {
               )}
             </Popover>
           </div>
-        )}
+  );
 
-        {Object.keys(snap.cards).length === 0 ? (
+  const content =
+        Object.keys(snap.cards).length === 0 ? (
           <div className="page-empty">
             <div>還沒有卡片</div>
             <Tip label="新卡片">
@@ -284,8 +334,8 @@ export function CardsPage() {
               <button className="col-title" onClick={() => sortBy("title")}>
                 名字{arrow("title")}
               </button>
-              {!narrow && <span className="col-body">內容</span>}
-              <span className="col-boards">所在白板</span>
+              {!narrow && !column && <span className="col-body">內容</span>}
+              {column ? <span /> : <span className="col-boards">所在白板</span>}
               <button className="col-time" onClick={() => sortBy("updatedAt")}>
                 最後修改{arrow("updatedAt")}
               </button>
@@ -293,15 +343,19 @@ export function CardsPage() {
             {list.map((c) => {
               const u = usage[c.id];
               return (
-                <div key={c.id} className={`ctable-row${openCard === c.id ? " on" : ""}`} onClick={() => setOpenCard(c.id)}>
+                <div key={c.id} className={`ctable-row${openCard === c.id ? " on" : ""}`} {...drag(c.id)} onClick={() => setOpenCard(c.id)}>
                   <span className="col-title">
                     {u && u.color !== "default" && <span className={`bar c-${u.color}`} />}
                     <span className={c.name ? "" : "empty"}>{c.name || "未命名卡片"}</span>
                   </span>
-                  {!narrow && <span className="col-body">{c.rest.split("\n")[0]}</span>}
-                  <span className="col-boards">
-                    <BoardChips ids={boardsOf(c.id)} max={narrow ? 1 : 2} cardId={c.id} />
-                  </span>
+                  {!narrow && !column && <span className="col-body">{c.rest.split("\n")[0]}</span>}
+                  {column ? (
+                    <span>{here(c.id)}</span>
+                  ) : (
+                    <span className="col-boards">
+                      <BoardChips ids={boardsOf(c.id)} max={narrow ? 1 : 2} cardId={c.id} />
+                    </span>
+                  )}
                   <span className="col-time">{formatTime(c.updatedAt)}</span>
                   {menuFor(c)}
                 </div>
@@ -318,6 +372,7 @@ export function CardsPage() {
                 <div
                   key={c.id}
                   className={`cgrid-card c-${u?.color ?? "default"}${openCard === c.id ? " on" : ""}`}
+                  {...drag(c.id)}
                   onClick={() => setOpenCard(c.id)}
                 >
                   {/* 和白板卡片一樣顯示整份內容，標題照級別放大 */}
@@ -329,6 +384,7 @@ export function CardsPage() {
                     <div className="cgrid-title empty">未命名卡片</div>
                   )}
                   <div className="cgrid-meta">
+                    {here(c.id)}
                     {bs.length ? `${boardName(bs[0])}${bs.length > 1 ? ` +${bs.length - 1}` : ""}` : "不在白板上"}・{formatTime(c.updatedAt)}
                   </div>
                   {menuFor(c)}
@@ -336,7 +392,25 @@ export function CardsPage() {
               );
             })}
           </div>
-        )}
+        );
+
+  if (column)
+    return (
+      <div className="lib-view">
+        {bar}
+        {pills}
+        <div className="lib-scroll">{content}</div>
+      </div>
+    );
+  return (
+    <div className={`page${narrow ? " narrow" : ""}`}>
+      <div className="page-inner">
+        <div className="page-head">
+          <h1 className="page-title">卡片庫</h1>
+        </div>
+        {bar}
+        {pills}
+        {content}
       </div>
     </div>
   );

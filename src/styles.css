@@ -68,7 +68,7 @@ input, textarea { font: inherit; color: inherit; }
 .menu button.danger { color: var(--danger); }
 
 /* ---------- 側欄 ---------- */
-.sidebar { width: 248px; flex: none; background: var(--sidebar); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 0 8px; user-select: none; }
+.sidebar { width: 248px; flex: none; background: var(--sidebar); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 0 8px; -webkit-user-select: none; user-select: none; }
 .workspace { display: flex; align-items: center; gap: 8px; height: 50px; padding: 0 6px; }
 .ws-mark { width: 22px; height: 22px; border-radius: 5px; background: var(--text); color: #fff; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
 .ws-name { font-weight: 600; flex: 1; }
@@ -132,10 +132,12 @@ input, textarea { font: inherit; color: inherit; }
 
 /* ---------- 畫布 ---------- */
 .canvas {
-  position: relative; flex: 1; overflow: hidden; touch-action: none; user-select: none;
+  position: relative; flex: 1; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none;
   background-color: var(--bg);
   background-image: radial-gradient(circle, #d3d2ce 1px, transparent 1.2px);
 }
+/* 桌面版（WebKit）只認 -webkit- 開頭的 user-select；而且它會傳給編輯區，要再打開 */
+.canvas [contenteditable="true"] { -webkit-user-select: text; user-select: text; }
 /* .world 裡面不要用 overflow: auto／scroll、will-change、opacity 或 transform 的動畫：
    桌面版（WebKit）會因此把整個白板先畫成圖再放大，縮放後就糊了 */
 .world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
@@ -199,12 +201,16 @@ input, textarea { font: inherit; color: inherit; }
 .handle-sw { left: -5px; bottom: -5px; cursor: nesw-resize; }
 .handle-se { right: -5px; bottom: -5px; cursor: nwse-resize; }
 
-.edge .edge-line { fill: none; stroke: var(--stroke); stroke-width: 1.5; }
+.edge .edge-line { fill: none; stroke: var(--stroke); }
 .edge .edge-head { fill: var(--stroke); }
 .edge .edge-hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
-.edge.selected .edge-line { stroke: var(--accent); stroke-width: 2; }
+.edge.selected .edge-line { stroke: var(--accent); }
 .edge.selected .edge-head { fill: var(--accent); }
 .edge-line.connecting { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 5 4; }
+/* 選取的連線兩端的把手：看到 12px，可以按的範圍 20px（設計圖 27） */
+.edge-end { position: absolute; width: 20px; height: 20px; margin: -10px 0 0 -10px; cursor: crosshair; }
+.edge-end::after { content: ""; position: absolute; inset: 4px; box-sizing: border-box; border: 2px solid var(--accent); border-radius: 50%; background: var(--panel); }
+.edge-end:hover::after { background: var(--accent); }
 .edge-label {
   position: absolute; transform: translate(-50%, -50%); z-index: 100000; cursor: pointer; white-space: nowrap;
   background: var(--panel); color: var(--text-2); font-size: 12px; padding: 1px 7px; border-radius: 10px;
@@ -262,10 +268,6 @@ input, textarea { font: inherit; color: inherit; }
 .swatch.line { background: var(--stroke); box-shadow: none; }
 .swatch.line.c-default { background: var(--stroke); }
 .swatch.on { box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px var(--accent); }
-.seg { height: 30px; padding: 0 10px; font-size: 13px; color: var(--text-2); }
-.seg:hover { background: var(--hover); }
-.seg.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-.seg.arrow { font-size: 15px; padding: 0 8px; }
 
 .toast {
   position: absolute; top: 20px; left: 50%; transform: translateX(-50%); z-index: 40;
@@ -329,7 +331,7 @@ input, textarea { font: inherit; color: inherit; }
 .muted { color: var(--muted); font-size: 13px; }
 
 /* 樹狀清單 */
-.tree { user-select: none; padding-bottom: 40px; }
+.tree { -webkit-user-select: none; user-select: none; padding-bottom: 40px; }
 .tree-head, .tree-row { display: grid; grid-template-columns: 24px 1fr 80px 140px; align-items: center; }
 .tree-head { height: 34px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 13px; }
 .tree-head .col-name { grid-column: 2; padding-left: 8px; }
@@ -427,16 +429,19 @@ button.twisty:hover { background: var(--active); color: var(--text); }
 .lib-col.collapsed { width: 44px; align-items: center; padding-top: 8px; gap: 4px; }
 .lib-head { display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 12px 0 8px; border-bottom: 1px solid var(--line); }
 .lib-title { font-weight: 600; }
-.lib-search { display: flex; align-items: center; gap: 6px; height: 32px; margin: 10px 12px 6px; padding: 0 8px; border-radius: 6px; background: var(--hover); color: var(--muted); }
-.lib-search input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font-size: 14px; }
-.lib-list { list-style: none; margin: 0; padding: 4px 8px 16px; overflow: auto; flex: 1; }
-.lib-item { padding: 8px 10px; border-radius: 6px; cursor: grab; }
-.lib-item:hover { background: var(--hover); }
-.lib-item-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lib-item-title.empty { color: var(--muted); font-weight: 400; }
-.lib-item-body { font-size: 13px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
-.lib-item-meta { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); margin-top: 4px; }
-.lib-item-meta .here { color: var(--accent); background: var(--accent-soft); padding: 0 6px; border-radius: 4px; }
+/* 右欄的卡片庫（設計圖 27、27b）：和卡片庫頁共用，只改成一欄寬 */
+.lib-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.lib-view .view-bar { flex: none; margin: 0 12px; }
+.lib-view .view-search { flex: 1; width: auto; }
+.lib-view .pills { flex: none; margin: 10px 12px 0; }
+.lib-view .filter-editor { max-width: 300px; }
+.lib-scroll { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px 24px; }
+.lib-scroll .cgrid { grid-template-columns: minmax(0, 1fr); gap: 12px; padding-top: 4px; }
+.lib-scroll .cgrid-card { cursor: grab; }
+.lib-scroll .ctable-head, .lib-scroll .ctable-row { grid-template-columns: minmax(0, 1fr) 16px 78px 24px; gap: 8px; padding: 0 4px; }
+.lib-scroll .ctable-row { cursor: grab; }
+.here { display: inline-flex; vertical-align: -2px; color: var(--accent); }
+.cgrid-meta .here { margin-right: 6px; }
 .lib-col .panel.in-column { width: 100%; flex: 1; border-left: 0; min-height: 0; }
 .panel.in-column .panel-body { padding: 8px 24px 32px; }
 .panel.in-column .panel-title { font-size: 24px; }
@@ -454,7 +459,17 @@ button.twisty:hover { background: var(--active); color: var(--text); }
 .color-menu { padding: 2px 4px 6px; }
 .color-grid { display: grid; grid-template-columns: repeat(5, 24px); gap: 10px; padding: 4px 6px; }
 .swatch.big { width: 24px; height: 24px; }
-.color-pop .popover { min-width: 0; }
+.color-pop .popover, .edge-pop .popover { min-width: 0; }
+/* 連線的樣式選單（設計圖 26） */
+.edge-opts { display: flex; flex-direction: column; width: 160px; }
+.edge-opt { display: flex; align-items: center; gap: 16px; height: 36px; padding: 0 10px; font-size: 14px; color: var(--text); text-align: left; border-radius: 5px; }
+.edge-opt:hover { background: var(--hover); }
+.edge-opt.on { background: var(--accent-soft); color: var(--accent); }
+.edge-opt svg, .edge-btn svg { flex: none; }
+.edge-opt svg { color: var(--text-2); }
+.edge-opt.on svg { color: inherit; }
+.edge-btn { color: var(--text-2); }
+.edge-btn.on { background: var(--accent-soft); color: var(--accent); }
 .color-grid .tip-wrap .tip { bottom: calc(100% + 6px); }
 
 /* ---------- 專注編輯卡片（設計圖 16） ---------- */
@@ -475,7 +490,6 @@ button.twisty:hover { background: var(--active); color: var(--text); }
 .view-tab.icon-only { width: 30px; padding: 0; justify-content: center; }
 .pill-add.icon-only { width: 26px; padding: 0; justify-content: center; }
 .icon-btn.on { color: var(--accent); background: var(--accent-soft); }
-.lib-item-meta .here { display: inline-flex; color: var(--accent); }
 .drop-hint { display: flex; align-items: center; gap: 2px; }
 
 /* ---------- 白板物件的右鍵選單 ---------- */
@@ -524,7 +538,7 @@ button.twisty:hover { background: var(--active); color: var(--text); }
 .md li > p { margin: 0; }
 .md ul[data-type="taskList"] { list-style: none; padding-left: 0.15em; }
 .md ul[data-type="taskList"] li { display: flex; align-items: flex-start; gap: 0.55em; }
-.md ul[data-type="taskList"] li > label { flex: none; display: flex; align-items: center; height: 1.75em; user-select: none; }
+.md ul[data-type="taskList"] li > label { flex: none; display: flex; align-items: center; height: 1.75em; -webkit-user-select: none; user-select: none; }
 .md ul[data-type="taskList"] li > div { flex: 1; min-width: 0; }
 .md ul[data-type="taskList"] input[type="checkbox"] {
   appearance: none; margin: 0; width: 1em; height: 1em; border: 1.5px solid currentColor; border-radius: 3px; cursor: pointer; display: grid; place-content: center;
@@ -557,7 +571,29 @@ button.twisty:hover { background: var(--active); color: var(--text); }
 .block-btn.grip.on { background: var(--hover); color: var(--text); }
 .block-handles.compact { gap: 0; }
 .block-handles.compact .block-btn.grip { width: 14px; height: 20px; border-radius: 3px; }
-body.block-dragging, body.block-dragging * { cursor: grabbing !important; user-select: none; }
+body.block-dragging, body.block-dragging * { cursor: grabbing !important; -webkit-user-select: none !important; user-select: none !important; }
+/* 雙向連結（設計圖 25–25d） */
+.md .card-link { padding: 0 2px; border-radius: 4px; color: var(--text); font-weight: 500; cursor: pointer; }
+.md .card-link:hover { background: var(--hover); }
+.md .card-link > span { text-decoration: underline; text-decoration-color: rgba(55, 53, 47, 0.25); text-underline-offset: 3px; }
+.md .card-link > .icon { display: inline; width: 1em; height: 1em; margin-right: 0.18em; vertical-align: -0.14em; color: var(--muted); }
+.md .card-link.unnamed { color: var(--muted); }
+.md .card-link.dead { color: var(--muted); font-weight: inherit; cursor: default; background: none; }
+.md .card-link.dead > span { text-decoration: line-through; }
+.mention-row { display: flex; flex-direction: column; flex: none; }
+.mention-row hr { width: 100%; margin: 4px 0; border: 0; border-top: 1px solid var(--line); }
+.mention-row .icon { flex: none; color: var(--muted); }
+.mention-row .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-doc.linked .panel-text.md.md { min-height: 80px; }
+.backlinks { margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--line); }
+.backlinks h4 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.backlinks h4 span { margin-left: 8px; font-weight: 400; }
+.backlinks button { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 8px; width: calc(100% + 16px); margin: 0 -8px; padding: 6px 8px; border-radius: 6px; text-align: left; }
+.backlinks button:hover { background: var(--hover); }
+.backlinks .icon { margin-top: 2px; color: var(--muted); }
+.bl-name { font-size: 14px; font-weight: 500; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bl-text { grid-column: 2; font-size: 13px; line-height: 20px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .md .block-dim { opacity: 0.3; }
 .md .block-selected { background: var(--accent-soft); border-radius: 4px; }
 .block-ghost {

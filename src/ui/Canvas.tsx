@@ -2,7 +2,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as A from "../store/actions";
 import type { BoxItem, EdgeItem, Item, Rect, Side } from "../store/model";
-import { isBox } from "../store/model";
+import { EDGE_WIDTH, edgeDashArray, isBox } from "../store/model";
+import { linkAt } from "../editor/cardLinkUi";
 import { useApp, useSnapshot } from "./app-state";
 import {
   bounds,
@@ -67,9 +68,13 @@ const DEFAULT_SIZE: Record<BoxItem["type"], { w: number; h: number | null }> = {
 type Drag =
   | { kind: "pan"; start: Point; cam: Camera }
   | { kind: "marquee"; start: Point; now: Point; base: Set<string> }
-  | { kind: "move"; start: Point; ids: string[]; dx: number; dy: number; moved: boolean; base: Rect; others: Rect[]; guides: Guide[] }
+  | { kind: "move"; start: Point; ids: string[]; dx: number; dy: number; moved: boolean; base: Rect; others: Rect[]; guides: Guide[]; link: string | null }
   | { kind: "resize"; id: string; corner: Corner; start: Point; rect: Rect; cur: Rect; others: Rect[]; guides: Guide[] }
-  | { kind: "connect"; from: string; fromSide: Side; start: Point; now: Point };
+  | { kind: "connect"; from: string; fromSide: Side; start: Point; now: Point }
+  /** 拖既有連線的一端改接；from 是另一端（不動的那端）的物件 */
+  | { kind: "reconnect"; id: string; end: EdgeEnd; from: string; start: Point; now: Point };
+
+type EdgeEnd = "from" | "to";
 
 let clipboard: A.Clip | null = null;
 
@@ -82,6 +87,8 @@ function loadCam(boardId: string): Camera {
   }
   return { x: 0, y: 0, z: 1 };
 }
+
+const other = (end: EdgeEnd): EdgeEnd => (end === "from" ? "to" : "from");
 
 /** 連接點的中心在框外多遠（和 styles.css 的 .connect 一致） */
 const DOT_GAP = 9;
@@ -344,7 +351,7 @@ export function Canvas() {
     const ids = withSectionContents(moving);
     const base = bounds(ids.map((i) => rectOf(items[i] as BoxItem)))!;
     const others = snapTargets(new Set(ids));
-    setDrag({ kind: "move", start: worldPoint(e), ids, dx: 0, dy: 0, moved: false, base, others, guides: [] });
+    setDrag({ kind: "move", start: worldPoint(e), ids, dx: 0, dy: 0, moved: false, base, others, guides: [], link: e.shiftKey ? null : linkAt(e.target) });
   };
 
   const onResizeDown = (e: React.PointerEvent, id: string, corner: Corner) => {
@@ -361,6 +368,14 @@ export function Canvas() {
     capture(e);
     const p = worldPoint(e);
     setDrag({ kind: "connect", from: id, fromSide: side, start: p, now: p });
+  };
+
+  const onEdgeEndDown = (e: React.PointerEvent, ed: EdgeItem, end: EdgeEnd) => {
+    e.stopPropagation();
+    if (e.button !== 0) return;
+    capture(e);
+    const p = worldPoint(e);
+    setDrag({ kind: "reconnect", id: ed.id, end, from: end === "from" ? ed.to : ed.from, start: p, now: p });
   };
 
   const onMove = (e: React.PointerEvent) => {
@@ -405,7 +420,7 @@ export function Canvas() {
         const cur = flat ? { ...s.rect, y: d.rect.y, h: d.rect.h } : s.rect;
         setDrag({ ...d, cur, guides: flat ? s.guides.filter((g) => g.kind === "measure" || g.a.x === g.b.x) : s.guides });
       }
-    } else if (d.kind === "connect") {
+    } else if (d.kind === "connect" || d.kind === "reconnect") {
       setDrag({ ...d, now: p });
     }
   };
@@ -414,7 +429,8 @@ export function Canvas() {
     const d = dragRef.current;
     setDrag(null);
     if (!d) return;
-    if (d.kind === "move" && d.moved) {
+    if (d.kind === "move" && !d.moved && d.link) app.openLink(d.link);
+    else if (d.kind === "move" && d.moved) {
       const patches: Record<string, Partial<Item>> = {};
       for (const id of d.ids) {
         const it = items[id];
@@ -445,6 +461,15 @@ export function Canvas() {
           color: "default",
         });
         setSelection(new Set([id]));
+      }
+    } else if (d.kind === "reconnect") {
+      const ed = items[d.id];
+      const target = connectTarget({ ...d, now: worldPoint(e) });
+      const sideKey = d.end === "from" ? "fromSide" : "toSide";
+      if (ed?.type === "edge" && target && (target.id !== ed[d.end] || target.side !== ed[sideKey])) {
+        store.undo.stopCapturing();
+        A.updateItem(store, boardId, d.id, { [d.end]: target.id, [sideKey]: target.side });
+        store.undo.stopCapturing();
       }
     }
   };
@@ -534,6 +559,7 @@ export function Canvas() {
       t instanceof HTMLElement && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable);
     const onKey = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
+      if (e.key === "Escape" && dragRef.current?.kind === "reconnect") return setDrag(null); // 取消改接，連線維持選取
       if (mod && (e.key.toLowerCase() === "z" || e.key.toLowerCase() === "y")) return; // 復原在 App 處理
       if (typing(e.target)) {
         if (e.key === "Escape") (e.target as HTMLElement).blur();
@@ -625,16 +651,21 @@ export function Canvas() {
     return it && isBox(it) ? it : null;
   };
   const lod = cam.z < LOD_ZOOM;
-  const snapTo = drag?.kind === "connect" ? connectTarget(drag) : null;
+  const snapTo = drag?.kind === "connect" || drag?.kind === "reconnect" ? connectTarget(drag) : null;
+  const reconnecting = drag?.kind === "reconnect" ? drag : null;
   /** 拖曳連線時，這個物件要亮起來的連接點 */
   const anchorOf = (id: string): Side | undefined =>
-    drag?.kind !== "connect" ? undefined : drag.from === id ? drag.fromSide : snapTo?.id === id ? snapTo.side : undefined;
+    drag?.kind === "connect" && drag.from === id ? drag.fromSide : snapTo?.id === id ? snapTo.side : undefined;
   /** 拖曳中的虛線：從按下的連接點到游標，或吸到對方的連接點 */
-  const connectLine = (d: { from: string; fromSide: Side; now: Point }) => {
-    const s = sidePoint(rectOf(byId(d.from)!), d.fromSide, DOT_GAP);
+  const connectLine = (s: Point, d: { now: Point }) => {
     const target = snapTo && byId(snapTo.id);
     const t = target ? sidePoint(rectOf(target), snapTo.side, DOT_GAP) : d.now;
     return `M${s.x},${s.y} L${t.x},${t.y}`;
+  };
+  const geomOf = (ed: EdgeItem) => {
+    const a = byId(ed.from);
+    const b = byId(ed.to);
+    return a && b ? edgeGeom(rectOf(a), rectOf(b), ed.style, ed.arrow, ed) : null;
   };
   const single = selection.size === 1 ? [...selection][0] : null;
   const marquee = drag?.kind === "marquee" ? rectFrom(drag.start, drag.now) : null;
@@ -659,11 +690,13 @@ export function Canvas() {
       <div className="world" style={{ transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.z})` }}>
         <svg className="edges">
           {edges.map((ed) => {
-            const a = byId(ed.from);
-            const b = byId(ed.to);
-            if (!a || !b) return null;
-            const g = edgeGeom(rectOf(a), rectOf(b), ed.style, ed.arrow, ed);
+            const g = geomOf(ed);
+            if (!g) return null;
+            // 拖一端改接時，原本的線藏起來，只看到虛線
+            if (reconnecting?.id === ed.id)
+              return <path key={ed.id} className="edge-line connecting" d={connectLine(g.ends[other(reconnecting.end)], reconnecting)} />;
             const sel = selection.has(ed.id);
+            const w = EDGE_WIDTH[ed.weight ?? "thin"];
             return (
               <g key={ed.id} className={`edge c-${ed.color}${sel ? " selected" : ""}`}>
                 <path
@@ -690,7 +723,13 @@ export function Canvas() {
                     setCtx({ x: e.clientX, y: e.clientY });
                   }}
                 />
-                <path d={g.d} className="edge-line" />
+                <path
+                  d={g.d}
+                  className="edge-line"
+                  strokeWidth={w}
+                  strokeDasharray={edgeDashArray(ed.dash ?? "solid", w)}
+                  strokeLinecap={ed.dash === "dot" ? "round" : "butt"}
+                />
                 {g.heads.map((h, i) => (
                   <polygon key={i} points={h} className="edge-head" />
                 ))}
@@ -698,14 +737,13 @@ export function Canvas() {
             );
           })}
           {drag?.kind === "connect" && byId(drag.from) && (
-            <path className="edge-line connecting" d={connectLine(drag)} />
+            <path className="edge-line connecting" d={connectLine(sidePoint(rectOf(byId(drag.from)!), drag.fromSide, DOT_GAP), drag)} />
           )}
         </svg>
         {edges.map((ed) => {
-          const a = byId(ed.from);
-          const b = byId(ed.to);
-          if (!a || !b || (!ed.label && editing !== ed.id)) return null;
-          const { mid } = edgeGeom(rectOf(a), rectOf(b), ed.style, ed.arrow, ed);
+          const g = geomOf(ed);
+          if (!g || (!ed.label && editing !== ed.id) || reconnecting?.id === ed.id) return null;
+          const { mid } = g;
           return (
             <div
               key={ed.id}
@@ -762,6 +800,23 @@ export function Canvas() {
       {(drag?.kind === "move" || drag?.kind === "resize") && (
         <SnapGuides guides={drag.guides} toScreen={(p) => ({ x: p.x * cam.z + cam.x, y: p.y * cam.z + cam.y })} />
       )}
+      {edges.map((ed) => {
+        // 單獨選取的連線：兩端的把手（設計圖 27）。畫在 .world 外面，縮放時大小不變
+        const g = single === ed.id && editing !== ed.id ? geomOf(ed) : null;
+        return (
+          g &&
+          (["from", "to"] as const).map((end) =>
+            reconnecting?.end === end ? null : (
+              <div
+                key={ed.id + end}
+                className="edge-end"
+                style={{ left: g.ends[end].x * cam.z + cam.x, top: g.ends[end].y * cam.z + cam.y }}
+                onPointerDown={(e) => onEdgeEndDown(e, ed, end)}
+              />
+            ),
+          )
+        );
+      })}
       {boxes.length === 0 && !drag && (
         <EmptyState onNewCard={() => placeAtCenter("card")} onLibrary={() => app.setLibOpen(true)} />
       )}

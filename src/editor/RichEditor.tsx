@@ -1,18 +1,20 @@
 // Markdown Editor（spec「第一步：Markdown 語法」，設計圖 21–21d）。
 // RichEditor：可編輯，直接綁定 Yjs 的文件片段，內容即時存進資料、可以多處同時編輯。
 // RichView：不編輯時的顯示（白板上的卡片與文字），不建編輯器，比較省。
-import { DOMSerializer } from "@tiptap/pm/model";
 import { Extension } from "@tiptap/core";
 import { Plugin } from "@tiptap/pm/state";
 import { Collaboration } from "@tiptap/extension-collaboration";
 import { Placeholder } from "@tiptap/extensions";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type * as Y from "yjs";
 import { syntaxExtensions } from "./extensions";
-import { fragmentToJSON, jsonToMarkdown, markdownToJSON, schema } from "./markdown";
+import { useApp, useSnapshot } from "../ui/app-state";
+import { CARD_LINK } from "./cardLink";
+import { editorCardLink, linkAt, linkSerializer, MentionMenu } from "./cardLinkUi";
+import { fragmentToJSON, jsonToMarkdown, linkIds, linkTarget, markdownToJSON, schema } from "./markdown";
 import { openUrl } from "./openUrl";
 import { BlockHandles, SlashMenu } from "./BlockTools";
 import { createBlockUi, type SlashKeys } from "./blockUi";
@@ -21,7 +23,7 @@ const MARKDOWN_HINT =
   /(^|\n)\s{0,3}(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s?|```|~~~|\[[ xX]?\]\s)|\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|`[^`]+`|\[[^\]]+\]\([^)]+\)|(^|\n)(-{3,}|\*{3,}|_{3,})\s*(\n|$)/;
 
 /** 只有編輯器需要的：復原鍵、貼上 Markdown、複製成 Markdown */
-const EditorOnly = Extension.create({
+const editorOnly = (doc: Y.Doc) => Extension.create({
   name: "banyanEditorOnly",
   priority: 1000,
   addKeyboardShortcuts() {
@@ -46,8 +48,9 @@ const EditorOnly = Extension.create({
             return editor.commands.insertContent(markdownToJSON(text).content ?? []);
           },
           clipboardTextSerializer(slice) {
-            return jsonToMarkdown({ type: "doc", content: slice.content.toJSON() ?? [] }).trim();
+            return jsonToMarkdown({ type: "doc", content: slice.content.toJSON() ?? [] }, doc).trim();
           },
+          clipboardSerializer: linkSerializer(editor.schema, doc, "copy"),
           handleClick(_view, _pos, event) {
             if (!(event.metaKey || event.ctrlKey)) return false;
             const a = (event.target as HTMLElement).closest("a");
@@ -86,18 +89,21 @@ interface EditorProps {
 export function RichEditor({ fragment, className, placeholder, autoFocus, caretAt, onChange, onBlur, handles = true }: EditorProps) {
   const cb = useRef({ onChange, onBlur });
   cb.current = { onChange, onBlur };
+  const { store } = useApp();
   const slashKeys = useRef<SlashKeys>({ current: null }).current;
+  const mentionKeys = useRef<SlashKeys>({ current: null }).current;
   const editor = useEditor(
     {
       extensions: [
-        ...syntaxExtensions,
+        ...syntaxExtensions.filter((e) => e.name !== CARD_LINK),
+        editorCardLink(store),
         Collaboration.configure({ fragment }),
         Placeholder.configure({
           placeholder: ({ editor, node }) =>
             node.type.name === "heading" ? `標題 ${node.attrs.level}` : editor.isEmpty ? (placeholder ?? "") : "",
         }),
-        EditorOnly,
-        createBlockUi(slashKeys),
+        editorOnly(store.doc),
+        createBlockUi(slashKeys, mentionKeys),
       ],
       autofocus: autoFocus ? "end" : false,
       onCreate: ({ editor }) => {
@@ -126,14 +132,18 @@ export function RichEditor({ fragment, className, placeholder, autoFocus, caretA
       <EditorContent editor={editor} />
       {editor && handles && <BlockHandles editor={editor} />}
       {editor && <SlashMenu editor={editor} keys={slashKeys} />}
+      {editor && <MentionMenu editor={editor} keys={mentionKeys} fragment={fragment} />}
     </LinkTips>
   );
 }
 
-const serializer = DOMSerializer.fromSchema(schema);
-
 /** 不編輯時的顯示：跟著資料更新 */
 export function RichView({ fragment, className }: { fragment: Y.XmlFragment; className?: string }) {
+  const { store } = useApp();
+  useSnapshot(store);
+  // 連到的卡片改名或被刪除時要重畫
+  const names = JSON.stringify(linkIds(fragment).map((id) => linkTarget(store.doc, id)));
+  const serializer = useMemo(() => linkSerializer(schema, store.doc, "view"), [store]);
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -149,7 +159,7 @@ export function RichView({ fragment, className }: { fragment: Y.XmlFragment; cla
     render();
     fragment.observeDeep(render);
     return () => fragment.unobserveDeep(render);
-  }, [fragment]);
+  }, [fragment, names, serializer]);
   return (
     <LinkTips>
       <div ref={ref} className={`md view ${className ?? ""}`} />
@@ -159,6 +169,7 @@ export function RichView({ fragment, className }: { fragment: Y.XmlFragment; cla
 
 /** 滑過連結時的深色提示：網址與「⌘ 點擊」（設計圖 21d） */
 function LinkTips({ children }: { children: React.ReactNode }) {
+  const { openLink } = useApp();
   const [tip, setTip] = useState<{ href: string; x: number; y: number } | null>(null);
   useEffect(() => {
     if (!tip) return;
@@ -182,6 +193,11 @@ function LinkTips({ children }: { children: React.ReactNode }) {
       }}
       onMouseLeave={() => setTip(null)}
       onMouseDown={() => setTip(null)}
+      onClick={(e) => {
+        // 連到別張卡片：點一下就打開（白板上沒在編輯的卡片由 Canvas 處理，因為按下時指標已經被畫布接走）
+        const id = linkAt(e.target);
+        if (id) openLink(id);
+      }}
     >
       {children}
       {tip &&

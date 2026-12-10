@@ -7,6 +7,7 @@ import { Strike } from "@tiptap/extension-strike";
 import { HorizontalRule } from "@tiptap/extension-horizontal-rule";
 import { OrderedList, TaskItem, TaskList } from "@tiptap/extension-list";
 import { StarterKit } from "@tiptap/starter-kit";
+import { CardLink } from "./cardLink";
 
 // 內建的粗體、斜體、刪除線規則要求符號前面是空白，中文常常不空格，所以改成「前面不是同一個符號」就好。
 const BOLD_STAR = /(?<!\*)(\*\*(?!\s)([^*]+?)(?<!\s)\*\*)$/;
@@ -144,6 +145,7 @@ export const syntaxExtensions: AnyExtension[] = [
   Numbered,
   TaskList,
   TaskItem.configure({ nested: true }),
+  CardLink,
   ExtraRules,
   BlockKeys,
 ];

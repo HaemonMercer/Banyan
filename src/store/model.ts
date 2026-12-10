@@ -67,7 +67,16 @@ export interface BoardItem extends Box {
 }
 
 export type Arrow = "none" | "end" | "start" | "both";
-export type EdgeStyle = "straight" | "curve";
+/** 走法：直線、曲線、折線 */
+export type EdgeStyle = "straight" | "curve" | "elbow";
+export type EdgeDash = "solid" | "dash" | "dot";
+export type EdgeWeight = "thin" | "medium" | "thick";
+/** 各種粗細的線寬與箭頭大小 */
+export const EDGE_WIDTH: Record<EdgeWeight, number> = { thin: 1.5, medium: 3, thick: 5 };
+export const EDGE_HEAD: Record<EdgeWeight, number> = { thin: 10, medium: 14, thick: 18 };
+/** 線型的 stroke-dasharray（點線配圓頭） */
+export const edgeDashArray = (dash: EdgeDash, w: number): string | undefined =>
+  dash === "dash" ? `${w * 3 + 3} ${w * 2 + 3}` : dash === "dot" ? `0.01 ${w * 2.5}` : undefined;
 
 /** 物件的四邊；連線接在這一邊的正中間 */
 export type Side = "left" | "right" | "top" | "bottom";
@@ -83,6 +92,10 @@ export interface EdgeItem {
   label: string;
   arrow: Arrow;
   style: EdgeStyle;
+  /** 沒有就是實線 */
+  dash?: EdgeDash;
+  /** 沒有就是細 */
+  weight?: EdgeWeight;
   color: Color;
 }
 
