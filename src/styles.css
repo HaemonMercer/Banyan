@@ -161,7 +161,7 @@ input, textarea { font: inherit; color: inherit; }
 .card-body { display: block; width: 100%; border: 0; background: transparent; outline: none; padding: 0; resize: none; font-size: 13px; line-height: 1.7; color: var(--text-2); white-space: pre-wrap; word-break: break-word; overflow: hidden; }
 .card-body::placeholder, .card-title::placeholder { color: #c7c6c3; }
 .card-missing { color: var(--muted); }
-.item-card.lod, .item-board.lod { display: flex; align-items: center; justify-content: center; padding: 16px; }
+.item-card.lod { display: flex; align-items: center; justify-content: center; padding: 16px; }
 .lod-title { max-height: 100%; font-size: 34px; font-weight: 700; text-align: center; line-height: 1.25; overflow: hidden; word-break: break-word; color: var(--text); }
 
 .item-text { padding: 2px 4px; }
@@ -174,17 +174,15 @@ input, textarea { font: inherit; color: inherit; }
 .item-section.c-default .section-title { color: var(--text-2); }
 .section-title input { border: 1px solid var(--accent); border-radius: 4px; padding: 1px 4px; outline: none; background: var(--panel); font-weight: 600; }
 
-.item-board { background: var(--panel); box-shadow: var(--shadow-card); } /* 不能 overflow: hidden，連接點在框外 */
-.board-entry { border-radius: 8px; overflow: hidden; }
-.board-entry { height: 100%; display: flex; flex-direction: column; cursor: pointer; }
-.entry-thumb { flex: 1; min-height: 40px; background: var(--sidebar); border-bottom: 1px solid var(--line); padding: 12px 16px; }
-.entry-thumb-inner { position: relative; width: 100%; height: 100%; }
-.entry-thumb-inner i { position: absolute; border-radius: 3px; background: var(--tint); box-shadow: 0 0 0 1px rgba(15, 15, 15, 0.08); }
-.entry-thumb-inner i.t-section { background: color-mix(in srgb, var(--tint) 60%, transparent); box-shadow: none; }
-.entry-thumb-inner i.t-text { background: transparent; box-shadow: none; }
-.entry-name { display: flex; align-items: center; gap: 6px; padding: 10px 14px 0; font-weight: 600; font-size: 14px; }
-.entry-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.entry-meta { display: flex; align-items: center; gap: 4px; padding: 2px 14px 10px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+/* 子白板：半透明的深色色塊，和白色紙張的卡片分得出來。顏色先壓深再變透明，白字才看得清楚 */
+.item-board { --deep: color-mix(in srgb, var(--stroke) 60%, #000); background: color-mix(in srgb, var(--deep) 75%, transparent); color: #fff; }
+.item-board.c-default { --deep: #37352f; }
+.item-board.c-gray { --deep: #62615f; }
+.board-entry { height: 100%; display: flex; align-items: center; gap: 8px; padding: 0 14px; font-size: 15px; font-weight: 600; cursor: pointer; }
+.board-entry .icon { flex: none; }
+.board-entry span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-entry.empty span { opacity: 0.7; }
+.item-board.lod .board-entry { justify-content: center; font-size: 26px; }
 
 /* 連接點：滑到物件上或選取時出現 */
 .connect { position: absolute; width: 10px; height: 10px; border-radius: 50%; background: var(--panel); border: 1.5px solid var(--accent); opacity: 0; cursor: crosshair; z-index: 2; }
@@ -222,7 +220,7 @@ input, textarea { font: inherit; color: inherit; }
 .edge-label-edit > span { visibility: hidden; padding-right: 2px; /* 留給游標 */ }
 .edge-label-edit > input { width: 0; min-width: 100%; border: 0; outline: none; background: transparent; padding: 0; color: inherit; }
 
-.marquee { position: absolute; border: 1px solid var(--accent); background: var(--accent-soft); pointer-events: none; z-index: 100001; }
+.marquee { position: absolute; border: 1px solid var(--accent); background: var(--accent-soft); pointer-events: none; z-index: 25; will-change: transform; /* 自己一層，拿掉時整層消失 */ }
 
 /* ---------- 輔助對齊參考線（共用，spec「輔助對齊」） ---------- */
 :root { --snap: #e5484d; }

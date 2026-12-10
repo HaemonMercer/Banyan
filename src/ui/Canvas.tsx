@@ -39,6 +39,8 @@ const MIN_H = 40;
 /** 摺疊的卡片只剩一列的高度 */
 const COLLAPSED_H = 40;
 const isCollapsed = (it: BoxItem) => it.type === "card" && !!it.collapsed;
+/** 高度固定，只能改寬度：摺疊的卡片、子白板 */
+const fixedHeight = (it: BoxItem) => it.type === "board" || isCollapsed(it);
 
 /** 從某個角拖曳調整大小後的範圍，對角固定不動 */
 function resized(r: Rect, corner: Corner, dx: number, dy: number): Rect {
@@ -62,7 +64,7 @@ const DEFAULT_SIZE: Record<BoxItem["type"], { w: number; h: number | null }> = {
   card: { w: 280, h: null },
   text: { w: 220, h: null },
   section: { w: 560, h: 380 },
-  board: { w: 220, h: 120 },
+  board: A.ENTRY,
 };
 
 type Drag =
@@ -135,7 +137,7 @@ export function Canvas() {
   const rectOf = useCallback(
     (it: BoxItem): Rect => {
       let { x, y, w } = it;
-      let h = isCollapsed(it) ? COLLAPSED_H : (it.h ?? heights[it.id] ?? 80);
+      let h = it.type === "board" ? A.ENTRY.h : isCollapsed(it) ? COLLAPSED_H : (it.h ?? heights[it.id] ?? 80);
       const d = drag;
       if (d?.kind === "move" && d.ids.includes(it.id)) {
         x += d.dx;
@@ -411,8 +413,8 @@ export function Canvas() {
       setDrag({ ...d, dx, dy, moved, guides });
     } else if (d.kind === "resize") {
       const it = items[d.id];
-      // 摺疊的卡片只能改寬度
-      const flat = it && isBox(it) && isCollapsed(it);
+      // 摺疊的卡片、子白板只能改寬度
+      const flat = it && isBox(it) && fixedHeight(it);
       const raw = resized(d.rect, d.corner, p.x - d.start.x, flat ? 0 : p.y - d.start.y);
       if (e.metaKey || e.ctrlKey) setDrag({ ...d, cur: raw, guides: [] });
       else {
@@ -442,7 +444,7 @@ export function Canvas() {
       const it = items[d.id];
       const { cur, rect } = d;
       if (it && isBox(it) && (cur.x !== rect.x || cur.y !== rect.y || cur.w !== rect.w || cur.h !== rect.h)) {
-        A.updateItem(store, boardId, d.id, isCollapsed(it) ? { x: cur.x, w: cur.w } : cur);
+        A.updateItem(store, boardId, d.id, fixedHeight(it) ? { x: cur.x, w: cur.w } : cur);
         store.undo.stopCapturing();
       }
     } else if (d.kind === "connect") {
@@ -793,10 +795,19 @@ export function Canvas() {
             onMore={onMore}
           />
         ))}
-        {marquee && (
-          <div className="marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />
-        )}
       </div>
+      {/* 框選的框畫在 .world 外面、用整數像素：畫在縮放過的 .world 裡，WebKit 放開後會留下沒擦掉的線 */}
+      {marquee && (
+        <div
+          className="marquee"
+          style={{
+            left: Math.round(marquee.x * cam.z + cam.x),
+            top: Math.round(marquee.y * cam.z + cam.y),
+            width: Math.round(marquee.w * cam.z),
+            height: Math.round(marquee.h * cam.z),
+          }}
+        />
+      )}
       {(drag?.kind === "move" || drag?.kind === "resize") && (
         <SnapGuides guides={drag.guides} toScreen={(p) => ({ x: p.x * cam.z + cam.x, y: p.y * cam.z + cam.y })} />
       )}

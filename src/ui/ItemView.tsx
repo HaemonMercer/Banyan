@@ -1,11 +1,9 @@
 // 白板上的一個方塊物件：卡片、文字、區塊、子白板入口（照設計圖 01–05）。
-import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { memo, useEffect, useLayoutEffect, useRef } from "react";
 import * as A from "../store/actions";
 import type { BoxItem, Rect, Side } from "../store/model";
-import { isBox } from "../store/model";
 import { useApp, useSnapshot } from "./app-state";
 import { RichEditor, RichView, type CaretAt } from "../editor/RichEditor";
-import { bounds } from "./geometry";
 import { Icon, type IconName } from "./Icon";
 import { Tip } from "./Menu";
 
@@ -188,59 +186,20 @@ function Body(p: Props & { caretAt: CaretAt | null }) {
   return <BoardEntry boardId={item.boardId} lod={p.lod} onOpen={() => openBoard(item.boardId)} />;
 }
 
-/** 子白板入口：上方是子白板內容的縮圖，下方是名稱與卡片數 */
+/** 子白板入口（spec「子白板的簡潔樣式」，設計圖 28c 方案 D）：半透明的深色色塊，圖示＋名稱 */
 function BoardEntry({ boardId, lod, onOpen }: { boardId: string; lod: boolean; onOpen(): void }) {
   const { store } = useApp();
-  const snap = useSnapshot(store);
-  const board = snap.boards[boardId];
-  const inner = snap.items[boardId];
-  const thumbs = useMemo(() => {
-    const boxes = Object.values(inner ?? {}).filter(isBox);
-    const rects = boxes.map((b) => ({ b, r: { x: b.x, y: b.y, w: b.w, h: b.h ?? 100 } }));
-    const bb = bounds(rects.map((x) => x.r));
-    if (!bb) return [];
-    return rects.map(({ b, r }) => ({
-      id: b.id,
-      type: b.type,
-      color: b.color,
-      left: ((r.x - bb.x) / bb.w) * 100,
-      top: ((r.y - bb.y) / bb.h) * 100,
-      width: (r.w / bb.w) * 100,
-      height: (r.h / bb.h) * 100,
-    }));
-  }, [inner]);
-  const count = Object.values(inner ?? {}).filter((i) => i.type === "card").length;
-
-  if (lod) return <div className="lod-title">{board ? board.title || "未命名白板" : "白板已刪除"}</div>;
+  const board = useSnapshot(store).boards[boardId];
   return (
     <div
-      className="board-entry"
+      className={`board-entry${board?.title ? "" : " empty"}`}
       onDoubleClick={(e) => {
         e.stopPropagation();
         if (board) onOpen();
       }}
     >
-      <div className="entry-thumb">
-        <div className="entry-thumb-inner">
-          {thumbs.map((t) => (
-            <i
-              key={t.id}
-              className={`t-${t.type} c-${t.color}`}
-              style={{ left: `${t.left}%`, top: `${t.top}%`, width: `${t.width}%`, height: `${t.height}%` }}
-            />
-          ))}
-        </div>
-      </div>
-      <div className="entry-name">
-        <Icon name="board" size={16} />
-        <span>{board ? board.title || "未命名白板" : "白板已刪除"}</span>
-      </div>
-      {board && (
-        <div className="entry-meta" title={`${count} 張卡片`}>
-          <Icon name="card" size={13} />
-          {count}
-        </div>
-      )}
+      {!lod && <Icon name="board" size={18} />}
+      <span>{board ? board.title || "未命名白板" : "白板已刪除"}</span>
     </div>
   );
 }

@@ -79,7 +79,8 @@ function orderAt(s: Store, parent: string | null, index: number | undefined, sel
   return (ord(sibs[i - 1]) + ord(sibs[i])) / 2;
 }
 
-const ENTRY = { w: 220, h: 120 };
+/** 子白板入口的大小；高度固定 */
+export const ENTRY = { w: 220, h: 44 };
 
 /** 上層畫布上找一個不跟其他物件重疊的位置放入口：放在現有物件的右邊 */
 function emptySpot(s: Store, boardId: string): { x: number; y: number } {

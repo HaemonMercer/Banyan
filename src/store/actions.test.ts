@@ -131,7 +131,7 @@ describe("白板層級", () => {
     const p = A.createBoard(s, "P");
     const { id, entryId } = A.createBoardIn(s, "C", { parent: p, at: { x: 100, y: 100 } });
     expect(s.getSnapshot().boards[id].parentId).toBe(p);
-    expect(s.getSnapshot().items[p][entryId!]).toMatchObject({ type: "board", boardId: id, x: -10, y: 40 });
+    expect(s.getSnapshot().items[p][entryId!]).toMatchObject({ type: "board", boardId: id, x: -10, y: 78 });
     expect(A.childrenOf(s, p)).toEqual([id]);
     expect(A.ancestorsOf(s, id)).toEqual([p]);
   });
