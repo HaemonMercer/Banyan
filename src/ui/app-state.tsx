@@ -1,12 +1,16 @@
 // 畫面共用的狀態：目前的頁面、選取、右欄、最近打開、對話框與提示，和畫布的控制介面。
 import { createContext, useContext, useSyncExternalStore } from "react";
 import type { Store, Snapshot } from "../store/doc";
-import type { Rect } from "../store/model";
+import type { DatabaseItem, DbRef, Rect } from "../store/model";
+import { filledCount, linksTo } from "../store/dbActions";
+import type { Layout } from "./layout";
 
-export type Tool = "select" | "card" | "text" | "section" | "board";
+export type Tool = "select" | "card" | "text" | "section" | "node" | "database" | "board";
 
-/** 主區域的頁面：白板頁、卡片庫頁、或某個白板 */
-export type Page = { kind: "boards" } | { kind: "cards" } | { kind: "board"; id: string };
+/** 主區域的頁面：白板頁、卡片庫頁、資料庫頁、或某個白板 */
+export type Page = { kind: "boards" } | { kind: "cards" } | { kind: "databases" } | { kind: "board"; id: string };
+
+export type PageKind = Exclude<Page["kind"], "board">;
 
 export interface RecentItem {
   kind: "board" | "card";
@@ -28,6 +32,8 @@ export interface CanvasApi {
   focusItem(itemId: string): void;
   /** 物件的實際範圍（自動高度的卡片用量到的高度） */
   rectOf(itemId: string): Rect | null;
+  /** 把卡片放到畫面正中央 */
+  placeCards(cardIds: string[]): void;
 }
 
 export interface AppState {
@@ -36,7 +42,9 @@ export interface AppState {
   /** 目前打開的白板；不在白板上時是空字串 */
   boardId: string;
   openBoard(id: string, opts?: { focusCard?: string; focusItem?: string }): void;
-  openPage(kind: "boards" | "cards"): void;
+  /** 打開資料庫所在的白板，移到它並選取 */
+  openDatabase(ref: DbRef): void;
+  openPage(kind: PageKind): void;
   selection: Set<string>;
   setSelection(s: Set<string>): void;
   openCard: string | null;
@@ -50,13 +58,16 @@ export interface AppState {
   openLink(cardId: string): void;
   tool: Tool;
   setTool(t: Tool): void;
-  /** 白板上的卡片庫右欄是否展開 */
+  /** 視窗寬度決定的版面 */
+  layout: Layout;
+  /** 白板上的卡片庫右欄是否展開（窄的時候是浮出來） */
   libOpen: boolean;
   setLibOpen(v: boolean): void;
   recent: RecentItem[];
   forgetRecent(item: RecentItem): void;
   confirm(opts: ConfirmOpts): Promise<boolean>;
-  toast(msg: string): void;
+  /** 提示；可以帶一個按鈕 */
+  toast(msg: string, action?: { label: string; run(): void }): void;
   canvas: { current: CanvasApi | null };
 }
 
@@ -103,11 +114,14 @@ export function formatTime(t: number): string {
 export async function confirmDeleteBoard(app: Pick<AppState, "store" | "confirm">, id: string, descendants: string[]) {
   const { store } = app;
   const name = (b: string) => (store.boards.get(b)?.get("title") as string) || "未命名白板";
+  const dbs = [id, ...descendants].flatMap((b) => Object.values(store.getSnapshot().items[b] ?? {}).filter((i): i is DatabaseItem => i.type === "database"));
+  const gone = new Set([id, ...descendants]);
+  const links = dbs.flatMap((d) => linksTo(store, d.id)).filter((l) => !gone.has(l.boardId)).length;
   const ok = await app.confirm({
     title: `刪除白板「${name(id)}」？`,
     body: descendants.length ? `會一起刪除 ${descendants.length} 個下層白板：` : undefined,
     detail: descendants.length ? descendants.map(name).join("、") : undefined,
-    note: "上面的卡片會留在卡片庫。刪除後可以用 ⌘Z 復原。",
+    note: `上面的卡片會留在卡片庫。${links ? `${links} 個資料庫的連結會一起移除。` : ""}${filledCount(store, dbs) ? "在資料庫裡填的屬性會一起刪除。" : ""}刪除後可以用 ⌘Z 復原。`,
     confirmLabel: descendants.length ? "刪除全部" : "刪除",
     danger: true,
   });

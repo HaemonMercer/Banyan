@@ -1,0 +1,470 @@
+// 資料庫（spec「資料庫（看板與表格）」）的純計算：篩選、排序、分組、計算、屬性值的轉換。
+import type { CalcKind, Card, CardItem, DatabaseItem, DbRef, DbFilter, DbSort, DbView, FilterOp, Item, PropDef, PropOption, PropType, PropValue } from "./model";
+
+export const TYPE_NAMES: Record<PropType, string> = {
+  text: "文字",
+  number: "數字",
+  select: "單選",
+  multi: "多選",
+  date: "日期",
+  check: "核取方塊",
+  url: "網址",
+  created: "建立時間",
+  updated: "最後修改",
+};
+
+export const isAuto = (t: PropType) => t === "created" || t === "updated";
+export const canGroup = (p: PropDef) => p.type === "select" || p.type === "check";
+
+/** 沒有填的那一欄 */
+export const NONE = "none";
+
+export const OP_NAMES: Record<FilterOp, string> = {
+  contains: "包含",
+  notContains: "不包含",
+  eq: "等於",
+  gt: "大於",
+  lt: "小於",
+  any: "包含任一",
+  yes: "是",
+  no: "否",
+  empty: "沒有填",
+  today: "今天",
+  "7d": "過去 7 天",
+  "30d": "過去 30 天",
+  year: "今年",
+  after: "某天之後",
+  before: "某天之前",
+};
+
+/** 每種屬性可以用的篩選條件；name 是卡片的名稱 */
+export function opsOf(type: PropType | "name"): FilterOp[] {
+  switch (type) {
+    case "name":
+      return ["contains", "notContains"];
+    case "text":
+    case "url":
+      return ["contains", "notContains", "empty"];
+    case "number":
+      return ["eq", "gt", "lt", "empty"];
+    case "select":
+    case "multi":
+      return ["any", "empty"];
+    case "check":
+      return ["yes", "no"];
+    case "date":
+      return ["today", "7d", "30d", "year", "after", "before", "empty"];
+    default:
+      return ["today", "7d", "30d", "year", "after", "before"];
+  }
+}
+
+/** 每種屬性可以用的計算；name 是名稱那一欄 */
+export function calcsOf(type: PropType | "name"): CalcKind[] {
+  const base: CalcKind[] = ["count", "filled", "empty"];
+  if (type === "name" || isAuto(type)) return isAuto(type as PropType) ? ["count", "earliest", "latest"] : ["count"];
+  if (type === "number") return [...base, "sum", "avg", "min", "max"];
+  if (type === "check") return ["count", "checked"];
+  if (type === "date") return [...base, "earliest", "latest"];
+  return base;
+}
+
+export const CALC_NAMES: Record<CalcKind, string> = {
+  count: "張數",
+  filled: "已填",
+  empty: "未填",
+  sum: "加總",
+  avg: "平均",
+  min: "最小",
+  max: "最大",
+  checked: "勾選比例",
+  earliest: "最早",
+  latest: "最晚",
+};
+
+export const propOf = (db: DatabaseItem, id: string | null) => db.props.find((p) => p.id === id);
+
+const pad = (n: number) => String(n).padStart(2, "0");
+export const dayOf = (t: number) => {
+  const d = new Date(t);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+
+/** 卡片的這個屬性的值；沒有填是 undefined（核取方塊沒填就是 false） */
+export function valueOf(card: Card | undefined, p: PropDef): PropValue | undefined {
+  if (!card) return undefined;
+  if (p.type === "created") return dayOf(card.createdAt);
+  if (p.type === "updated") return dayOf(card.updatedAt);
+  const v = card.props?.[p.id];
+  if (p.type === "check") return v === true;
+  if (p.type === "select") return p.options.some((o) => o.id === v) ? v : undefined;
+  if (p.type === "multi") {
+    const ids = Array.isArray(v) ? v.filter((x) => p.options.some((o) => o.id === x)) : [];
+    return ids.length ? ids : undefined;
+  }
+  return v === "" ? undefined : v;
+}
+
+/** 值的文字（搜尋、轉成文字用） */
+export function textOf(v: PropValue | undefined, p: PropDef): string {
+  if (v === undefined) return "";
+  const name = (id: unknown) => p.options.find((o) => o.id === id)?.name ?? "";
+  if (p.type === "select") return name(v);
+  if (p.type === "multi") return (v as string[]).map(name).join("、");
+  if (p.type === "check") return v ? "是" : "";
+  return String(v);
+}
+
+// ---------- 篩選、排序、分組 ----------
+
+/** 條件還沒填完整時不算數 */
+export function filterActive(f: DbFilter): boolean {
+  if (f.op === "any") return Array.isArray(f.value) && f.value.length > 0;
+  if (["contains", "notContains", "eq", "gt", "lt", "after", "before"].includes(f.op)) return typeof f.value === "string" && f.value.trim() !== "";
+  return true;
+}
+
+function matches(db: DatabaseItem, f: DbFilter, card: Card, now: number): boolean {
+  if (!filterActive(f)) return true;
+  const p = propOf(db, f.prop);
+  if (f.prop !== "name" && !p) return true;
+  const v = p ? valueOf(card, p) : card.name;
+  const q = typeof f.value === "string" ? f.value.trim() : "";
+  const day = 86400000;
+  switch (f.op) {
+    case "empty":
+      return v === undefined;
+    case "contains":
+      return String(v ?? "").toLowerCase().includes(q.toLowerCase());
+    case "notContains":
+      return !String(v ?? "").toLowerCase().includes(q.toLowerCase());
+    case "eq":
+      return v === Number(q);
+    case "gt":
+      return typeof v === "number" && v > Number(q);
+    case "lt":
+      return typeof v === "number" && v < Number(q);
+    case "any":
+      return (f.value as string[]).some((x) => (Array.isArray(v) ? v.includes(x) : v === x));
+    case "yes":
+      return v === true;
+    case "no":
+      return v !== true;
+  }
+  // 日期
+  if (typeof v !== "string") return false;
+  const today = dayOf(now);
+  switch (f.op) {
+    case "today":
+      return v === today;
+    case "7d":
+      return v <= today && v >= dayOf(now - 6 * day);
+    case "30d":
+      return v <= today && v >= dayOf(now - 29 * day);
+    case "year":
+      return v.slice(0, 4) === today.slice(0, 4);
+    case "after":
+      return v > q;
+    case "before":
+      return v < q;
+  }
+  return true;
+}
+
+export const matchAll = (db: DatabaseItem, filters: DbFilter[], card: Card, now = Date.now()) => filters.every((f) => matches(db, f, card, now));
+
+function compare(db: DatabaseItem, sort: DbSort, a: Card, b: Card): number {
+  const p = propOf(db, sort.prop);
+  const sign = sort.dir === "asc" ? 1 : -1;
+  if (!p) return sort.prop === "name" ? sign * (a.name || "未命名卡片").localeCompare(b.name || "未命名卡片", "zh-Hant") : 0;
+  if (p.type === "created") return sign * (a.createdAt - b.createdAt);
+  if (p.type === "updated") return sign * (a.updatedAt - b.updatedAt);
+  const va = valueOf(a, p);
+  const vb = valueOf(b, p);
+  // 沒有填的永遠在最後
+  if (va === undefined || vb === undefined) return va === vb ? 0 : va === undefined ? 1 : -1;
+  if (p.type === "select") {
+    const at = (v: PropValue) => p.options.findIndex((o) => o.id === v);
+    return sign * (at(va) - at(vb));
+  }
+  if (typeof va === "string") return sign * va.localeCompare(String(vb), "zh-Hant");
+  return sign * (Number(va) - Number(vb));
+}
+
+/** 資料庫裡的卡片（白板上的物件），照放進來的先後 */
+export function rowsOf(items: Record<string, Item>, dbId: string): CardItem[] {
+  return Object.values(items)
+    .filter((i): i is CardItem => i.type === "card" && i.dbId === dbId)
+    .sort((a, b) => (a.dbOrder ?? 0) - (b.dbOrder ?? 0) || (a.id < b.id ? -1 : 1));
+}
+
+/** 資料庫的卡片放在哪裡：自己，連結的話是來源 */
+export const homeOf = (boardId: string, db: DatabaseItem): DbRef => db.source ?? { boardId, dbId: db.id };
+
+/** 在哪個資料庫裡；資料庫已經不在了就不算 */
+export function dbOf(items: Record<string, Item>, it: Item | undefined): DatabaseItem | null {
+  const db = it?.type === "card" && it.dbId ? items[it.dbId] : undefined;
+  return db?.type === "database" ? db : null;
+}
+
+/** 照這個檢視手動排的順序；沒排過的接在後面 */
+export function manualOrder(view: DbView, rows: CardItem[]): CardItem[] {
+  const at = (r: CardItem) => view.order[r.cardId] ?? Infinity;
+  return rows.map((r, i) => ({ r, i })).sort((a, b) => (at(a.r) === at(b.r) ? a.i - b.i : at(a.r) - at(b.r))).map((x) => x.r);
+}
+
+export interface Lane {
+  /** 選項 id、true／false、none（沒有填），不分組時是空字串 */
+  key: string;
+  label: string;
+  option?: PropOption;
+  rows: CardItem[];
+}
+
+/** 這個檢視實際照哪個屬性分組 */
+export function groupProp(db: DatabaseItem, view: DbView): PropDef | undefined {
+  if (view.kind === "calendar" || view.kind === "chart") return undefined;
+  const p = propOf(db, view.group);
+  if (p && canGroup(p)) return p;
+  return view.kind === "board" ? db.props.find(canGroup) : undefined;
+}
+
+export const laneOf = (p: PropDef, card: Card | undefined): string => {
+  const v = valueOf(card, p);
+  return v === undefined ? NONE : String(v);
+};
+
+/** 放進這一欄，屬性要變成什麼值；undefined 是清掉 */
+export const laneValue = (p: PropDef, key: string): PropValue | undefined => (key === NONE ? undefined : p.type === "check" ? key === "true" : key);
+
+/** 照檢視的篩選、排序、分組排好 */
+export function arrange(db: DatabaseItem, view: DbView, rows: CardItem[], cards: Record<string, Card>, query = "", now = Date.now()): Lane[] {
+  const q = query.trim().toLowerCase();
+  const list = manualOrder(view, rows.filter((r) => cards[r.cardId])).filter((r) => {
+    const c = cards[r.cardId];
+    if (!matchAll(db, view.filters, c, now)) return false;
+    return !q || c.name.toLowerCase().includes(q) || db.props.some((p) => textOf(valueOf(c, p), p).toLowerCase().includes(q));
+  });
+  if (view.sorts.length)
+    list.sort((a, b) => {
+      for (const s of view.sorts) {
+        const d = compare(db, s, cards[a.cardId], cards[b.cardId]);
+        if (d) return d;
+      }
+      return 0;
+    });
+  const g = groupProp(db, view);
+  if (!g) return [{ key: "", label: "", rows: list }];
+  const of = (key: string) => list.filter((r) => laneOf(g, cards[r.cardId]) === key);
+  const lanes: Lane[] =
+    g.type === "check"
+      ? [
+          { key: "false", label: "否", rows: of("false") },
+          { key: "true", label: "是", rows: of("true") },
+        ]
+      : [{ key: NONE, label: `沒有${g.name}`, rows: of(NONE) }, ...g.options.map((o) => ({ key: o.id, label: o.name, option: o, rows: of(o.id) }))];
+  // 篩選到分組的屬性時，只留符合的欄；「沒有填」的欄有卡片才出現
+  const own = view.filters.filter((f) => f.prop === g.id && filterActive(f));
+  return lanes.filter((l) => {
+    if (own.some((f) => (f.op === "any" ? !(f.value as string[]).includes(l.key) : f.op === "empty" ? l.key !== NONE : f.op === "yes" ? l.key !== "true" : l.key !== "false"))) return false;
+    return l.key !== NONE || l.rows.length > 0;
+  });
+}
+
+// ---------- 日曆、時間軸 ----------
+
+const DAY = 86400000;
+const utc = (day: string) => Date.parse(`${day}T00:00:00Z`);
+export const addDays = (day: string, n: number) => new Date(utc(day) + n * DAY).toISOString().slice(0, 10);
+/** b 比 a 晚幾天 */
+export const diffDays = (a: string, b: string) => Math.round((utc(b) - utc(a)) / DAY);
+/** 那一週的星期日 */
+export const sundayOf = (day: string) => addDays(day, -new Date(utc(day)).getUTCDay());
+/** 前後幾個月的第一天 */
+export function addMonths(day: string, n: number): string {
+  const [y, m] = day.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 10);
+}
+/** 月曆上的每一天，從星期日開始的整週 */
+export function monthDays(day: string): string[] {
+  const start = sundayOf(addMonths(day, 0));
+  const weeks = Math.ceil(diffDays(start, addMonths(day, 1)) / 7);
+  return Array.from({ length: weeks * 7 }, (_, i) => addDays(start, i));
+}
+export const monthTitle = (day: string) => `${Number(day.slice(0, 4))} 年 ${Number(day.slice(5, 7))} 月`;
+
+export const isDate = (p: PropDef) => p.type === "date" || isAuto(p.type);
+
+/** 日曆用的日期、時間軸的開始 */
+export function dateProp(db: DatabaseItem, view: DbView): PropDef | undefined {
+  const p = propOf(db, view.date ?? null);
+  if (p && (p.type === "date" || (view.kind === "calendar" && isAuto(p.type)))) return p;
+  return db.props.find((x) => x.type === "date");
+}
+
+/** 時間軸的結束 */
+export function endProp(db: DatabaseItem, view: DbView): PropDef | undefined {
+  const p = propOf(db, view.end ?? null);
+  return p?.type === "date" && p.id !== dateProp(db, view)?.id ? p : undefined;
+}
+
+export function dayValue(card: Card | undefined, p: PropDef | undefined): string | undefined {
+  const v = p && valueOf(card, p);
+  return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : undefined;
+}
+
+/** 這個檢視一定要有的屬性（不能刪、不能換類型） */
+export function needs(db: DatabaseItem, view: DbView, prop: string): boolean {
+  if (view.kind === "board") return groupProp(db, view)?.id === prop;
+  if (view.kind === "calendar") return dateProp(db, view)?.id === prop;
+  return view.kind === "timeline" && (dateProp(db, view)?.id === prop || endProp(db, view)?.id === prop);
+}
+
+// ---------- 圖表 ----------
+
+export interface Segment {
+  key: string;
+  label: string;
+  color: PropOption["color"];
+  value: number;
+  cards: Card[];
+}
+
+export const canChart = (p: PropDef) => canGroup(p) || p.type === "multi" || isDate(p);
+export const chartBy = (db: DatabaseItem, view: DbView): PropDef | undefined => {
+  const p = propOf(db, view.by ?? null);
+  return p && canChart(p) ? p : db.props.find(canChart);
+};
+/** 圖表算什麼；圓環不能算平均 */
+export function chartMeasure(db: DatabaseItem, view: DbView): { prop: PropDef; agg: "sum" | "avg" } | null {
+  const prop = propOf(db, view.measure ?? null);
+  return prop?.type === "number" ? { prop, agg: view.chart === "donut" ? "sum" : (view.agg ?? "sum") } : null;
+}
+
+export function chartData(db: DatabaseItem, view: DbView, cards: Card[]): Segment[] {
+  const by = chartBy(db, view);
+  const m = chartMeasure(db, view);
+  const seg = (key: string, label: string, color: PropOption["color"], list: Card[]): Segment => {
+    const ns = m ? list.map((c) => valueOf(c, m.prop)).filter((v): v is number => typeof v === "number") : [];
+    const sum = ns.reduce((a, b) => a + b, 0);
+    const value = !m ? list.length : m.agg === "avg" ? (ns.length ? sum / ns.length : 0) : sum;
+    return { key, label, color: color === "default" ? "gray" : color, value: Math.round(value * 100) / 100, cards: list };
+  };
+  if (!cards.length) return [];
+  if (!by) return [seg("", "全部", "blue", cards)];
+  const of = (key: string) => cards.filter((c) => {
+    const v = valueOf(c, by);
+    return Array.isArray(v) ? v.includes(key) : String(v) === key;
+  });
+  let out: Segment[];
+  if (by.type === "check") out = [seg("false", "否", "gray", of("false")), seg("true", "是", "blue", of("true"))];
+  else if (isDate(by)) {
+    const months = [...new Set(cards.map((c) => dayValue(c, by)?.slice(0, 7)).filter((v) => v !== undefined))].sort();
+    let keys = months;
+    if (months.length) {
+      // 中間沒有卡片的月份也要有；差太多年就不補
+      const full: string[] = [];
+      for (let d = `${months[0]}-01`; d.slice(0, 7) <= months[months.length - 1] && full.length <= 36; d = addMonths(d, 1)) full.push(d.slice(0, 7));
+      if (full.length <= 36) keys = full;
+    }
+    const year = dayOf(Date.now()).slice(0, 4);
+    out = keys.map((k) => seg(k, k.startsWith(year) ? `${Number(k.slice(5))} 月` : `${k.slice(0, 4)}/${Number(k.slice(5))}`, "blue", cards.filter((c) => dayValue(c, by)?.startsWith(k))));
+  } else {
+    const filtered = view.filters.some((f) => f.prop === by.id && filterActive(f));
+    out = by.options.map((o) => seg(o.id, o.name || "未命名", o.color, of(o.id))).filter((s) => !filtered || s.cards.length);
+  }
+  const none = by.type === "check" ? [] : cards.filter((c) => valueOf(c, by) === undefined);
+  return none.length ? [...out, seg(NONE, `沒有${by.name}`, "gray", none)] : out;
+}
+
+/** 座標軸的刻度：整齊的數字，包含 0 */
+export function ticks(values: number[]): number[] {
+  const lo = Math.min(0, ...values);
+  const hi = Math.max(0, ...values);
+  const raw = (hi - lo) / 3 || 1;
+  const pow = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].map((k) => k * pow).find((s) => s >= raw)!;
+  const from = Math.floor(lo / step);
+  const to = Math.max(Math.ceil(hi / step), from + 1);
+  return Array.from({ length: to - from + 1 }, (_, i) => Math.round((from + i) * step * 1e6) / 1e6);
+}
+
+/** 有篩選時，新放進來的卡片可以自動填的值（只填還空著的） */
+export function autofill(db: DatabaseItem, filters: DbFilter[], card: Card): Record<string, PropValue> {
+  const out: Record<string, PropValue> = {};
+  for (const f of filters) {
+    const p = propOf(db, f.prop);
+    if (!p || !filterActive(f) || p.id in out) continue;
+    if (f.op === "any" && valueOf(card, p) === undefined) {
+      const first = (f.value as string[]).find((v) => p.options.some((o) => o.id === v));
+      if (first) out[p.id] = p.type === "multi" ? [first] : first;
+    } else if (f.op === "yes" && card.props?.[p.id] === undefined) out[p.id] = true;
+  }
+  return out;
+}
+
+/** 表格要顯示哪些屬性，照欄的順序；看板是打開的那些 */
+export function visibleProps(db: DatabaseItem, view: DbView): PropDef[] {
+  const at = (p: PropDef) => {
+    const i = view.cols.indexOf(p.id);
+    return i < 0 ? Infinity : i;
+  };
+  const all = db.props.map((p, i) => ({ p, i })).sort((a, b) => (at(a.p) === at(b.p) ? a.i - b.i : at(a.p) - at(b.p))).map((x) => x.p);
+  return all.filter((p) => (view.kind === "table" ? !view.hidden.includes(p.id) : view.shown.includes(p.id)));
+}
+
+// ---------- 計算 ----------
+
+const num = (n: number) => String(Math.round(n * 100) / 100);
+
+export function calc(kind: CalcKind, p: PropDef | undefined, cards: Card[]): string {
+  if (kind === "count" || !p) return String(cards.length);
+  const vals = cards.map((c) => valueOf(c, p)).filter((v) => v !== undefined);
+  switch (kind) {
+    case "filled":
+      return String(vals.length);
+    case "empty":
+      return String(cards.length - vals.length);
+    case "checked":
+      return cards.length ? `${Math.round((vals.filter((v) => v === true).length / cards.length) * 100)}%` : "—";
+    case "earliest":
+    case "latest": {
+      const days = (vals as string[]).slice().sort();
+      return days.length ? shortDay(kind === "earliest" ? days[0] : days[days.length - 1]) : "—";
+    }
+  }
+  const ns = vals.filter((v): v is number => typeof v === "number");
+  if (!ns.length) return "—";
+  const sum = ns.reduce((a, b) => a + b, 0);
+  return num(kind === "sum" ? sum : kind === "avg" ? sum / ns.length : kind === "min" ? Math.min(...ns) : Math.max(...ns));
+}
+
+/** 日期的短寫法：今年不寫年份 */
+export function shortDay(v: string): string {
+  const [y, m, d] = v.split("-");
+  return y === String(new Date().getFullYear()) ? `${m}/${d}` : `${y}/${m}/${d}`;
+}
+
+// ---------- 換類型 ----------
+
+/** 把值轉成另一種類型；轉不了是 undefined。轉成單選、多選時可能會加新的選項（直接加進 options） */
+export function convertValue(from: PropDef, to: PropType, v: PropValue, options: PropOption[], newOption: (name: string) => PropOption): PropValue | undefined {
+  if (from.type === to) return v;
+  if (from.type === "select" && to === "multi") return [v as string];
+  if (from.type === "multi" && to === "select") return (v as string[])[0];
+  if (isAuto(to)) return undefined;
+  const text = textOf(v, from).trim();
+  if (!text) return undefined;
+  if (to === "text") return text;
+  if (to === "url") return from.type === "text" ? text : undefined;
+  if (to === "number") return text !== "" && Number.isFinite(Number(text)) ? Number(text) : undefined;
+  if (to === "date") return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : undefined;
+  if (to === "check") return undefined;
+  const name = (n: string) => {
+    let o = options.find((x) => x.name === n);
+    if (!o) options.push((o = newOption(n)));
+    return o.id;
+  };
+  if (to === "select") return name(text);
+  return text.split(/[、,，]/).map((t) => t.trim()).filter(Boolean).map(name);
+}

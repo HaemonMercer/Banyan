@@ -1,17 +1,36 @@
 // 白板上的一個方塊物件：卡片、文字、區塊、子白板入口（照設計圖 01–05）。
-import { memo, useEffect, useLayoutEffect, useRef } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as A from "../store/actions";
-import type { BoxItem, Rect, Side } from "../store/model";
+import type { BoxItem, Color, NodeItem, Rect, Side } from "../store/model";
 import { useApp, useSnapshot } from "./app-state";
 import { RichEditor, RichView, type CaretAt } from "../editor/RichEditor";
+import { DatabaseView } from "./database/DatabaseView";
 import { Icon, type IconName } from "./Icon";
 import { Tip } from "./Menu";
 
 export type Corner = "nw" | "ne" | "sw" | "se";
 
+export interface MindInfo {
+  /** 0 是中心主題 */
+  depth: number;
+  side: "left" | "right";
+  color: Color;
+  /** 跟著配色時的線條顏色 */
+  stroke?: string;
+  /** 中心主題，下層分在左右兩邊 */
+  both: boolean;
+  kids: number;
+  /** 收合時藏了幾個節點；0 是展開 */
+  folded: number;
+}
+
 interface Props {
   item: BoxItem;
   rect: Rect;
+  /** 堆疊順序 */
+  z: number;
+  /** 區塊：正有東西拖進來 */
+  into: boolean;
   autoHeight: boolean;
   selected: boolean;
   single: boolean;
@@ -25,7 +44,15 @@ interface Props {
   /** 拖曳連線時，亮起來的連接點 */
   anchor?: Side;
   setEditing(id: string | null): void;
-  onMeasure(id: string, h: number): void;
+  onMeasure(id: string, h: number, w?: number): void;
+  /** 心智圖的節點；不在心智圖裡就沒有 */
+  mind?: MindInfo;
+  /** 拖曳中，放開會成為它的下層 */
+  mindInto: boolean;
+  onMindAdd(id: string, side?: "left" | "right"): void;
+  onMindToggle(id: string): void;
+  /** 文字節點離開編輯；Tab 離開時 next 是 child */
+  onNodeDone(id: string, next?: "child"): void;
   /** 卡片的 ⋮：在按鈕下方打開選單 */
   onMore(id: string, anchor: DOMRect): void;
 }
@@ -35,19 +62,23 @@ export const ItemView = memo(function ItemView(p: Props) {
   const { store, boardId } = useApp();
   const collapsed = item.type === "card" && !!item.collapsed;
   const ref = useRef<HTMLDivElement>(null);
-  const auto = p.autoHeight && !lod;
+  // 文字節點的大小一律跟著文字（縮小時也要量，排列才不會跑掉）
+  const node = item.type === "node";
+  // 寬高都跟著內容：文字節點、資料庫
+  const fit = node || item.type === "database";
+  const auto = p.autoHeight && (!lod || node);
   // 雙擊的位置：進入編輯時游標放在這裡
   const caretAt = useRef<CaretAt | null>(null);
 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || !auto) return;
-    const measure = () => p.onMeasure(item.id, el.offsetHeight);
+    const measure = () => p.onMeasure(item.id, el.offsetHeight, fit ? el.offsetWidth : undefined);
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [auto, item.id, p.onMeasure]);
+  }, [auto, fit, item.id, p.onMeasure]);
 
   const cls = [
     "item",
@@ -57,6 +88,10 @@ export const ItemView = memo(function ItemView(p: Props) {
     p.editing && "editing",
     p.flash && "flash",
     p.dragging && "dragging",
+    (p.into || p.mindInto) && "into",
+    node && `node-d${Math.min(p.mind?.depth ?? 0, 2)}`,
+    p.mind && (p.mind.both || p.mind.side === "right") && "out-right",
+    p.mind && (p.mind.both || p.mind.side === "left") && "out-left",
     p.anchor && "anchoring",
     lod && "lod",
     collapsed && "collapsed",
@@ -68,7 +103,7 @@ export const ItemView = memo(function ItemView(p: Props) {
     <div
       ref={ref}
       className={cls}
-      style={{ left: rect.x, top: rect.y, width: rect.w, height: auto ? undefined : rect.h, zIndex: item.z }}
+      style={{ left: rect.x, top: rect.y, width: fit && auto ? undefined : rect.w, height: auto ? undefined : rect.h, zIndex: p.z }}
       onPointerDown={(e) => p.onDown(e, item.id)}
       onDoubleClick={(e) => {
         e.stopPropagation();
@@ -78,7 +113,7 @@ export const ItemView = memo(function ItemView(p: Props) {
         caretAt.current = collapsed || lod ? null : { x: e.clientX, y: e.clientY, scrollTop };
         // 雙擊摺疊的卡片：展開並開始編輯
         if (collapsed) A.setCollapsed(store, boardId, [item.id], false);
-        if (item.type !== "board") p.setEditing(item.id);
+        if (item.type !== "board" && item.type !== "database") p.setEditing(item.id);
       }}
     >
       <Body {...p} caretAt={caretAt.current} />
@@ -90,8 +125,10 @@ export const ItemView = memo(function ItemView(p: Props) {
             onPointerDown={(e) => p.onConnectDown(e, item.id, s)}
           />
         ))}
+      {p.mind && !p.editing && !lod && (p.mind.both ? (["left", "right"] as const) : [p.mind.side]).map((s) => <MindOut key={s} {...p} mind={p.mind!} side={s} />)}
       {p.single &&
         !p.editing &&
+        !fit &&
         (["nw", "ne", "sw", "se"] as const).map((c) => (
           <div key={c} className={`handle handle-${c}`} onPointerDown={(e) => p.onResizeDown(e, item.id, c)} />
         ))}
@@ -167,7 +204,7 @@ function Body(p: Props & { caretAt: CaretAt | null }) {
 
   if (item.type === "section") {
     return (
-      <div className="section-title" onPointerDown={stop}>
+      <div className={`section-title${p.editing ? " editing" : item.title ? "" : " empty"}`} onPointerDown={stop}>
         {p.editing ? (
           <SectionTitle
             value={item.title}
@@ -177,13 +214,98 @@ function Body(p: Props & { caretAt: CaretAt | null }) {
             }}
           />
         ) : (
-          item.title || "區塊"
+          item.title || "未命名區塊"
         )}
       </div>
     );
   }
 
+  if (item.type === "node") return <NodeBody {...p} item={item} />;
+
+  if (item.type === "database") return <DatabaseView item={item} lod={p.lod} editing={p.editing} onEdit={(v) => p.setEditing(v ? item.id : null)} />;
+
   return <BoardEntry boardId={item.boardId} lod={p.lod} onOpen={() => openBoard(item.boardId)} />;
+}
+
+/** 心智圖的文字節點（設計圖 30）。編輯時看不見的同一段文字撐出大小，輸入框蓋在上面 */
+function NodeBody(p: Props & { item: NodeItem }) {
+  const { item } = p;
+  const { store, boardId } = useApp();
+  const depth = p.mind?.depth ?? 0;
+  const hint = depth ? "" : "中心主題";
+  if (p.editing) return <NodeInput {...p} hint={hint} onText={(text) => A.updateItem(store, boardId, item.id, { text })} />;
+  const text = item.text || (depth ? "未命名" : "中心主題");
+  return (
+    <>
+      <div className={`mind-text${item.text ? "" : " empty"}`}>{text}</div>
+      {p.lod && depth < 2 && <div className="mind-lod">{text}</div>}
+    </>
+  );
+}
+
+function NodeInput(p: Props & { item: NodeItem; hint: string; onText(v: string): void }) {
+  const { item } = p;
+  const [text, setText] = useState(item.text);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, []);
+  return (
+    <div className="mind-text editing">
+      {/* 最後補一個看不見的字，換行才撐得出高度 */}
+      <span aria-hidden="true">{(text || p.hint) + "\u200b"}</span>
+      <textarea
+        ref={ref}
+        rows={1}
+        value={text}
+        placeholder={p.hint}
+        onPointerDown={(e) => e.stopPropagation()}
+        onChange={(e) => {
+          setText(e.target.value);
+          p.onText(e.target.value);
+        }}
+        onBlur={() => p.onNodeDone(item.id)}
+        onKeyDown={(e) => {
+          // 注音選字的 Enter 不算；WebKit 選完字才送出的那個 Enter 是 229
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+          if (e.key === "Tab") {
+            e.preventDefault();
+            p.onNodeDone(item.id, "child");
+          } else if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            e.currentTarget.blur();
+          }
+        }}
+      />
+    </div>
+  );
+}
+
+/** 節點外側的收合圓鈕與「＋」（設計圖 30b） */
+function MindOut(p: Props & { mind: MindInfo; side: "left" | "right" }) {
+  const { item, mind } = p;
+  const stop = { onPointerDown: (e: React.PointerEvent) => e.stopPropagation(), onDoubleClick: (e: React.MouseEvent) => e.stopPropagation() };
+  const id = item.id;
+  return (
+    <div className={`mind-out mind-out-${p.side}`}>
+      {mind.depth > 0 && mind.kids > 0 && (
+        <button
+          className={`mind-fold c-${mind.color}${mind.folded ? " folded" : ""}`}
+          aria-label={mind.folded ? "展開" : "收合"}
+          style={{ borderColor: mind.stroke }}
+          {...stop}
+          onClick={() => p.onMindToggle(id)}
+        >
+          {mind.folded || <Icon name="minus" size={12} />}
+        </button>
+      )}
+      <button className="mind-plus" aria-label="新增下層" {...stop} onClick={() => p.onMindAdd(id, mind.depth ? undefined : p.side)}>
+        <Icon name="plus" size={12} />
+      </button>
+    </div>
+  );
 }
 
 /** 子白板入口（spec「子白板的簡潔樣式」，設計圖 28c 方案 D）：半透明的深色色塊，圖示＋名稱 */
@@ -212,8 +334,9 @@ function SectionTitle({ value, onDone }: { value: string; onDone(v: string): voi
       ref={ref}
       autoFocus
       defaultValue={value}
+      placeholder="未命名區塊"
       onBlur={(e) => onDone(e.currentTarget.value)}
-      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+      onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && e.currentTarget.blur()}
     />
   );
 }

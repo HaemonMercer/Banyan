@@ -11,6 +11,7 @@ import {
   type CanvasApi,
   type ConfirmOpts,
   type Page,
+  type PageKind,
   type RecentItem,
   type Tool,
 } from "./ui/app-state";
@@ -18,8 +19,10 @@ import { BoardsPage } from "./ui/BoardsPage";
 import { Canvas } from "./ui/Canvas";
 import { CardFocus, CardPanel } from "./ui/CardPanel";
 import { CardsPage } from "./ui/CardsPage";
+import { DatabasesPage } from "./ui/DatabasesPage";
 import { ConfirmDialog } from "./ui/Dialog";
 import { Icon, type IconName } from "./ui/Icon";
+import { useLayout } from "./ui/layout";
 import { LibraryColumn } from "./ui/LibraryColumn";
 import { MoreMenu } from "./ui/Menu";
 import { Sidebar } from "./ui/Sidebar";
@@ -39,10 +42,24 @@ export function App({ store }: { store: Store }) {
   const [openCard, setOpenCardRaw] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>("select");
   const [sidebar, setSidebar] = useState(true);
-  const [libOpen, setLibOpenRaw] = useState(() => loadLocal(LIB_OPEN, true));
+  const [libDocked, setLibDocked] = useState(() => loadLocal(LIB_OPEN, true));
+  // 視窗不夠寬時，左側欄和右欄改成浮在畫面上；使用者自己的開或關（sidebar、libDocked）不受影響
+  const layout = useLayout();
+  const [sideOver, setSideOver] = useState(false);
+  const [libOver, setLibOver] = useState(false);
+  const [away, setAway] = useState(false);
+  const [prevLayout, setPrevLayout] = useState(layout);
+  if (prevLayout !== layout) {
+    // 跨過界線：浮出來的先收起；正在欄裡打字的話留著，不打斷輸入
+    const inside = (sel: string) => !!document.activeElement?.closest(sel);
+    setPrevLayout(layout);
+    setSideOver(layout !== "wide" && inside(".sidebar input"));
+    setLibOver(layout === "narrow" && inside(".lib-col"));
+  }
+  const libOpen = layout === "narrow" ? libOver : libDocked;
   const [recent, setRecent] = useState<RecentItem[]>(() => loadLocal(RECENT, []));
   const [dialog, setDialog] = useState<{ opts: ConfirmOpts; resolve(ok: boolean): void } | null>(null);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<{ msg: string; action?: { label: string; run(): void } } | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [focus, setFocus] = useState<{ cardId: string; from: Page; trail: string[] } | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -79,7 +96,15 @@ export function App({ store }: { store: Store }) {
     [boardId, touchRecent],
   );
 
-  const openPage = useCallback((kind: "boards" | "cards") => {
+  const openDatabase = useCallback<AppState["openDatabase"]>(
+    ({ boardId: b, dbId }) => {
+      openBoard(b, { focusItem: dbId });
+      setSelection(new Set([dbId]));
+    },
+    [openBoard],
+  );
+
+  const openPage = useCallback((kind: PageKind) => {
     setFocus(null);
     setPage({ kind });
     setSelection(new Set());
@@ -132,17 +157,70 @@ export function App({ store }: { store: Store }) {
     [focus, setOpenCard, store, touchRecent],
   );
 
-  const setLibOpen = useCallback((v: boolean) => {
-    setLibOpenRaw(v);
-    saveLocal(LIB_OPEN, v);
-  }, []);
+  const setLibOpen = useCallback(
+    (v: boolean) => {
+      if (layout === "narrow") return setLibOver(v);
+      setLibDocked(v);
+      saveLocal(LIB_OPEN, v);
+    },
+    [layout],
+  );
+
+  // 從浮出來的左側欄打開東西之後，左側欄收起
+  useEffect(() => setSideOver(false), [page, openCard, focus]);
+
+  // 浮出來的欄：按欄外面或 Esc 收起；拖東西出去時先讓開，放開後不再打開
+  const rightOver = layout === "narrow" && (libOver || !!openCard);
+  useEffect(() => {
+    if (!sideOver && !rightOver) return;
+    const close = () => {
+      setSideOver(false);
+      if (!rightOver) return;
+      setLibOver(false);
+      setOpenCardRaw(null);
+    };
+    const onDown = (e: PointerEvent) => {
+      if (e.target instanceof Element && e.target.closest(".main, .lib-col.collapsed")) close();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented && !dialog && !focus && !typing(e.target)) close();
+    };
+    let dragging = false;
+    let out = false;
+    const onDragStart = (e: DragEvent) => {
+      dragging = e.target instanceof Element && !!e.target.closest(".over");
+      out = false;
+    };
+    const onDragOver = (e: DragEvent) => {
+      if (!dragging || out || (e.target instanceof Element && e.target.closest(".over"))) return;
+      out = true;
+      setAway(true);
+    };
+    const onDragEnd = () => {
+      if (out) close();
+      dragging = out = false;
+      setAway(false);
+    };
+    window.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("dragstart", onDragStart);
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("dragend", onDragEnd);
+    return () => {
+      window.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("dragstart", onDragStart);
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("dragend", onDragEnd);
+    };
+  }, [sideOver, rightOver, dialog, focus]);
 
   const confirm = useCallback((opts: ConfirmOpts) => new Promise<boolean>((resolve) => setDialog({ opts, resolve })), []);
 
-  const toast = useCallback((msg: string) => {
-    setToastMsg(msg);
+  const toast = useCallback<AppState["toast"]>((msg, action) => {
+    setToastMsg({ msg, action });
     clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToastMsg(null), 2400);
+    toastTimer.current = setTimeout(() => setToastMsg(null), action ? 5000 : 2400);
   }, []);
 
   // 專注編輯的卡片被刪除（例如在別的裝置）
@@ -200,11 +278,11 @@ export function App({ store }: { store: Store }) {
 
   const state = useMemo<AppState>(
     () => ({
-      store, page, boardId, openBoard, openPage, selection, setSelection, openCard, setOpenCard, tool, setTool,
+      store, page, boardId, openBoard, openDatabase, openPage, selection, setSelection, openCard, setOpenCard, tool, setTool,
       focusCard: focus?.cardId ?? null, openFocus, closeFocus, openLink,
-      libOpen, setLibOpen, recent: recentAlive, forgetRecent, confirm, toast, canvas,
+      layout, libOpen, setLibOpen, recent: recentAlive, forgetRecent, confirm, toast, canvas,
     }),
-    [store, page, boardId, openBoard, openPage, selection, openCard, setOpenCard, tool, focus, openFocus, closeFocus, openLink, libOpen, setLibOpen, recentAlive, forgetRecent, confirm, toast],
+    [store, page, boardId, openBoard, openDatabase, openPage, selection, openCard, setOpenCard, tool, focus, openFocus, closeFocus, openLink, layout, libOpen, setLibOpen, recentAlive, forgetRecent, confirm, toast],
   );
 
   if (page.kind === "board" && !snap.boards[page.id]) return null;
@@ -212,6 +290,8 @@ export function App({ store }: { store: Store }) {
   const crumbs: { label: string; icon: IconName; go?: () => void }[] =
     page.kind === "cards"
       ? [{ label: "卡片庫", icon: "cards" }]
+      : page.kind === "databases"
+      ? [{ label: "資料庫", icon: "database" }]
       : page.kind === "boards"
         ? [{ label: "白板", icon: "board" }]
         : [
@@ -231,14 +311,22 @@ export function App({ store }: { store: Store }) {
     crumbs.push({ label: snap.cards[focused.cardId].name || "未命名卡片", icon: "card" });
   }
 
+  const sideDocked = layout === "wide" && sidebar;
+  const sideFloat = layout !== "wide" && sideOver;
+
   return (
     <AppCtx.Provider value={state}>
       <div className="app">
-        {sidebar && <Sidebar onCollapse={() => setSidebar(false)} />}
+        {(sideDocked || sideFloat) && (
+          <Sidebar
+            className={sideFloat ? `over${away ? " away" : ""}` : undefined}
+            onCollapse={() => (sideFloat ? setSideOver(false) : setSidebar(false))}
+          />
+        )}
         <main className="main">
           <header className="topbar">
-            {!sidebar && (
-              <button className="icon-btn" title="打開側欄" onClick={() => setSidebar(true)}>
+            {!sideDocked && (
+              <button className="icon-btn" title="打開側欄" onClick={() => (layout === "wide" ? setSidebar(true) : setSideOver(true))}>
                 <Icon name="dblR" size={16} />
               </button>
             )}
@@ -287,7 +375,7 @@ export function App({ store }: { store: Store }) {
               />
             )}
           </header>
-          {page.kind === "board" ? <Canvas /> : page.kind === "boards" ? <BoardsPage /> : <CardsPage />}
+          {page.kind === "board" ? <Canvas /> : page.kind === "boards" ? <BoardsPage /> : page.kind === "databases" ? <DatabasesPage /> : <CardsPage />}
           {/* 專注畫面只佔滿導航列下面的區域，蓋住畫布或卡片庫頁；右欄收起（方案 A，設計圖 16a） */}
           {focused && (
             <CardFocus
@@ -300,14 +388,30 @@ export function App({ store }: { store: Store }) {
                   ? snap.boards[focused.from.id]?.title || "未命名白板"
                   : focused.from.kind === "cards"
                     ? "卡片庫"
-                    : "白板"
+                    : focused.from.kind === "databases"
+                      ? "資料庫"
+                      : "白板"
               }
             />
           )}
-          {toastMsg && <div className="toast">{toastMsg}</div>}
+          {toastMsg && (
+            <div className="toast">
+              {toastMsg.msg}
+              {toastMsg.action && (
+                <button
+                  onClick={() => {
+                    toastMsg.action!.run();
+                    setToastMsg(null);
+                  }}
+                >
+                  {toastMsg.action.label}
+                </button>
+              )}
+            </div>
+          )}
         </main>
         {focused ? null : page.kind === "board" ? (
-          <LibraryColumn />
+          <LibraryColumn away={away} />
         ) : (
           openCard && snap.cards[openCard] && <CardPanel cardId={openCard} />
         )}

@@ -8,6 +8,8 @@ const TOOLS: { tool: Tool; label: string; key: string; icon: IconName }[] = [
   { tool: "card", label: "卡片", key: "C", icon: "card" },
   { tool: "text", label: "文字", key: "T", icon: "text" },
   { tool: "section", label: "區塊", key: "S", icon: "section" },
+  { tool: "node", label: "心智圖", key: "M", icon: "mind" },
+  { tool: "database", label: "資料庫", key: "D", icon: "database" },
   { tool: "board", label: "子白板", key: "B", icon: "board" },
 ];
 

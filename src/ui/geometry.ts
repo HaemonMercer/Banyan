@@ -26,6 +26,9 @@ export const intersects = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a
 
 export const hits = (r: Rect, p: Point) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
 
+/** 範圍 r 的物件算不算在區塊 s 裡：看中心點；區塊要整個在裡面才算 */
+export const inSection = (s: Rect, r: Rect, isSection: boolean) => (isSection ? contains(s, r) : hits(s, center(r)));
+
 export function rectFrom(a: Point, b: Point): Rect {
   return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) };
 }

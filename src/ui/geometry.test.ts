@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { edgeGeom, nearestSide } from "./geometry";
+import { edgeGeom, inSection, nearestSide } from "./geometry";
 
 const R = (x: number, y: number, w = 200, h = 100) => ({ x, y, w, h });
 
@@ -75,5 +75,17 @@ describe("圓滑的曲線", () => {
 
   it("目標在前方時是一條曲線", () => {
     expect(edgeGeom(R(0, 0), R(400, 300), "curve", "none", { fromSide: "right", toSide: "left" }).d).toMatch(/^M204,50 C\S+ \S+ 396,350$/);
+  });
+});
+
+describe("在不在區塊裡", () => {
+  const s = R(0, 0, 400, 300);
+  it("物件看中心點，壓在邊上也算", () => {
+    expect(inSection(s, R(290, 50), false)).toBe(true);
+    expect(inSection(s, R(310, 50), false)).toBe(false);
+  });
+  it("區塊要整個在裡面", () => {
+    expect(inSection(s, R(290, 50), true)).toBe(false);
+    expect(inSection(s, R(100, 50), true)).toBe(true);
   });
 });

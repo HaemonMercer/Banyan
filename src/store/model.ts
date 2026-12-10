@@ -18,6 +18,8 @@ export interface Card {
   rest: string;
   createdAt: number;
   updatedAt: number;
+  /** 在資料庫裡填的屬性的值：屬性 id → 值 */
+  props?: Record<string, PropValue>;
 }
 
 export interface Board {
@@ -41,13 +43,125 @@ interface Box {
   color: Color;
   /** 堆疊順序，數字大的在上面 */
   z: number;
+  /** 心智圖：接在哪個節點底下；沒有就是中心主題或不在心智圖裡。下層的 x、y 不算數，位置由 mind.ts 排 */
+  mindParent?: string | null;
+  mindOrder?: number;
+  /** 左右兩邊排列時在哪一邊（只有第一層用到） */
+  mindSide?: "left" | "right";
+  mindCollapsed?: boolean;
+  /** 排列方向，存在中心主題上 */
+  mindLayout?: MindLayout;
+  /** 配色，存在中心主題上；沒有就是繽紛 */
+  mindPalette?: MindPalette;
+  /** 第一層分支用配色裡的第幾個顏色（存下來，調換順序時才不會換色） */
+  mindHue?: number;
 }
+
+export type MindPalette = "vivid" | "soft" | "cool" | "warm" | "gray";
+export type MindLayout = "right" | "both";
 
 export interface CardItem extends Box {
   type: "card";
   cardId: string;
   /** 摺疊成只剩標題一列（存在白板上的物件，各白板各自設定） */
   collapsed?: boolean;
+  /** 放在哪個資料庫裡（資料庫物件的 id）。在裡面時 x、y、大小、顏色先留著，拿出來才用 */
+  dbId?: string;
+  /** 放進資料庫的先後，數字小的在前 */
+  dbOrder?: number;
+}
+
+// ---------- 資料庫（spec「資料庫（看板與表格）」） ----------
+
+export type PropType = "select" | "multi" | "text" | "number" | "date" | "check" | "url" | "created" | "updated";
+/** 單選是選項 id，多選是選項 id 的陣列，日期是 YYYY-MM-DD */
+export type PropValue = string | number | boolean | string[];
+
+export interface PropOption {
+  id: string;
+  name: string;
+  color: Color;
+}
+
+export interface PropDef {
+  id: string;
+  name: string;
+  type: PropType;
+  options: PropOption[];
+  order: number;
+}
+
+export type FilterOp =
+  | "contains" | "notContains" | "eq" | "gt" | "lt" | "any" | "yes" | "no" | "empty"
+  | "today" | "7d" | "30d" | "year" | "after" | "before";
+
+export interface DbFilter {
+  id: string;
+  /** 屬性 id；name 是卡片的名稱 */
+  prop: string;
+  op: FilterOp;
+  value?: string | string[];
+}
+
+export interface DbSort {
+  prop: string;
+  dir: "asc" | "desc";
+}
+
+export type CalcKind = "count" | "filled" | "empty" | "sum" | "avg" | "min" | "max" | "checked" | "earliest" | "latest";
+
+export type ViewKind = "board" | "table" | "list" | "gallery" | "calendar" | "timeline" | "chart";
+
+export interface DbView {
+  id: string;
+  name: string;
+  kind: ViewKind;
+  /** 分頁的順序 */
+  pos: number;
+  /** 照哪個屬性分欄、分組；沒有就是 null */
+  group: string | null;
+  filters: DbFilter[];
+  sorts: DbSort[];
+  /** 看板：打開來顯示的屬性 */
+  shown: string[];
+  /** 表格：關掉的屬性 */
+  hidden: string[];
+  /** 表格欄的順序；沒列到的接在後面 */
+  cols: string[];
+  widths: Record<string, number>;
+  calcs: Record<string, CalcKind>;
+  /** 手動排的順序：卡片 id → 位置 */
+  order: Record<string, number>;
+  /** 日曆用哪個日期；時間軸的開始 */
+  date?: string | null;
+  /** 時間軸的結束 */
+  end?: string | null;
+  /** 日曆：照哪個單選屬性上色 */
+  colorBy?: string | null;
+  scale?: "week" | "month" | "quarter";
+  chart?: "bar" | "donut" | "line";
+  /** 圖表照哪個屬性分 */
+  by?: string | null;
+  /** 圖表算哪個數字屬性；沒有就是張數 */
+  measure?: string | null;
+  agg?: "sum" | "avg";
+}
+
+export interface DatabaseItem extends Box {
+  type: "database";
+  title: string;
+  props: PropDef[];
+  views: DbView[];
+  /** 連結：卡片、名稱、屬性都是那個資料庫（來源）的，只有檢視是自己的。沒有就是來源 */
+  source?: DbRef;
+  /** 快照算的：來源已經不在了 */
+  lost?: boolean;
+}
+
+/** 一個資料庫在哪裡 */
+export interface DbRef {
+  boardId: string;
+  dbId: string;
 }
 
 export interface TextItem extends Box {
@@ -59,6 +173,12 @@ export interface TextItem extends Box {
 export interface SectionItem extends Box {
   type: "section";
   title: string;
+}
+
+/** 心智圖的文字節點 */
+export interface NodeItem extends Box {
+  type: "node";
+  text: string;
 }
 
 export interface BoardItem extends Box {
@@ -99,7 +219,7 @@ export interface EdgeItem {
   color: Color;
 }
 
-export type BoxItem = CardItem | TextItem | SectionItem | BoardItem;
+export type BoxItem = CardItem | TextItem | SectionItem | NodeItem | BoardItem | DatabaseItem;
 export type Item = BoxItem | EdgeItem;
 
 export const isBox = (i: Item): i is BoxItem => i.type !== "edge";

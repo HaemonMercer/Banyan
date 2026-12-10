@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import * as A from "../store/actions";
 import { useApp, useSnapshot, type AppState } from "./app-state";
 import { RichEditor } from "../editor/RichEditor";
+import { CardProps } from "./database/props";
 import { Icon } from "./Icon";
 import { MoreMenu, Tip } from "./Menu";
 
@@ -24,6 +25,27 @@ export async function confirmDeleteCard(app: Pick<AppState, "store" | "confirm">
   if (!ok) return false;
   store.undo.stopCapturing();
   A.deleteCard(store, cardId);
+  return true;
+}
+
+/** 一次刪除好幾張卡片前的提示 */
+export async function confirmDeleteCards(app: Pick<AppState, "store" | "confirm">, ids: string[]): Promise<boolean> {
+  if (ids.length === 1) return confirmDeleteCard(app, ids[0]);
+  const { store } = app;
+  const n = new Set(ids.flatMap((id) => A.boardsWithCard(store, id))).size;
+  // 一起刪掉的卡片之間的連結不算
+  const links = new Set(ids.flatMap((id) => A.backlinksOf(store, id).filter((l) => l.boardId || !ids.includes(l.id)).map((l) => l.id))).size;
+  const ok = await app.confirm({
+    title: `永久刪除 ${ids.length} 張卡片？`,
+    body: n ? `它們出現在 ${n} 個白板上，會從這些白板一起移除。` : "它們不在任何白板上。",
+    detail: links ? `有 ${links} 個地方連到它們。` : undefined,
+    note: "刪除後可以用 ⌘Z 復原。",
+    confirmLabel: "刪除",
+    danger: true,
+  });
+  if (!ok) return false;
+  store.undo.stopCapturing();
+  A.deleteCards(store, ids);
   return true;
 }
 
@@ -58,7 +80,17 @@ function CardBody({ cardId, autoFocus }: { cardId: string; autoFocus?: boolean }
       {/* 沒有另外的標題欄：內容的第一個標題就是名字，用大字顯示（設計圖 22b） */}
       {body && (
         <div className={`card-doc${links.length ? " linked" : ""}`}>
-          <RichEditor key={cardId} fragment={body} className="panel-text" autoFocus={autoFocus} onChange={() => A.touchCard(store, cardId)} />
+          <RichEditor key={cardId} fragment={body} className="panel-text" autoFocus={autoFocus} onChange={() => A.touchCard(store, cardId)}
+            below={
+              <CardProps
+                cardId={cardId}
+                onJump={(boardId, itemId) => {
+                  if (focusCard) closeFocus();
+                  openBoard(boardId, { focusItem: itemId });
+                }}
+              />
+            }
+          />
         </div>
       )}
       {links.length > 0 && <Backlinks links={links} />}
@@ -100,17 +132,23 @@ function cardMenu(app: AppState, cardId: string, after: () => void) {
 
 export function CardPanel({ cardId, inColumn }: { cardId: string; inColumn?: boolean }) {
   const app = useApp();
-  const { store, setOpenCard, openFocus } = app;
+  const { store, setOpenCard, openFocus, layout, setLibOpen } = app;
   const snap = useSnapshot(store);
   const [wide, setWide] = useState(false);
   if (!snap.cards[cardId]) return null;
 
   return (
-    <aside className={`panel${wide ? " wide" : ""}${inColumn ? " in-column" : ""}`}>
+    <aside className={`panel${wide ? " wide" : ""}${inColumn ? " in-column" : layout === "narrow" ? " over" : ""}`}>
       <div className="panel-head">
         {inColumn ? (
           <Tip label="回到卡片庫">
-            <button className="icon-btn" onClick={() => setOpenCard(null)}>
+            <button
+              className="icon-btn"
+              onClick={() => {
+                setOpenCard(null);
+                if (layout === "narrow") setLibOpen(true);
+              }}
+            >
               <Icon name="chevL" size={16} />
             </button>
           </Tip>

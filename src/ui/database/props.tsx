@@ -1,0 +1,397 @@
+// 屬性的顯示與編輯：表格、看板的卡片、卡片面板共用。
+import { useLayoutEffect, useRef, useState } from "react";
+import * as D from "../../store/dbActions";
+import { isAuto, shortDay, TYPE_NAMES, valueOf } from "../../store/database";
+import { COLORS, type Card, type DatabaseItem, type PropDef, type PropOption, type PropType, type PropValue } from "../../store/model";
+import { openUrl } from "../../editor/openUrl";
+import { useApp, type AppState } from "../app-state";
+import { Icon, type IconName } from "../Icon";
+import { Tip } from "../Menu";
+import { move, Pop, Row, Sep, useReorder, type At } from "./Pop";
+
+export const TYPE_ICONS: Record<PropType | "name", IconName> = {
+  name: "card",
+  text: "text",
+  number: "hash",
+  select: "single",
+  multi: "list",
+  date: "calendar",
+  check: "checkbox",
+  url: "link",
+  created: "clock",
+  updated: "clock",
+};
+
+const TYPES: PropType[] = ["text", "number", "select", "multi", "date", "check", "url", "created", "updated"];
+
+const isWeb = (v: string) => /^https?:\/\//i.test(v);
+
+export const Tag = ({ option }: { option: PropOption }) => <span className={`db-tag c-${option.color}`}>{option.name || "未命名"}</span>;
+
+/** 一個屬性的值 */
+export function ValueView({ p, card, long }: { p: PropDef; card: Card | undefined; long?: boolean }) {
+  const v = valueOf(card, p);
+  if (p.type === "check") return <span className={`db-check${v ? " on" : ""}`}>{v ? <Icon name="check" size={12} /> : null}</span>;
+  if (v === undefined) return null;
+  if (p.type === "select" || p.type === "multi") {
+    const ids = Array.isArray(v) ? v : [v];
+    return (
+      <span className="db-tags">
+        {ids.map((id) => {
+          const o = p.options.find((x) => x.id === id);
+          return o && <Tag key={o.id} option={o} />;
+        })}
+      </span>
+    );
+  }
+  if (p.type === "date" || isAuto(p.type)) {
+    const [y, m, d] = String(v).split("-").map(Number);
+    return <span className={isAuto(p.type) ? "db-auto" : undefined}>{long ? `${y}年${m}月${d}日` : shortDay(String(v))}</span>;
+  }
+  if (p.type === "url")
+    return (
+      <span className="db-url">
+        <span>{String(v)}</span>
+        {isWeb(String(v)) && (
+          <Tip label="打開">
+            <button className="db-mini" aria-label="打開網址" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => (e.stopPropagation(), openUrl(String(v)))}>
+              <Icon name="expand" size={14} />
+            </button>
+          </Tip>
+        )}
+      </span>
+    );
+  return <span className="db-text">{String(v)}</span>;
+}
+
+/** 編輯完往哪裡走 */
+export type Dir = "down" | "right" | null;
+
+/** 一行輸入框：Enter 存並往下、Tab 往右、Esc 取消、點外面存 */
+export function LineInput(p: { type?: "text" | "date"; value: string; placeholder?: string; className?: string; onDone(v: string | null, dir: Dir): void }) {
+  const done = useRef(false);
+  const finish = (v: string | null, dir: Dir) => {
+    if (done.current) return;
+    done.current = true;
+    p.onDone(v, dir);
+  };
+  return (
+    <input
+      className={`db-input${p.className ? ` ${p.className}` : ""}`}
+      type={p.type ?? "text"}
+      autoFocus
+      defaultValue={p.value}
+      placeholder={p.placeholder}
+      onFocus={(e) => p.type !== "date" && e.currentTarget.select()}
+      onPointerDown={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onBlur={(e) => finish(e.currentTarget.value, null)}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+        const dir = e.key === "Enter" ? "down" : e.key === "Tab" ? "right" : null;
+        if (e.key === "Escape") finish(null, null);
+        else if (dir) {
+          e.preventDefault();
+          finish(e.currentTarget.value, dir);
+        } else return;
+        e.stopPropagation();
+      }}
+    />
+  );
+}
+
+/** 把打的字變成這個屬性的值；不能用就是 null（維持原本的） */
+export function parseValue(p: PropDef, text: string): PropValue | undefined | null {
+  const t = text.trim();
+  if (!t) return undefined;
+  if (p.type === "number") return Number.isFinite(Number(t)) ? Number(t) : null;
+  return t;
+}
+
+/** 目前格子的編輯畫面；不含核取方塊（點了直接切換） */
+export function ValueEditor(p: { boardId: string; db: DatabaseItem; prop: PropDef; card: Card | undefined; onSet(v: PropValue | undefined): void; onDone(dir: Dir): void }) {
+  const { prop } = p;
+  const v = valueOf(p.card, prop);
+  const ref = useRef<HTMLSpanElement>(null);
+  const [at, setAt] = useState<DOMRect | null>(null);
+  useLayoutEffect(() => setAt(ref.current?.parentElement?.getBoundingClientRect() ?? null), []);
+  if (prop.type === "select" || prop.type === "multi")
+    return (
+      <span ref={ref} className="db-editing">
+        <ValueView p={prop} card={p.card} />
+        {at && (
+          <Pop at={at} onClose={() => p.onDone(null)} className="db-options">
+            <OptionPicker {...p} value={v} />
+          </Pop>
+        )}
+      </span>
+    );
+  if (prop.type === "check")
+    return (
+      <button
+        className="db-check-edit"
+        autoFocus
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={() => p.onSet(!v)}
+        onBlur={() => p.onDone(null)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === "Tab") {
+            e.preventDefault();
+            p.onDone(e.key === "Enter" ? "down" : "right");
+          } else if (e.key === "Escape") p.onDone(null);
+          e.stopPropagation();
+        }}
+      >
+        <ValueView p={prop} card={p.card} />
+      </button>
+    );
+  return (
+    <LineInput
+      type={prop.type === "date" ? "date" : "text"}
+      value={v === undefined ? "" : String(v)}
+      onDone={(text, dir) => {
+        const next = text === null ? null : parseValue(prop, text);
+        if (next !== null) p.onSet(next);
+        p.onDone(dir);
+      }}
+    />
+  );
+}
+
+/** 選選項：打字找，沒有就新增；拖曳排序；⋯ 改名、換顏色、刪除 */
+export function OptionPicker(p: { boardId: string; db: DatabaseItem; prop: PropDef; value: PropValue | undefined; onSet(v: PropValue | undefined): void; onDone(dir: Dir): void }) {
+  const app = useApp();
+  const [q, setQ] = useState("");
+  const [edit, setEdit] = useState<string | null>(null);
+  const { prop, db, boardId } = p;
+  const multi = prop.type === "multi";
+  const picked = Array.isArray(p.value) ? p.value : typeof p.value === "string" ? [p.value] : [];
+  const text = q.trim();
+  const list = prop.options.filter((o) => o.name.toLowerCase().includes(text.toLowerCase()));
+  const exact = prop.options.some((o) => o.name === text);
+  const drag = useReorder("option", (from, to) => D.updateProp(app.store, boardId, db.id, prop.id, { options: move(prop.options, from, to) }));
+  const pick = (id: string) => {
+    if (multi) {
+      p.onSet(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
+      setQ("");
+    } else {
+      p.onSet(picked.includes(id) ? undefined : id);
+      p.onDone(null);
+    }
+  };
+  const add = () => pick(D.addOption(app.store, boardId, db.id, prop.id, text));
+  const editing = prop.options.find((o) => o.id === edit);
+  if (editing) return <OptionEditor boardId={boardId} db={db} prop={prop} option={editing} onBack={() => setEdit(null)} />;
+  return (
+    <>
+      <input
+        className="db-field"
+        autoFocus
+        value={q}
+        placeholder="搜尋或新增"
+        onChange={(e) => setQ(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+          if (e.key === "Tab") {
+            e.preventDefault();
+            p.onDone("right");
+          } else if (e.key === "Enter") {
+            if (!text) p.onDone("down");
+            else if (list.length) pick((list.find((o) => o.name === text) ?? list[0]).id);
+            else add();
+          }
+        }}
+      />
+      <div className="db-list">
+        {list.map((o) => {
+          const i = prop.options.indexOf(o);
+          return (
+            <div key={o.id} className="db-opt" {...(text ? {} : drag(i))}>
+              <Icon name="grip" size={14} className="db-grip" />
+              <button className="db-opt-pick" onClick={() => pick(o.id)}>
+                <Tag option={o} />
+                {picked.includes(o.id) && <Icon name="check" size={16} className="db-row-on" />}
+              </button>
+              <button className="db-mini" aria-label="編輯選項" onClick={() => setEdit(o.id)}>
+                <Icon name="more" size={16} />
+              </button>
+            </div>
+          );
+        })}
+        {text && !exact && <Row icon="plus" label={text} onClick={add} />}
+      </div>
+    </>
+  );
+}
+
+export async function confirmRemoveOption(app: AppState, boardId: string, db: DatabaseItem, prop: PropDef, option: PropOption) {
+  const n = D.usageOf(app.store, prop.id, option.id);
+  const ok = !n || (await app.confirm({ title: `刪除「${option.name || "未命名"}」？`, body: `${n} 張卡片選了它，會變成沒有填。`, confirmLabel: "刪除", danger: true }));
+  if (ok) D.removeOption(app.store, boardId, db.id, prop.id, option.id);
+}
+
+export function ColorGrid({ value, onPick }: { value: PropOption["color"]; onPick(c: PropOption["color"]): void }) {
+  return (
+    <div className="color-grid">
+      {COLORS.map((c) => (
+        <button key={c} aria-label={c} className={`swatch big c-${c}${c === value ? " on" : ""}`} onClick={() => onPick(c)} />
+      ))}
+    </div>
+  );
+}
+
+export function OptionEditor({ boardId, db, prop, option, onBack }: { boardId: string; db: DatabaseItem; prop: PropDef; option: PropOption; onBack(): void }) {
+  const app = useApp();
+  const patch = (v: Partial<PropOption>) => D.updateProp(app.store, boardId, db.id, prop.id, { options: prop.options.map((o) => (o.id === option.id ? { ...o, ...v } : o)) });
+  return (
+    <>
+      <LineInput
+        className="db-field"
+        value={option.name}
+        onDone={(v, dir) => {
+          if (v !== null && v.trim() && v.trim() !== option.name) patch({ name: v.trim() });
+          if (dir) onBack();
+        }}
+      />
+      <ColorGrid value={option.color} onPick={(color) => patch({ color })} />
+      <Sep />
+      <Row
+        icon="trash"
+        label="刪除"
+        danger
+        onClick={() => {
+          onBack();
+          void confirmRemoveOption(app, boardId, db, prop, option);
+        }}
+      />
+    </>
+  );
+}
+
+/** 新增屬性：打名稱、選類型 */
+export function AddProp({ boardId, db, onDone }: { boardId: string; db: DatabaseItem; onDone(): void }) {
+  const { store } = useApp();
+  const [name, setName] = useState("");
+  const add = (t: PropType) => {
+    D.addProp(store, boardId, db.id, name.trim() || TYPE_NAMES[t], t);
+    onDone();
+  };
+  return (
+    <>
+      <input
+        className="db-field"
+        autoFocus
+        value={name}
+        placeholder="名稱"
+        onChange={(e) => setName(e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229 && add("text")}
+      />
+      {TYPES.map((t) => (
+        <Row key={t} icon={TYPE_ICONS[t]} label={TYPE_NAMES[t]} onClick={() => add(t)} />
+      ))}
+    </>
+  );
+}
+
+/** 屬性本身的選單：改名、換類型、刪除；表格多兩項排序 */
+export function PropMenu({ boardId, db, prop, onSort, onDone }: { boardId: string; db: DatabaseItem; prop: PropDef; onSort?(dir: "asc" | "desc"): void; onDone(): void }) {
+  const app = useApp();
+  const [types, setTypes] = useState(false);
+  const locked = D.usedByView(app.store, boardId, db.id, prop.id);
+  const change = async (t: PropType) => {
+    onDone();
+    if (t === prop.type) return;
+    const n = D.lossOf(app.store, prop, t);
+    const ok = !n || (await app.confirm({ title: `換成「${TYPE_NAMES[t]}」？`, body: `${n} 張卡片填的值沒辦法轉換，會被刪掉。`, confirmLabel: "換類型", danger: true }));
+    if (ok) D.setPropType(app.store, boardId, db.id, prop.id, t);
+  };
+  const remove = async () => {
+    onDone();
+    const n = D.usageOf(app.store, prop.id);
+    const ok = !n || (await app.confirm({ title: `刪除屬性「${prop.name}」？`, body: `${n} 張卡片填的值會一起刪除。`, confirmLabel: "刪除", danger: true }));
+    if (ok) D.removeProp(app.store, boardId, db.id, prop.id);
+  };
+  if (types)
+    return (
+      <>
+        {TYPES.map((t) => (
+          <Row key={t} icon={TYPE_ICONS[t]} label={TYPE_NAMES[t]} on={t === prop.type} onClick={() => void change(t)} />
+        ))}
+      </>
+    );
+  return (
+    <>
+      <LineInput
+        className="db-field"
+        value={prop.name}
+        onDone={(v, dir) => {
+          if (v?.trim() && v.trim() !== prop.name) D.updateProp(app.store, boardId, db.id, prop.id, { name: v.trim() });
+          if (dir) onDone();
+        }}
+      />
+      <Row icon={TYPE_ICONS[prop.type]} label="換類型" note={TYPE_NAMES[prop.type]} disabled={locked} onClick={() => setTypes(true)} />
+      {onSort && prop.type !== "multi" && (
+        <>
+          <Sep />
+          <Row icon="sort" label="由小到大" onClick={() => (onSort("asc"), onDone())} />
+          <Row icon="sort" label="由大到小" onClick={() => (onSort("desc"), onDone())} />
+        </>
+      )}
+      <Sep />
+      <Row icon="trash" label="刪除屬性" danger disabled={locked} onClick={() => void remove()} />
+    </>
+  );
+}
+
+/** 卡片面板裡的屬性（設計圖 35b）：一個資料庫一組 */
+export function CardProps({ cardId, onJump }: { cardId: string; onJump(boardId: string, itemId: string): void }) {
+  const { store } = useApp();
+  const card = store.getSnapshot().cards[cardId];
+  const [edit, setEdit] = useState<string | null>(null);
+  const [pop, setPop] = useState<{ at: At; db: string; prop?: string } | null>(null);
+  const groups = D.databasesOf(store, cardId);
+  if (!groups.length) return null;
+  return (
+    <div className="card-props">
+      {groups.map(({ boardId, db, itemId }) => (
+        <section key={db.id}>
+          <button className="card-props-name" onClick={() => onJump(boardId, itemId)}>
+            {db.title || "未命名資料庫"}
+            <Icon name="chevR" size={14} />
+          </button>
+          {db.props.map((p) => {
+            const set = (v: PropValue | undefined) => D.setValue(store, [cardId], p.id, v);
+            return (
+              <div key={p.id} className="card-prop">
+                <button className="card-prop-name" onClick={(e) => setPop({ at: e.currentTarget.getBoundingClientRect(), db: db.id, prop: p.id })}>
+                  <Icon name={TYPE_ICONS[p.type]} size={16} />
+                  <span>{p.name}</span>
+                </button>
+                <div
+                  className={`card-prop-value${isAuto(p.type) ? " auto" : ""}`}
+                  onClick={() => (p.type === "check" ? set(!valueOf(card, p)) : !isAuto(p.type) && setEdit(p.id))}
+                >
+                  {edit === p.id ? <ValueEditor boardId={boardId} db={db} prop={p} card={card} onSet={set} onDone={() => setEdit(null)} /> : <ValueView p={p} card={card} long />}
+                </div>
+              </div>
+            );
+          })}
+          <Tip label="新增屬性">
+            <button className="icon-btn" aria-label="新增屬性" onClick={(e) => setPop({ at: e.currentTarget.getBoundingClientRect(), db: db.id })}>
+              <Icon name="plus" size={16} />
+            </button>
+          </Tip>
+          {pop?.db === db.id && (
+            <Pop at={pop.at} onClose={() => setPop(null)}>
+              {pop.prop && db.props.some((p) => p.id === pop.prop) ? (
+                <PropMenu boardId={boardId} db={db} prop={db.props.find((p) => p.id === pop.prop)!} onDone={() => setPop(null)} />
+              ) : (
+                <AddProp boardId={boardId} db={db} onDone={() => setPop(null)} />
+              )}
+            </Pop>
+          )}
+        </section>
+      ))}
+    </div>
+  );
+}

@@ -72,6 +72,14 @@ export function itemMenu(opts: {
   enter(boardId: string): void;
   rename(id: string): void;
   remove(): void;
+  /** 用區塊包住選取的物件 */
+  wrap(): void;
+  /** 心智圖的下層：位置是排出來的，不能對齊 */
+  isFixed(id: string): boolean;
+  /** 文字節點轉成卡片 */
+  toCard(id: string): void;
+  /** 只選一個區塊、裡面有東西時才有 */
+  removeWithContents?(): void;
   setCollapsed(ids: string[], collapsed: boolean): void;
   autoHeight(ids: string[]): void;
 }): CtxItem[] {
@@ -81,6 +89,8 @@ export function itemMenu(opts: {
   if (single?.type === "card") out.push({ label: "打開", icon: "expand", shortcut: "⌘↵", onSelect: () => opts.open(single.cardId) });
   if (single?.type === "board") out.push({ label: "進入", icon: "enter", onSelect: () => opts.enter(single.boardId) });
   if (single?.type === "section") out.push({ label: "改名", icon: "pencil", onSelect: () => opts.rename(single.id) });
+  if (single?.type === "node") out.push({ label: "轉成卡片", icon: "card", onSelect: () => opts.toCard(single.id) });
+  if (picked.some(isBox)) out.push({ label: "建立區塊", icon: "section", onSelect: opts.wrap });
   const cards = picked.filter((i) => i.type === "card");
   if (cards.length) {
     const allCollapsed = cards.every((c) => c.type === "card" && c.collapsed);
@@ -93,7 +103,7 @@ export function itemMenu(opts: {
   }
   const fixed = picked.filter((i) => (i.type === "card" && !i.collapsed && i.h !== null) || (i.type === "text" && i.h !== null));
   if (fixed.length) out.push({ label: "高度自動", icon: "height", onSelect: () => opts.autoHeight(fixed.map((i) => i.id)) });
-  const boxes = picked.filter(isBox);
+  const boxes = picked.filter(isBox).filter((b) => !opts.isFixed(b.id));
   if (boxes.length >= 2) {
     const placed = () => boxes.map((b) => ({ b, r: opts.rectOf(b.id) }));
     ALIGNS.forEach((a, i) =>
@@ -104,7 +114,8 @@ export function itemMenu(opts: {
       out.push({ label: "垂直平均分布", icon: "distV", onSelect: () => distributeItems(store, boardId, placed(), "y") });
     }
   }
-  out.push({ label: "從白板移除", icon: "trash", shortcut: "⌫", danger: true, sep: out.length > 0, onSelect: opts.remove });
+  out.push({ label: single?.type === "section" ? "移除區塊" : "從白板移除", icon: "trash", shortcut: "⌫", danger: true, sep: out.length > 0, onSelect: opts.remove });
+  if (opts.removeWithContents) out.push({ label: "移除區塊與內容", icon: "trash", danger: true, onSelect: opts.removeWithContents });
   return out;
 }
 

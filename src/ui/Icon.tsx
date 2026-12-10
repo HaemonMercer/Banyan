@@ -13,6 +13,7 @@ const PATHS = {
   card: '<rect x="4" y="5" width="16" height="14" rx="2.5"/><path d="M8 10h8M8 14h5"/>',
   text: '<path d="M6 6h12M12 6v13"/>',
   section: '<rect x="3.5" y="5.5" width="17" height="13" rx="2.5" stroke-dasharray="3 2.5"/>',
+  mind: '<rect x="3" y="9.5" width="7" height="5" rx="1.5"/><path d="M10 12h2.5M19.5 6H16c-2 0-1.5 6-3.5 6h7M12.5 12c2 0 1.5 6 3.5 6h3.5"/>',
   undo: '<path d="M9 7L5 11l4 4"/><path d="M5 11h9a5 5 0 0 1 0 10h-2"/>',
   redo: '<path d="M15 7l4 4-4 4"/><path d="M19 11h-9a5 5 0 0 0 0 10h2"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
@@ -41,6 +42,19 @@ const PATHS = {
   check: '<path d="M5 12l4 4 10-10"/>',
   copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/>',
   pencil: '<path d="M5 19l1-4L16 5l3 3L9 18z"/>',
+  database: '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M3.5 10h17M9.5 10v9M3.5 14.5h17"/>',
+  kanban: '<rect x="4" y="5" width="4.5" height="14" rx="1.5"/><rect x="10" y="5" width="4.5" height="9" rx="1.5"/><rect x="16" y="5" width="4.5" height="11.5" rx="1.5"/>',
+  table: '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M3.5 10h17M9.5 10v9"/>',
+  single: '<circle cx="12" cy="12" r="8"/><path d="M9 11l3 3 3-3"/>',
+  hash: '<path d="M9.5 4.5l-2 15M16.5 4.5l-2 15M5 9.5h15M4 14.5h15"/>',
+  calendar: '<rect x="4" y="6" width="16" height="14" rx="2.5"/><path d="M4 10.5h16M8.5 3.5V7M15.5 3.5V7"/>',
+  checkbox: '<rect x="4.5" y="4.5" width="15" height="15" rx="3"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1"/>',
+  clock: '<circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/>',
+  timeline: '<path d="M4 7h8M8 12h8M13 17h7"/>',
+  chart: '<path d="M6 19v-6M12 19V5M18 19v-9"/>',
+  jump: '<path d="M8 16l8-8M9.5 8H16v6.5"/>',
+  out: '<path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/><path d="M14 12H4M8 8l-4 4 4 4"/>',
 } as const;
 
 export type IconName = keyof typeof PATHS;

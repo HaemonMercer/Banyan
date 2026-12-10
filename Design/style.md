@@ -63,7 +63,7 @@
 | pink | 粉 | `#faf1f5` | `#c14c8a` | `#c14c8a` |
 | red | 紅 | `#fdebec` | `#d44c47` | `#d44c47` |
 
-- 卡片用 `--tint` 當底；區塊用 `--tint` 75% 透明度（預設色是 `rgba(55,53,47,.04)`）；連線與色條用 `--stroke`；區塊標題用 `--ink`。
+- 卡片用 `--tint` 當底；區塊用 `--tint` 75% 透明度（預設色是 `rgba(55,53,47,.04)`），1.5px 細邊框用 `--stroke` 45%（預設色是 `rgba(55,53,47,.18)`）；連線與色條用 `--stroke`；區塊標題用 `--ink`。
 - 顏色存在白板上的物件，不存在卡片本身（同一張卡片在不同白板可以不同色）。
 - 選顏色的地方用圓形色票（`.swatch`），選中的外面加一圈藍框。
 
@@ -113,7 +113,7 @@
 - 自己畫的線條圖示（`src/ui/Icon.tsx`），24×24 viewBox、不填色、圓角線頭；線寬會依顯示大小換算，顯示出來約 1.45px。
 - 大小：16px（列表、卡片按鈕、選單）、18px（預設、一般圖示按鈕）、22px（工具列）、48px（空白狀態）。
 - 顏色跟著文字（`currentColor`）：平常 `--muted`，滑過 `--text`，開啟中 `--accent`，刪除 `--danger`。
-- 新增圖示加進 `Icon.tsx` 的 `PATHS`，不用外部圖示庫。目前有：search、plus、minus、more（⋯）、moreV（⋮）、dblL、dblR、board、cards、cursor、card、text、section、undo、redo、x、expand、trash、fit、六個對齊、distH、distV、height、enter、widen、chevL／R／D、grip、list、grid、filter、sort、check、pencil。
+- 新增圖示加進 `Icon.tsx` 的 `PATHS`，不用外部圖示庫。目前有：search、plus、minus、more（⋯）、moreV（⋮）、dblL、dblR、board、cards、cursor、card、text、section、undo、redo、x、expand、trash、fit、六個對齊、distH、distV、height、enter、widen、chevL／R／D、grip、list、grid、filter、sort、check、pencil、database、kanban、table、single、hash、calendar、checkbox、link、clock、out、jump（↗）、timeline、chart。
 
 ## 7. 元件
 
@@ -168,7 +168,7 @@
 - Toast：上方置中、深色底白字 13px、圓角 8，淡入往下 6px，2.4 秒後消失；只用在操作結果（「這張卡片已經被刪除」「不能把白板搬到它自己的下層」）。
 - 對話框：寬 420、圓角 12、內距 24、半透明黑遮罩；標題 17/700、說明 `--text-2`、受影響的東西放在淺灰框裡；按鈕靠右，危險的用紅色。
 - 閃一下（`.flash`）：跳到某個物件時藍色光暈 1.4 秒。
-- 空白狀態：淡色大圖示（48px）＋狀態文字＋圖示按鈕，不寫操作說明。
+- 空白狀態：淡色大圖示（48px）＋狀態文字＋圖示按鈕，不寫操作說明。白板是例外：空的時候什麼都不顯示。
 
 ## 8. 白板
 

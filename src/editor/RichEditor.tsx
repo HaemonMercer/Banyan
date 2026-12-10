@@ -3,6 +3,7 @@
 // RichView：不編輯時的顯示（白板上的卡片與文字），不建編輯器，比較省。
 import { Extension } from "@tiptap/core";
 import { Plugin } from "@tiptap/pm/state";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { Collaboration } from "@tiptap/extension-collaboration";
 import { Placeholder } from "@tiptap/extensions";
 import { EditorContent, useEditor } from "@tiptap/react";
@@ -65,6 +66,32 @@ const editorOnly = (doc: Y.Doc) => Extension.create({
   },
 });
 
+/** 在標題（最前面的標題）下面放一塊不屬於內容的東西，例如卡片的屬性。
+ *  每個編輯器要有自己的一塊：兩個編輯器共用同一個元素會互相搶，變成無限迴圈 */
+const afterTitle = Extension.create({
+    name: "banyanAfterTitle",
+    addStorage() {
+      const el = document.createElement("div");
+      el.contentEditable = "false";
+      el.className = "md-slot";
+      return { el };
+    },
+    addProseMirrorPlugins() {
+      const el = this.storage.el as HTMLElement;
+      return [
+        new Plugin({
+          props: {
+            decorations(state) {
+              const first = state.doc.firstChild;
+              const pos = first?.type.name === "heading" ? first.nodeSize : 0;
+              return DecorationSet.create(state.doc, [Decoration.widget(pos, el, { side: -1, key: "after-title", stopEvent: () => true, ignoreSelection: true })]);
+            },
+          },
+        }),
+      ];
+    },
+  });
+
 export interface CaretAt {
   x: number;
   y: number;
@@ -84,9 +111,13 @@ interface EditorProps {
   onBlur?(): void;
   /** 顯示區塊把手（白板上的文字物件不顯示） */
   handles?: boolean;
+  /** 放在標題下面、不屬於內容的東西 */
+  below?: React.ReactNode;
 }
 
-export function RichEditor({ fragment, className, placeholder, autoFocus, caretAt, onChange, onBlur, handles = true }: EditorProps) {
+export function RichEditor({ fragment, className, placeholder, autoFocus, caretAt, onChange, onBlur, handles = true, below }: EditorProps) {
+  // 有沒有「標題下面」在建立編輯器時就決定
+  const [hasBelow] = useState(below !== undefined);
   const cb = useRef({ onChange, onBlur });
   cb.current = { onChange, onBlur };
   const { store } = useApp();
@@ -104,6 +135,7 @@ export function RichEditor({ fragment, className, placeholder, autoFocus, caretA
         }),
         editorOnly(store.doc),
         createBlockUi(slashKeys, mentionKeys),
+        ...(hasBelow ? [afterTitle] : []),
       ],
       autofocus: autoFocus ? "end" : false,
       onCreate: ({ editor }) => {
@@ -127,9 +159,11 @@ export function RichEditor({ fragment, className, placeholder, autoFocus, caretA
     },
     [fragment],
   );
+  const slot = hasBelow ? (editor?.storage as unknown as Record<string, { el: HTMLElement } | undefined>)?.banyanAfterTitle?.el : undefined;
   return (
     <LinkTips>
       <EditorContent editor={editor} />
+      {slot && createPortal(below, slot)}
       {editor && handles && <BlockHandles editor={editor} />}
       {editor && <SlashMenu editor={editor} keys={slashKeys} />}
       {editor && <MentionMenu editor={editor} keys={mentionKeys} fragment={fragment} />}

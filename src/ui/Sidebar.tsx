@@ -1,5 +1,6 @@
-// 左側欄（設計圖 09）：搜尋、「白板」「卡片庫」兩頁的入口、「最近」打開的白板和卡片。
+// 左側欄（設計圖 09、39b）：搜尋、「白板」「卡片庫」「資料庫」三頁的入口、「最近」打開的白板和卡片。
 import { useMemo, useState } from "react";
+import { allDatabases } from "../store/dbActions";
 import { useApp, useSnapshot, type RecentItem } from "./app-state";
 import { BOARD_DRAG, CARD_DRAG } from "./Canvas";
 import { Icon } from "./Icon";
@@ -7,13 +8,15 @@ import { MoreMenu } from "./Menu";
 
 const SEARCH_MAX = 20;
 
-export function Sidebar({ onCollapse }: { onCollapse(): void }) {
-  const { store, page, openPage, recent } = useApp();
+type SideItem = RecentItem | { kind: "database"; id: string; boardId: string; name: string };
+
+export function Sidebar({ onCollapse, className }: { onCollapse(): void; className?: string }) {
+  const { store, page, openPage, openDatabase, recent } = useApp();
   const snap = useSnapshot(store);
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
 
-  const results = useMemo<RecentItem[]>(() => {
+  const results = useMemo<SideItem[]>(() => {
     if (!q) return [];
     const hit = (t: string) => t.toLowerCase().includes(q);
     const boards = Object.values(snap.boards)
@@ -24,11 +27,15 @@ export function Sidebar({ onCollapse }: { onCollapse(): void }) {
       .filter((c) => hit(c.name || "未命名卡片"))
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .map((c) => ({ kind: "card" as const, id: c.id }));
-    return [...boards, ...cards].slice(0, SEARCH_MAX);
-  }, [q, snap.boards, snap.cards]);
+    const dbs = allDatabases(store)
+      .map(({ boardId, db }) => ({ kind: "database" as const, id: db.id, boardId, name: db.title || "未命名資料庫" }))
+      .filter((d) => hit(d.name))
+      .sort((a, b) => a.name.localeCompare(b.name, "zh-Hant"));
+    return [...boards, ...dbs, ...cards].slice(0, SEARCH_MAX);
+  }, [q, store, snap]);
 
   return (
-    <aside className="sidebar">
+    <aside className={`sidebar${className ? ` ${className}` : ""}`}>
       <div className="workspace">
         <span className="ws-mark">B</span>
         <span className="ws-name">Banyan</span>
@@ -55,15 +62,27 @@ export function Sidebar({ onCollapse }: { onCollapse(): void }) {
         <span>卡片庫</span>
         <span className="count">{Object.keys(snap.cards).length}</span>
       </button>
+      <button className={`side-nav${page.kind === "databases" ? " on" : ""}`} onClick={() => openPage("databases")}>
+        <Icon name="database" />
+        <span>資料庫</span>
+        <span className="count">{allDatabases(store).length}</span>
+      </button>
       <div className="side-divider" />
       <div className="side-group">
         <span>{q ? "搜尋結果" : "最近"}</span>
       </div>
       <ul className="side-list">
-        {(q ? results : recent).map((r) => (
-          <RecentRow key={`${r.kind}:${r.id}`} item={r} removable={!q} />
-        ))}
-        {q && !results.length && <li className="side-none">沒有符合的白板或卡片</li>}
+        {(q ? results : recent).map((r) =>
+          r.kind === "database" ? (
+            <li key={`database:${r.id}`} className="side-row" onClick={() => openDatabase({ boardId: r.boardId, dbId: r.id })}>
+              <Icon name="database" size={16} />
+              <span className="name">{r.name}</span>
+            </li>
+          ) : (
+            <RecentRow key={`${r.kind}:${r.id}`} item={r} removable={!q} />
+          ),
+        )}
+        {q && !results.length && <li className="side-none">沒有符合的項目</li>}
       </ul>
     </aside>
   );

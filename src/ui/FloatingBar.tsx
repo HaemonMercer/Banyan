@@ -1,7 +1,8 @@
 // Floating Bar（設計圖 03、15；spec「Floating Bar 只放樣式」）：選取物件時出現在畫布下方中間，只放可以調整外觀的東西。
 import type { ReactNode, SVGProps } from "react";
 import * as A from "../store/actions";
-import { COLORS, EDGE_COLORS, EDGE_WIDTH, edgeDashArray, isBox, type Arrow, type Color, type EdgeDash, type EdgeItem, type EdgeStyle, type EdgeWeight, type Item } from "../store/model";
+import { COLORS, EDGE_COLORS, EDGE_WIDTH, edgeDashArray, isBox, type Arrow, type Color, type EdgeDash, type EdgeItem, type EdgeStyle, type EdgeWeight, type Item, type MindLayout, type MindPalette } from "../store/model";
+import { buildMind, inMind, MIND_PALETTES, mindRoot } from "../store/mind";
 import { useApp, useSnapshot } from "./app-state";
 import { Icon } from "./Icon";
 import { Popover, Tip } from "./Menu";
@@ -43,6 +44,11 @@ const ARROWS: Opt<Arrow>[] = [
   ["end", "終點箭頭", draw(24, "M3 12H20M15 7l5 5-5 5")],
   ["start", "起點箭頭", draw(24, "M21 12H4M9 7l-5 5 5 5")],
   ["both", "兩端箭頭", draw(24, "M4 12H20M8 8l-4 4 4 4M16 8l4 4-4 4")],
+];
+
+const LAYOUTS: Opt<MindLayout>[] = [
+  ["right", "向右", draw(24, "M3 9.5h6v5H3zM9 12h3M20 6h-3c-3 0-2 6-5 6h8M12 12c3 0 2 6 5 6h3")],
+  ["both", "左右兩邊", draw(24, "M9 9.5h6v5H9zM15 12h2c2 0 1-5 4-5M17 12c2 0 1 5 4 5M9 12H7C5 12 6 7 3 7M7 12c-2 0-1 5-4 5")],
 ];
 
 /** 一個圖示按鈕，點了往上彈出選單；按鈕的圖示就是目前的樣式 */
@@ -121,6 +127,41 @@ function ColorMenu(p: { colors: Color[]; value: Color; line?: boolean; onPick(c:
   );
 }
 
+const PALETTES: [MindPalette, string][] = [["vivid", "繽紛"], ["soft", "柔和"], ["cool", "冷色"], ["warm", "暖色"], ["gray", "灰色"]];
+const dots = (p: MindPalette, n: number) =>
+  MIND_PALETTES[p].slice(0, n).map((c, i) => <span key={i} className="palette-dot" style={{ background: c }} />);
+
+/** 心智圖的配色（設計圖 30d）：點了不關，可以接著試別組 */
+function PaletteMenu(p: { value: MindPalette; onPick(v: MindPalette): void }) {
+  return (
+    <Popover
+      className="palette-pop"
+      align="center"
+      up
+      button={(open, toggle) => (
+        <Tip label="配色">
+          <button className={`color-btn${open ? " on" : ""}`} aria-label="配色" onClick={toggle}>
+            <span className="palette-dots">{dots(p.value, 3)}</span>
+            <Icon name="chevD" size={12} />
+          </button>
+        </Tip>
+      )}
+    >
+      {() => (
+        <div className="palette-menu">
+          <div className="menu-label">配色</div>
+          {PALETTES.map(([v, name]) => (
+            <button key={v} className={`palette-opt${v === p.value ? " on" : ""}`} onClick={() => p.onPick(v)}>
+              <span className="palette-dots wide">{dots(v, 6)}</span>
+              {name}
+            </button>
+          ))}
+        </div>
+      )}
+    </Popover>
+  );
+}
+
 /** 只放可以調整外觀的東西；動作（打開、進入、改名、移除、對齊）在右鍵選單 */
 export function FloatingBar() {
   const { store, boardId, selection } = useApp();
@@ -138,6 +179,10 @@ export function FloatingBar() {
   };
   const color = (onlyEdges ? picked[0] : boxes[0]).color;
   const fixed = boxes.filter((b) => (b.type === "card" || b.type === "text") && b.h !== null);
+  const mind = buildMind(items);
+  const inTree = boxes.find((b) => inMind(mind, b));
+  const root = inTree && items[mindRoot(mind, inTree.id)];
+  const onRoot = picked.length === 1 && root && isBox(root) && root.id === picked[0].id ? root : null;
   const edge = onlyEdges ? edges[0] : null;
 
   return (
@@ -168,8 +213,31 @@ export function FloatingBar() {
         </>
       ) : (
         <>
+          {root && isBox(root) && (
+            <div className="fbar-group">
+              <StyleMenu
+                label="排列"
+                options={LAYOUTS}
+                value={root.mindLayout ?? "right"}
+                onPick={(v) => {
+                  store.undo.stopCapturing();
+                  A.setMindLayout(store, boardId, root.id, v);
+                }}
+              />
+            </div>
+          )}
           <div className="fbar-group">
-            <ColorMenu colors={COLORS} value={color} onPick={(c) => patchAll({ color: c }, boxes)} />
+            {/* 中心主題改的是整組配色；卡片當中心主題時，還是可以改卡片的底色 */}
+            {onRoot && (
+              <PaletteMenu
+                value={onRoot.mindPalette ?? "vivid"}
+                onPick={(v) => {
+                  store.undo.stopCapturing();
+                  A.setMindPalette(store, boardId, onRoot.id, v);
+                }}
+              />
+            )}
+            {onRoot?.type !== "node" && <ColorMenu colors={COLORS} value={color} onPick={(c) => patchAll({ color: c }, boxes)} />}
           </div>
           {fixed.length > 0 && (
             <div className="fbar-group">

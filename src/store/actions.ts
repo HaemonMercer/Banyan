@@ -1,24 +1,26 @@
 // 所有修改資料的操作。每個操作都是一個 Yjs transaction，可以整筆復原。
 import * as Y from "yjs";
 import { fragmentFromJSON, fragmentFromMarkdown, fragmentToJSON, markdownToJSON, mentionOf, NEW_CARD, writeFragment } from "../editor/markdown";
-import { UNTRACKED, type Store } from "./doc";
-import type { BoxItem, Color, EdgeItem, Item } from "./model";
+import { PROP_KEY, UNTRACKED, type Store } from "./doc";
+import { buildMind, kidsOf, HUES, mindRoot, mindTree, type MindPlace } from "./mind";
+import { isBox } from "./model";
+import type { BoxItem, CardItem, Color, EdgeItem, Item, MindLayout, MindPalette } from "./model";
 
-const uid = () => crypto.randomUUID();
+export const uid = () => crypto.randomUUID();
 const now = () => Date.now();
 
 type NewBox<T extends BoxItem> = T extends BoxItem ? Omit<T, "id" | "z" | "color"> & Partial<Pick<T, "z" | "color">> : never;
 export type NewItem = NewBox<BoxItem> | Omit<EdgeItem, "id">;
 
-function itemsOf(s: Store, boardId: string): Y.Map<Y.Map<unknown>> | undefined {
+export function itemsOf(s: Store, boardId: string): Y.Map<Y.Map<unknown>> | undefined {
   return s.boards.get(boardId)?.get("items") as Y.Map<Y.Map<unknown>> | undefined;
 }
 
-function touchBoard(s: Store, boardId: string) {
+export function touchBoard(s: Store, boardId: string) {
   s.boards.get(boardId)?.set("updatedAt", now());
 }
 
-function toYMap(obj: Record<string, unknown>) {
+export function toYMap(obj: Record<string, unknown>) {
   const m = new Y.Map<unknown>();
   for (const [k, v] of Object.entries(obj)) if (k !== "id" && v !== undefined) m.set(k, v);
   return m;
@@ -87,7 +89,7 @@ function emptySpot(s: Store, boardId: string): { x: number; y: number } {
   let right = -Infinity;
   let top = Infinity;
   itemsOf(s, boardId)?.forEach((m) => {
-    if (m.get("type") === "edge") return;
+    if (m.get("type") === "edge" || m.get("dbId")) return;
     right = Math.max(right, (m.get("x") as number) + (m.get("w") as number));
     top = Math.min(top, m.get("y") as number);
   });
@@ -188,11 +190,18 @@ export function moveBoard(s: Store, id: string, parent: string | null, opts: { i
 export function deleteBoard(s: Store, id: string) {
   s.transact(() => {
     const gone = new Set([id, ...descendantsOf(s, id)]);
-    gone.forEach((b) => s.boards.delete(b));
+    const sources = new Set<string>();
+    gone.forEach((b) => {
+      const dbs = itemIdsWhere(s, b, (m) => m.get("type") === "database");
+      purgeValues(s, dbs.flatMap((d) => propIdsOf(s, b, d)));
+      dbs.forEach((d) => sources.add(d));
+      s.boards.delete(b);
+    });
     s.boards.forEach((_, bid) => {
       const ids = itemIdsWhere(s, bid, (m) => m.get("type") === "board" && gone.has(m.get("boardId") as string));
       if (ids.length) removeItemsRaw(s, bid, ids);
     });
+    removeLinks(s, sources);
   });
 }
 
@@ -363,9 +372,11 @@ export function boardsWithCard(s: Store, cardId: string): string[] {
   return out;
 }
 
-/** 白板上有幾張卡片 */
+/** 白板上有幾張卡片；同一張在畫布上又在資料庫裡，只算一張 */
 export function cardCount(s: Store, boardId: string): number {
-  return itemIdsWhere(s, boardId, (m) => m.get("type") === "card").length;
+  const ids = new Set<unknown>();
+  itemsOf(s, boardId)?.forEach((m) => m.get("type") === "card" && ids.add(m.get("cardId")));
+  return ids.size;
 }
 
 /** 刪除卡片：所有白板上的引用和相連的線一起刪除。 */
@@ -374,9 +385,16 @@ export function deleteCard(s: Store, id: string) {
     s.cards.delete(id);
     s.boards.forEach((_, bid) => {
       const ids = itemIdsWhere(s, bid, (m) => m.get("type") === "card" && m.get("cardId") === id);
-      if (ids.length) removeItemsRaw(s, bid, ids);
+      if (!ids.length) return;
+      orphanMind(s, bid, ids);
+      removeItemsRaw(s, bid, ids);
     });
   });
+}
+
+/** 一次刪除好幾張卡片 */
+export function deleteCards(s: Store, ids: string[]) {
+  s.transact(() => ids.forEach((id) => deleteCard(s, id)));
 }
 
 // ---------- 白板上的物件 ----------
@@ -387,12 +405,72 @@ function itemIdsWhere(s: Store, boardId: string, pred: (m: Y.Map<unknown>) => bo
   return out;
 }
 
-/** 這個白板上引用這張卡片的物件 id，沒有就是 null */
-export function findCardItem(s: Store, boardId: string, cardId: string): string | null {
-  return itemIdsWhere(s, boardId, (m) => m.get("type") === "card" && m.get("cardId") === cardId)[0] ?? null;
+const isCard = (m: Y.Map<unknown>, cardId: string) => m.get("type") === "card" && m.get("cardId") === cardId;
+
+/** 直接放在畫布上（不在資料庫裡）的這張卡片；一張卡片最多一個 */
+export function findOnCanvas(s: Store, boardId: string, cardId: string): string | null {
+  const items = itemsOf(s, boardId);
+  return itemIdsWhere(s, boardId, (m) => isCard(m, cardId) && items!.get((m.get("dbId") as string) ?? "")?.get("type") !== "database")[0] ?? null;
 }
 
-function maxZ(s: Store, boardId: string) {
+/** 這個資料庫裡的這張卡片；一張卡片最多一列 */
+export function findInDb(s: Store, boardId: string, dbId: string, cardId: string): string | null {
+  return itemIdsWhere(s, boardId, (m) => isCard(m, cardId) && m.get("dbId") === dbId)[0] ?? null;
+}
+
+/** 這個白板上引用這張卡片的物件 id，畫布上的優先，沒有就是 null */
+export function findCardItem(s: Store, boardId: string, cardId: string): string | null {
+  return findOnCanvas(s, boardId, cardId) ?? itemIdsWhere(s, boardId, (m) => isCard(m, cardId))[0] ?? null;
+}
+
+/** 接在 from 的線改接到 to */
+export function redirectEdges(s: Store, boardId: string, from: string, to: string) {
+  const items = itemsOf(s, boardId);
+  items?.forEach((m, id) => {
+    if (m.get("type") !== "edge") return;
+    if (m.get("from") === from) m.set("from", to);
+    if (m.get("to") === from) m.set("to", to);
+    if (m.get("from") === to && m.get("to") === to) items.delete(id);
+  });
+}
+
+const CARD_W = 280;
+const CARD_GAP = 24;
+
+/** 好幾張卡片一列三張排整齊，左上角是 (0, 0)。高度要畫出來才知道，這裡用字數估，寧可多留 */
+export function cardGrid(s: Store, cardIds: string[]): { w: number; h: number; at: { x: number; y: number }[] } {
+  const cards = s.getSnapshot().cards;
+  const height = (id: string) => 48 + (cards[id]?.body ?? "").split("\n").reduce((h, l) => h + Math.ceil(Math.max(1, l.length) / 12) * 30, 0);
+  const at: { x: number; y: number }[] = [];
+  let y = 0;
+  for (let i = 0; i < cardIds.length; i += 3) {
+    const row = cardIds.slice(i, i + 3);
+    row.forEach((_, k) => at.push({ x: k * (CARD_W + CARD_GAP), y }));
+    y += Math.max(...row.map(height)) + CARD_GAP;
+  }
+  const cols = Math.min(3, cardIds.length);
+  return { w: cols * CARD_W + Math.max(0, cols - 1) * CARD_GAP, h: Math.max(0, y - CARD_GAP), at };
+}
+
+/** 一次把好幾張卡片放到白板上；已經在上面的不再加。at 是第一張的左上角，沒給就放在白板內容的右邊 */
+export function addCards(s: Store, boardId: string, cardIds: string[], at?: { x: number; y: number }): { added: string[]; existed: number } {
+  const ids = cardIds.filter((id) => !findOnCanvas(s, boardId, id));
+  let start = at ?? { x: 80, y: 80 };
+  if (!at) {
+    const boxes = Object.values(s.getSnapshot().items[boardId] ?? {}).filter(isBox).filter((b) => !(b.type === "card" && b.dbId));
+    if (boxes.length) start = { x: Math.max(...boxes.map((b) => b.x + b.w)) + 80, y: Math.min(...boxes.map((b) => b.y)) };
+  }
+  const grid = cardGrid(s, ids);
+  const added: string[] = [];
+  s.transact(() =>
+    ids.forEach((cardId, i) =>
+      added.push(addItem(s, boardId, { type: "card", cardId, x: start.x + grid.at[i].x, y: start.y + grid.at[i].y, w: CARD_W, h: null }).id),
+    ),
+  );
+  return { added, existed: cardIds.length - ids.length };
+}
+
+export function maxZ(s: Store, boardId: string) {
   let z = 0;
   itemsOf(s, boardId)?.forEach((m) => {
     const v = m.get("z");
@@ -403,10 +481,10 @@ function maxZ(s: Store, boardId: string) {
 
 export type AddResult = { id: string; existed: boolean };
 
-/** 新增物件。卡片已經在這個白板上時不新增，回傳原本那個物件。 */
+/** 新增物件。卡片已經在畫布上時不新增，回傳原本那個物件（只在資料庫裡的不算）。 */
 export function addItem(s: Store, boardId: string, item: NewItem): AddResult {
   if (item.type === "card") {
-    const existing = findCardItem(s, boardId, item.cardId);
+    const existing = findOnCanvas(s, boardId, item.cardId);
     if (existing) return { id: existing, existed: true };
   }
   if (item.type === "board") {
@@ -426,6 +504,8 @@ export function addItem(s: Store, boardId: string, item: NewItem): AddResult {
       full.doc = fragmentFromMarkdown(item.text);
     }
     items.set(id, toYMap(full));
+    // 原本只在資料庫裡、接在那一列的線，改接到畫布上這一張
+    if (item.type === "card") itemIdsWhere(s, boardId, (m) => isCard(m, item.cardId)).forEach((k) => k !== id && redirectEdges(s, boardId, k, id));
     touchBoard(s, boardId);
   });
   return { id, existed: false };
@@ -440,7 +520,7 @@ export function updateItems(s: Store, boardId: string, patches: Record<string, P
       if (!m) continue;
       for (const [k, v] of Object.entries(patch)) {
         if (k === "id" || k === "type") continue;
-        if (m.get(k) !== v) m.set(k, v);
+        if (v !== undefined && m.get(k) !== v) m.set(k, v);
       }
     }
     touchBoard(s, boardId);
@@ -465,16 +545,213 @@ function removeItemsRaw(s: Store, boardId: string, ids: string[]) {
   const items = itemsOf(s, boardId);
   if (!items) return;
   const gone = new Set(ids);
+  // 心智圖的節點連同下層一起
+  const mind = liveMind(s, boardId);
+  for (const id of ids) mindTree(mind, id).forEach((k) => gone.add(k));
   items.forEach((m, id) => {
     if (m.get("type") === "edge" && (gone.has(m.get("from") as string) || gone.has(m.get("to") as string))) gone.add(id);
   });
+  // 資料庫不見了：還在裡面的卡片變回一般卡片，填的值也刪掉
+  for (const id of ids) {
+    if (items.get(id)?.get("type") !== "database") continue;
+    purgeValues(s, propIdsOf(s, boardId, id));
+    const inside = itemIdsWhere(s, boardId, (m) => m.get("dbId") === id)
+      .filter((k) => !gone.has(k))
+      .sort((a, b) => ((items.get(a)!.get("dbOrder") as number) ?? 0) - ((items.get(b)!.get("dbOrder") as number) ?? 0));
+    releaseItems(s, boardId, inside, { x: items.get(id)!.get("x") as number, y: items.get(id)!.get("y") as number });
+  }
+  const sources = new Set(ids.filter((id) => items.get(id)?.get("type") === "database"));
   gone.forEach((id) => items.delete(id));
   touchBoard(s, boardId);
+  removeLinks(s, sources);
+}
+
+/** 這些資料庫不在了，連到它們的連結一起拿掉 */
+function removeLinks(s: Store, dbIds: Set<string>) {
+  if (!dbIds.size) return;
+  s.boards.forEach((_, bid) => {
+    const ids = itemIdsWhere(s, bid, (m) => dbIds.has((m.get("source") as { dbId: string } | undefined)?.dbId ?? ""));
+    if (ids.length) removeItemsRaw(s, bid, ids);
+  });
+}
+
+/** 資料庫有哪些屬性 */
+function propIdsOf(s: Store, boardId: string, dbId: string): string[] {
+  return [...((itemsOf(s, boardId)?.get(dbId)?.get("props") as Y.Map<unknown> | undefined)?.keys() ?? [])];
+}
+
+/** 把這些屬性的值從所有卡片上拿掉 */
+export function purgeValues(s: Store, propIds: string[]) {
+  if (!propIds.length) return;
+  s.cards.forEach((m) => propIds.forEach((p) => m.has(PROP_KEY + p) && m.delete(PROP_KEY + p)));
+}
+
+/**
+ * 資料庫裡的卡片變回一般卡片：一列三張，at 是第一張的左上角。回傳畫布上的物件 id。
+ * 畫布上本來就有那張時，只拿掉資料庫裡的；move 是把畫布上那張也搬過來。fresh 是剛為了這次放到畫布上的
+ */
+export function releaseItems(s: Store, boardId: string, ids: string[], at: { x: number; y: number }, move = false, fresh: ReadonlySet<string> = new Set()): string[] {
+  const items = itemsOf(s, boardId);
+  if (!items) return [];
+  const out: string[] = [];
+  const alive: string[] = [];
+  for (const id of ids.filter((k) => items.has(k))) {
+    const twin = findOnCanvas(s, boardId, items.get(id)!.get("cardId") as string);
+    if (twin && twin !== id) {
+      redirectEdges(s, boardId, id, twin);
+      items.delete(id);
+    }
+    out.push(twin ?? id);
+    if (!twin || move || fresh.has(id)) alive.push(twin ?? id);
+  }
+  const grid = cardGrid(s, alive.map((id) => items.get(id)!.get("cardId") as string));
+  let z = maxZ(s, boardId);
+  alive.forEach((id, i) => {
+    const m = items.get(id)!;
+    m.delete("dbId");
+    m.delete("dbOrder");
+    if (m.get("mindParent")) m.set("mindParent", null);
+    m.set("x", at.x + grid.at[i].x);
+    m.set("y", at.y + grid.at[i].y);
+    m.set("z", ++z);
+  });
+  return out;
 }
 
 /** 從白板移除物件（卡片本身不刪），連到它們的線一起移除。 */
 export function removeItems(s: Store, boardId: string, ids: string[]) {
   s.transact(() => removeItemsRaw(s, boardId, ids));
+}
+
+// ---------- 心智圖 ----------
+
+/** 直接從 Yjs 讀樹的結構：transaction 做到一半時快照還是舊的 */
+function liveMind(s: Store, boardId: string) {
+  const plain: Record<string, Item> = {};
+  itemsOf(s, boardId)?.forEach((m, id) => {
+    plain[id] = { id, type: m.get("type"), mindParent: m.get("mindParent"), mindOrder: m.get("mindOrder") } as unknown as Item;
+  });
+  return buildMind(plain);
+}
+
+/** 這些節點要消失了：它們的下層改接到上一層；沒有上一層的就地變成新的心智圖 */
+export function orphanMind(s: Store, boardId: string, ids: string[]) {
+  const items = itemsOf(s, boardId)!;
+  for (const id of ids) {
+    const mind = liveMind(s, boardId);
+    const up = mind.parent.get(id) ?? null;
+    kidsOf(mind, id).forEach((k, i) => {
+      const m = items.get(k)!;
+      m.set("mindParent", up);
+      if (!up) {
+        m.set("x", (items.get(id)!.get("x") as number) ?? 0);
+        m.set("y", ((items.get(id)!.get("y") as number) ?? 0) + i * 60);
+      }
+    });
+  }
+}
+
+/** 接到 place 時要存的欄位；要先決定好才新增或搬移 */
+function mindFields(s: Store, boardId: string, id: string | null, place: MindPlace) {
+  const items = itemsOf(s, boardId)!;
+  const mind = liveMind(s, boardId);
+  const sibs = kidsOf(mind, place.parent).filter((k) => k !== id);
+  const ord = (k: string) => (items.get(k)!.get("mindOrder") as number | undefined) ?? 0;
+  let i = place.ref ? sibs.indexOf(place.ref) : -1;
+  if (i < 0) i = sibs.length;
+  else if (place.where === "after") i++;
+  const mindOrder = !sibs.length ? 0 : i === 0 ? ord(sibs[0]) - 1 : i === sibs.length ? ord(sibs[i - 1]) + 1 : (ord(sibs[i - 1]) + ord(sibs[i])) / 2;
+  const out: Partial<BoxItem> = { mindParent: place.parent, mindOrder };
+  const isRoot = !mind.parent.has(place.parent);
+  if (isRoot && items.get(place.parent)!.get("mindLayout") === "both") {
+    const left = sibs.filter((k) => items.get(k)!.get("mindSide") === "left").length;
+    out.mindSide = place.side ?? (left < sibs.length - left ? "left" : "right");
+  }
+  const wasTop = id !== null && mind.parent.has(id) && !mind.parent.has(mind.parent.get(id)!);
+  // 變成第一層時，挑一個還沒用到的配色
+  if (isRoot && !(wasTop && mind.parent.get(id) === place.parent)) {
+    const used = sibs.map((k, n) => hueOf(items.get(k)!, n));
+    const free = [...Array(HUES).keys()].find((n) => !used.includes(n));
+    out.mindHue = free ?? sibs.length % HUES;
+  }
+  return { fields: out, isRoot, wasTop };
+}
+
+/** 舊的分支把自動配的顏色存在 color，對應到「繽紛」的順序 */
+const OLD_HUES: Color[] = ["blue", "green", "orange", "purple", "pink", "red"];
+
+/** 第一層分支用配色裡的第幾個顏色 */
+function hueOf(m: Y.Map<unknown>, index: number): number {
+  const old = OLD_HUES.indexOf(m.get("color") as Color);
+  return (m.get("mindHue") as number | undefined) ?? (old >= 0 ? old : index % HUES);
+}
+
+/** 在 place 新增一個文字節點，回傳 id；上層收合著就展開 */
+export function addMindNode(s: Store, boardId: string, place: MindPlace): string {
+  const { fields } = mindFields(s, boardId, null, place);
+  let id = "";
+  s.transact(() => {
+    const item = { type: "node" as const, text: "", x: 0, y: 0, w: 100, h: null, color: "default" as Color, ...fields };
+    id = addItem(s, boardId, item as NewItem).id;
+    updateItems(s, boardId, { [place.parent]: { mindCollapsed: false } });
+  });
+  return id;
+}
+
+/** 把節點（或卡片）連同下層接到 place；不能接到自己的下層 */
+export function attachMind(s: Store, boardId: string, id: string, place: MindPlace) {
+  if (mindTree(liveMind(s, boardId), id).includes(place.parent)) return;
+  const mind = liveMind(s, boardId);
+  const { fields, isRoot, wasTop } = mindFields(s, boardId, id, place);
+  const node = itemsOf(s, boardId)?.get(id);
+  // 文字節點離開第一層時改跟著上層；搬到別的心智圖用那邊的配色
+  if (node?.get("type") === "node" && ((!isRoot && wasTop) || mindRoot(mind, id) !== mindRoot(mind, place.parent))) fields.color = "default";
+  updateItems(s, boardId, { [place.parent]: { mindCollapsed: false }, [id]: fields });
+}
+
+/** 從心智圖拆下來，放在 at，自己成為一個新的心智圖 */
+export function detachMind(s: Store, boardId: string, id: string, at: { x: number; y: number }) {
+  const node = itemsOf(s, boardId)?.get(id);
+  updateItems(s, boardId, { [id]: { mindParent: null, x: at.x, y: at.y, mindPalette: itemsOf(s, boardId)?.get(mindRoot(liveMind(s, boardId), id))?.get("mindPalette") as MindPalette | undefined, ...(node?.get("type") === "node" ? { color: "default" as Color } : {}) } });
+}
+
+/** 改心智圖的排列方向；第一次改成左右兩邊時，後半排到左邊 */
+export function setMindLayout(s: Store, boardId: string, root: string, layout: MindLayout) {
+  const items = itemsOf(s, boardId);
+  if (!items) return;
+  const kids = kidsOf(liveMind(s, boardId), root);
+  const patches: Record<string, Partial<Item>> = { [root]: { mindLayout: layout } };
+  if (layout === "both" && !kids.some((k) => items.get(k)!.get("mindSide") === "left"))
+    kids.slice(Math.ceil(kids.length / 2)).forEach((k) => (patches[k] = { mindSide: "left" }));
+  updateItems(s, boardId, patches);
+}
+
+/** 換配色：自己設過的顏色都清掉，跟著新的配色；卡片的顏色是底色，不動 */
+export function setMindPalette(s: Store, boardId: string, root: string, palette: MindPalette) {
+  const items = itemsOf(s, boardId);
+  if (!items) return;
+  const mind = liveMind(s, boardId);
+  const patches: Record<string, Partial<Item>> = {};
+  for (const id of mindTree(mind, root)) patches[id] = items.get(id)!.get("type") === "node" ? { color: "default" } : {};
+  kidsOf(mind, root).forEach((id, i) => (patches[id] = { ...patches[id], mindHue: hueOf(items.get(id)!, i) } as Partial<Item>));
+  patches[root] = { ...patches[root], mindPalette: palette } as Partial<Item>;
+  updateItems(s, boardId, patches);
+}
+
+/** 文字節點轉成卡片：文字變成卡片的標題，id 不變，所以下層與連線都還在 */
+export function nodeToCard(s: Store, boardId: string, id: string) {
+  const m = itemsOf(s, boardId)?.get(id);
+  if (m?.get("type") !== "node") return;
+  s.transact(() => {
+    const [title, ...rest] = String(m.get("text") ?? "").trim().split("\n");
+    const cardId = createCard(s, [`# ${title}`, ...rest].join("\n\n"));
+    m.set("type", "card");
+    m.set("cardId", cardId);
+    m.set("w", 280);
+    m.set("color", "default");
+    m.delete("text");
+    touchBoard(s, boardId);
+  });
 }
 
 /** 把物件移到最上層 */
@@ -498,9 +775,13 @@ export interface Clip {
 
 /**
  * 貼上：卡片貼到別的白板放引用（那個白板已經有就略過），貼回同一個白板就建內容相同的新卡片。
- * 子白板入口不貼。線只有兩端都有貼上時才一起貼。回傳新物件的 id。
+ * into 是要貼進哪個資料庫（只有卡片會進去）。子白板入口不貼。線只有兩端都有貼上時才一起貼。回傳新物件的 id。
  */
-export function paste(s: Store, boardId: string, clip: Clip, dx: number, dy: number): string[] {
+export function paste(s: Store, boardId: string, clip: Clip, dx: number, dy: number, into?: string): string[] {
+  /** 舊的屬性 id → 新的（一起貼上資料庫時，值要跟著搬） */
+  const propMap = new Map<string, string>();
+  const dbMap = new Map<string, string>();
+  const inDb = (it: Item): it is CardItem => it.type === "card" && !!it.dbId;
   const idMap = new Map<string, string>();
   const created: string[] = [];
   s.transact(() => {
@@ -508,15 +789,54 @@ export function paste(s: Store, boardId: string, clip: Clip, dx: number, dy: num
     if (!items) return;
     let z = maxZ(s, boardId);
     for (const it of clip.items) {
-      if (it.type === "edge") continue;
+      if (it.type !== "database") continue;
+      const id = uid();
+      idMap.set(it.id, id);
+      // 連結貼出來還是連結，用原本的屬性
+      if (!it.source) {
+        dbMap.set(it.id, id);
+        it.props.forEach((p) => propMap.set(p.id, uid()));
+      }
+      const mapProp = (p: string) => (it.source ? p : (propMap.get(p) ?? p));
+      const keys = <T,>(o: Record<string, T>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [mapProp(k), v]));
+      const props = new Y.Map<unknown>();
+      it.props.forEach(({ id: pid, ...p }) => props.set(mapProp(pid), p));
+      const views = new Y.Map<unknown>();
+      it.views.forEach(({ id: _, order: __, ...v }) =>
+        views.set(
+          uid(),
+          toYMap({
+            ...v,
+            group: v.group && mapProp(v.group),
+            ...Object.fromEntries((["date", "end", "colorBy", "by", "measure"] as const).filter((k) => v[k]).map((k) => [k, mapProp(v[k]!)])),
+            filters: v.filters.map((f) => ({ ...f, prop: mapProp(f.prop) })),
+            sorts: v.sorts.map((f) => ({ ...f, prop: mapProp(f.prop) })),
+            shown: v.shown.map(mapProp),
+            hidden: v.hidden.map(mapProp),
+            cols: v.cols.map(mapProp),
+            widths: keys(v.widths),
+            calcs: keys(v.calcs),
+          }),
+        ),
+      );
+      items.set(id, toYMap({ ...it, props: it.source ? undefined : props, lost: undefined, views, x: it.x + dx, y: it.y + dy, z: ++z }));
+      created.push(id);
+    }
+    const copies = new Map<string, string>();
+    for (const it of clip.items) {
+      if (it.type === "edge" || it.type === "database") continue;
       let extra: Record<string, unknown> = {};
       if (it.type === "card") {
         const src = s.cards.get(it.cardId);
         if (!src) continue;
         if (boardId === clip.sourceBoard) {
-          extra = { cardId: createCard(s, cardBody(s, it.cardId) ?? "") };
-        } else if (findCardItem(s, boardId, it.cardId)) {
-          continue;
+          // 同一張在畫布上又在資料庫裡，一起貼上還是同一張
+          const copy = copies.get(it.cardId) ?? createCard(s, cardBody(s, it.cardId) ?? "");
+          copies.set(it.cardId, copy);
+          extra = { cardId: copy };
+        } else {
+          const to = (it.dbId && dbMap.get(it.dbId)) ?? into;
+          if (to ? findInDb(s, boardId, to, it.cardId) : findOnCanvas(s, boardId, it.cardId)) continue;
         }
       }
       // 子白板只有一個上層，入口不能複製；要搬家請把白板拖進畫布
@@ -528,9 +848,38 @@ export function paste(s: Store, boardId: string, clip: Clip, dx: number, dy: num
         const src = textDoc(s, clip.sourceBoard, it.id);
         extra = { text: undefined, doc: src ? src.clone() : fragmentFromMarkdown(it.text) };
       }
+      if (it.type === "card") {
+        const dbId = it.dbId && dbMap.has(it.dbId) ? dbMap.get(it.dbId) : (into ?? undefined);
+        extra = { ...extra, dbId, dbOrder: dbId ? (inDb(it) && dbMap.has(it.dbId!) ? it.dbOrder : Date.now() + created.length) : undefined };
+        if (dbId && into) extra = { ...extra, mindParent: undefined };
+        // 屬性的值：資料庫一起貼上的換成新的屬性；貼回同一個資料庫的照抄
+        const src = s.cards.get(it.cardId)!;
+        const dst = s.cards.get((extra.cardId as string) ?? it.cardId)!;
+        if (dbId && it.dbId)
+          [...src.keys()].forEach((k) => {
+            if (!k.startsWith(PROP_KEY)) return;
+            const old = k.slice(PROP_KEY.length);
+            if (dbMap.has(it.dbId!) && propMap.has(old)) dst.set(PROP_KEY + propMap.get(old), src.get(k));
+            else if (dbId === it.dbId && propIdsOf(s, boardId, dbId).includes(old)) dst.set(k, src.get(k));
+          });
+        if (dbId && !dbMap.has(it.dbId ?? "")) {
+          items.set(id, toYMap({ ...it, ...extra, x: it.x + dx, y: it.y + dy, z: ++z }));
+          created.push(id);
+          continue;
+        }
+      }
       const zz = it.type === "section" ? it.z : ++z;
       items.set(id, toYMap({ ...it, ...extra, x: it.x + dx, y: it.y + dy, z: zz }));
-      created.push(id);
+      // 資料庫裡的卡片跟著資料庫，不另外選取
+      if (!(it.type === "card" && extra.dbId)) created.push(id);
+    }
+    // 心智圖：上層也一起貼上的照樣接著，其他的成為新的心智圖
+    for (const it of clip.items) {
+      const id = idMap.get(it.id);
+      if (id && it.type !== "edge" && it.mindParent && !items.get(id)!.get("dbId")) {
+        const up = idMap.get(it.mindParent);
+        items.get(id)!.set("mindParent", up && !items.get(up)!.get("dbId") ? up : null);
+      }
     }
     for (const it of clip.items) {
       if (it.type !== "edge") continue;
