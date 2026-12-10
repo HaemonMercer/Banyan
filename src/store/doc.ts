@@ -1,16 +1,21 @@
 // Yjs 文件的結構與快照。
 //
-//   cards  : Y.Map<cardId, Y.Map{ title, body: Y.Text, createdAt, updatedAt }>
+//   cards  : Y.Map<cardId, Y.Map{ title, body: Y.XmlFragment（編輯器的文件）, createdAt, updatedAt }>
 //   boards : Y.Map<boardId, Y.Map{ title, parent, order, createdAt, updatedAt, items: Y.Map<itemId, Y.Map<欄位>> }>
 //
 // 白板組成一棵樹：parent 是上層白板的 id（最上層是 null），order 是同一層裡的順序。
 //
+// 文字物件的內容存在 doc: Y.XmlFragment；快照裡的 text 是從它取出的純文字。
+//
 // 白板上的物件每個欄位分開存，兩台裝置同時改同一個物件的不同欄位不會互相蓋掉；
 // 同一個欄位同時被改，以最後寫入的為準。
 import * as Y from "yjs";
+import { fragmentText } from "../editor/markdown";
 import type { Board, Card, Item } from "./model";
 
 export const LOCAL = "local";
+/** 不進復原紀錄的修改（資料搬移、更新修改時間） */
+export const UNTRACKED = "untracked";
 
 export interface Snapshot {
   cards: Record<string, Card>;
@@ -61,7 +66,7 @@ export class Store {
       cards[id] = {
         id,
         title: (m.get("title") as string) ?? "",
-        body: (m.get("body") as Y.Text | undefined)?.toString() ?? "",
+        body: plain(m.get("body")),
         createdAt: (m.get("createdAt") as number) ?? 0,
         updatedAt: (m.get("updatedAt") as number) ?? 0,
       };
@@ -79,10 +84,22 @@ export class Store {
       };
       const list: Record<string, Item> = {};
       (m.get("items") as Y.Map<Y.Map<unknown>> | undefined)?.forEach((im, iid) => {
-        list[iid] = { ...(im.toJSON() as object), id: iid } as Item;
+        const it: Record<string, unknown> = { ...(im.toJSON() as Record<string, unknown>), id: iid };
+        if (it.type === "text") {
+          delete it.doc;
+          it.text = plain(im.get("doc") ?? im.get("text"));
+        }
+        list[iid] = it as unknown as Item;
       });
       items[id] = list;
     });
     return { cards, boards, items };
   }
+}
+
+/** 內文的純文字；舊資料（還沒搬移）是 Y.Text 或字串 */
+function plain(v: unknown): string {
+  if (v instanceof Y.XmlFragment) return fragmentText(v);
+  if (v instanceof Y.Text) return v.toString();
+  return typeof v === "string" ? v : "";
 }

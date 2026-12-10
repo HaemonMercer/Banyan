@@ -1,6 +1,7 @@
 // 所有修改資料的操作。每個操作都是一個 Yjs transaction，可以整筆復原。
 import * as Y from "yjs";
-import type { Store } from "./doc";
+import { fragmentFromMarkdown } from "../editor/markdown";
+import { UNTRACKED, type Store } from "./doc";
 import type { BoxItem, Color, EdgeItem, Item } from "./model";
 
 const uid = () => crypto.randomUUID();
@@ -21,22 +22,6 @@ function toYMap(obj: Record<string, unknown>) {
   const m = new Y.Map<unknown>();
   for (const [k, v] of Object.entries(obj)) if (k !== "id" && v !== undefined) m.set(k, v);
   return m;
-}
-
-/** 把 Y.Text 改成新的字串，只動前後不同的那一段，讓同時編輯可以合併。 */
-export function setText(t: Y.Text, next: string) {
-  const prev = t.toString();
-  if (prev === next) return;
-  let start = 0;
-  while (start < prev.length && start < next.length && prev[start] === next[start]) start++;
-  let endPrev = prev.length;
-  let endNext = next.length;
-  while (endPrev > start && endNext > start && prev[endPrev - 1] === next[endNext - 1]) {
-    endPrev--;
-    endNext--;
-  }
-  if (endPrev > start) t.delete(start, endPrev - start);
-  if (endNext > start) t.insert(start, next.slice(start, endNext));
 }
 
 // ---------- 白板 ----------
@@ -244,19 +229,42 @@ export function migrateBoardTree(s: Store) {
 
 // ---------- 卡片 ----------
 
-export function createCard(s: Store, title = "", body = ""): string {
+/** body 是 Markdown 文字，或要複製的內文 */
+export function createCard(s: Store, title = "", body: string | Y.XmlFragment = ""): string {
   const id = uid();
   s.transact(() => {
     const m = new Y.Map<unknown>();
     m.set("title", title);
-    const t = new Y.Text();
-    t.insert(0, body);
-    m.set("body", t);
+    m.set("body", typeof body === "string" ? fragmentFromMarkdown(body) : body.clone());
     m.set("createdAt", now());
     m.set("updatedAt", now());
     s.cards.set(id, m);
   });
   return id;
+}
+
+/** 卡片的內文（給編輯器綁定）。舊資料還沒搬移時是 undefined。 */
+export function cardBody(s: Store, id: string): Y.XmlFragment | undefined {
+  const b = s.cards.get(id)?.get("body");
+  return b instanceof Y.XmlFragment ? b : undefined;
+}
+
+/** 白板上文字物件的內容 */
+export function textDoc(s: Store, boardId: string, itemId: string): Y.XmlFragment | undefined {
+  const d = itemsOf(s, boardId)?.get(itemId)?.get("doc");
+  return d instanceof Y.XmlFragment ? d : undefined;
+}
+
+/** 把片段的內容整個換成這段 Markdown */
+function replaceFragment(frag: Y.XmlFragment, markdown: string) {
+  const next = fragmentFromMarkdown(markdown);
+  if (frag.length) frag.delete(0, frag.length);
+  frag.insert(0, next.toArray().map((c) => c.clone()) as (Y.XmlElement | Y.XmlText)[]);
+}
+
+/** 編輯器改了內文：只更新最後修改時間，不進復原紀錄（內文的復原由編輯器自己處理） */
+export function touchCard(s: Store, id: string) {
+  s.doc.transact(() => s.cards.get(id)?.set("updatedAt", now()), UNTRACKED);
 }
 
 export function setCardTitle(s: Store, id: string, title: string) {
@@ -268,14 +276,34 @@ export function setCardTitle(s: Store, id: string, title: string) {
   });
 }
 
-export function setCardBody(s: Store, id: string, body: string) {
+/** 用 Markdown 整個取代內文（編輯器以外的地方用，例如測試、匯入） */
+export function setCardBody(s: Store, id: string, markdown: string) {
   s.transact(() => {
-    const m = s.cards.get(id);
-    const t = m?.get("body") as Y.Text | undefined;
-    if (!m || !t || t.toString() === body) return;
-    setText(t, body);
-    m.set("updatedAt", now());
+    const frag = cardBody(s, id);
+    if (!frag) return;
+    replaceFragment(frag, markdown);
+    s.cards.get(id)!.set("updatedAt", now());
   });
+}
+
+/**
+ * 舊資料搬移：卡片內文從純文字（Y.Text）、文字物件從 text 字串，改成編輯器用的 Y.XmlFragment。
+ * 舊內容當成 Markdown 轉換。不進復原紀錄。
+ */
+export function migrateRichText(s: Store) {
+  s.doc.transact(() => {
+    s.cards.forEach((m) => {
+      const b = m.get("body");
+      if (!(b instanceof Y.XmlFragment)) m.set("body", fragmentFromMarkdown(b instanceof Y.Text ? b.toString() : ""));
+    });
+    s.boards.forEach((bm) => {
+      (bm.get("items") as Y.Map<Y.Map<unknown>> | undefined)?.forEach((im) => {
+        if (im.get("type") !== "text" || im.get("doc") instanceof Y.XmlFragment) return;
+        im.set("doc", fragmentFromMarkdown((im.get("text") as string | undefined) ?? ""));
+        im.delete("text");
+      });
+    });
+  }, UNTRACKED);
 }
 
 /** 放了這張卡片的白板 */
@@ -345,6 +373,10 @@ export function addItem(s: Store, boardId: string, item: NewItem): AddResult {
       item.type === "edge"
         ? { ...item }
         : { color: "default" as Color, ...item, z: item.z ?? (item.type === "section" ? -maxZ(s, boardId) - 1 : maxZ(s, boardId) + 1) };
+    if (item.type === "text") {
+      delete full.text;
+      full.doc = fragmentFromMarkdown(item.text);
+    }
     items.set(id, toYMap(full));
     touchBoard(s, boardId);
   });
@@ -435,7 +467,7 @@ export function paste(s: Store, boardId: string, clip: Clip, dx: number, dy: num
         if (!src) continue;
         if (boardId === clip.sourceBoard) {
           const title = src.get("title") as string;
-          extra = { cardId: createCard(s, title, (src.get("body") as Y.Text).toString()) };
+          extra = { cardId: createCard(s, title, cardBody(s, it.cardId) ?? "") };
         } else if (findCardItem(s, boardId, it.cardId)) {
           continue;
         }
@@ -444,6 +476,11 @@ export function paste(s: Store, boardId: string, clip: Clip, dx: number, dy: num
       if (it.type === "board") continue;
       const id = uid();
       idMap.set(it.id, id);
+      if (it.type === "text") {
+        // 複製原本的格式；原物件已經不在就用純文字
+        const src = textDoc(s, clip.sourceBoard, it.id);
+        extra = { text: undefined, doc: src ? src.clone() : fragmentFromMarkdown(it.text) };
+      }
       const zz = it.type === "section" ? it.z : ++z;
       items.set(id, toYMap({ ...it, ...extra, x: it.x + dx, y: it.y + dy, z: zz }));
       created.push(id);

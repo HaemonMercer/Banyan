@@ -1,0 +1,168 @@
+// Markdown Editor（spec「第一步：Markdown 語法」，設計圖 21–21d）。
+// RichEditor：可編輯，直接綁定 Yjs 的文件片段，內容即時存進資料、可以多處同時編輯。
+// RichView：不編輯時的顯示（白板上的卡片與文字），不建編輯器，比較省。
+import { DOMSerializer } from "@tiptap/pm/model";
+import { Extension } from "@tiptap/core";
+import { Plugin } from "@tiptap/pm/state";
+import { Collaboration } from "@tiptap/extension-collaboration";
+import { Placeholder } from "@tiptap/extensions";
+import { EditorContent, useEditor } from "@tiptap/react";
+import { ySyncPluginKey } from "@tiptap/y-tiptap";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import type * as Y from "yjs";
+import { syntaxExtensions } from "./extensions";
+import { fragmentToJSON, jsonToMarkdown, markdownToJSON, schema } from "./markdown";
+import { openUrl } from "./openUrl";
+
+const MARKDOWN_HINT =
+  /(^|\n)\s{0,3}(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s?|```|~~~|\[[ xX]?\]\s)|\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|`[^`]+`|\[[^\]]+\]\([^)]+\)|(^|\n)(-{3,}|\*{3,}|_{3,})\s*(\n|$)/;
+
+/** 只有編輯器需要的：復原鍵、貼上 Markdown、複製成 Markdown */
+const EditorOnly = Extension.create({
+  name: "banyanEditorOnly",
+  priority: 1000,
+  addKeyboardShortcuts() {
+    // 編輯中的 ⌘Z 只復原文字：剛轉換的語法先還原成符號；沒東西可復原也不交給白板
+    return {
+      "Mod-z": ({ editor }) => editor.commands.undoInputRule() || editor.commands.undo() || true,
+      "Mod-Shift-z": ({ editor }) => editor.commands.redo() || true,
+      "Mod-y": ({ editor }) => editor.commands.redo() || true,
+    };
+  },
+  addProseMirrorPlugins() {
+    const editor = this.editor;
+    return [
+      new Plugin({
+        props: {
+          handlePaste(view, event) {
+            const data = event.clipboardData;
+            if (!data || data.getData("text/html")) return false; // 網頁內容交給編輯器，只留支援的格式
+            const text = data.getData("text/plain");
+            if (!text || !MARKDOWN_HINT.test(text)) return false;
+            if (view.state.selection.$from.parent.type.spec.code) return false;
+            return editor.commands.insertContent(markdownToJSON(text).content ?? []);
+          },
+          clipboardTextSerializer(slice) {
+            return jsonToMarkdown({ type: "doc", content: slice.content.toJSON() ?? [] }).trim();
+          },
+          handleClick(_view, _pos, event) {
+            if (!(event.metaKey || event.ctrlKey)) return false;
+            const a = (event.target as HTMLElement).closest("a");
+            const href = a?.getAttribute("href");
+            if (!href) return false;
+            openUrl(href);
+            return true;
+          },
+        },
+      }),
+    ];
+  },
+});
+
+interface EditorProps {
+  fragment: Y.XmlFragment;
+  className?: string;
+  /** 整份是空的時候顯示的佔位字 */
+  placeholder?: string;
+  autoFocus?: boolean;
+  /** 這台裝置改了內容（別的裝置同步過來的、復原的不算） */
+  onChange?(): void;
+  onBlur?(): void;
+}
+
+export function RichEditor({ fragment, className, placeholder, autoFocus, onChange, onBlur }: EditorProps) {
+  const cb = useRef({ onChange, onBlur });
+  cb.current = { onChange, onBlur };
+  const editor = useEditor(
+    {
+      extensions: [
+        ...syntaxExtensions,
+        Collaboration.configure({ fragment }),
+        Placeholder.configure({
+          placeholder: ({ editor, node }) =>
+            node.type.name === "heading" ? `標題 ${node.attrs.level}` : editor.isEmpty ? (placeholder ?? "") : "",
+        }),
+        EditorOnly,
+      ],
+      autofocus: autoFocus ? "end" : false,
+      editorProps: { attributes: { class: `md ${className ?? ""}`, spellcheck: "false" } },
+      onUpdate: ({ transaction }) => {
+        if (!transaction.getMeta(ySyncPluginKey)?.isChangeOrigin) cb.current.onChange?.();
+      },
+      onBlur: () => cb.current.onBlur?.(),
+    },
+    [fragment],
+  );
+  return (
+    <LinkTips>
+      <EditorContent editor={editor} />
+    </LinkTips>
+  );
+}
+
+const serializer = DOMSerializer.fromSchema(schema);
+
+/** 不編輯時的顯示：跟著資料更新 */
+export function RichView({ fragment, className }: { fragment: Y.XmlFragment; className?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const render = () => {
+      try {
+        const node = schema.nodeFromJSON(fragmentToJSON(fragment));
+        el.replaceChildren(serializer.serializeFragment(node.content));
+      } catch {
+        el.textContent = "";
+      }
+    };
+    render();
+    fragment.observeDeep(render);
+    return () => fragment.unobserveDeep(render);
+  }, [fragment]);
+  return (
+    <LinkTips>
+      <div ref={ref} className={`md view ${className ?? ""}`} />
+    </LinkTips>
+  );
+}
+
+/** 滑過連結時的深色提示：網址與「⌘ 點擊」（設計圖 21d） */
+function LinkTips({ children }: { children: React.ReactNode }) {
+  const [tip, setTip] = useState<{ href: string; x: number; y: number } | null>(null);
+  useEffect(() => {
+    if (!tip) return;
+    const hide = () => setTip(null);
+    window.addEventListener("scroll", hide, true);
+    window.addEventListener("wheel", hide, true);
+    return () => {
+      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("wheel", hide, true);
+    };
+  }, [tip]);
+  return (
+    <div
+      className="md-wrap"
+      onMouseOver={(e) => {
+        const a = (e.target as HTMLElement).closest("a");
+        const href = a?.getAttribute("href");
+        if (!a || !href) return setTip(null);
+        const r = a.getBoundingClientRect();
+        setTip({ href, x: r.left + r.width / 2, y: r.top });
+      }}
+      onMouseLeave={() => setTip(null)}
+      onMouseDown={() => setTip(null)}
+    >
+      {children}
+      {tip &&
+        createPortal(
+          <span className="link-tip" role="tooltip" style={{ left: tip.x, top: tip.y }}>
+            {tip.href.replace(/^https?:\/\//, "")}
+            <kbd>⌘ 點擊</kbd>
+          </span>,
+          document.body,
+        )}
+    </div>
+  );
+}

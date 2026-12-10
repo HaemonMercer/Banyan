@@ -4,7 +4,7 @@ import * as A from "../store/actions";
 import type { BoxItem, Rect } from "../store/model";
 import { isBox } from "../store/model";
 import { useApp, useSnapshot } from "./app-state";
-import { AutoTextarea } from "./AutoTextarea";
+import { RichEditor, RichView } from "../editor/RichEditor";
 import { bounds } from "./geometry";
 import { Icon, type IconName } from "./Icon";
 import { Tip } from "./Menu";
@@ -102,6 +102,7 @@ function Body(p: Props) {
     const card = snap.cards[item.cardId];
     if (!card) return <div className="card-missing">卡片已刪除</div>;
     if (p.lod) return <div className="lod-title">{card.title || "未命名卡片"}</div>;
+    const body = A.cardBody(store, item.cardId);
     return (
       <>
         <CardHead
@@ -121,17 +122,19 @@ function Body(p: Props) {
               placeholder="標題"
               onChange={(e) => A.setCardTitle(store, item.cardId, e.target.value)}
             />
-            <AutoTextarea
-              className="card-body"
-              autoFocus={!!card.title}
-              value={card.body}
-              onChange={(v) => A.setCardBody(store, item.cardId, v)}
-            />
+            {body && (
+              <RichEditor
+                fragment={body}
+                className="card-body"
+                autoFocus={!!card.title}
+                onChange={() => A.touchCard(store, item.cardId)}
+              />
+            )}
           </div>
         ) : (
           <div className={p.autoHeight ? "" : "scrollable"}>
             <div className={`card-title view${card.title ? "" : " empty"}`}>{card.title || "未命名卡片"}</div>
-            {card.body && <div className="card-body view">{card.body}</div>}
+            {card.body && body && <RichView fragment={body} className="card-body" />}
           </div>
         )}
       </>
@@ -139,19 +142,21 @@ function Body(p: Props) {
   }
 
   if (item.type === "text") {
+    const doc = A.textDoc(store, boardId, item.id);
+    // 離開編輯時是空的就刪掉（讀最新的資料，不用畫面上可能還沒更新的值）
+    const removeIfEmpty = () => {
+      if (!store.getSnapshot().items[boardId]?.[item.id]) return;
+      if (!(store.getSnapshot().items[boardId][item.id] as { text: string }).text.trim()) A.removeItems(store, boardId, [item.id]);
+    };
+    if (!doc) return <div className="text-body view empty">輸入文字</div>;
     return p.editing ? (
       <div onPointerDown={stop}>
-        <AutoTextarea
-          className="text-body"
-          autoFocus
-          value={item.text}
-          placeholder="輸入文字"
-          onChange={(v) => A.updateItem(store, boardId, item.id, { text: v })}
-          onBlur={() => !item.text && A.removeItems(store, boardId, [item.id])}
-        />
+        <RichEditor fragment={doc} className="text-body" placeholder="輸入文字" autoFocus onBlur={removeIfEmpty} />
       </div>
+    ) : item.text ? (
+      <RichView fragment={doc} className="text-body" />
     ) : (
-      <div className={`text-body view${item.text ? "" : " empty"}`}>{item.text || "輸入文字"}</div>
+      <div className="text-body view empty">輸入文字</div>
     );
   }
 

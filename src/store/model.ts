@@ -48,6 +48,7 @@ export interface CardItem extends Box {
 
 export interface TextItem extends Box {
   type: "text";
+  /** 純文字（快照用）；內容本身存在 Yjs 的 doc。新增時給的是 Markdown。 */
   text: string;
 }
 

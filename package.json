@@ -11,6 +11,16 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@tauri-apps/plugin-opener": "^2.7.3",
+    "@tiptap/core": "^3.35.2",
+    "@tiptap/extension-collaboration": "^3.35.2",
+    "@tiptap/extension-list": "^3.35.2",
+    "@tiptap/extensions": "^3.35.2",
+    "@tiptap/markdown": "^3.35.2",
+    "@tiptap/pm": "^3.35.2",
+    "@tiptap/react": "^3.35.2",
+    "@tiptap/starter-kit": "^3.35.2",
+    "@tiptap/y-tiptap": "^3.3.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "y-indexeddb": "^9.0.12",

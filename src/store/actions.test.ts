@@ -13,6 +13,8 @@ function setup() {
   return { s, b1, b2, c };
 }
 
+const st = (s: Store, fn: () => void) => s.doc.transact(fn);
+
 describe("卡片摺疊", () => {
   it("摺疊只存在這個白板的物件上，可以復原，高度保留", () => {
     const { s, b1, b2, c } = setup();
@@ -109,8 +111,10 @@ describe("白板操作", () => {
     Y.applyUpdate(other.doc, Y.encodeStateAsUpdate(s.doc));
     A.updateItem(s, b1, id, { x: 100 });
     A.updateItem(other, b1, id, { color: "red" });
-    A.setCardBody(s, c, "前面內容");
-    A.setCardBody(other, c, "內容後面");
+    // 編輯器改的是段落裡的文字，兩邊各打一段
+    const para = (st: Store) => (A.cardBody(st, c)!.get(0) as Y.XmlElement).get(0) as Y.XmlText;
+    st(s, () => para(s).insert(0, "前面"));
+    st(other, () => para(other).insert(2, "後面"));
     Y.applyUpdate(s.doc, Y.encodeStateAsUpdate(other.doc));
     const snap = s.getSnapshot();
     expect(snap.items[b1][id]).toMatchObject({ x: 100, color: "red" });
@@ -207,5 +211,60 @@ describe("白板層級", () => {
     const entries = (id: string) => Object.values(snap.items[id]).map((i) => i.type === "board" && i.boardId);
     expect(entries(a)).toEqual([c]);
     expect(entries(b)).toEqual([a]);
+  });
+});
+
+describe("Markdown 內文", () => {
+  it("建卡片時把 Markdown 轉成文件，快照是每個區塊一行的純文字", () => {
+    const s = new Store();
+    const c = A.createCard(s, "卡", "# 標題\n\n有 **粗體** 的段落\n\n- 一\n- 二\n\n- [x] 完成");
+    const frag = A.cardBody(s, c)!;
+    expect(frag.toArray().map((e) => (e as Y.XmlElement).nodeName)).toEqual(["heading", "paragraph", "bulletList", "taskList"]);
+    expect(s.getSnapshot().cards[c].body).toBe("標題\n有 粗體 的段落\n一\n二\n完成");
+  });
+
+  it("#### 以下當成標題 3", () => {
+    const s = new Store();
+    const c = A.createCard(s, "", "#### 小標");
+    expect((A.cardBody(s, c)!.get(0) as Y.XmlElement).getAttribute("level")).toBe(3);
+  });
+
+  it("舊資料搬移：純文字內文與文字物件都換成文件，內容不變，不進復原紀錄", () => {
+    const s = new Store();
+    const b = A.createBoard(s, "A");
+    s.transact(() => {
+      const m = new Y.Map<unknown>();
+      m.set("title", "舊卡");
+      const t = new Y.Text();
+      t.insert(0, "第一行\n\n第二行");
+      m.set("body", t);
+      s.cards.set("old", m);
+      const im = new Y.Map<unknown>();
+      for (const [k, v] of Object.entries({ type: "text", text: "舊文字", x: 0, y: 0, w: 100, h: null, color: "default", z: 1 })) im.set(k, v);
+      (s.boards.get(b)!.get("items") as Y.Map<Y.Map<unknown>>).set("t", im);
+    });
+    s.undo.clear();
+    A.migrateRichText(s);
+    expect(A.cardBody(s, "old")).toBeInstanceOf(Y.XmlFragment);
+    expect(s.getSnapshot().cards.old.body).toBe("第一行\n第二行");
+    expect(A.textDoc(s, b, "t")).toBeInstanceOf(Y.XmlFragment);
+    expect(s.getSnapshot().items[b].t).toMatchObject({ type: "text", text: "舊文字" });
+    expect(s.undo.undoStack).toHaveLength(0);
+  });
+
+  it("貼回同一個白板：卡片與文字都複製格式", () => {
+    const s = new Store();
+    const b = A.createBoard(s, "A");
+    const c = A.createCard(s, "卡", "**粗**");
+    const a = A.addItem(s, b, { type: "card", cardId: c, ...box }).id;
+    const t = A.addItem(s, b, { type: "text", text: "# 大標", ...box }).id;
+    const snap = s.getSnapshot();
+    const ids = A.paste(s, b, { sourceBoard: b, items: [snap.items[b][a], snap.items[b][t]] }, 20, 20);
+    const after = s.getSnapshot().items[b];
+    const newCard = after[ids[0]] as { cardId: string };
+    expect(newCard.cardId).not.toBe(c);
+    expect(A.cardBody(s, newCard.cardId)!.toString()).toBe(A.cardBody(s, c)!.toString());
+    expect(A.textDoc(s, b, ids[1])!.toString()).toBe(A.textDoc(s, b, t)!.toString());
+    expect(after[ids[1]]).toMatchObject({ type: "text", text: "大標" });
   });
 });

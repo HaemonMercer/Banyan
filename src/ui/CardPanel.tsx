@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import * as A from "../store/actions";
 import { useApp, useSnapshot, type AppState } from "./app-state";
-import { AutoTextarea } from "./AutoTextarea";
+import { RichEditor } from "../editor/RichEditor";
 import { Icon } from "./Icon";
 import { MoreMenu, Tip } from "./Menu";
 
@@ -31,6 +31,7 @@ function CardBody({ cardId, autoFocus }: { cardId: string; autoFocus?: boolean }
   const snap = useSnapshot(store);
   const card = snap.cards[cardId];
   if (!card) return null;
+  const body = A.cardBody(store, cardId);
   const boards = A.boardsWithCard(store, cardId).map((id) => snap.boards[id]).filter(Boolean);
   return (
     <>
@@ -58,11 +59,15 @@ function CardBody({ cardId, autoFocus }: { cardId: string; autoFocus?: boolean }
         autoFocus={autoFocus && !card.title}
         onChange={(e) => A.setCardTitle(store, cardId, e.target.value)}
       />
-      <AutoTextarea
-        className="panel-text"
-        value={card.body}
-        onChange={(v) => A.setCardBody(store, cardId, v)}
-      />
+      {body && (
+        <RichEditor
+          key={cardId}
+          fragment={body}
+          className="panel-text"
+          autoFocus={autoFocus && !!card.title}
+          onChange={() => A.touchCard(store, cardId)}
+        />
+      )}
     </>
   );
 }
@@ -132,7 +137,7 @@ export function CardFocus({ cardId, backLabel }: { cardId: string; backLabel: st
       e.stopPropagation();
       if (e.key !== "Escape") return;
       const t = e.target as HTMLElement;
-      if (t.tagName === "INPUT" || t.tagName === "TEXTAREA") t.blur();
+      if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable) t.blur();
       else closeFocus();
     };
     window.addEventListener("keydown", onKey, true);

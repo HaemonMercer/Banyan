@@ -146,6 +146,7 @@ export function App({ store }: { store: Store }) {
   // 復原、重做在每一頁都可以用；L 切換白板上的卡片庫右欄
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return; // 編輯器已經處理（例如文字的復原）
       if (dialog || focus) {
         if (focus && (e.metaKey || e.ctrlKey) && ["z", "y"].includes(e.key.toLowerCase())) {
           e.preventDefault();

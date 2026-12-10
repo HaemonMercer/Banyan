@@ -488,3 +488,54 @@ button.twisty:hover { background: var(--active); color: var(--text); }
 .card-row { display: flex; align-items: center; gap: 6px; height: 100%; min-width: 0; }
 .card-row-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; color: var(--text); }
 .card-row-title.empty { color: var(--muted); }
+
+/* ---------- Markdown Editor（設計圖 21–21d）---------- */
+/* 字級跟著所在的地方：專注與面板 16px、白板卡片 13px、白板文字 20px；其他尺寸用 em 換算 */
+.md-wrap { min-width: 0; }
+.md { outline: none; white-space: pre-wrap; word-break: break-word; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md p { margin: 0 0 0.25em; min-height: 1em; }
+.md h1, .md h2, .md h3 { font-weight: 700; line-height: 1.3; margin: 0.9em 0 0.3em; }
+.md h1 { font-size: 1.5em; }
+.md h2 { font-size: 1.25em; }
+.md h3 { font-size: 1.1em; font-weight: 600; }
+.md strong { font-weight: 700; }
+.md a { color: var(--text-2); text-decoration: underline; text-decoration-color: rgba(55, 53, 47, 0.4); text-underline-offset: 2px; cursor: text; }
+.md code { font-family: "JetBrains Mono", "SF Mono", Menlo, monospace; font-size: 0.85em; color: #eb5757; background: var(--hover); border-radius: 4px; padding: 0.15em 0.35em; }
+.md pre { background: var(--sidebar); border-radius: 6px; padding: 1em 1.25em; margin: 0.5em 0; overflow-x: auto; white-space: pre; }
+.md pre code { color: var(--text); background: none; padding: 0; font-size: 0.875em; line-height: 1.6; }
+.md blockquote { border-left: 3px solid var(--text); padding-left: 0.85em; margin: 0.4em 0; }
+.md hr { border: 0; border-top: 1px solid var(--line); margin: 1em 0; }
+.md ul, .md ol { margin: 0.1em 0 0.35em; padding-left: 1.6em; }
+.md ul { list-style: disc; }
+.md ul ul { list-style: circle; }
+.md ul ul ul { list-style: square; }
+.md li { margin: 0.1em 0; }
+.md li > p { margin: 0; }
+.md ul[data-type="taskList"] { list-style: none; padding-left: 0.15em; }
+.md ul[data-type="taskList"] li { display: flex; align-items: flex-start; gap: 0.55em; }
+.md ul[data-type="taskList"] li > label { flex: none; display: flex; align-items: center; height: 1.75em; user-select: none; }
+.md ul[data-type="taskList"] li > div { flex: 1; min-width: 0; }
+.md ul[data-type="taskList"] input[type="checkbox"] {
+  appearance: none; margin: 0; width: 1em; height: 1em; border: 1.5px solid currentColor; border-radius: 3px; cursor: pointer; display: grid; place-content: center;
+}
+.md ul[data-type="taskList"] input[type="checkbox"]:checked { background: var(--accent); border-color: var(--accent); }
+.md ul[data-type="taskList"] input[type="checkbox"]:checked::after {
+  content: ""; width: 0.3em; height: 0.55em; border: solid #fff; border-width: 0 2px 2px 0; transform: translateY(-0.06em) rotate(45deg);
+}
+.md li[data-checked="true"] > div { color: var(--muted); text-decoration: line-through; }
+.md.view input[type="checkbox"] { pointer-events: none; }
+/* 空的標題與空白文件的佔位字（設計圖 21b） */
+.md .is-empty::before { content: attr(data-placeholder); float: left; height: 0; pointer-events: none; color: #c7c6c3; }
+/* 白板卡片：內文是次要色，標題用主要色 */
+.card-body.md :is(h1, h2, h3) { color: var(--text); }
+.card-body.md { white-space: pre-wrap; }
+.panel-text.md { min-height: 240px; }
+.focus .panel-text.md { min-height: 50vh; }
+/* 連結提示（設計圖 21d）：放在 body 上，不跟著白板縮放 */
+.link-tip {
+  position: fixed; transform: translate(-50%, calc(-100% - 8px)); display: inline-flex; align-items: center; gap: 10px; white-space: nowrap;
+  pointer-events: none; z-index: 200; background: #2f2f2f; color: #fff; font-size: 12px; font-weight: 600; padding: 5px 9px; border-radius: 6px;
+}
+.link-tip kbd { font: inherit; font-weight: 400; color: rgba(255, 255, 255, 0.55); }
