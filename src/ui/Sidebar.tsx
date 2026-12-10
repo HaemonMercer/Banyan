@@ -64,7 +64,6 @@ export function Sidebar({ onCollapse }: { onCollapse(): void }) {
           <RecentRow key={`${r.kind}:${r.id}`} item={r} removable={!q} />
         ))}
         {q && !results.length && <li className="side-none">沒有符合的白板或卡片</li>}
-        {!q && !recent.length && <li className="side-none">打開過的白板和卡片會出現在這裡</li>}
       </ul>
     </aside>
   );
@@ -85,7 +84,6 @@ function RecentRow({ item, removable }: { item: RecentItem; removable: boolean }
         e.dataTransfer.effectAllowed = isBoard ? "move" : "copy";
       }}
       onClick={() => (isBoard ? openBoard(item.id) : setOpenCard(item.id))}
-      title={isBoard ? "點一下打開，拖到白板上搬家" : "點一下打開，拖到白板上放進去"}
     >
       <Icon name={isBoard ? "board" : "card"} size={16} />
       <span className="name">{name}</span>

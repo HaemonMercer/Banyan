@@ -13,6 +13,23 @@ function setup() {
   return { s, b1, b2, c };
 }
 
+describe("卡片摺疊", () => {
+  it("摺疊只存在這個白板的物件上，可以復原，高度保留", () => {
+    const { s, b1, b2, c } = setup();
+    const a = A.addItem(s, b1, { type: "card", cardId: c, ...box, h: 160 }).id;
+    const b = A.addItem(s, b2, { type: "card", cardId: c, ...box }).id;
+    const t = A.addItem(s, b1, { type: "text", text: "x", ...box }).id;
+    s.undo.stopCapturing();
+    A.setCollapsed(s, b1, [a, t], true);
+    const snap = s.getSnapshot();
+    expect(snap.items[b1][a]).toMatchObject({ collapsed: true, h: 160 });
+    expect(snap.items[b1][t]).not.toHaveProperty("collapsed");
+    expect(snap.items[b2][b]).not.toHaveProperty("collapsed");
+    s.undo.undo();
+    expect(s.getSnapshot().items[b1][a]).not.toMatchObject({ collapsed: true });
+  });
+});
+
 describe("白板操作", () => {
   it("同一張卡片不能在同一個白板放兩次", () => {
     const { s, b1, c } = setup();

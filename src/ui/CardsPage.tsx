@@ -21,7 +21,7 @@ import {
   type TextOp,
 } from "./cardFilter";
 import { Icon } from "./Icon";
-import { MoreMenu, Popover } from "./Menu";
+import { MoreMenu, Popover, Tip } from "./Menu";
 
 const VIEW = "banyan.cardsView";
 
@@ -110,19 +110,21 @@ export function CardsPage() {
 
         <div className="view-bar">
           {(["list", "grid"] as const).map((v) => (
-            <button key={v} className={`view-tab${vs.view === v ? " on" : ""}`} onClick={() => update({ view: v })}>
-              <Icon name={v} size={16} />
-              {v === "list" ? "清單" : "圖示"}
-            </button>
+            <Tip key={v} label={v === "list" ? "清單" : "方格"}>
+              <button className={`view-tab icon-only${vs.view === v ? " on" : ""}`} onClick={() => update({ view: v })}>
+                <Icon name={v} size={16} />
+              </button>
+            </Tip>
           ))}
           <span className="grow" />
           <Popover
             align="right"
             button={(_, toggle) => (
-              <button className={`view-btn${filtering ? " on" : ""}`} onClick={toggle}>
-                <Icon name="filter" size={16} />
-                篩選
-              </button>
+              <Tip label="篩選">
+                <button className={`icon-btn${filtering ? " on" : ""}`} onClick={toggle}>
+                  <Icon name="filter" size={16} />
+                </button>
+              </Tip>
             )}
           >
             {(close) => (
@@ -145,10 +147,11 @@ export function CardsPage() {
           <Popover
             align="right"
             button={(_, toggle) => (
-              <button className="view-btn" onClick={toggle}>
-                <Icon name="sort" size={16} />
-                排序
-              </button>
+              <Tip label="排序">
+                <button className="icon-btn" onClick={toggle}>
+                  <Icon name="sort" size={16} />
+                </button>
+              </Tip>
             )}
           >
             {() => (
@@ -175,7 +178,7 @@ export function CardsPage() {
               <Icon name="search" size={16} />
               <input
                 autoFocus
-                placeholder="搜尋標題與內文"
+                placeholder="搜尋"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onBlur={() => !query && setSearchOpen(false)}
@@ -188,14 +191,17 @@ export function CardsPage() {
               />
             </label>
           ) : (
-            <button className="icon-btn" title="搜尋" onClick={() => setSearchOpen(true)}>
-              <Icon name="search" />
-            </button>
+            <Tip label="搜尋">
+              <button className="icon-btn" onClick={() => setSearchOpen(true)}>
+                <Icon name="search" />
+              </button>
+            </Tip>
           )}
-          <button className="btn primary small" onClick={newCard}>
-            <Icon name="plus" />
-            新卡片
-          </button>
+          <Tip label="新卡片">
+            <button className="btn primary small icon-only" onClick={newCard}>
+              <Icon name="plus" />
+            </button>
+          </Tip>
         </div>
 
         {vs.filters.length > 0 && (
@@ -227,10 +233,11 @@ export function CardsPage() {
             ))}
             <Popover
               button={(_, toggle) => (
-                <button className="pill-add" onClick={toggle}>
-                  <Icon name="plus" size={14} />
-                  新增篩選
-                </button>
+                <Tip label="新增篩選">
+                  <button className="pill-add icon-only" onClick={toggle}>
+                    <Icon name="plus" size={14} />
+                  </button>
+                </Tip>
               )}
             >
               {(close) => (
@@ -255,10 +262,11 @@ export function CardsPage() {
         {Object.keys(snap.cards).length === 0 ? (
           <div className="page-empty">
             <div>還沒有卡片</div>
-            <button className="btn primary" onClick={newCard}>
-              <Icon name="plus" />
-              新卡片
-            </button>
+            <Tip label="新卡片">
+              <button className="btn primary icon-only" onClick={newCard}>
+                <Icon name="plus" />
+              </button>
+            </Tip>
           </div>
         ) : list.length === 0 ? (
           <div className="page-empty">
@@ -370,7 +378,7 @@ function FilterEditor({ filter: f, onChange, onRemove }: { filter: Filter; onCha
       <>
         <label className="fe-search">
           <Icon name="search" size={16} />
-          <input autoFocus placeholder="搜尋白板" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input autoFocus placeholder="搜尋" value={q} onChange={(e) => setQ(e.target.value)} />
         </label>
         <div className="fe-list">
           {boards.map((b) => (

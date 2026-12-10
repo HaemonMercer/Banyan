@@ -1,0 +1,180 @@
+// 白板物件的右鍵選單（spec「Floating Bar 只放樣式」）：打開、進入、改名、對齊與平均分布、從白板移除。
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import * as A from "../store/actions";
+import { isBox, type BoxItem, type Item, type Rect } from "../store/model";
+import type { Store } from "../store/doc";
+import { Icon, type IconName } from "./Icon";
+
+export interface CtxItem {
+  label: string;
+  icon?: IconName;
+  shortcut?: string;
+  danger?: boolean;
+  /** 這一項前面畫一條分隔線 */
+  sep?: boolean;
+  onSelect(): void;
+}
+
+type Align = "left" | "hcenter" | "right" | "top" | "vcenter" | "bottom";
+export const ALIGNS: { how: Align; label: string; icon: IconName }[] = [
+  { how: "left", label: "靠左對齊", icon: "alignLeft" },
+  { how: "hcenter", label: "水平置中", icon: "alignHCenter" },
+  { how: "right", label: "靠右對齊", icon: "alignRight" },
+  { how: "top", label: "靠上對齊", icon: "alignTop" },
+  { how: "vcenter", label: "垂直置中", icon: "alignVCenter" },
+  { how: "bottom", label: "靠下對齊", icon: "alignBottom" },
+];
+
+type Placed = { b: BoxItem; r: Rect };
+
+export function alignItems(store: Store, boardId: string, rs: Placed[], how: Align) {
+  const x1 = Math.min(...rs.map(({ r }) => r.x));
+  const y1 = Math.min(...rs.map(({ r }) => r.y));
+  const x2 = Math.max(...rs.map(({ r }) => r.x + r.w));
+  const y2 = Math.max(...rs.map(({ r }) => r.y + r.h));
+  const at = (r: Rect): Partial<BoxItem> =>
+    ({
+      left: { x: x1 },
+      hcenter: { x: (x1 + x2) / 2 - r.w / 2 },
+      right: { x: x2 - r.w },
+      top: { y: y1 },
+      vcenter: { y: (y1 + y2) / 2 - r.h / 2 },
+      bottom: { y: y2 - r.h },
+    })[how];
+  store.undo.stopCapturing();
+  A.updateItems(store, boardId, Object.fromEntries(rs.map(({ b, r }) => [b.id, at(r)])));
+}
+
+export function distributeItems(store: Store, boardId: string, list: Placed[], axis: "x" | "y") {
+  const size = axis === "x" ? "w" : "h";
+  const rs = [...list].sort((a, b) => a.r[axis] - b.r[axis]);
+  const first = rs[0].r[axis];
+  const last = rs[rs.length - 1].r[axis] + rs[rs.length - 1].r[size];
+  const total = rs.reduce((n, { r }) => n + r[size], 0);
+  const gap = (last - first - total) / (rs.length - 1);
+  let pos = first;
+  const patches: Record<string, Partial<Item>> = {};
+  for (const { b, r } of rs) {
+    patches[b.id] = { [axis]: pos };
+    pos += r[size] + gap;
+  }
+  store.undo.stopCapturing();
+  A.updateItems(store, boardId, patches);
+}
+
+/** 依選取的物件組出右鍵選單的項目 */
+export function itemMenu(opts: {
+  store: Store;
+  boardId: string;
+  picked: Item[];
+  rectOf(id: string): Rect;
+  open(cardId: string): void;
+  enter(boardId: string): void;
+  rename(id: string): void;
+  remove(): void;
+  setCollapsed(ids: string[], collapsed: boolean): void;
+  autoHeight(ids: string[]): void;
+}): CtxItem[] {
+  const { store, boardId, picked } = opts;
+  const single = picked.length === 1 ? picked[0] : null;
+  const out: CtxItem[] = [];
+  if (single?.type === "card") out.push({ label: "打開", icon: "expand", shortcut: "⌘↵", onSelect: () => opts.open(single.cardId) });
+  if (single?.type === "board") out.push({ label: "進入", icon: "enter", onSelect: () => opts.enter(single.boardId) });
+  if (single?.type === "section") out.push({ label: "改名", icon: "pencil", onSelect: () => opts.rename(single.id) });
+  const cards = picked.filter((i) => i.type === "card");
+  if (cards.length) {
+    const allCollapsed = cards.every((c) => c.type === "card" && c.collapsed);
+    const ids = cards.map((c) => c.id);
+    out.push(
+      allCollapsed
+        ? { label: "展開", icon: "chevR", onSelect: () => opts.setCollapsed(ids, false) }
+        : { label: "摺疊", icon: "chevD", onSelect: () => opts.setCollapsed(ids, true) },
+    );
+  }
+  const fixed = picked.filter((i) => (i.type === "card" && !i.collapsed && i.h !== null) || (i.type === "text" && i.h !== null));
+  if (fixed.length) out.push({ label: "高度自動", icon: "height", onSelect: () => opts.autoHeight(fixed.map((i) => i.id)) });
+  const boxes = picked.filter(isBox);
+  if (boxes.length >= 2) {
+    const placed = () => boxes.map((b) => ({ b, r: opts.rectOf(b.id) }));
+    ALIGNS.forEach((a, i) =>
+      out.push({ label: a.label, icon: a.icon, sep: i === 0 && out.length > 0, onSelect: () => alignItems(store, boardId, placed(), a.how) }),
+    );
+    if (boxes.length >= 3) {
+      out.push({ label: "水平平均分布", icon: "distH", sep: true, onSelect: () => distributeItems(store, boardId, placed(), "x") });
+      out.push({ label: "垂直平均分布", icon: "distV", onSelect: () => distributeItems(store, boardId, placed(), "y") });
+    }
+  }
+  out.push({ label: "從白板移除", icon: "trash", shortcut: "⌫", danger: true, sep: out.length > 0, onSelect: opts.remove });
+  return out;
+}
+
+/** 在游標位置彈出的選單；點外面、Esc、捲動畫布都會關掉 */
+export function ContextMenu({
+  x,
+  y,
+  items,
+  onClose,
+  alignRight,
+}: {
+  x: number;
+  y: number;
+  items: CtxItem[];
+  onClose(): void;
+  /** x 是選單右邊（從按鈕下方打開時用） */
+  alignRight?: boolean;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ x, y });
+  // 靠近視窗邊緣時往內移，不要被切掉
+  useLayoutEffect(() => {
+    const r = ref.current!.getBoundingClientRect();
+    const left = alignRight ? x - r.width : x;
+    setPos({ x: Math.max(8, Math.min(left, innerWidth - r.width - 8)), y: Math.min(y, innerHeight - r.height - 8) });
+  }, [x, y, alignRight]);
+  useEffect(() => {
+    const close = (e: Event) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !ref.current?.contains(e.target as Node)) onClose();
+    };
+    window.addEventListener("pointerdown", close, true);
+    window.addEventListener("keydown", close, true);
+    window.addEventListener("wheel", onClose, true);
+    window.addEventListener("blur", onClose);
+    return () => {
+      window.removeEventListener("pointerdown", close, true);
+      window.removeEventListener("keydown", close, true);
+      window.removeEventListener("wheel", onClose, true);
+      window.removeEventListener("blur", onClose);
+    };
+  }, [onClose]);
+  return (
+    <div
+      ref={ref}
+      className="menu ctx-menu"
+      role="menu"
+      style={{ left: pos.x, top: pos.y }}
+      onPointerDown={(e) => e.stopPropagation()}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+    >
+      {items.map((it) => (
+        <div key={it.label} className="ctx-row">
+          {it.sep && <div className="menu-sep" />}
+          <button
+            role="menuitem"
+            className={it.danger ? "danger" : ""}
+            onClick={() => {
+              onClose();
+              it.onSelect();
+            }}
+          >
+            {it.icon && <Icon name={it.icon} size={16} />}
+            <span className="ctx-label">{it.label}</span>
+            {it.shortcut && <kbd>{it.shortcut}</kbd>}
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}

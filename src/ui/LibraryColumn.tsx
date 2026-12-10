@@ -70,7 +70,7 @@ export function LibraryColumn() {
       </div>
       <label className="lib-search">
         <Icon name="search" size={16} />
-        <input placeholder="搜尋卡片" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <input placeholder="搜尋" value={query} onChange={(e) => setQuery(e.target.value)} />
       </label>
       <ul className="lib-list">
         {list.map((c) => {
@@ -85,13 +85,16 @@ export function LibraryColumn() {
                 e.dataTransfer.effectAllowed = "copy";
               }}
               onClick={() => setOpenCard(c.id)}
-              title="點一下打開，拖到白板上放進去"
             >
               <div className={`lib-item-title${c.title ? "" : " empty"}`}>{c.title || "未命名卡片"}</div>
               {c.body && <div className="lib-item-body">{c.body.split("\n")[0]}</div>}
               <div className="lib-item-meta">
                 {u ? `${u.n} 個白板` : "不在白板上"}
-                {u?.here && <span className="here">在這個白板上</span>}
+                {u?.here && (
+                  <span className="here" title="在這個白板上" aria-label="在這個白板上">
+                    <Icon name="board" size={13} />
+                  </span>
+                )}
               </div>
             </li>
           );

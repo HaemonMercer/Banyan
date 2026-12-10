@@ -139,22 +139,24 @@ export function BoardsPage() {
       <div className="page-inner">
         <div className="page-head">
           <h1 className="page-title">白板</h1>
-          <button className="btn primary" onClick={() => newBoard(null)}>
-            <Icon name="plus" />
-            新白板
-          </button>
+          <Tip label="新白板">
+            <button className="btn primary icon-only" onClick={() => newBoard(null)}>
+              <Icon name="plus" />
+            </button>
+          </Tip>
         </div>
         <label className="page-search">
           <Icon name="search" />
-          <input placeholder="搜尋白板" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input placeholder="搜尋" value={query} onChange={(e) => setQuery(e.target.value)} />
         </label>
         {Object.keys(snap.boards).length === 0 ? (
           <div className="page-empty">
             <div>還沒有白板</div>
-            <button className="btn primary" onClick={() => newBoard(null)}>
-              <Icon name="plus" />
-              新白板
-            </button>
+            <Tip label="新白板">
+              <button className="btn primary icon-only" onClick={() => newBoard(null)}>
+                <Icon name="plus" />
+              </button>
+            </Tip>
           </div>
         ) : (
           <div
@@ -267,14 +269,10 @@ export function BoardsPage() {
                   </span>
                   <span className="col-num">{cardCount(b.id)}</span>
                   <span className="col-time">{formatTime(b.updatedAt)}</span>
-                  {o && o.zone === "inside" && !o.forbid && dragging !== b.id && (
-                    <span className="drop-tip">放開後移到「{b.title || "未命名白板"}」底下</span>
-                  )}
                 </div>
               );
             })}
             {!L && <div className="page-none">沒有符合的白板</div>}
-            {L > 0 && <div className="tree-foot">拖曳一列換位置；放在另一列上面變成它的下層</div>}
           </div>
         )}
       </div>

@@ -42,6 +42,8 @@ interface Box {
 export interface CardItem extends Box {
   type: "card";
   cardId: string;
+  /** 摺疊成只剩標題一列（存在白板上的物件，各白板各自設定） */
+  collapsed?: boolean;
 }
 
 export interface TextItem extends Box {

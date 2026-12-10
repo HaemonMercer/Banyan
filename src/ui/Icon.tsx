@@ -3,6 +3,7 @@ const PATHS = {
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   minus: '<path d="M5 12h14"/>',
+  moreV: '<circle cx="12" cy="6" r="0.9" fill="currentColor"/><circle cx="12" cy="12" r="0.9" fill="currentColor"/><circle cx="12" cy="18" r="0.9" fill="currentColor"/>',
   more: '<circle cx="6" cy="12" r="0.9" fill="currentColor"/><circle cx="12" cy="12" r="0.9" fill="currentColor"/><circle cx="18" cy="12" r="0.9" fill="currentColor"/>',
   dblL: '<path d="M12 6l-6 6 6 6M18 6l-6 6 6 6"/>',
   dblR: '<path d="M6 6l6 6-6 6M12 6l6 6-6 6"/>',

@@ -6,7 +6,8 @@ import { isBox } from "../store/model";
 import { useApp, useSnapshot } from "./app-state";
 import { AutoTextarea } from "./AutoTextarea";
 import { bounds } from "./geometry";
-import { Icon } from "./Icon";
+import { Icon, type IconName } from "./Icon";
+import { Tip } from "./Menu";
 
 export type Corner = "nw" | "ne" | "sw" | "se";
 
@@ -25,10 +26,14 @@ interface Props {
   onConnectDown(e: React.PointerEvent, id: string): void;
   setEditing(id: string | null): void;
   onMeasure(id: string, h: number): void;
+  /** 卡片的 ⋮：在按鈕下方打開選單 */
+  onMore(id: string, anchor: DOMRect): void;
 }
 
 export const ItemView = memo(function ItemView(p: Props) {
   const { item, rect, lod } = p;
+  const { store, boardId } = useApp();
+  const collapsed = item.type === "card" && !!item.collapsed;
   const ref = useRef<HTMLDivElement>(null);
   const auto = p.autoHeight && !lod;
 
@@ -51,6 +56,7 @@ export const ItemView = memo(function ItemView(p: Props) {
     p.flash && "flash",
     p.dragging && "dragging",
     lod && "lod",
+    collapsed && "collapsed",
   ]
     .filter(Boolean)
     .join(" ");
@@ -63,6 +69,8 @@ export const ItemView = memo(function ItemView(p: Props) {
       onPointerDown={(e) => p.onDown(e, item.id)}
       onDoubleClick={(e) => {
         e.stopPropagation();
+        // 雙擊摺疊的卡片：展開並開始編輯
+        if (collapsed) A.setCollapsed(store, boardId, [item.id], false);
         if (item.type !== "board") p.setEditing(item.id);
       }}
     >
@@ -72,14 +80,13 @@ export const ItemView = memo(function ItemView(p: Props) {
           <div
             key={s}
             className={`connect connect-${s}`}
-            title="拖到另一個物件建立連線"
             onPointerDown={(e) => p.onConnectDown(e, item.id)}
           />
         ))}
       {p.single &&
         !p.editing &&
         (["nw", "ne", "sw", "se"] as const).map((c) => (
-          <div key={c} className={`handle handle-${c}`} title="調整大小" onPointerDown={(e) => p.onResizeDown(e, item.id, c)} />
+          <div key={c} className={`handle handle-${c}`} onPointerDown={(e) => p.onResizeDown(e, item.id, c)} />
         ))}
     </div>
   );
@@ -97,17 +104,15 @@ function Body(p: Props) {
     if (p.lod) return <div className="lod-title">{card.title || "未命名卡片"}</div>;
     return (
       <>
-        {!p.editing && (
-          <button
-            className="open-panel"
-            title="打開"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => openFocus(item.cardId)}
-          >
-            <Icon name="expand" size={16} />
-          </button>
-        )}
-        {p.editing ? (
+        <CardHead
+          collapsed={!!item.collapsed}
+          hidden={p.editing}
+          title={card.title}
+          onToggle={() => A.setCollapsed(store, boardId, [item.id], !item.collapsed)}
+          onOpen={() => openFocus(item.cardId)}
+          onMore={(r) => p.onMore(item.id, r)}
+        />
+        {item.collapsed ? null : p.editing ? (
           <div onPointerDown={stop}>
             <input
               className="card-title"
@@ -120,7 +125,6 @@ function Body(p: Props) {
               className="card-body"
               autoFocus={!!card.title}
               value={card.body}
-              placeholder="輸入 / 插入區塊"
               onChange={(v) => A.setCardBody(store, item.cardId, v)}
             />
           </div>
@@ -219,7 +223,12 @@ function BoardEntry({ boardId, lod, onOpen }: { boardId: string; lod: boolean; o
         <Icon name="board" size={16} />
         <span>{board ? board.title || "未命名白板" : "白板已刪除"}</span>
       </div>
-      {board && <div className="entry-meta">{count} 張卡片・雙擊進入</div>}
+      {board && (
+        <div className="entry-meta" title={`${count} 張卡片`}>
+          <Icon name="card" size={13} />
+          {count}
+        </div>
+      )}
     </div>
   );
 }
@@ -235,5 +244,47 @@ function SectionTitle({ value, onDone }: { value: string; onDone(v: string): voi
       onBlur={(e) => onDone(e.currentTarget.value)}
       onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
     />
+  );
+}
+
+/** 卡片頂端的按鈕列（spec「卡片的摺疊、全螢幕與更多選項按鈕」，設計圖 20–20c）。
+ *  展開時：左邊摺疊、全螢幕，右邊 ⋮，滑過或選取才顯示；摺疊時：展開、標題、⋮ 一整列。 */
+function CardHead(p: {
+  collapsed: boolean;
+  hidden: boolean;
+  title: string;
+  onToggle(): void;
+  onOpen(): void;
+  onMore(anchor: DOMRect): void;
+}) {
+  const btn = (label: string, icon: IconName, onClick: (e: React.MouseEvent<HTMLButtonElement>) => void) => (
+    <Tip label={label}>
+      <button
+        className="card-btn"
+        aria-label={label}
+        onPointerDown={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+        onClick={onClick}
+      >
+        <Icon name={icon} size={16} />
+      </button>
+    </Tip>
+  );
+  const more = btn("更多選項", "moreV", (e) => p.onMore(e.currentTarget.getBoundingClientRect()));
+  if (p.collapsed)
+    return (
+      <div className="card-row">
+        {btn("展開", "chevR", p.onToggle)}
+        <span className={`card-row-title${p.title ? "" : " empty"}`}>{p.title || "未命名卡片"}</span>
+        {more}
+      </div>
+    );
+  return (
+    <div className={`card-head${p.hidden ? " hidden" : ""}`}>
+      {btn("摺疊", "chevD", p.onToggle)}
+      {btn("全螢幕", "expand", p.onOpen)}
+      <span className="grow" />
+      {more}
+    </div>
   );
 }

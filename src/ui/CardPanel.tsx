@@ -34,10 +34,9 @@ function CardBody({ cardId, autoFocus }: { cardId: string; autoFocus?: boolean }
   const boards = A.boardsWithCard(store, cardId).map((id) => snap.boards[id]).filter(Boolean);
   return (
     <>
+      {boards.length > 0 && (
       <div className="appears">
-        <span className="appears-label">出現在</span>
-        {boards.length ? (
-          boards.map((b) => (
+        {boards.map((b) => (
             <button
               key={b.id}
               className="chip"
@@ -49,11 +48,9 @@ function CardBody({ cardId, autoFocus }: { cardId: string; autoFocus?: boolean }
               <Icon name="board" size={15} />
               {b.title || "未命名白板"}
             </button>
-          ))
-        ) : (
-          <span className="appears-none">不在任何白板上，可以從卡片庫拖進白板</span>
-        )}
+          ))}
       </div>
+      )}
       <input
         className="panel-title"
         value={card.title}
@@ -64,7 +61,6 @@ function CardBody({ cardId, autoFocus }: { cardId: string; autoFocus?: boolean }
       <AutoTextarea
         className="panel-text"
         value={card.body}
-        placeholder="輸入 / 插入區塊"
         onChange={(v) => A.setCardBody(store, cardId, v)}
       />
     </>
@@ -94,10 +90,11 @@ export function CardPanel({ cardId, inColumn }: { cardId: string; inColumn?: boo
     <aside className={`panel${wide ? " wide" : ""}${inColumn ? " in-column" : ""}`}>
       <div className="panel-head">
         {inColumn ? (
-          <button className="back" onClick={() => setOpenCard(null)}>
-            <Icon name="chevL" size={16} />
-            卡片庫
-          </button>
+          <Tip label="回到卡片庫">
+            <button className="icon-btn" onClick={() => setOpenCard(null)}>
+              <Icon name="chevL" size={16} />
+            </button>
+          </Tip>
         ) : (
           <button className="icon-btn" title="關閉" onClick={() => setOpenCard(null)}>
             <Icon name="dblR" size={16} />
@@ -145,10 +142,11 @@ export function CardFocus({ cardId, backLabel }: { cardId: string; backLabel: st
   return (
     <div className="focus" role="dialog" aria-label="專注編輯卡片">
       <div className="focus-top">
-        <button className="focus-back" onClick={closeFocus}>
-          <Icon name="chevL" size={16} />
-          <span>返回 {backLabel}</span>
-        </button>
+        <Tip label={`返回 ${backLabel}`} shortcut="Esc">
+          <button className="icon-btn" onClick={closeFocus}>
+            <Icon name="chevL" size={16} />
+          </button>
+        </Tip>
         <span className="grow" />
         <MoreMenu title="卡片選項" items={cardMenu(app, cardId, closeFocus)} />
       </div>
@@ -157,7 +155,6 @@ export function CardFocus({ cardId, backLabel }: { cardId: string; backLabel: st
           <CardBody cardId={cardId} autoFocus />
         </div>
       </div>
-      <div className="focus-hint">Esc 返回</div>
     </div>
   );
 }

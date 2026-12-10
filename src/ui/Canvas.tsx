@@ -17,6 +17,7 @@ import {
   type Camera,
   type Point,
 } from "./geometry";
+import { ContextMenu, itemMenu } from "./ContextMenu";
 import { FloatingBar } from "./FloatingBar";
 import { Icon } from "./Icon";
 import { ItemView, type Corner } from "./ItemView";
@@ -32,6 +33,9 @@ export const BOARD_DRAG = "application/x-banyan-board";
 const LOD_ZOOM = 0.45;
 const MIN_W = 80;
 const MIN_H = 40;
+/** 摺疊的卡片只剩一列的高度 */
+const COLLAPSED_H = 40;
+const isCollapsed = (it: BoxItem) => it.type === "card" && !!it.collapsed;
 
 /** 從某個角拖曳調整大小後的範圍，對角固定不動 */
 function resized(r: Rect, corner: Corner, dx: number, dy: number): Rect {
@@ -93,8 +97,10 @@ export function Canvas() {
   const [flash, setFlash] = useState<string | null>(null);
   const [space, setSpace] = useState(false);
   const [heights, setHeights] = useState<Record<string, number>>({});
-  const [dropHint, setDropHint] = useState<{ p: Point; label: string } | null>(null);
+  const [dropHint, setDropHint] = useState<{ p: Point; icon: "card" | "board" } | null>(null);
   const showToast = app.toast;
+  const [ctx, setCtx] = useState<{ x: number; y: number; alignRight?: boolean } | null>(null);
+  const closeCtx = useCallback(() => setCtx(null), []);
 
   // 切換白板時換成那個白板的相機位置
   useEffect(() => {
@@ -117,7 +123,7 @@ export function Canvas() {
   const rectOf = useCallback(
     (it: BoxItem): Rect => {
       let { x, y, w } = it;
-      let h = it.h ?? heights[it.id] ?? 80;
+      let h = isCollapsed(it) ? COLLAPSED_H : (it.h ?? heights[it.id] ?? 80);
       const d = drag;
       if (d?.kind === "move" && d.ids.includes(it.id)) {
         x += d.dx;
@@ -357,11 +363,15 @@ export function Canvas() {
       }
       setDrag({ ...d, dx, dy, moved, guides });
     } else if (d.kind === "resize") {
-      const raw = resized(d.rect, d.corner, p.x - d.start.x, p.y - d.start.y);
+      const it = items[d.id];
+      // 摺疊的卡片只能改寬度
+      const flat = it && isBox(it) && isCollapsed(it);
+      const raw = resized(d.rect, d.corner, p.x - d.start.x, flat ? 0 : p.y - d.start.y);
       if (e.metaKey || e.ctrlKey) setDrag({ ...d, cur: raw, guides: [] });
       else {
         const s = snapResize(raw, d.corner, d.others, { zoom: cam.z, minW: MIN_W, minH: MIN_H });
-        setDrag({ ...d, cur: s.rect, guides: s.guides });
+        const cur = flat ? { ...s.rect, y: d.rect.y, h: d.rect.h } : s.rect;
+        setDrag({ ...d, cur, guides: flat ? s.guides.filter((g) => g.kind === "measure" || g.a.x === g.b.x) : s.guides });
       }
     } else if (d.kind === "connect") {
       setDrag({ ...d, now: p });
@@ -384,7 +394,7 @@ export function Canvas() {
       const it = items[d.id];
       const { cur, rect } = d;
       if (it && isBox(it) && (cur.x !== rect.x || cur.y !== rect.y || cur.w !== rect.w || cur.h !== rect.h)) {
-        A.updateItem(store, boardId, d.id, cur);
+        A.updateItem(store, boardId, d.id, isCollapsed(it) ? { x: cur.x, w: cur.w } : cur);
         store.undo.stopCapturing();
       }
     } else if (d.kind === "connect") {
@@ -403,6 +413,36 @@ export function Canvas() {
         setSelection(new Set([id]));
       }
     }
+  };
+
+  // ---------- 右鍵選單（spec「Floating Bar 只放樣式」） ----------
+  const onContextMenu = (e: React.MouseEvent) => {
+    const t = e.target as HTMLElement;
+    // 正在輸入時保留瀏覽器自己的選單（拼字、貼上）
+    if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable) return;
+    e.preventDefault();
+    if (dragRef.current) return;
+    const hit = topBoxAt(worldPoint(e));
+    if (!hit) return setCtx(null);
+    if (!selection.has(hit.id)) setSelection(new Set([hit.id]));
+    setEditing(null);
+    setCtx({ x: e.clientX, y: e.clientY });
+  };
+
+  // 卡片上的 ⋮：選取這張卡片，在按鈕下方靠右打開選單
+  const onMore = useCallback(
+    (id: string, r: DOMRect) => {
+      setSelection(selection.has(id) ? selection : new Set([id]));
+      setEditing(null);
+      setCtx({ x: r.right, y: r.bottom + 4, alignRight: true });
+    },
+    [selection, setSelection],
+  );
+
+  const removeSelected = () => {
+    store.undo.stopCapturing();
+    A.removeItems(store, boardId, [...selection]);
+    setSelection(new Set());
   };
 
   const onDoubleClick = (e: React.MouseEvent) => {
@@ -424,7 +464,7 @@ export function Canvas() {
     if (card || e.dataTransfer.types.includes(BOARD_DRAG)) {
       e.preventDefault();
       e.dataTransfer.dropEffect = "copy";
-      setDropHint({ p: screenPoint(e), label: card ? "放開後加入這個白板" : "放開後放入子白板入口" });
+      setDropHint({ p: screenPoint(e), icon: card ? "card" : "board" });
     }
   };
   const onDragLeave = (e: React.DragEvent) => {
@@ -480,6 +520,12 @@ export function Canvas() {
           A.removeItems(store, boardId, [...selection]);
           setSelection(new Set());
         }
+      } else if (mod && e.key === "Enter") {
+        const only = selection.size === 1 ? items[[...selection][0]] : null;
+        if (only?.type === "card") {
+          e.preventDefault();
+          app.openFocus(only.cardId);
+        }
       } else if (mod && e.key.toLowerCase() === "a") {
         e.preventDefault();
         setSelection(new Set(Object.keys(items)));
@@ -504,7 +550,6 @@ export function Canvas() {
           }
         }
         const created = A.paste(store, boardId, clipboard, dx, dy);
-        if (clipboard.items.some((i) => i.type === "board")) showToast("要搬家請把白板拖進畫布");
         if (clipboard.sourceBoard === boardId) {
           // 再貼一次時接著往下排
           clipboard = {
@@ -532,7 +577,7 @@ export function Canvas() {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [store, boardId, items, selection, setSelection, setTool, fitAll, resetZoom]);
+  }, [store, boardId, items, selection, setSelection, setTool, fitAll, resetZoom, app]);
 
   // 被刪掉的物件從選取裡拿掉
   useLayoutEffect(() => {
@@ -561,6 +606,7 @@ export function Canvas() {
       onPointerUp={onUp}
       onPointerCancel={() => setDrag(null)}
       onDoubleClick={onDoubleClick}
+      onContextMenu={onContextMenu}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
@@ -591,6 +637,12 @@ export function Canvas() {
                   onDoubleClick={(e) => {
                     e.stopPropagation();
                     setEditing(ed.id);
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (!selection.has(ed.id)) setSelection(new Set([ed.id]));
+                    setCtx({ x: e.clientX, y: e.clientY });
                   }}
                 />
                 <path d={g.d} className="edge-line" />
@@ -645,7 +697,7 @@ export function Canvas() {
             key={it.id}
             item={it}
             rect={rectOf(it)}
-            autoHeight={it.h === null && !(drag?.kind === "resize" && drag.id === it.id)}
+            autoHeight={it.h === null && !isCollapsed(it) && !(drag?.kind === "resize" && drag.id === it.id)}
             selected={selection.has(it.id)}
             single={single === it.id}
             editing={editing === it.id}
@@ -657,6 +709,7 @@ export function Canvas() {
             onConnectDown={onConnectDown}
             setEditing={setEditing}
             onMeasure={onMeasure}
+            onMore={onMore}
           />
         ))}
         {marquee && (
@@ -670,7 +723,7 @@ export function Canvas() {
         <EmptyState onNewCard={() => placeAtCenter("card")} onLibrary={() => app.setLibOpen(true)} />
       )}
       <div className="canvas-ui" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
-        {selection.size > 0 ? <FloatingBar onOpenEditing={(id) => setEditing(id)} /> : <Toolbar />}
+        {selection.size > 0 ? <FloatingBar /> : <Toolbar />}
         <div className="zoom float">
           <Tip label="縮小">
             <button className="icon-btn" onClick={() => zoomAt({ x: viewSize().w / 2, y: viewSize().h / 2 }, cam.z / 1.25)}>
@@ -695,9 +748,33 @@ export function Canvas() {
           </Tip>
         </div>
       </div>
+      {ctx && selection.size > 0 && (
+        <ContextMenu
+          x={ctx.x}
+          y={ctx.y}
+          alignRight={ctx.alignRight}
+          onClose={closeCtx}
+          items={itemMenu({
+            store,
+            boardId,
+            picked: [...selection].map((id) => items[id]).filter(Boolean),
+            rectOf: (id) => rectOf(items[id] as BoxItem),
+            open: app.openFocus,
+            enter: (id) => app.openBoard(id),
+            rename: (id) => setEditing(id),
+            remove: removeSelected,
+            setCollapsed: (ids, v) => A.setCollapsed(store, boardId, ids, v),
+            autoHeight: (ids) => {
+              store.undo.stopCapturing();
+              A.updateItems(store, boardId, Object.fromEntries(ids.map((id) => [id, { h: null }])));
+            },
+          })}
+        />
+      )}
       {dropHint && (
         <div className="drop-hint" style={{ left: dropHint.p.x, top: dropHint.p.y - 44 }}>
-          {dropHint.label}
+          <Icon name="plus" size={14} />
+          <Icon name={dropHint.icon} size={16} />
         </div>
       )}
     </div>
@@ -709,17 +786,17 @@ function EmptyState({ onNewCard, onLibrary }: { onNewCard(): void; onLibrary(): 
   return (
     <div className="empty-state">
       <Icon name="board" size={48} />
-      <div className="empty-title">這個白板還是空的</div>
-      <div className="empty-text">雙擊任何地方新增卡片，或從左側的卡片庫把卡片拖進來</div>
       <div className="empty-actions" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
-        <button className="btn primary" onClick={onNewCard}>
-          <Icon name="plus" />
-          新增卡片
-        </button>
-        <button className="btn" onClick={onLibrary}>
-          <Icon name="cards" />
-          打開卡片庫
-        </button>
+        <Tip label="新增卡片" shortcut="C">
+          <button className="btn primary icon-only" onClick={onNewCard}>
+            <Icon name="plus" />
+          </button>
+        </Tip>
+        <Tip label="卡片庫" shortcut="L">
+          <button className="btn icon-only" onClick={onLibrary}>
+            <Icon name="cards" />
+          </button>
+        </Tip>
       </div>
     </div>
   );

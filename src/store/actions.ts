@@ -371,6 +371,16 @@ export function updateItem(s: Store, boardId: string, id: string, patch: Partial
   updateItems(s, boardId, { [id]: patch });
 }
 
+/** 摺疊或展開白板上的卡片；不是卡片的物件略過 */
+export function setCollapsed(s: Store, boardId: string, ids: string[], collapsed: boolean) {
+  const items = itemsOf(s, boardId);
+  if (!items) return;
+  const patches: Record<string, Partial<Item>> = {};
+  for (const id of ids) if (items.get(id)?.get("type") === "card") patches[id] = { collapsed };
+  s.undo.stopCapturing();
+  updateItems(s, boardId, patches);
+}
+
 function removeItemsRaw(s: Store, boardId: string, ids: string[]) {
   const items = itemsOf(s, boardId);
   if (!items) return;

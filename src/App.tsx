@@ -319,7 +319,7 @@ function BoardNameCrumb({
   const cancelled = useRef(false);
   if (!editing) {
     return (
-      <button className={`crumb current editable${title ? "" : " empty"}`} title="點一下改名" onClick={() => setEditing(true)}>
+      <button className={`crumb current editable${title ? "" : " empty"}`} onClick={() => setEditing(true)}>
         <Icon name="board" size={16} />
         <span>{title || "未命名白板"}</span>
       </button>
@@ -353,7 +353,6 @@ function BoardNameCrumb({
           }}
         />
       </label>
-      <span className="crumb-tip">Enter 儲存・Esc 取消</span>
     </>
   );
 }
