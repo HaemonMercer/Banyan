@@ -50,7 +50,7 @@ function StyleMenu<T extends string>(p: { label: string; options: Opt<T>[]; valu
   return (
     <Popover
       className="edge-pop"
-      align="left"
+      align="center"
       up
       button={(open, toggle) => (
         <Tip label={p.label}>
@@ -88,7 +88,7 @@ function ColorMenu(p: { colors: Color[]; value: Color; line?: boolean; onPick(c:
   return (
     <Popover
       className="color-pop"
-      align="left"
+      align="center"
       up
       button={(open, toggle) => (
         <Tip label="顏色">

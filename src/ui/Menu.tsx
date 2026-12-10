@@ -89,7 +89,7 @@ export function Popover({
   button: (open: boolean, toggle: () => void) => ReactNode;
   children: (close: () => void) => ReactNode;
   className?: string;
-  align?: "left" | "right";
+  align?: "left" | "center" | "right";
   up?: boolean;
   open?: boolean;
   onOpenChange?(v: boolean): void;

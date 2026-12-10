@@ -63,6 +63,7 @@ input, textarea { font: inherit; color: inherit; }
 }
 .menu-right { right: 0; }
 .menu-left { left: 0; }
+.menu-center { left: 50%; transform: translateX(-50%); }
 .menu button { text-align: left; padding: 6px 10px; font-size: 14px; }
 .menu button:hover { background: var(--hover); }
 .menu button.danger { color: var(--danger); }
@@ -265,7 +266,7 @@ input, textarea { font: inherit; color: inherit; }
 .swatch.c-default { box-shadow: inset 0 0 0 1px var(--line-strong); }
 .swatch.line { background: var(--stroke); box-shadow: none; }
 .swatch.line.c-default { background: var(--stroke); }
-.swatch.on { box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px var(--accent); }
+.swatch.on { box-shadow: inset 0 0 0 2px var(--accent), inset 0 0 0 4px var(--panel); } /* 圈畫在裡面，和其他色點一樣大 */
 
 .toast {
   position: absolute; top: 20px; left: 50%; transform: translateX(-50%); z-index: 40;
@@ -458,6 +459,8 @@ button.twisty:hover { background: var(--active); color: var(--text); }
 .color-grid { display: grid; grid-template-columns: repeat(5, 24px); gap: 10px; padding: 4px 6px; }
 .swatch.big { width: 24px; height: 24px; }
 .color-pop .popover, .edge-pop .popover { min-width: 0; }
+.fbar .menu-up { bottom: calc(100% + 16px); } /* 按鈕在 Floating Bar 裡上下各留 8px：選單離 Bar 8px */
+.color-menu .menu-label { padding-left: 6px; } /* 和色點的左緣對齊 */
 /* 連線的樣式選單（設計圖 26） */
 .edge-opts { display: flex; flex-direction: column; width: 160px; }
 .edge-opt { display: flex; align-items: center; gap: 16px; height: 36px; padding: 0 10px; font-size: 14px; color: var(--text); text-align: left; border-radius: 5px; }
