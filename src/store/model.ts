@@ -69,11 +69,17 @@ export interface BoardItem extends Box {
 export type Arrow = "none" | "end" | "start" | "both";
 export type EdgeStyle = "straight" | "curve";
 
+/** 物件的四邊；連線接在這一邊的正中間 */
+export type Side = "left" | "right" | "top" | "bottom";
+
 export interface EdgeItem {
   id: string;
   type: "edge";
   from: string;
   to: string;
+  /** 接在哪一邊；舊的連線沒有，依位置自動決定 */
+  fromSide?: Side;
+  toSide?: Side;
   label: string;
   arrow: Arrow;
   style: EdgeStyle;

@@ -1,7 +1,7 @@
 // 白板畫布：平移縮放、新增、選取、拖曳、調整大小、連線、拖放、複製貼上。
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as A from "../store/actions";
-import type { BoxItem, EdgeItem, Item, Rect } from "../store/model";
+import type { BoxItem, EdgeItem, Item, Rect, Side } from "../store/model";
 import { isBox } from "../store/model";
 import { useApp, useSnapshot } from "./app-state";
 import {
@@ -11,8 +11,10 @@ import {
   edgeGeom,
   fitCamera,
   hits,
+  nearestSide,
   intersects,
   rectFrom,
+  sidePoint,
   toWorld,
   type Camera,
   type Point,
@@ -67,7 +69,7 @@ type Drag =
   | { kind: "marquee"; start: Point; now: Point; base: Set<string> }
   | { kind: "move"; start: Point; ids: string[]; dx: number; dy: number; moved: boolean; base: Rect; others: Rect[]; guides: Guide[] }
   | { kind: "resize"; id: string; corner: Corner; start: Point; rect: Rect; cur: Rect; others: Rect[]; guides: Guide[] }
-  | { kind: "connect"; from: string; now: Point };
+  | { kind: "connect"; from: string; fromSide: Side; start: Point; now: Point };
 
 let clipboard: A.Clip | null = null;
 
@@ -80,6 +82,9 @@ function loadCam(boardId: string): Camera {
   }
   return { x: 0, y: 0, z: 1 };
 }
+
+/** 連接點的中心在框外多遠（和 styles.css 的 .connect 一致） */
+const DOT_GAP = 9;
 
 export function Canvas() {
   const app = useApp();
@@ -262,6 +267,19 @@ export function Canvas() {
     return null;
   };
 
+  /** 拖曳連線時，游標所在（或旁邊連接點）的物件與最近的連接點 */
+  const connectTarget = (d: { from: string; start: Point; now: Point }): { id: string; side: Side } | null => {
+    if (Math.hypot(d.now.x - d.start.x, d.now.y - d.start.y) * cam.z <= 3) return null;
+    const pad = 16; // 連接點在框外，靠近也算
+    for (let i = boxes.length - 1; i >= 0; i--) {
+      const b = boxes[i];
+      if (b.id === d.from) continue;
+      const r = rectOf(b);
+      if (hits({ x: r.x - pad, y: r.y - pad, w: r.w + pad * 2, h: r.h + pad * 2 }, d.now)) return { id: b.id, side: nearestSide(r, d.now) };
+    }
+    return null;
+  };
+
   const onBackgroundDown = (e: React.PointerEvent) => {
     if (e.target !== e.currentTarget && !(e.target as HTMLElement).classList.contains("world")) return;
     (document.activeElement as HTMLElement | null)?.blur?.();
@@ -338,10 +356,11 @@ export function Canvas() {
     setDrag({ kind: "resize", id, corner, start: worldPoint(e), rect, cur: rect, others: snapTargets(new Set([id])), guides: [] });
   };
 
-  const onConnectDown = (e: React.PointerEvent, id: string) => {
+  const onConnectDown = (e: React.PointerEvent, id: string, side: Side) => {
     e.stopPropagation();
     capture(e);
-    setDrag({ kind: "connect", from: id, now: worldPoint(e) });
+    const p = worldPoint(e);
+    setDrag({ kind: "connect", from: id, fromSide: side, start: p, now: p });
   };
 
   const onMove = (e: React.PointerEvent) => {
@@ -411,13 +430,15 @@ export function Canvas() {
         store.undo.stopCapturing();
       }
     } else if (d.kind === "connect") {
-      const target = topBoxAt(worldPoint(e), d.from);
+      const target = connectTarget({ ...d, now: worldPoint(e) });
       if (target) {
         store.undo.stopCapturing();
         const { id } = A.addItem(store, boardId, {
           type: "edge",
           from: d.from,
           to: target.id,
+          fromSide: d.fromSide,
+          toSide: target.side,
           label: "",
           arrow: "end",
           style: "curve",
@@ -604,6 +625,17 @@ export function Canvas() {
     return it && isBox(it) ? it : null;
   };
   const lod = cam.z < LOD_ZOOM;
+  const snapTo = drag?.kind === "connect" ? connectTarget(drag) : null;
+  /** 拖曳連線時，這個物件要亮起來的連接點 */
+  const anchorOf = (id: string): Side | undefined =>
+    drag?.kind !== "connect" ? undefined : drag.from === id ? drag.fromSide : snapTo?.id === id ? snapTo.side : undefined;
+  /** 拖曳中的虛線：從按下的連接點到游標，或吸到對方的連接點 */
+  const connectLine = (d: { from: string; fromSide: Side; now: Point }) => {
+    const s = sidePoint(rectOf(byId(d.from)!), d.fromSide, DOT_GAP);
+    const target = snapTo && byId(snapTo.id);
+    const t = target ? sidePoint(rectOf(target), snapTo.side, DOT_GAP) : d.now;
+    return `M${s.x},${s.y} L${t.x},${t.y}`;
+  };
   const single = selection.size === 1 ? [...selection][0] : null;
   const marquee = drag?.kind === "marquee" ? rectFrom(drag.start, drag.now) : null;
 
@@ -630,7 +662,7 @@ export function Canvas() {
             const a = byId(ed.from);
             const b = byId(ed.to);
             if (!a || !b) return null;
-            const g = edgeGeom(rectOf(a), rectOf(b), ed.style, ed.arrow);
+            const g = edgeGeom(rectOf(a), rectOf(b), ed.style, ed.arrow, ed);
             const sel = selection.has(ed.id);
             return (
               <g key={ed.id} className={`edge c-${ed.color}${sel ? " selected" : ""}`}>
@@ -666,14 +698,14 @@ export function Canvas() {
             );
           })}
           {drag?.kind === "connect" && byId(drag.from) && (
-            <path className="edge-line connecting" d={edgeGeom(rectOf(byId(drag.from)!), drag.now, "straight", "none").d} />
+            <path className="edge-line connecting" d={connectLine(drag)} />
           )}
         </svg>
         {edges.map((ed) => {
           const a = byId(ed.from);
           const b = byId(ed.to);
           if (!a || !b || (!ed.label && editing !== ed.id)) return null;
-          const { mid } = edgeGeom(rectOf(a), rectOf(b), ed.style, ed.arrow);
+          const { mid } = edgeGeom(rectOf(a), rectOf(b), ed.style, ed.arrow, ed);
           return (
             <div
               key={ed.id}
@@ -713,6 +745,7 @@ export function Canvas() {
             editing={editing === it.id}
             flash={flash === it.id}
             lod={lod}
+            anchor={anchorOf(it.id)}
             dragging={drag?.kind === "move" && drag.moved && drag.ids.includes(it.id)}
             onDown={onItemDown}
             onResizeDown={onResizeDown}

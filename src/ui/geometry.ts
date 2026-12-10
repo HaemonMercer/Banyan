@@ -1,4 +1,4 @@
-import type { Arrow, EdgeStyle, Rect } from "../store/model";
+import type { Arrow, EdgeStyle, Rect, Side } from "../store/model";
 
 export interface Point {
   x: number;
@@ -48,8 +48,6 @@ export function fitCamera(r: Rect, w: number, h: number, pad = 60): Camera {
   return { z, x: w / 2 - (r.x + r.w / 2) * z, y: h / 2 - (r.y + r.h / 2) * z };
 }
 
-type Side = "left" | "right" | "top" | "bottom";
-
 /** 從 rect 中心往 toward 的方向，和邊框的交點 */
 function borderPoint(r: Rect, toward: Point, gap: number): { p: Point; side: Side } {
   const c = center(r);
@@ -70,6 +68,22 @@ const normal: Record<Side, Point> = {
   bottom: { x: 0, y: 1 },
 };
 
+/** 一邊正中間往外 gap 的點 */
+export function sidePoint(r: Rect, side: Side, gap = 0): Point {
+  const c = center(r);
+  const n = normal[side];
+  return { x: c.x + n.x * (r.w / 2 + gap), y: c.y + n.y * (r.h / 2 + gap) };
+}
+
+/** 離 p 最近的連接點在哪一邊 */
+export function nearestSide(r: Rect, p: Point): Side {
+  const d = (s: Side) => {
+    const q = sidePoint(r, s);
+    return Math.hypot(q.x - p.x, q.y - p.y);
+  };
+  return (["left", "right", "top", "bottom"] as const).reduce((a, b) => (d(b) < d(a) ? b : a));
+}
+
 export interface EdgeGeom {
   d: string;
   mid: Point;
@@ -89,16 +103,25 @@ function head(tip: Point, from: Point, size = 10): string {
 }
 
 /** 兩個 rect 之間的連線。to 可以是一個點（拖曳建立連線時）。 */
-export function edgeGeom(a: Rect, b: Rect | Point, style: EdgeStyle, arrow: Arrow): EdgeGeom {
+export function edgeGeom(
+  a: Rect,
+  b: Rect | Point,
+  style: EdgeStyle,
+  arrow: Arrow,
+  sides: { fromSide?: Side; toSide?: Side } = {},
+): EdgeGeom {
   const bIsRect = "w" in b;
   const bc = bIsRect ? center(b) : b;
-  const s = borderPoint(a, bc, 4);
-  const t = bIsRect ? borderPoint(b, center(a), 4) : { p: b, side: oppositeSide(s.side) };
+  const at = (r: Rect, side: Side) => ({ p: sidePoint(r, side, 4), side });
+  const s = sides.fromSide ? at(a, sides.fromSide) : borderPoint(a, bc, 4);
+  const t = bIsRect ? (sides.toSide ? at(b, sides.toSide) : borderPoint(b, center(a), 4)) : { p: b, side: oppositeSide(s.side) };
   let d: string;
   let mid: Point;
   let fromS: Point; // 起點箭頭指向的方向來源
   let fromT: Point;
-  if (style === "curve") {
+  if (style === "curve" && bIsRect && sides.fromSide && sides.toSide && isBackward(s, t)) {
+    ({ d, mid, c1: fromS, c2: fromT } = detour(a, b, s, t));
+  } else if (style === "curve") {
     const dist = Math.hypot(t.p.x - s.p.x, t.p.y - s.p.y);
     const k = Math.min(Math.max(dist * 0.4, 30), 200);
     const c1 = { x: s.p.x + normal[s.side].x * k, y: s.p.y + normal[s.side].y * k };
@@ -120,6 +143,48 @@ export function edgeGeom(a: Rect, b: Rect | Point, style: EdgeStyle, arrow: Arro
   if (arrow === "end" || arrow === "both") heads.push(head(t.p, fromT));
   if (arrow === "start" || arrow === "both") heads.push(head(s.p, fromS));
   return { d, mid, heads };
+}
+
+interface End {
+  p: Point;
+  side: Side;
+}
+
+/** 左右（或上下）相對的兩點，目標卻在背後：例如右點接左點，卡片二在左邊 */
+function isBackward(s: End, t: End): boolean {
+  if (t.side !== oppositeSide(s.side)) return false;
+  const n = normal[s.side];
+  return (t.p.x - s.p.x) * n.x + (t.p.y - s.p.y) * n.y <= 0;
+}
+
+/** 目標在背後時，從兩個物件中間的空隙繞過去；沒有空隙就繞到外面（設計圖 24b） */
+function detour(a: Rect, b: Rect, s: End, t: End) {
+  const bend = 40;
+  const horizontal = normal[s.side].x !== 0;
+  const out = horizontal ? normal[s.side].x : normal[s.side].y;
+  // u：連接點朝外的方向；v：和它垂直的方向
+  const pt = (u: number, v: number): Point => (horizontal ? { x: u, y: v } : { x: v, y: u });
+  const u = (p: Point) => (horizontal ? p.x : p.y);
+  const v = (p: Point) => (horizontal ? p.y : p.x);
+  const range = (r: Rect) => (horizontal ? [r.y, r.y + r.h] : [r.x, r.x + r.w]);
+  const [a1, a2] = range(a);
+  const [b1, b2] = range(b);
+  const lane = a2 <= b1 ? (a2 + b1) / 2 : b2 <= a1 ? (b2 + a1) / 2 : Math.max(a2, b2) + 30;
+  const su = u(s.p);
+  const tu = u(t.p);
+  const c1 = pt(su + out * bend, v(s.p));
+  const c2 = pt(tu - out * bend, v(t.p));
+  const c1b = pt(su + out * bend, lane);
+  const c2b = pt(tu - out * bend, lane);
+  const l1 = pt(su, lane);
+  const l2 = pt(tu, lane);
+  const f = (p: Point) => `${p.x},${p.y}`;
+  return {
+    d: `M${f(s.p)} C${f(c1)} ${f(c1b)} ${f(l1)} L${f(l2)} C${f(c2b)} ${f(c2)} ${f(t.p)}`,
+    mid: pt((su + tu) / 2, lane),
+    c1,
+    c2,
+  };
 }
 
 function oppositeSide(s: Side): Side {

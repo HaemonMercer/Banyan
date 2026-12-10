@@ -186,7 +186,9 @@ input, textarea { font: inherit; color: inherit; }
 
 /* 連接點：滑到物件上或選取時出現 */
 .connect { position: absolute; width: 10px; height: 10px; border-radius: 50%; background: var(--panel); border: 1.5px solid var(--accent); opacity: 0; cursor: crosshair; z-index: 2; }
-.item:hover > .connect, .item.selected > .connect { opacity: 1; }
+.item:hover > .connect, .item.selected > .connect, .item.anchoring > .connect { opacity: 1; }
+/* 拖曳連線：出發的點與吸附到的點（設計圖 24） */
+.connect.on { background: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 .connect-top { top: -14px; left: calc(50% - 5px); }
 .connect-bottom { bottom: -14px; left: calc(50% - 5px); }
 .connect-left { left: -14px; top: calc(50% - 5px); }

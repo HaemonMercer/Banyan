@@ -1,7 +1,7 @@
 // 白板上的一個方塊物件：卡片、文字、區塊、子白板入口（照設計圖 01–05）。
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import * as A from "../store/actions";
-import type { BoxItem, Rect } from "../store/model";
+import type { BoxItem, Rect, Side } from "../store/model";
 import { isBox } from "../store/model";
 import { useApp, useSnapshot } from "./app-state";
 import { RichEditor, RichView, type CaretAt } from "../editor/RichEditor";
@@ -23,7 +23,9 @@ interface Props {
   dragging: boolean;
   onDown(e: React.PointerEvent, id: string): void;
   onResizeDown(e: React.PointerEvent, id: string, corner: Corner): void;
-  onConnectDown(e: React.PointerEvent, id: string): void;
+  onConnectDown(e: React.PointerEvent, id: string, side: Side): void;
+  /** 拖曳連線時，亮起來的連接點 */
+  anchor?: Side;
   setEditing(id: string | null): void;
   onMeasure(id: string, h: number): void;
   /** 卡片的 ⋮：在按鈕下方打開選單 */
@@ -57,6 +59,7 @@ export const ItemView = memo(function ItemView(p: Props) {
     p.editing && "editing",
     p.flash && "flash",
     p.dragging && "dragging",
+    p.anchor && "anchoring",
     lod && "lod",
     collapsed && "collapsed",
   ]
@@ -85,8 +88,8 @@ export const ItemView = memo(function ItemView(p: Props) {
         (["top", "right", "bottom", "left"] as const).map((s) => (
           <div
             key={s}
-            className={`connect connect-${s}`}
-            onPointerDown={(e) => p.onConnectDown(e, item.id)}
+            className={`connect connect-${s}${p.anchor === s ? " on" : ""}`}
+            onPointerDown={(e) => p.onConnectDown(e, item.id, s)}
           />
         ))}
       {p.single &&
