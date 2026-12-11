@@ -80,7 +80,7 @@ function CardBody({ cardId, autoFocus }: { cardId: string; autoFocus?: boolean }
       {/* 沒有另外的標題欄：內容的第一個標題就是名字，用大字顯示（設計圖 22b） */}
       {body && (
         <div className={`card-doc${links.length ? " linked" : ""}`}>
-          <RichEditor key={cardId} fragment={body} className="panel-text" autoFocus={autoFocus} onChange={() => A.touchCard(store, cardId)}
+          <RichEditor key={cardId} docId={cardId} fragment={body} className="panel-text" autoFocus={autoFocus} onChange={() => A.touchCard(store, cardId)}
             below={
               <CardProps
                 cardId={cardId}
@@ -158,7 +158,7 @@ export function CardPanel({ cardId, inColumn }: { cardId: string; inColumn?: boo
           </button>
         )}
         <span className="grow" />
-        <MoreMenu title="卡片選項" items={cardMenu(app, cardId, () => setOpenCard(null))} />
+        {!store.readOnly && <MoreMenu title="卡片選項" items={cardMenu(app, cardId, () => setOpenCard(null))} />}
         {!inColumn && (
           <button className="icon-btn" title={wide ? "縮回" : "放寬面板"} onClick={() => setWide(!wide)}>
             <Icon name="widen" size={16} />
@@ -214,7 +214,7 @@ export function CardFocus({ cardId, backLabel }: { cardId: string; backLabel: st
           </button>
         </Tip>
         <span className="grow" />
-        <MoreMenu title="卡片選項" items={cardMenu(app, cardId, closeFocus)} />
+        {!app.store.readOnly && <MoreMenu title="卡片選項" items={cardMenu(app, cardId, closeFocus)} />}
       </div>
       <div className="focus-scroll">
         <div className="focus-col">

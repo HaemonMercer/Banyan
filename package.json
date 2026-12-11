@@ -11,9 +11,12 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@hocuspocus/provider": "^4.10.0",
+    "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-opener": "^2.7.3",
     "@tiptap/core": "^3.35.2",
     "@tiptap/extension-collaboration": "^3.35.2",
+    "@tiptap/extension-collaboration-caret": "^3.35.2",
     "@tiptap/extension-list": "^3.35.2",
     "@tiptap/extensions": "^3.35.2",
     "@tiptap/markdown": "^3.35.2",

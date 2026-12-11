@@ -11,12 +11,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 前端：React + TypeScript + Vite，在 `src/`。資料用 Yjs（CRDT），存在本機 IndexedDB。
   - `src/store/`：資料層。`doc.ts` 是 Yjs 文件結構與快照，`actions.ts` 是所有修改操作（畫面不直接改 Yjs），`model.ts` 是型別。
   - `src/ui/`：畫面元件。`Canvas.tsx` 是白板畫布，`FloatingBar.tsx` 是下方的 Floating Bar。
+  - `src/sync/`：同步與多人協作。`Root.tsx` 決定打開哪個工作區，`session.ts` 是本機副本與連線，`Settings.tsx` 是設定頁（帳號、工作區），`server.ts` 是伺服器 API 與這台裝置記得的清單。
+  - `src/admin/`：伺服器控制臺（網址 `/admin`），監控與用戶權限；對應伺服器的 `monitor.ts`、`admin.ts`。
+- 伺服器：`server/`，Node 24.7+ 直接執行 TypeScript、Hocuspocus、內建 SQLite；有自己的 package.json，安裝見 `server/README.md`。檢視者（`store.readOnly`）的限制由伺服器和 `Store.transact` 把關。
 - 桌面版：Tauri 2，在 `src-tauri/`。
 
 ```bash
 npm run dev          # 網頁版開發伺服器（port 1420）
 npm run tauri dev    # 桌面版
 npm test             # Vitest 測試
+(cd server && npm test)   # 伺服器測試；npm start 啟動（port 8787，vite 會轉送 /api、/sync）
 npm run build        # 型別檢查與建置
 ```
 

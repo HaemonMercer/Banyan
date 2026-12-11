@@ -72,6 +72,8 @@ export function itemMenu(opts: {
   enter(boardId: string): void;
   rename(id: string): void;
   remove(): void;
+  /** 選的東西可以寫成文件時才有 */
+  writeUp?(): void;
   /** 用區塊包住選取的物件 */
   wrap(): void;
   /** 心智圖的下層：位置是排出來的，不能對齊 */
@@ -90,10 +92,11 @@ export function itemMenu(opts: {
   if (single?.type === "board") out.push({ label: "進入", icon: "enter", onSelect: () => opts.enter(single.boardId) });
   if (single?.type === "section") out.push({ label: "改名", icon: "pencil", onSelect: () => opts.rename(single.id) });
   if (single?.type === "node") out.push({ label: "轉成卡片", icon: "card", onSelect: () => opts.toCard(single.id) });
+  if (opts.writeUp) out.push({ label: "寫成文件", icon: "doc", onSelect: opts.writeUp });
   if (picked.some(isBox)) out.push({ label: "建立區塊", icon: "section", onSelect: opts.wrap });
-  const cards = picked.filter((i) => i.type === "card");
+  const cards = picked.filter((i) => i.type === "card" || i.type === "doc");
   if (cards.length) {
-    const allCollapsed = cards.every((c) => c.type === "card" && c.collapsed);
+    const allCollapsed = cards.every((c) => (c.type === "card" || c.type === "doc") && c.collapsed);
     const ids = cards.map((c) => c.id);
     out.push(
       allCollapsed
@@ -114,7 +117,7 @@ export function itemMenu(opts: {
       out.push({ label: "垂直平均分布", icon: "distV", onSelect: () => distributeItems(store, boardId, placed(), "y") });
     }
   }
-  out.push({ label: single?.type === "section" ? "移除區塊" : "從白板移除", icon: "trash", shortcut: "⌫", danger: true, sep: out.length > 0, onSelect: opts.remove });
+  out.push({ label: single?.type === "section" ? "移除區塊" : single?.type === "doc" ? "移除文件" : "從白板移除", icon: "trash", shortcut: "⌫", danger: true, sep: out.length > 0, onSelect: opts.remove });
   if (opts.removeWithContents) out.push({ label: "移除區塊與內容", icon: "trash", danger: true, onSelect: opts.removeWithContents });
   return out;
 }

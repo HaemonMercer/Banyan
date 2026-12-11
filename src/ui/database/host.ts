@@ -19,6 +19,8 @@ export interface DbHost {
   ends: ReadonlySet<string>;
   /** 在裡面的卡片上按下；click 是沒有拖動就放開時要做的事（沒給就是選取） */
   innerDown(e: React.PointerEvent, dbId: string, itemId: string, click?: () => void): void;
+  /** 在資料庫頁上，不是在白板上 */
+  page?: boolean;
   /** 裡面的卡片相對於資料庫左上角的位置 */
   report(dbId: string, rects: Record<string, Rect>): void;
   select(ids: string[]): void;
@@ -29,6 +31,28 @@ export interface DbHost {
 
 export const DbHostCtx = createContext<DbHost | null>(null);
 export const useHost = () => useContext(DbHostCtx)!;
+
+/** 方向鍵要選到哪一張；root 是資料庫的外框，id 是現在選的 */
+export function nextRow(root: HTMLElement, id: string, key: string): string | undefined {
+  const idsIn = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>("[data-item]")].map((r) => r.dataset.item!);
+  const lanes = [...root.querySelectorAll<HTMLElement>("[data-lane]")].map(idsIn);
+  if (!lanes.length) lanes.push(idsIn(root)); // 日曆沒有分段
+  const { kind } = root.dataset;
+  const board = kind === "board";
+  const c = lanes.findIndex((l) => l.includes(id));
+  if (c < 0) return;
+  const step = key === "ArrowDown" || key === "ArrowRight" ? 1 : -1;
+  const vertical = key === "ArrowUp" || key === "ArrowDown";
+  if (vertical || kind === "gallery" || kind === "calendar") {
+    const list = board ? lanes[c] : lanes.flat();
+    const tiles = vertical && kind === "gallery" ? root.querySelector(".db-tiles") : null;
+    return list[list.indexOf(id) + step * (tiles ? getComputedStyle(tiles).gridTemplateColumns.split(" ").length : 1)];
+  }
+  if (!board) return;
+  let k = c + step;
+  while (lanes[k] && !lanes[k].length) k += step;
+  return lanes[k]?.[Math.min(lanes[c].indexOf(id), lanes[k].length - 1)];
+}
 
 /** 放開的話會放在資料庫的哪裡。el 是資料庫的外框，skip 是正在拖的卡片 */
 export function dropAt(el: HTMLElement, x: number, y: number, skip: ReadonlySet<string>): DbDrop {

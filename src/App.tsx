@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as A from "./store/actions";
-import type { Store } from "./store/doc";
+import { allDatabases } from "./store/dbActions";
+import { findDoc } from "./store/docs";
+import { isLoose, type Store } from "./store/doc";
 import {
   AppCtx,
   confirmDeleteBoard,
@@ -25,17 +27,25 @@ import { Icon, type IconName } from "./ui/Icon";
 import { useLayout } from "./ui/layout";
 import { LibraryColumn } from "./ui/LibraryColumn";
 import { MoreMenu } from "./ui/Menu";
+import { takeLastDoc } from "./editor/lastDoc";
+import { writeFragment } from "./editor/markdown";
+import { useSync } from "./sync/ctx";
+import { isDesktop, SCHEMA, type Ws } from "./sync/server";
+import { TopStatus } from "./sync/TopStatus";
 import { Sidebar } from "./ui/Sidebar";
 
-const PAGE = "banyan.page";
-const RECENT = "banyan.recent";
+/** 每個工作區各記各的；本機工作區沿用原本的名字 */
+const keyFor = (name: string, ws: Ws) => (ws.db === "banyan" ? name : `${name}:${ws.db}`);
 const LIB_OPEN = "banyan.libOpen";
 const RECENT_MAX = 15;
 
 const typing = (t: EventTarget | null) =>
   t instanceof HTMLElement && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable);
 
-export function App({ store }: { store: Store }) {
+export function App({ store, ws }: { store: Store; ws: Ws }) {
+  const PAGE = keyFor("banyan.page", ws);
+  const RECENT = keyFor("banyan.recent", ws);
+  const sync = useSync();
   const snap = useSnapshot(store);
   const [page, setPage] = useState<Page>(() => loadLocal<Page>(PAGE, { kind: "boards" }));
   const [selection, setSelection] = useState<Set<string>>(new Set());
@@ -64,7 +74,7 @@ export function App({ store }: { store: Store }) {
   const [focus, setFocus] = useState<{ cardId: string; from: Page; trail: string[] } | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const canvas = useRef<CanvasApi | null>(null);
-  const pendingFocus = useRef<{ card?: string; item?: string } | null>(null);
+  const pendingFocus = useRef<{ card?: string; item?: string; at?: { x: number; y: number } } | null>(null);
 
   const boardId = page.kind === "board" ? page.id : "";
 
@@ -73,6 +83,7 @@ export function App({ store }: { store: Store }) {
     if (page.kind === "board" && !snap.boards[page.id]) setPage({ kind: "boards" });
   }, [page, snap.boards]);
   useEffect(() => saveLocal(PAGE, page), [page]);
+  useEffect(() => sync?.setPresence({ page }), [sync, page]);
   useEffect(() => saveLocal(RECENT, recent), [recent]);
 
   const touchRecent = useCallback((item: RecentItem) => {
@@ -82,8 +93,16 @@ export function App({ store }: { store: Store }) {
     setRecent((r) => r.filter((x) => !(x.kind === item.kind && x.id === item.id)));
   }, []);
 
+  const showDatabase = useCallback<AppState["showDatabase"]>((db) => {
+    setFocus(null);
+    setPage({ kind: "databases", db: db ?? undefined });
+    setSelection(new Set());
+  }, []);
+
   const openBoard = useCallback<AppState["openBoard"]>(
     (id, opts) => {
+      // 不屬於白板的資料庫：沒有白板可以打開，改看資料庫頁
+      if (isLoose(id)) return showDatabase(Object.keys(store.getSnapshot().items[id] ?? {}).find((k) => store.getSnapshot().items[id][k].type === "database") ?? null);
       setFocus(null);
       if (id !== boardId) {
         setPage({ kind: "board", id });
@@ -93,7 +112,7 @@ export function App({ store }: { store: Store }) {
       touchRecent({ kind: "board", id });
       pendingFocus.current = opts ? { card: opts.focusCard, item: opts.focusItem } : null;
     },
-    [boardId, touchRecent],
+    [store, boardId, touchRecent, showDatabase],
   );
 
   const openDatabase = useCallback<AppState["openDatabase"]>(
@@ -110,6 +129,15 @@ export function App({ store }: { store: Store }) {
     setSelection(new Set());
     setOpenCardRaw(null);
   }, []);
+
+  const jumpTo = useCallback<AppState["jumpTo"]>(
+    (to) => {
+      if (to.kind !== "board") return openPage(to.kind);
+      openBoard(to.id);
+      if (to.at) pendingFocus.current = { at: to.at };
+    },
+    [openPage, openBoard],
+  );
 
   const setOpenCard = useCallback(
     (id: string | null) => {
@@ -227,16 +255,40 @@ export function App({ store }: { store: Store }) {
   useEffect(() => {
     if (focus && !snap.cards[focus.cardId]) {
       setFocus(null);
-      toast("這張卡片已經被刪除");
+      if (!sync) toast("這張卡片已經被刪除");
     }
-  }, [focus, snap.cards, toast]);
+  }, [focus, snap.cards, toast, sync]);
+
+  // 正在編輯的卡片被別人刪掉：告訴他是誰，可以把畫面上的內容另存成新卡片
+  useEffect(() => {
+    if (!sync) return;
+    return sync.onRemoved((id, kind) => {
+      const doc = takeLastDoc(id);
+      if (!doc) return;
+      if (kind === "doc") return void setTimeout(() => toast(`${sync.deletedBy(id) ?? "有人"} 刪除了這份文件`), 300);
+      // 等一下，讓「是誰刪的」也送到
+      setTimeout(() => {
+        toast(`${sync.deletedBy(id) ?? "有人"} 刪除了這張卡片`, {
+          label: "另存成新卡片",
+          run: () => {
+            const card = A.createCard(store);
+            const body = A.cardBody(store, card);
+            if (body) store.transact(() => writeFragment(body, doc));
+            setOpenCard(card);
+          },
+        });
+      }, 300);
+    });
+  }, [sync, store, toast, setOpenCard]);
 
   // 從卡片面板跳到某個白板時，畫面移到那張卡片
   useEffect(() => {
     const want = pendingFocus.current;
     if (!want || !boardId) return;
     const id = want.item ?? (want.card ? A.findCardItem(store, boardId, want.card) : null);
+    const at = want.at;
     pendingFocus.current = null;
+    if (at) requestAnimationFrame(() => canvas.current?.goTo(at));
     if (id) requestAnimationFrame(() => canvas.current?.focusItem(id));
   });
 
@@ -272,26 +324,30 @@ export function App({ store }: { store: Store }) {
   }, [store, dialog, focus, page.kind, libOpen, openCard, setLibOpen]);
 
   const recentAlive = useMemo(
-    () => recent.filter((r) => (r.kind === "board" ? snap.boards[r.id] : snap.cards[r.id])),
-    [recent, snap.boards, snap.cards],
+    () => recent.filter((r) => (r.kind === "board" ? snap.boards[r.id] : r.kind === "doc" ? snap.docs[r.id] && findDoc(store, r.id) : snap.cards[r.id])),
+    [store, recent, snap.boards, snap.cards, snap.docs, snap.items],
   );
 
   const state = useMemo<AppState>(
     () => ({
-      store, page, boardId, openBoard, openDatabase, openPage, selection, setSelection, openCard, setOpenCard, tool, setTool,
+      store, page, boardId, openBoard, openDatabase, openPage, showDatabase, jumpTo, selection, setSelection, openCard, setOpenCard, tool, setTool,
       focusCard: focus?.cardId ?? null, openFocus, closeFocus, openLink,
-      layout, libOpen, setLibOpen, recent: recentAlive, forgetRecent, confirm, toast, canvas,
+      layout, libOpen, setLibOpen, recent: recentAlive, touchRecent, forgetRecent, confirm, toast, canvas,
     }),
-    [store, page, boardId, openBoard, openDatabase, openPage, selection, openCard, setOpenCard, tool, focus, openFocus, closeFocus, openLink, layout, libOpen, setLibOpen, recentAlive, forgetRecent, confirm, toast],
+    [store, page, boardId, openBoard, openDatabase, openPage, showDatabase, jumpTo, selection, openCard, setOpenCard, tool, focus, openFocus, closeFocus, openLink, layout, libOpen, setLibOpen, recentAlive, touchRecent, forgetRecent, confirm, toast],
   );
 
   if (page.kind === "board" && !snap.boards[page.id]) return null;
 
-  const crumbs: { label: string; icon: IconName; go?: () => void }[] =
+  const shownDb = page.kind === "databases" && page.db ? allDatabases(store).find(({ db }) => db.id === page.db) : undefined;
+  const crumbs: { label: string; icon?: IconName; go?: () => void }[] =
     page.kind === "cards"
       ? [{ label: "卡片庫", icon: "cards" }]
       : page.kind === "databases"
-      ? [{ label: "資料庫", icon: "database" }]
+      ? [
+          { label: "資料庫", icon: "database", go: layout === "narrow" ? () => showDatabase(null) : undefined },
+          ...(shownDb ? [{ label: shownDb.db.title || "未命名資料庫" }] : []),
+        ]
       : page.kind === "boards"
         ? [{ label: "白板", icon: "board" }]
         : [
@@ -316,7 +372,7 @@ export function App({ store }: { store: Store }) {
 
   return (
     <AppCtx.Provider value={state}>
-      <div className="app">
+      <div className={`app${store.readOnly ? " read-only" : ""}`}>
         {(sideDocked || sideFloat) && (
           <Sidebar
             className={sideFloat ? `over${away ? " away" : ""}` : undefined}
@@ -336,7 +392,7 @@ export function App({ store }: { store: Store }) {
                 return (
                   <span key={i} className="crumb-wrap">
                     {i > 0 && <span className="crumb-sep">/</span>}
-                    {last && page.kind === "board" && !focused ? (
+                    {last && page.kind === "board" && !focused && !store.readOnly ? (
                       <BoardNameCrumb
                         key={page.id}
                         store={store}
@@ -347,7 +403,7 @@ export function App({ store }: { store: Store }) {
                       />
                     ) : (
                       <button className={`crumb${last ? " current" : ""}`} disabled={last || !c.go} onClick={c.go}>
-                        <Icon name={c.icon} size={16} />
+                        {c.icon && <Icon name={c.icon} size={16} />}
                         <span>{c.label}</span>
                       </button>
                     )}
@@ -356,7 +412,8 @@ export function App({ store }: { store: Store }) {
               })}
             </nav>
             <span className="grow" />
-            {page.kind === "board" && (
+            <TopStatus />
+            {page.kind === "board" && !store.readOnly && (
               <MoreMenu
                 title="白板選項"
                 items={[
@@ -375,6 +432,16 @@ export function App({ store }: { store: Store }) {
               />
             )}
           </header>
+          {ws.kind === "remote" && ws.schema > SCHEMA && (
+            <div className="old-version">
+              這個工作區需要新版的 Banyan，目前只能檢視
+              {!isDesktop && (
+                <button className="btn primary small" onClick={() => location.reload()}>
+                  更新
+                </button>
+              )}
+            </div>
+          )}
           {page.kind === "board" ? <Canvas /> : page.kind === "boards" ? <BoardsPage /> : page.kind === "databases" ? <DatabasesPage /> : <CardsPage />}
           {/* 專注畫面只佔滿導航列下面的區域，蓋住畫布或卡片庫頁；右欄收起（方案 A，設計圖 16a） */}
           {focused && (

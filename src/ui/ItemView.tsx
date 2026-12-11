@@ -4,9 +4,11 @@ import * as A from "../store/actions";
 import type { BoxItem, Color, NodeItem, Rect, Side } from "../store/model";
 import { useApp, useSnapshot } from "./app-state";
 import { RichEditor, RichView, type CaretAt } from "../editor/RichEditor";
+import { DocView } from "./DocView";
 import { DatabaseView } from "./database/DatabaseView";
 import { Icon, type IconName } from "./Icon";
 import { Tip } from "./Menu";
+import { TableView } from "./TableView";
 
 export type Corner = "nw" | "ne" | "sw" | "se";
 
@@ -35,6 +37,10 @@ interface Props {
   selected: boolean;
   single: boolean;
   editing: boolean;
+  /** 別人正在編輯它的內文 */
+  watched?: boolean;
+  /** 別人正在編輯表格的哪幾格 */
+  watchedCells?: string;
   flash: boolean;
   lod: boolean;
   dragging: boolean;
@@ -59,16 +65,24 @@ interface Props {
 
 export const ItemView = memo(function ItemView(p: Props) {
   const { item, rect, lod } = p;
-  const { store, boardId } = useApp();
-  const collapsed = item.type === "card" && !!item.collapsed;
+  const { store, boardId, openFocus } = useApp();
+  const collapsed = (item.type === "card" || item.type === "doc") && !!item.collapsed;
   const ref = useRef<HTMLDivElement>(null);
   // 文字節點的大小一律跟著文字（縮小時也要量，排列才不會跑掉）
   const node = item.type === "node";
   // 寬高都跟著內容：文字節點、資料庫
   const fit = node || item.type === "database";
-  const auto = p.autoHeight && (!lod || node);
+  const table = item.type === "table";
+  // 文件的大小由頁數決定，縮小時照樣顯示頁面
+  const paper = item.type === "doc" && !collapsed;
+  const auto = p.autoHeight && !paper && (!lod || node || table);
   // 雙擊的位置：進入編輯時游標放在這裡
   const caretAt = useRef<CaretAt | null>(null);
+
+  // 離開編輯後忘掉雙擊的位置；下次可能是按 Enter 進來的
+  useEffect(() => {
+    if (!p.editing) caretAt.current = null;
+  }, [p.editing]);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -93,8 +107,9 @@ export const ItemView = memo(function ItemView(p: Props) {
     p.mind && (p.mind.both || p.mind.side === "right") && "out-right",
     p.mind && (p.mind.both || p.mind.side === "left") && "out-left",
     p.anchor && "anchoring",
-    lod && "lod",
+    lod && !paper && "lod",
     collapsed && "collapsed",
+    paper && "paper",
   ]
     .filter(Boolean)
     .join(" ");
@@ -103,14 +118,16 @@ export const ItemView = memo(function ItemView(p: Props) {
     <div
       ref={ref}
       className={cls}
-      style={{ left: rect.x, top: rect.y, width: fit && auto ? undefined : rect.w, height: auto ? undefined : rect.h, zIndex: p.z }}
+      style={{ left: rect.x, top: rect.y, width: table || (fit && auto) ? undefined : rect.w, height: auto ? undefined : rect.h, zIndex: p.z }}
       onPointerDown={(e) => p.onDown(e, item.id)}
       onDoubleClick={(e) => {
         e.stopPropagation();
         if (p.editing) return;
+        // 檢視者：雙擊卡片打開來看
+        if (store.readOnly) return item.type === "card" ? openFocus(item.cardId) : undefined;
         // 摺疊或縮小時看不到內文，游標放在最後
         const scrollTop = ref.current?.querySelector(".scrollable")?.scrollTop ?? 0;
-        caretAt.current = collapsed || lod ? null : { x: e.clientX, y: e.clientY, scrollTop };
+        caretAt.current = collapsed || (lod && !paper) ? null : { x: e.clientX, y: e.clientY, scrollTop };
         // 雙擊摺疊的卡片：展開並開始編輯
         if (collapsed) A.setCollapsed(store, boardId, [item.id], false);
         if (item.type !== "board" && item.type !== "database") p.setEditing(item.id);
@@ -129,6 +146,7 @@ export const ItemView = memo(function ItemView(p: Props) {
       {p.single &&
         !p.editing &&
         !fit &&
+        !paper &&
         (["nw", "ne", "sw", "se"] as const).map((c) => (
           <div key={c} className={`handle handle-${c}`} onPointerDown={(e) => p.onResizeDown(e, item.id, c)} />
         ))}
@@ -162,6 +180,7 @@ function Body(p: Props & { caretAt: CaretAt | null }) {
             {body && (
               <RichEditor
                 fragment={body}
+                docId={item.cardId}
                 className="card-body"
                 autoFocus
                 caretAt={p.caretAt}
@@ -172,7 +191,9 @@ function Body(p: Props & { caretAt: CaretAt | null }) {
         ) : (
           <div className={p.autoHeight ? "" : "scrollable"}>
             {/* 名字就是內容的第一個標題，內容整份顯示；沒有內容時顯示淡色的「未命名卡片」 */}
-            {card.body.trim() && body ? (
+            {p.watched && body ? (
+              <RichEditor key="watch" watch fragment={body} className="card-body" handles={false} />
+            ) : card.body.trim() && body ? (
               <RichView fragment={body} className="card-body" />
             ) : (
               <div className="card-title view empty">未命名卡片</div>
@@ -193,8 +214,10 @@ function Body(p: Props & { caretAt: CaretAt | null }) {
     if (!doc) return <div className="text-body view empty">輸入文字</div>;
     return p.editing ? (
       <div onPointerDown={stop}>
-        <RichEditor fragment={doc} className="text-body" placeholder="輸入文字" autoFocus caretAt={p.caretAt} onBlur={removeIfEmpty} handles={false} />
+        <RichEditor fragment={doc} docId={item.id} className="text-body" placeholder="輸入文字" autoFocus caretAt={p.caretAt} onBlur={removeIfEmpty} handles={false} />
       </div>
+    ) : p.watched ? (
+      <RichEditor key="watch" watch fragment={doc} className="text-body" handles={false} />
     ) : item.text ? (
       <RichView fragment={doc} className="text-body" />
     ) : (
@@ -221,6 +244,26 @@ function Body(p: Props & { caretAt: CaretAt | null }) {
   }
 
   if (item.type === "node") return <NodeBody {...p} item={item} />;
+
+  if (item.type === "table")
+    return <TableView item={item} w={p.rect.w} selected={p.single} editing={p.editing} lod={p.lod} caretAt={p.caretAt} watched={p.watchedCells ?? ""} setEditing={(v) => p.setEditing(v && item.id)} />;
+
+  if (item.type === "doc") {
+    const name = snap.docs[item.docId]?.name ?? "";
+    if (!item.collapsed) return <DocView item={item} editing={p.editing} watched={p.watched} caretAt={p.caretAt} setEditing={p.setEditing} onMeasure={p.onMeasure} />;
+    if (p.lod) return <div className="lod-title">{name || "未命名文件"}</div>;
+    return (
+        <CardHead
+          collapsed
+          hidden={p.editing}
+          icon="doc"
+          title={name}
+          empty="未命名文件"
+          onToggle={() => A.setCollapsed(store, boardId, [item.id], false)}
+          onMore={(r) => p.onMore(item.id, r)}
+        />
+    );
+  }
 
   if (item.type === "database") return <DatabaseView item={item} lod={p.lod} editing={p.editing} onEdit={(v) => p.setEditing(v ? item.id : null)} />;
 
@@ -347,8 +390,11 @@ function CardHead(p: {
   collapsed: boolean;
   hidden: boolean;
   title: string;
+  /** 摺疊時放在名稱前面，分辨文件和卡片 */
+  icon?: IconName;
+  empty?: string;
   onToggle(): void;
-  onOpen(): void;
+  onOpen?(): void;
   onMore(anchor: DOMRect): void;
 }) {
   const btn = (label: string, icon: IconName, onClick: (e: React.MouseEvent<HTMLButtonElement>) => void) => (
@@ -369,14 +415,15 @@ function CardHead(p: {
     return (
       <div className="card-row">
         {btn("展開", "chevR", p.onToggle)}
-        <span className={`card-row-title${p.title ? "" : " empty"}`}>{p.title || "未命名卡片"}</span>
+        {p.icon && <Icon name={p.icon} size={16} />}
+        <span className={`card-row-title${p.title ? "" : " empty"}`}>{p.title || p.empty || "未命名卡片"}</span>
         {more}
       </div>
     );
   return (
     <div className={`card-head${p.hidden ? " hidden" : ""}`}>
       {btn("摺疊", "chevD", p.onToggle)}
-      {btn("全螢幕", "expand", p.onOpen)}
+      {p.onOpen && btn("全螢幕", "expand", p.onOpen)}
       <span className="grow" />
       {more}
     </div>

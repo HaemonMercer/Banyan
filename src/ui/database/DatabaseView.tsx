@@ -1,6 +1,7 @@
 // 白板上的資料庫（spec「資料庫（看板與表格）」，設計圖 35–36b）：名稱、檢視分頁、條件標籤，下面是看板或表格。
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import * as D from "../../store/dbActions";
+import { isLoose } from "../../store/doc";
 import { arrange, calc, CALC_NAMES, calcsOf, dayOf, filterActive, groupProp, homeOf, isAuto, monthTitle, NONE, rowsOf, valueOf, visibleProps, type Lane } from "../../store/database";
 import type { CalcKind, Card, CardItem, DatabaseItem, DbView, PropDef, Rect } from "../../store/model";
 import { useApp, useSnapshot } from "../app-state";
@@ -63,6 +64,7 @@ export function DatabaseView({ item: db, lod, editing, onEdit }: { item: Databas
     if (!frozen) setFrozen(Object.fromEntries(fresh.map((l) => [l.key, l.rows.map((r) => r.id)])));
   };
   const setEdit = (e: Edit | null) => {
+    if (e && store.readOnly) return;
     if (e) freeze();
     setEditRaw(e);
   };
@@ -102,6 +104,7 @@ export function DatabaseView({ item: db, lod, editing, onEdit }: { item: Databas
 
   const closed = useRef({ kind: "", at: 0 });
   const open = (kind: string, at: Element | { x: number; y: number }, body: (done: () => void) => ReactNode, right?: boolean) => {
+    if (store.readOnly) return;
     // 開著的時候再按一次同一個按鈕：按下時已經關了，不要又打開
     if (at instanceof Element && closed.current.kind === kind && performance.now() - closed.current.at < 300) return;
     setPop({ kind, at: at instanceof Element ? at.getBoundingClientRect() : at, body, right });
@@ -159,6 +162,7 @@ export function DatabaseView({ item: db, lod, editing, onEdit }: { item: Databas
 
   /** 在這一段新增卡片，直接打名字 */
   const add = (lane: Lane, day?: string) => {
+    if (store.readOnly) return;
     store.undo.stopCapturing();
     const last = lane.rows[lane.rows.length - 1];
     const r = D.addCardInDb(store, boardId, { dbId: db.id, viewId: view.id, lane: lane.key, day, after: last?.cardId });
@@ -215,11 +219,18 @@ export function DatabaseView({ item: db, lod, editing, onEdit }: { item: Databas
             className={`db-title${db.title ? "" : " empty"}`}
             onDoubleClick={(e) => {
               e.stopPropagation();
-              onEdit(true);
+              if (!store.readOnly) onEdit(true);
             }}
           >
             {name}
           </span>
+        )}
+        {host.page && !isLoose(boardId) && !editing && (
+          <Tip label="在白板上打開">
+            <button className="db-mini" aria-label="在白板上打開" {...own} onClick={() => app.openDatabase({ boardId, dbId: db.id })}>
+              <Icon name="jump" size={16} />
+            </button>
+          </Tip>
         )}
         {db.source && !editing && (
           <button className="db-mini" aria-label="跳到來源" {...own} onClick={() => app.openBoard(home.boardId, { focusItem: home.dbId })}>

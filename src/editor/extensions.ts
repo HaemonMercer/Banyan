@@ -57,13 +57,22 @@ const Numbered = OrderedList.extend({
   },
 });
 
-/** 打 Markdown 的區塊與連結語法：#### 以下當標題 3、[字](網址) 變連結 */
+/** 打 Markdown 的區塊語法：#### 以下當標題 3。[字](網址) 變連結在 LinkRule */
 const ExtraRules = Extension.create({
   name: "banyanRules",
   addInputRules() {
     const { schema } = this.editor;
     return [
       textblockTypeInputRule({ find: /^#{4,6}\s$/, type: schema.nodes.heading, getAttributes: { level: 3 } }),
+    ];
+  },
+});
+
+const LinkRule = Extension.create({
+  name: "banyanLinkRule",
+  addInputRules() {
+    const { schema } = this.editor;
+    return [
       new InputRule({
         find: LINK,
         handler: ({ state, range, match }) => {
@@ -122,21 +131,35 @@ const BlockKeys = Extension.create({
   },
 });
 
+const COMMON = {
+  bold: false,
+  italic: false,
+  strike: false,
+  horizontalRule: false,
+  orderedList: false,
+  underline: false,
+  undoRedo: false,
+  trailingNode: false,
+  dropcursor: false,
+  link: { openOnClick: false, autolink: true, linkOnPaste: true, defaultProtocol: "https" },
+} as const;
+
+/** 表格的格子：只有段落和行內格式 */
+export const inlineExtensions: AnyExtension[] = [
+  StarterKit.configure({ ...COMMON, heading: false, blockquote: false, bulletList: false, listItem: false, listKeymap: false, codeBlock: false }),
+  CjkBold,
+  CjkItalic,
+  CjkStrike,
+  CardLink,
+  LinkRule,
+];
+
 /** 編輯器與 Markdown 轉換共用的語法（不含協作、佔位字這些只有編輯器才需要的） */
 export const syntaxExtensions: AnyExtension[] = [
   StarterKit.configure({
+    ...COMMON,
     heading: { levels: [1, 2, 3] },
-    bold: false,
-    italic: false,
-    strike: false,
-    horizontalRule: false,
-    orderedList: false,
-    underline: false,
-    undoRedo: false,
-    trailingNode: false,
-    dropcursor: false,
     codeBlock: { exitOnTripleEnter: false, defaultLanguage: null },
-    link: { openOnClick: false, autolink: true, linkOnPaste: true, defaultProtocol: "https" },
   }),
   CjkBold,
   CjkItalic,
@@ -147,5 +170,6 @@ export const syntaxExtensions: AnyExtension[] = [
   TaskItem.configure({ nested: true }),
   CardLink,
   ExtraRules,
+  LinkRule,
   BlockKeys,
 ];

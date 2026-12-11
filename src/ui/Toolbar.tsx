@@ -9,7 +9,9 @@ const TOOLS: { tool: Tool; label: string; key: string; icon: IconName }[] = [
   { tool: "text", label: "文字", key: "T", icon: "text" },
   { tool: "section", label: "區塊", key: "S", icon: "section" },
   { tool: "node", label: "心智圖", key: "M", icon: "mind" },
+  { tool: "table", label: "表格", key: "G", icon: "tableGrid" },
   { tool: "database", label: "資料庫", key: "D", icon: "database" },
+  { tool: "doc", label: "文件", key: "W", icon: "doc" },
   { tool: "board", label: "子白板", key: "B", icon: "board" },
 ];
 

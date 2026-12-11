@@ -369,4 +369,37 @@ describe("資料庫", () => {
     D.renameCard(t.s, blank, "空白");
     expect(t.snap().cards[blank].name).toBe("空白");
   });
+
+  it("不屬於白板的資料庫：不出現在白板裡，可以連結、刪除、復原", () => {
+    const t = setup();
+    const id = D.createLooseDatabase(t.s);
+    const { boardId } = D.allDatabases(t.s).find((x) => x.db.id === id)!;
+    expect(Object.keys(t.snap().boards)).toEqual([t.b]);
+    const db = D.getDb(t.s, boardId, id)!;
+    D.putInDb(t.s, boardId, [t.cards[0]], { dbId: id, viewId: db.views[0].id, lane: db.props[0].options[0].id });
+    expect(A.boardsWithCard(t.s, t.cards[0])).toEqual([]);
+    const link = D.createLink(t.s, t.b, { x: 0, y: 0 }, { boardId, dbId: id });
+    expect(D.getDb(t.s, t.b, link)!.props).toEqual(db.props);
+
+    D.deleteDatabase(t.s, { boardId, dbId: id });
+    expect(D.allDatabases(t.s).map((x) => x.db.id)).toEqual([t.id]);
+    expect(D.getDb(t.s, t.b, link)).toBeNull();
+    expect(t.val(t.cards[0], db.props[0].id)).toBeUndefined();
+
+    t.s.undo.undo();
+    expect(D.allDatabases(t.s).map((x) => x.db.id).sort()).toEqual([t.id, id].sort());
+    expect(D.getDb(t.s, t.b, link)).not.toBeNull();
+    expect(t.val(t.cards[0], db.props[0].id)).toBeDefined();
+  });
+
+  it("刪除資料庫：卡片都在卡片庫，白板上原本那張不動；一次復原", () => {
+    const t = setup();
+    A.addItem(t.s, t.b, { type: "card", cardId: t.cards[0], x: 0, y: 0, w: 280, h: null });
+    t.put(t.cards, t.todo);
+    D.deleteDatabase(t.s, { boardId: t.b, dbId: t.id });
+    expect(Object.values(t.snap().items[t.b]).map((i) => i.type)).toEqual(["card"]);
+    expect(Object.keys(t.snap().cards)).toHaveLength(3);
+    t.s.undo.undo();
+    expect(t.rows()).toHaveLength(3);
+  });
 });

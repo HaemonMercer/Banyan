@@ -3,6 +3,8 @@
 //   cards  : Y.Map<cardId, Y.Map{ body: Y.XmlFragment（編輯器的文件；第一個標題是名字）, createdAt, updatedAt }>
 //   boards : Y.Map<boardId, Y.Map{ title, parent, order, createdAt, updatedAt, items: Y.Map<itemId, Y.Map<欄位>> }>
 //
+//   docs   : Y.Map<docId, Y.Map{ title, body: Y.XmlFragment, page, createdAt, updatedAt }>（文件組件的內容，見 docs.ts）
+//
 // 白板組成一棵樹：parent 是上層白板的 id（最上層是 null），order 是同一層裡的順序。
 //
 // 資料庫物件的 props 是 Y.Map<屬性 id, 定義>，views 是 Y.Map<檢視 id, Y.Map<設定>>；
@@ -10,11 +12,15 @@
 //
 // 文字物件的內容存在 doc: Y.XmlFragment；快照裡的 text 是從它取出的純文字。
 //
+// 表格物件的 cols、rows、cells 見 table.ts。
+//
 // 白板上的物件每個欄位分開存，兩台裝置同時改同一個物件的不同欄位不會互相蓋掉；
 // 同一個欄位同時被改，以最後寫入的為準。
+import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
-import { cardOutline, fragmentText } from "../editor/markdown";
-import type { Board, Card, DbView, Item, PropDef, PropValue } from "./model";
+import { cardOutline, fragmentText, linkIds } from "../editor/markdown";
+import { toPage } from "./paper";
+import type { Board, Card, DbView, Doc, Item, PropDef, PropValue } from "./model";
 
 export const LOCAL = "local";
 /** 不進復原紀錄的修改（資料搬移、更新修改時間） */
@@ -26,28 +32,45 @@ export const PROP_KEY = "p:";
 export interface Snapshot {
   cards: Record<string, Card>;
   boards: Record<string, Board>;
+  docs: Record<string, Doc>;
   /** boardId → itemId → 物件 */
   items: Record<string, Record<string, Item>>;
 }
+
+/** 不屬於白板的資料庫：各自放在一個藏起來的白板裡，只留在 items，不會出現在 snapshot.boards */
+export const LOOSE = "loose:";
+export const isLoose = (boardId: string) => boardId.startsWith(LOOSE);
 
 export class Store {
   readonly doc: Y.Doc;
   readonly cards: Y.Map<Y.Map<unknown>>;
   readonly boards: Y.Map<Y.Map<unknown>>;
+  readonly docs: Y.Map<Y.Map<unknown>>;
   readonly undo: Y.UndoManager;
   private snap: Snapshot | null = null;
+  /** 上次算完快照之後變動的地方 */
+  private dirty = newDirty();
+  /** 內容裡有 @ 連結的卡片與文字物件：別張卡片改名時要跟著重算 */
+  private linkedCards = new Set<string>();
+  private linkedTexts = new Map<string, { board: string; item: string }>();
+  /** 連結的資料庫：名稱和屬性跟著來源 */
+  private linkedDbs = new Map<string, { board: string; item: string }>();
   private listeners = new Set<() => void>();
 
   constructor(doc = new Y.Doc()) {
     this.doc = doc;
     this.cards = doc.getMap("cards");
     this.boards = doc.getMap("boards");
-    this.undo = new Y.UndoManager([this.cards, this.boards], {
-      trackedOrigins: new Set([LOCAL]),
+    this.docs = doc.getMap("docs");
+    this.undo = new Y.UndoManager([this.cards, this.boards, this.docs], {
+      // 編輯器打的字由編輯器自己復原；只有表格的格子也記在這裡，因為換一格編輯器就換一個
+      trackedOrigins: new Set<unknown>([LOCAL, ySyncPluginKey]),
+      captureTransaction: (tx) => tx.origin !== ySyncPluginKey || [...tx.changed.keys()].some((t) => inTable(t as Y.AbstractType<unknown>)),
       captureTimeout: 500,
     });
-    doc.on("afterTransaction", () => {
-      this.snap = null;
+    doc.on("afterTransaction", (tx: Y.Transaction) => {
+      if (!tx.changed.size) return;
+      tx.changed.forEach((keys, type) => this.mark(type as Y.AbstractType<unknown>, keys));
       this.listeners.forEach((l) => l());
     });
   }
@@ -58,67 +81,238 @@ export class Store {
   };
 
   getSnapshot = (): Snapshot => {
-    if (!this.snap) this.snap = this.build();
+    if (!this.snap) {
+      this.snap = { cards: {}, boards: {}, docs: {}, items: {} };
+      this.dirty = newDirty();
+      this.cards.forEach((_, id) => this.dirty.cards.add(id));
+      this.boards.forEach((_, id) => this.dirty.boards.add(id));
+      this.docs.forEach((_, id) => this.dirty.docs.add(id));
+    }
+    const d = this.dirty;
+    if (d.cards.size || d.docs.size || d.boards.size || d.meta.size || d.items.size) {
+      this.dirty = newDirty();
+      this.snap = this.update(this.snap, d);
+    }
     return this.snap;
   };
 
+  /** 檢視者，或版本太舊：所有修改都不做 */
+  readOnly = false;
+
   transact(fn: () => void) {
+    if (this.readOnly) return;
     this.doc.transact(fn, LOCAL);
   }
 
-  private build(): Snapshot {
-    const cards: Snapshot["cards"] = {};
-    this.cards.forEach((m, id) => {
-      cards[id] = {
-        id,
-        ...outline(m.get("body")),
-        body: plain(m.get("body")),
-        createdAt: (m.get("createdAt") as number) ?? 0,
-        updatedAt: (m.get("updatedAt") as number) ?? 0,
-        props: propsOf(m),
-      };
-    });
-    const boards: Snapshot["boards"] = {};
-    const items: Snapshot["items"] = {};
-    this.boards.forEach((m, id) => {
-      boards[id] = {
-        id,
-        title: (m.get("title") as string) ?? "",
-        parentId: (m.get("parent") as string | null) ?? null,
-        order: (m.get("order") as number) ?? 0,
-        createdAt: (m.get("createdAt") as number) ?? 0,
-        updatedAt: (m.get("updatedAt") as number) ?? 0,
-      };
+  /** 記下這個 Yjs 型別的變動落在哪張卡片、哪個白板的哪個物件 */
+  private mark(type: Y.AbstractType<unknown>, keys: Set<string | null>) {
+    // path 是從最外層往內的 key：cards → [卡片]；boards → [白板, "items", 物件]
+    const path: (string | null)[] = [];
+    let t = type;
+    while (t._item) {
+      path.unshift(t._item.parentSub);
+      t = t._item.parent as Y.AbstractType<unknown>;
+    }
+    const d = this.dirty;
+    const changed = path.length ? null : keys;
+    if ((t as unknown) === this.cards) {
+      if (changed) changed.forEach((k) => k && d.cards.add(k));
+      else d.cards.add(path[0]!);
+    } else if ((t as unknown) === this.docs) {
+      if (changed) changed.forEach((k) => k && d.docs.add(k));
+      else d.docs.add(path[0]!);
+    } else if ((t as unknown) === this.boards) {
+      if (changed) changed.forEach((k) => k && d.boards.add(k));
+      else if (path.length === 1) (keys.has("items") ? d.boards : d.meta).add(path[0]!);
+      else {
+        let set = d.items.get(path[0]!);
+        if (!set) d.items.set(path[0]!, (set = new Set()));
+        if (path.length === 2) for (const k of keys) k && set.add(k);
+        else set.add(path[2]!);
+      }
+    }
+  }
+
+  /** 只重算變動的部分；沒變的物件沿用原本的，畫面才不會跟著重畫 */
+  private update(prev: Snapshot, d: Dirty): Snapshot {
+    let { cards, boards, docs, items } = prev;
+    if (d.cards.size) {
+      cards = { ...cards };
+      let renamed = false;
+      for (const id of d.cards) {
+        const was = cards[id];
+        const m = this.cards.get(id);
+        if (m) cards[id] = cardOf(m, id);
+        else delete cards[id];
+        const body = m?.get("body");
+        if (body instanceof Y.XmlFragment && linkIds(body).length) this.linkedCards.add(id);
+        else this.linkedCards.delete(id);
+        renamed ||= !was || !m || was.name !== cards[id].name;
+      }
+      if (renamed) {
+        for (const id of this.linkedCards) {
+          const m = this.cards.get(id);
+          if (m) cards[id] = cardOf(m, id);
+        }
+        for (const { board, item } of this.linkedTexts.values()) addTo(d.items, board, item);
+      }
+    }
+    if (d.docs.size) {
+      docs = { ...docs };
+      for (const id of d.docs) {
+        const m = this.docs.get(id);
+        if (m) docs[id] = { id, name: (m.get("title") as string | undefined) ?? "", updatedAt: (m.get("updatedAt") as number) ?? 0, page: toPage(m.get("page")) };
+        else delete docs[id];
+      }
+    }
+    if (d.boards.size || d.meta.size) {
+      boards = { ...boards };
+      for (const id of new Set([...d.boards, ...d.meta])) {
+        const m = this.boards.get(id);
+        if (m && !isLoose(id)) boards[id] = boardOf(m, id);
+        else delete boards[id];
+      }
+    }
+    if (d.boards.size || d.items.size || d.cards.size) items = { ...items };
+    for (const id of d.boards) {
+      const m = this.boards.get(id);
+      for (const k of Object.keys(items[id] ?? {})) this.track(id, k, undefined);
+      if (!m) {
+        delete items[id];
+        continue;
+      }
       const list: Record<string, Item> = {};
       (m.get("items") as Y.Map<Y.Map<unknown>> | undefined)?.forEach((im, iid) => {
-        const it: Record<string, unknown> = { ...(im.toJSON() as Record<string, unknown>), id: iid };
-        if (it.type === "text") {
-          delete it.doc;
-          it.text = plain(im.get("doc") ?? im.get("text"));
-        }
-        if (it.type === "database") {
-          const list = <T,>(v: unknown) => Object.entries((v as Record<string, T>) ?? {}).map(([id, o]) => ({ ...o, id }));
-          it.props = list<PropDef>(it.props).sort((a, b) => a.order - b.order);
-          it.views = list<DbView>(it.views)
-            .map((v) => ({ ...VIEW_DEFAULTS, ...v }))
-            .sort((a, b) => a.pos - b.pos);
-        }
-        list[iid] = it as unknown as Item;
+        list[iid] = itemOf(im, iid);
+        this.track(id, iid, im);
       });
       items[id] = list;
-    });
-    // 連結的資料庫：名稱和屬性用來源的
-    for (const list of Object.values(items))
-      for (const it of Object.values(list)) {
-        if (it.type !== "database" || !it.source) continue;
-        const src = items[it.source.boardId]?.[it.source.dbId];
-        if (src?.type === "database") {
-          it.title = src.title;
-          it.props = src.props;
-        } else it.lost = true;
+    }
+    for (const [id, ids] of d.items) {
+      if (d.boards.has(id) || !this.boards.has(id)) continue;
+      const list = { ...items[id] };
+      const ms = this.boards.get(id)!.get("items") as Y.Map<Y.Map<unknown>> | undefined;
+      for (const iid of ids) {
+        const im = ms?.get(iid);
+        if (im) list[iid] = itemOf(im, iid);
+        else delete list[iid];
+        this.track(id, iid, im);
       }
-    return { cards, boards, items };
+      items[id] = list;
+    }
+    // 連結的資料庫：名稱和屬性用來源的
+    for (const { board, item } of this.linkedDbs.values()) {
+      const it = items[board]?.[item];
+      if (it?.type !== "database" || !it.source) continue;
+      const src = items[it.source.boardId]?.[it.source.dbId];
+      const ok = src?.type === "database";
+      if (ok ? it.title === src.title && it.props === src.props && !it.lost : it.lost) continue;
+      // 來源不見了：名稱和屬性回到連結自己存的
+      const own = itemOf((this.boards.get(board)!.get("items") as Y.Map<Y.Map<unknown>>).get(item)!, item);
+      const next = (ok ? { ...own, title: src.title, props: src.props } : { ...own, lost: true }) as Item;
+      items = { ...items, [board]: { ...items[board], [item]: next } };
+    }
+    return { cards, boards, docs, items };
   }
+
+  /** 記住哪些物件的內容會跟著別的東西變 */
+  private track(board: string, item: string, im: Y.Map<unknown> | undefined) {
+    const key = `${board}/${item}`;
+    const type = im?.get("type");
+    const docs = type === "text" ? [im!.get("doc")] : type === "table" ? [...((im!.get("cells") as Y.Map<unknown> | undefined)?.values() ?? [])] : [];
+    if (docs.some((doc) => doc instanceof Y.XmlFragment && linkIds(doc).length)) this.linkedTexts.set(key, { board, item });
+    else this.linkedTexts.delete(key);
+    if (im?.get("type") === "database" && im.get("source")) this.linkedDbs.set(key, { board, item });
+    else this.linkedDbs.delete(key);
+  }
+}
+
+interface Dirty {
+  cards: Set<string>;
+  docs: Set<string>;
+  /** 整個白板（含物件）要重算 */
+  boards: Set<string>;
+  /** 只有白板自己的欄位變了 */
+  meta: Set<string>;
+  /** 白板 → 變動的物件 */
+  items: Map<string, Set<string>>;
+}
+
+const newDirty = (): Dirty => ({ cards: new Set(), docs: new Set(), boards: new Set(), meta: new Set(), items: new Map() });
+
+function addTo(map: Map<string, Set<string>>, key: string, value: string) {
+  const set = map.get(key);
+  if (set) set.add(value);
+  else map.set(key, new Set([value]));
+}
+
+function cardOf(m: Y.Map<unknown>, id: string): Card {
+  return {
+    id,
+    ...outline(m.get("body")),
+    body: plain(m.get("body")),
+    createdAt: (m.get("createdAt") as number) ?? 0,
+    updatedAt: (m.get("updatedAt") as number) ?? 0,
+    props: propsOf(m),
+  };
+}
+
+function boardOf(m: Y.Map<unknown>, id: string): Board {
+  return {
+    id,
+    title: (m.get("title") as string) ?? "",
+    parentId: (m.get("parent") as string | null) ?? null,
+    order: (m.get("order") as number) ?? 0,
+    createdAt: (m.get("createdAt") as number) ?? 0,
+    updatedAt: (m.get("updatedAt") as number) ?? 0,
+  };
+}
+
+/** 這個型別在表格物件裡面 */
+function inTable(type: Y.AbstractType<unknown>): boolean {
+  for (let t: Y.AbstractType<unknown> | undefined = type; t; t = t._item?.parent as Y.AbstractType<unknown> | undefined)
+    if (t instanceof Y.Map && t.get("type") === "table") return true;
+  return false;
+}
+
+/** 表格的欄或列，照順序 */
+export function readLines(map: Y.Map<Y.Map<unknown>> | undefined): { id: string; order: number; w: number }[] {
+  return [...(map?.entries() ?? [])]
+    .map(([id, m]) => ({ id, order: (m.get("order") as number) ?? 0, w: (m.get("w") as number) ?? 0 }))
+    .sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1));
+}
+
+function tableOf(im: Y.Map<unknown>, id: string): Item {
+  const it: Record<string, unknown> = { id };
+  im.forEach((v, k) => {
+    if (!(v instanceof Y.AbstractType)) it[k] = v;
+  });
+  const cols = readLines(im.get("cols") as Y.Map<Y.Map<unknown>> | undefined).map(({ id, w }) => ({ id, w }));
+  const cells: Record<string, string> = {};
+  (im.get("cells") as Y.Map<unknown> | undefined)?.forEach((f, k) => (cells[k] = plain(f)));
+  it.cols = cols;
+  it.rows = readLines(im.get("rows") as Y.Map<Y.Map<unknown>> | undefined).map(({ id }) => ({ id }));
+  it.cells = cells;
+  it.w = cols.reduce((n, c) => n + c.w, 0);
+  it.h = null;
+  return it as unknown as Item;
+}
+
+function itemOf(im: Y.Map<unknown>, id: string): Item {
+  if (im.get("type") === "table") return tableOf(im, id);
+  const it: Record<string, unknown> = { ...(im.toJSON() as Record<string, unknown>), id };
+  if (it.type === "text") {
+    delete it.doc;
+    it.text = plain(im.get("doc") ?? im.get("text"));
+  }
+  if (it.type === "database") {
+    const list = <T,>(v: unknown) => Object.entries((v as Record<string, T>) ?? {}).map(([id, o]) => ({ ...o, id }));
+    it.props = list<PropDef>(it.props).sort((a, b) => a.order - b.order);
+    it.views = list<DbView>(it.views)
+      .map((v) => ({ ...VIEW_DEFAULTS, ...v }))
+      .sort((a, b) => a.pos - b.pos);
+  }
+  return it as unknown as Item;
 }
 
 const VIEW_DEFAULTS = { group: null, filters: [], sorts: [], shown: [], hidden: [], cols: [], widths: {}, calcs: {}, order: {} };

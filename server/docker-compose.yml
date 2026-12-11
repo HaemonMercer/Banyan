@@ -1,0 +1,22 @@
+services:
+  banyan:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    restart: unless-stopped
+    environment:
+      PUBLIC_URL: https://${DOMAIN:?請在 .env 填 DOMAIN}
+      TRUST_PROXY: "1"
+      TZ: ${TZ:-Asia/Taipei}
+    volumes:
+      - ./data:/data
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [banyan]
+    command: caddy reverse-proxy --from ${DOMAIN} --to banyan:8787
+    ports: ["80:80", "443:443"]
+    volumes:
+      - caddy:/data
+volumes:
+  caddy:

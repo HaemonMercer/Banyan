@@ -4,9 +4,14 @@ import { MarkdownManager } from "@tiptap/markdown";
 import { prosemirrorJSONToYXmlFragment, yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
 import { CARD_LINK } from "./cardLink";
+import { Chapter, ChapterDoc, flatten, toChapters } from "./chapters";
 import { syntaxExtensions } from "./extensions";
+import { SourceMark } from "./source";
 
 export const schema = getSchema(syntaxExtensions);
+/** 文件的語法：最外層是章節，多了來源標記 */
+export const docExtensions = [...syntaxExtensions.map((e) => (e.name === "starterKit" ? e.configure({ document: false }) : e)), ChapterDoc, Chapter, SourceMark];
+export const docSchema = getSchema(docExtensions);
 
 let manager: MarkdownManager | null = null;
 const md = () => (manager ??= new MarkdownManager({ extensions: syntaxExtensions }));
@@ -45,7 +50,7 @@ export function jsonToMarkdown(json: JSONContent, doc: Y.Doc | null = null): str
     if (n.type === CARD_LINK) return { type: "text", text: `@${linkName(linkTarget(doc, n.attrs?.id))}`, marks: n.marks };
     return n.content ? { ...n, content: n.content.map(plain) } : n;
   };
-  return md().serialize(plain(json));
+  return md().serialize(plain({ ...json, content: flatten(json.content) }));
 }
 
 /** 新建一個裝好 Markdown 內容的 Yjs 文件片段（還沒放進文件，放進 Y.Map 時才生效） */
@@ -58,11 +63,21 @@ export function fragmentFromMarkdown(text: string): Y.XmlFragment {
 }
 
 /** 新建一個裝好這份文件內容的 Yjs 文件片段 */
-export function fragmentFromJSON(json: JSONContent): Y.XmlFragment {
+export function fragmentFromJSON(json: JSONContent, as = schema): Y.XmlFragment {
   const tmp = new Y.Doc();
   const frag = tmp.getXmlFragment("tmp");
-  prosemirrorJSONToYXmlFragment(schema, json, frag);
+  prosemirrorJSONToYXmlFragment(as, json, frag);
   return frag.clone();
+}
+
+/** 文件的內容，分成章節 */
+export const docFragment = (content: JSONContent[]) => fragmentFromJSON({ type: "doc", content: toChapters(content) }, docSchema);
+
+/** 可以插進文件某一章的區塊 */
+export function blocksFromJSON(content: JSONContent[]): Y.XmlElement[] {
+  const frag = new Y.Doc().getXmlFragment("tmp");
+  prosemirrorJSONToYXmlFragment(docSchema, { type: "doc", content: [{ type: "chapter", content }] }, frag);
+  return (frag.get(0) as unknown as Y.XmlElement).toArray().map((el) => (el as Y.XmlElement).clone() as Y.XmlElement);
 }
 
 /** 把已經在文件裡的片段整個換成這份內容（還沒放進文件的片段讀不到子節點，所以直接寫進目標） */
@@ -110,6 +125,20 @@ function paragraphs(frag: Y.XmlFragment, depth: number): Para[] {
   };
   walk(frag, false);
   return out;
+}
+
+/** 文件的名字：最外層第一個有字的標題；沒有標題就是第一個非空白行。找到就停，長文件打字才快 */
+export function fragmentTitle(frag: Y.XmlFragment): string {
+  let first = "";
+  for (const el of frag.toArray()) {
+    if (!(el instanceof Y.XmlElement)) continue;
+    const isHeading = el.nodeName === "heading";
+    if (!isHeading && first) continue;
+    const line = paragraphs(el, 0).flatMap((p) => p.text.split("\n")).find((l) => l.trim())?.trim() ?? "";
+    if (isHeading && line) return line;
+    first ||= line;
+  }
+  return first;
 }
 
 /** 連結的對象：名字（沒有名字是空字串）；卡片不在了是 null */

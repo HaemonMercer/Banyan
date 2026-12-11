@@ -1,17 +1,19 @@
-// 左側欄（設計圖 09、39b）：搜尋、「白板」「卡片庫」「資料庫」三頁的入口、「最近」打開的白板和卡片。
+// 左側欄（設計圖 09、39b）：搜尋、「白板」「卡片庫」「資料庫」三頁的入口、「最近」打開的白板、卡片和文件。
 import { useMemo, useState } from "react";
 import { allDatabases } from "../store/dbActions";
+import { findDoc } from "../store/docs";
 import { useApp, useSnapshot, type RecentItem } from "./app-state";
 import { BOARD_DRAG, CARD_DRAG } from "./Canvas";
 import { Icon } from "./Icon";
 import { MoreMenu } from "./Menu";
+import { WorkspaceMenu } from "../sync/WorkspaceMenu";
 
 const SEARCH_MAX = 20;
 
 type SideItem = RecentItem | { kind: "database"; id: string; boardId: string; name: string };
 
 export function Sidebar({ onCollapse, className }: { onCollapse(): void; className?: string }) {
-  const { store, page, openPage, openDatabase, recent } = useApp();
+  const { store, page, openPage, showDatabase, recent } = useApp();
   const snap = useSnapshot(store);
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
@@ -27,18 +29,21 @@ export function Sidebar({ onCollapse, className }: { onCollapse(): void; classNa
       .filter((c) => hit(c.name || "未命名卡片"))
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .map((c) => ({ kind: "card" as const, id: c.id }));
+    const docs = Object.values(snap.docs)
+      .filter((d) => hit(d.name || "未命名文件") && findDoc(store, d.id))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map((d) => ({ kind: "doc" as const, id: d.id }));
     const dbs = allDatabases(store)
       .map(({ boardId, db }) => ({ kind: "database" as const, id: db.id, boardId, name: db.title || "未命名資料庫" }))
       .filter((d) => hit(d.name))
       .sort((a, b) => a.name.localeCompare(b.name, "zh-Hant"));
-    return [...boards, ...dbs, ...cards].slice(0, SEARCH_MAX);
+    return [...boards, ...docs, ...dbs, ...cards].slice(0, SEARCH_MAX);
   }, [q, store, snap]);
 
   return (
     <aside className={`sidebar${className ? ` ${className}` : ""}`}>
       <div className="workspace">
-        <span className="ws-mark">B</span>
-        <span className="ws-name">Banyan</span>
+        <WorkspaceMenu />
         <button className="icon-btn ws-collapse" title="收起側欄" onClick={onCollapse}>
           <Icon name="dblL" size={16} />
         </button>
@@ -74,7 +79,7 @@ export function Sidebar({ onCollapse, className }: { onCollapse(): void; classNa
       <ul className="side-list">
         {(q ? results : recent).map((r) =>
           r.kind === "database" ? (
-            <li key={`database:${r.id}`} className="side-row" onClick={() => openDatabase({ boardId: r.boardId, dbId: r.id })}>
+            <li key={`database:${r.id}`} className="side-row" onClick={() => showDatabase(r.id)}>
               <Icon name="database" size={16} />
               <span className="name">{r.name}</span>
             </li>
@@ -92,19 +97,26 @@ function RecentRow({ item, removable }: { item: RecentItem; removable: boolean }
   const { store, page, openBoard, openCard, setOpenCard, forgetRecent } = useApp();
   const snap = useSnapshot(store);
   const isBoard = item.kind === "board";
-  const name = isBoard ? snap.boards[item.id]?.title || "未命名白板" : snap.cards[item.id]?.name || "未命名卡片";
-  const on = isBoard ? page.kind === "board" && page.id === item.id : openCard === item.id;
+  const isDoc = item.kind === "doc";
+  const open = () => {
+    if (isBoard) return openBoard(item.id);
+    if (!isDoc) return setOpenCard(item.id);
+    const at = findDoc(store, item.id);
+    if (at) openBoard(at.boardId, { focusItem: at.itemId });
+  };
+  const name = isDoc ? snap.docs[item.id]?.name || "未命名文件" : isBoard ? snap.boards[item.id]?.title || "未命名白板" : snap.cards[item.id]?.name || "未命名卡片";
+  const on = isBoard ? page.kind === "board" && page.id === item.id : !isDoc && openCard === item.id;
   return (
     <li
       className={`side-row${on ? " on" : ""}`}
-      draggable
+      draggable={!isDoc}
       onDragStart={(e) => {
         e.dataTransfer.setData(isBoard ? BOARD_DRAG : CARD_DRAG, item.id);
         e.dataTransfer.effectAllowed = isBoard ? "move" : "copy";
       }}
-      onClick={() => (isBoard ? openBoard(item.id) : setOpenCard(item.id))}
+      onClick={open}
     >
-      <Icon name={isBoard ? "board" : "card"} size={16} />
+      <Icon name={isDoc ? "doc" : isBoard ? "board" : "card"} size={16} />
       <span className="name">{name}</span>
       {removable && (
         <MoreMenu className="row-more" title="選項" items={[{ label: "從最近移除", onSelect: () => forgetRecent(item) }]} />

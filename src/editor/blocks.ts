@@ -8,6 +8,8 @@ import { Transform } from "@tiptap/pm/transform";
 const LISTS = new Set(["bulletList", "orderedList", "taskList"]);
 const ITEMS = new Set(["listItem", "taskItem"]);
 export const isList = (n: PMNode) => LISTS.has(n.type.name);
+/** 最外層：整份內容，或文件裡的一章 */
+export const isOuter = (n: PMNode) => n.type.name === "doc" || n.type.name === "chapter";
 export const isItem = (n: PMNode) => ITEMS.has(n.type.name);
 
 export interface Block {
@@ -25,11 +27,12 @@ export function listBlocks(doc: PMNode): Block[] {
   const walk = (node: PMNode, start: number, level: number) => {
     node.forEach((child, offset) => {
       const pos = start + offset;
-      if (isList(child)) walk(child, pos + 1, level + 1);
+      if (child.type.name === "chapter") walk(child, pos + 1, level);
+      else if (isList(child)) walk(child, pos + 1, level + 1);
       else if (isItem(child)) {
         out.push({ pos, node: child, level });
         child.forEach((grand, o) => isList(grand) && walk(grand, pos + 1 + o + 1, level + 1));
-      } else if (node === doc) out.push({ pos, node: child, level: 0 });
+      } else if (isOuter(node)) out.push({ pos, node: child, level: 0 });
     });
   };
   walk(doc, 0, 0);
@@ -42,7 +45,8 @@ export function blockAt($pos: ResolvedPos): Block | null {
     const node = $pos.node(d);
     if (isItem(node)) return { pos: $pos.before(d), node, level: listLevel($pos, d) };
   }
-  if ($pos.depth >= 1) return { pos: $pos.before(1), node: $pos.node(1), level: 0 };
+  const top = $pos.depth >= 1 && isOuter($pos.node(1)) ? 2 : 1;
+  if ($pos.depth >= top) return { pos: $pos.before(top), node: $pos.node(top), level: 0 };
   // 游標停在最外層兩個區塊之間（例如選到分隔線）
   const node = $pos.nodeAfter;
   return node ? { pos: $pos.pos, node, level: 0 } : null;
@@ -96,7 +100,7 @@ function removalRange(doc: PMNode, b: Block): { from: number; to: number } {
   let from = b.pos;
   let to = blockEnd(b);
   let $ = doc.resolve(from);
-  while ($.depth > 0 && $.parent.childCount === 1 && isList($.parent)) {
+  while ($.depth > 0 && $.parent.childCount === 1 && (isList($.parent) || (isOuter($.parent) && $.node(-1).childCount > 1))) {
     from = $.before();
     to = $.after();
     $ = doc.resolve(from);
@@ -159,7 +163,8 @@ export function duplicateBlock(tr: Transaction, b: Block): number {
 export function deleteBlock(tr: Transaction, b: Block) {
   const doc = tr.doc;
   const { from, to } = removalRange(doc, b);
-  if (from === 0 && to === doc.content.size) tr.replaceWith(0, to, doc.type.schema.nodes.paragraph.create());
+  const $f = doc.resolve(from);
+  if (isOuter($f.parent) && from === $f.start() && to === $f.end()) tr.replaceWith(from, to, doc.type.schema.nodes.paragraph.create());
   else tr.delete(from, to);
   const $ = tr.doc.resolve(Math.min(from, tr.doc.content.size));
   tr.setSelection(TextSelection.near($, from > 0 ? -1 : 1));
@@ -173,8 +178,11 @@ export function moveBlockBy(tr: Transaction, dir: -1 | 1): boolean {
   const $b = tr.doc.resolve(b.pos);
   const index = $b.index();
   const parent = $b.parent;
-  if (dir < 0 ? index === 0 : index >= parent.childCount - 1) return false;
-  const target = dir < 0 ? b.pos - parent.child(index - 1).nodeSize : blockEnd(b) + parent.child(index + 1).nodeSize;
+  const edge = dir < 0 ? index === 0 : index >= parent.childCount - 1;
+  // 一章的最後一個往下：到下一章的章名後面
+  const next = edge && dir > 0 && parent.type.name === "chapter" ? tr.doc.resolve($b.after()).nodeAfter : null;
+  if (edge && !next) return false;
+  const target = next ? $b.after() + 1 + next.firstChild!.nodeSize : dir < 0 ? b.pos - parent.child(index - 1).nodeSize : blockEnd(b) + parent.child(index + 1).nodeSize;
   const offsetHead = sel.head - b.pos;
   const offsetAnchor = sel.anchor - b.pos;
   const at = moveBlock(tr, b, target);

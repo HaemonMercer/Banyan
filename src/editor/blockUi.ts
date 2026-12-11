@@ -1,5 +1,5 @@
 // 編輯器裡跟區塊操作有關的外掛：拖曳／選單時區塊的樣子、鍵盤移動與複製、斜線命令與 @ 的狀態。
-import { Extension } from "@tiptap/core";
+import { Extension, type KeyboardShortcutCommand } from "@tiptap/core";
 import { Plugin, PluginKey, TextSelection, type EditorState } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
@@ -105,11 +105,13 @@ export interface SlashKeys {
   current: ((e: KeyboardEvent) => boolean) | null;
 }
 
-export function createBlockUi(slashKeys: SlashKeys, mentionKeys: SlashKeys) {
+/** inline：只有行內文字（表格的格子），沒有斜線命令和區塊操作 */
+export function createBlockUi(slashKeys: SlashKeys, mentionKeys: SlashKeys, inline = false) {
   return Extension.create({
     name: "banyanBlockUi",
     priority: 1100, // 斜線選單開著時，Enter、↑↓ 要比其他按鍵處理先拿到
-    addKeyboardShortcuts() {
+    addKeyboardShortcuts(): Record<string, KeyboardShortcutCommand> {
+      if (inline) return { "Mod-d": () => true };
       return {
         "Mod-Shift-ArrowUp": ({ editor }) => {
           const tr = editor.state.tr;
@@ -160,7 +162,7 @@ export function createBlockUi(slashKeys: SlashKeys, mentionKeys: SlashKeys) {
             },
           },
         }),
-        triggerPlugin(SLASH, slashKeys),
+        ...(inline ? [] : [triggerPlugin(SLASH, slashKeys)]),
         triggerPlugin(MENTION, mentionKeys),
       ];
     },

@@ -26,3 +26,8 @@ dist-ssr
 # Tauri 的編譯結果
 src-tauri/target
 src-tauri/gen
+
+# 伺服器的資料
+server/data
+server/.env
+server/docker-compose.override.yml

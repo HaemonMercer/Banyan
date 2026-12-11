@@ -4,6 +4,7 @@ import * as A from "../../store/actions";
 import * as D from "../../store/dbActions";
 import { canChart, canGroup, chartBy, chartMeasure, dateProp, endProp, filterActive, groupProp, isAuto, isDate, OP_NAMES, opsOf, propOf, shortDay, valueOf, visibleProps } from "../../store/database";
 import type { CardItem, DatabaseItem, DbFilter, DbRef, DbSort, DbView, FilterOp, PropDef, PropValue, ViewKind } from "../../store/model";
+import { isLoose } from "../../store/doc";
 import { uid } from "../../store/actions";
 import { useApp, useSnapshot } from "../app-state";
 import { Icon, type IconName } from "../Icon";
@@ -149,8 +150,14 @@ export function DbMenu(p: Ctx) {
       {["board", "table", "list", "gallery"].includes(kind) && <Row icon="list" label="顯示的屬性" note={`${visibleProps(db, view).length} 個`} onClick={() => setPage("shown")} />}
       {links.length > 0 && <Row icon="link" label="連結" note={String(links.length)} onClick={() => setPage("links")} />}
       <Sep />
+      {host.page ? (
+        <Row icon="trash" label="刪除資料庫" danger onClick={() => (p.onDone(), host.removeDb(db.id, true))} />
+      ) : (
+        <>
       <Row icon="out" label={db.source ? "移除連結" : "移除資料庫"} onClick={() => (p.onDone(), host.removeDb(db.id, false))} />
       {!db.source && <Row icon="trash" label="移除資料庫與卡片" danger onClick={() => (p.onDone(), host.removeDb(db.id, true))} />}
+        </>
+      )}
     </>
   );
 }
@@ -319,7 +326,7 @@ export function DbPick({ onNew, onLink }: { onNew(): void; onLink(ref: DbRef): v
   const [at, setAt] = useState(0);
   const q = query.trim().toLowerCase();
   const list = D.allDatabases(store)
-    .map(({ boardId, db }) => ({ ref: { boardId, dbId: db.id }, name: db.title || "未命名資料庫", board: boards[boardId]?.title || "未命名白板" }))
+    .map(({ boardId, db }) => ({ ref: { boardId, dbId: db.id }, name: db.title || "未命名資料庫", board: isLoose(boardId) ? "" : boards[boardId]?.title || "未命名白板" }))
     .filter((x) => `${x.name} ${x.board}`.toLowerCase().includes(q));
   const picks = [...(q ? [] : [onNew]), ...list.map((x) => () => onLink(x.ref))];
   const base = q ? 0 : 1;
@@ -370,6 +377,8 @@ export function CardMenu(p: Ctx & { rows: CardItem[] }) {
   const host = useHost();
   const [page, setPage] = useState<"main" | "props" | string>("main");
   const ids = rows.map((r) => r.id);
+  /** 卡片不在這個白板上 */
+  const apart = db.source || isLoose(boardId);
   const cards = rows.map((r) => r.cardId);
   /** 畫布上都還有一張：移出資料庫也不會從白板消失 */
   const kept = cards.every((c) => A.findOnCanvas(store, boardId, c));
@@ -432,8 +441,8 @@ export function CardMenu(p: Ctx & { rows: CardItem[] }) {
     <>
       {rows.length === 1 && <Row icon="expand" label="打開" note="⌘↵" onClick={() => (p.onDone(), setOpenCard(cards[0]))} />}
       {db.props.some((x) => !isAuto(x.type)) && <Row icon="pencil" label="改屬性" onClick={() => setPage("props")} />}
-      <Row icon="out" label="移出資料庫" note={kept || db.source ? "⌫" : undefined} onClick={() => (p.onDone(), host.takeOut(db.id, ids))} />
-      {!kept && !db.source && (
+      <Row icon="out" label="移出資料庫" note={kept || apart ? "⌫" : undefined} onClick={() => (p.onDone(), host.takeOut(db.id, ids))} />
+      {!kept && !apart && (
         <>
           <Sep />
           <Row icon="trash" label="從白板移除" note="⌫" danger onClick={() => (p.onDone(), host.removeCards(ids))} />

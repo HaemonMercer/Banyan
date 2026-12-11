@@ -1,8 +1,8 @@
 // 修改資料庫的操作（spec「資料庫（看板與表格）」）。
 import * as Y from "yjs";
-import { addItem, cardBody, createCard, findInDb, itemsOf, maxZ, purgeValues, redirectEdges, releaseItems, removeItems, touchBoard, toYMap, uid, updateItem, type Clip } from "./actions";
+import { addItem, cardBody, createCard, deleteBoard, findInDb, itemsOf, maxZ, purgeValues, redirectEdges, releaseItems, removeItems, touchBoard, toYMap, uid, updateItem, type Clip } from "./actions";
 import { addDays, autofill, canGroup, convertValue, dateProp, dayValue, diffDays, endProp, groupProp, laneValue, manualOrder, matchAll, needs, propOf, rowsOf } from "./database";
-import { PROP_KEY, type Store } from "./doc";
+import { isLoose, LOOSE, PROP_KEY, type Store } from "./doc";
 import type { Card, CardItem, Color, DatabaseItem, DbRef, DbView, PropDef, PropOption, PropType, PropValue, ViewKind } from "./model";
 
 type YMap = Y.Map<unknown>;
@@ -59,11 +59,31 @@ export function createDatabase(s: Store, boardId: string, at: { x: number; y: nu
   return id;
 }
 
+/** 新的資料庫，不屬於任何白板 */
+export function createLooseDatabase(s: Store): string {
+  let id = "";
+  s.undo.stopCapturing();
+  s.transact(() => {
+    const box = LOOSE + uid();
+    s.boards.set(box, toYMap({ parent: LOOSE, items: new Y.Map() }));
+    id = createDatabase(s, box, { x: 0, y: 0 });
+  });
+  s.undo.stopCapturing();
+  return id;
+}
+
+/** 刪除資料庫；卡片都還在卡片庫，白板上原本那張不動 */
+export function deleteDatabase(s: Store, { boardId, dbId }: DbRef) {
+  s.undo.stopCapturing();
+  if (isLoose(boardId)) deleteBoard(s, boardId);
+  else removeDatabase(s, boardId, dbId, rowsOf(s.getSnapshot().items[boardId] ?? {}, dbId).map((r) => r.id), true);
+  s.undo.stopCapturing();
+}
+
 /** 全部的資料庫（不含連結） */
 export function allDatabases(s: Store): { boardId: string; db: DatabaseItem }[] {
-  const { boards, items } = s.getSnapshot();
-  return Object.keys(boards).flatMap((boardId) =>
-    Object.values(items[boardId] ?? {}).flatMap((db) => (db.type === "database" && !db.source ? [{ boardId, db }] : [])),
+  return Object.entries(s.getSnapshot().items).flatMap(([boardId, items]) =>
+    Object.values(items).flatMap((db) => (db.type === "database" && !db.source ? [{ boardId, db }] : [])),
   );
 }
 

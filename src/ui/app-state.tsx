@@ -3,17 +3,19 @@ import { createContext, useContext, useSyncExternalStore } from "react";
 import type { Store, Snapshot } from "../store/doc";
 import type { DatabaseItem, DbRef, Rect } from "../store/model";
 import { filledCount, linksTo } from "../store/dbActions";
+import { wordCount } from "../store/docs";
 import type { Layout } from "./layout";
 
-export type Tool = "select" | "card" | "text" | "section" | "node" | "database" | "board";
+export type Tool = "select" | "card" | "text" | "section" | "node" | "table" | "database" | "doc" | "board";
 
 /** 主區域的頁面：白板頁、卡片庫頁、資料庫頁、或某個白板 */
-export type Page = { kind: "boards" } | { kind: "cards" } | { kind: "databases" } | { kind: "board"; id: string };
+export type Page = { kind: "boards" } | { kind: "cards" } | { kind: "databases"; db?: string } | { kind: "board"; id: string };
 
 export type PageKind = Exclude<Page["kind"], "board">;
 
 export interface RecentItem {
-  kind: "board" | "card";
+  /** doc 是文件，id 是文件的 id（不是物件的） */
+  kind: "board" | "card" | "doc";
   id: string;
 }
 
@@ -24,6 +26,9 @@ export interface ConfirmOpts {
   detail?: string;
   note?: string;
   confirmLabel: string;
+  cancelLabel?: string;
+  /** 一定要選一個，不能按 Esc 或點外面關掉 */
+  must?: boolean;
   danger?: boolean;
 }
 
@@ -34,6 +39,14 @@ export interface CanvasApi {
   rectOf(itemId: string): Rect | null;
   /** 把卡片放到畫面正中央 */
   placeCards(cardIds: string[]): void;
+  /** 這個位置移到畫面正中央 */
+  goTo(p: { x: number; y: number }): void;
+  /** 視窗上的這個位置在這個物件的範圍裡 */
+  overItem(itemId: string, x: number, y: number): boolean;
+  /** 把編輯器的區塊放到畫布上變成卡片；不在畫布上是 null */
+  /** 這一塊跑到畫面外就移動鏡頭 */
+  reveal(r: { left: number; right: number; top: number; bottom: number }): void;
+  dropBlock(content: unknown[], x: number, y: number): string | null;
 }
 
 export interface AppState {
@@ -45,6 +58,10 @@ export interface AppState {
   /** 打開資料庫所在的白板，移到它並選取 */
   openDatabase(ref: DbRef): void;
   openPage(kind: PageKind): void;
+  /** 在資料庫頁看這個資料庫；null 是回到清單 */
+  showDatabase(dbId: string | null): void;
+  /** 跳到別人所在的頁面與位置 */
+  jumpTo(to: { kind: "board"; id: string; at?: { x: number; y: number } } | { kind: PageKind }): void;
   selection: Set<string>;
   setSelection(s: Set<string>): void;
   openCard: string | null;
@@ -64,6 +81,7 @@ export interface AppState {
   libOpen: boolean;
   setLibOpen(v: boolean): void;
   recent: RecentItem[];
+  touchRecent(item: RecentItem): void;
   forgetRecent(item: RecentItem): void;
   confirm(opts: ConfirmOpts): Promise<boolean>;
   /** 提示；可以帶一個按鈕 */
@@ -117,11 +135,14 @@ export async function confirmDeleteBoard(app: Pick<AppState, "store" | "confirm"
   const dbs = [id, ...descendants].flatMap((b) => Object.values(store.getSnapshot().items[b] ?? {}).filter((i): i is DatabaseItem => i.type === "database"));
   const gone = new Set([id, ...descendants]);
   const links = dbs.flatMap((d) => linksTo(store, d.id)).filter((l) => !gone.has(l.boardId)).length;
+  const sources = dbs.filter((d) => !d.source).length;
+  const docs = [id, ...descendants].flatMap((b) => Object.values(store.getSnapshot().items[b] ?? {}).flatMap((i) => (i.type === "doc" ? [i.docId] : [])));
+  const words = docs.reduce((n, d) => n + wordCount(store, d), 0);
   const ok = await app.confirm({
     title: `刪除白板「${name(id)}」？`,
     body: descendants.length ? `會一起刪除 ${descendants.length} 個下層白板：` : undefined,
     detail: descendants.length ? descendants.map(name).join("、") : undefined,
-    note: `上面的卡片會留在卡片庫。${links ? `${links} 個資料庫的連結會一起移除。` : ""}${filledCount(store, dbs) ? "在資料庫裡填的屬性會一起刪除。" : ""}刪除後可以用 ⌘Z 復原。`,
+    note: `${docs.length ? `上面的 ${docs.length} 份文件（${words.toLocaleString()} 字）會一起刪除。` : ""}${sources ? `上面的 ${sources} 個資料庫會一起刪除。` : ""}上面的卡片會留在卡片庫。${links ? `${links} 個資料庫的連結會一起移除。` : ""}${filledCount(store, dbs) ? "在資料庫裡填的屬性會一起刪除。" : ""}刪除後可以用 ⌘Z 復原。`,
     confirmLabel: descendants.length ? "刪除全部" : "刪除",
     danger: true,
   });

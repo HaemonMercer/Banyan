@@ -1,4 +1,5 @@
 // 白板的資料型別。這些是從 Yjs 讀出來的快照，畫面只讀這些，修改一律走 actions.ts。
+import type { PageSetup } from "./paper";
 
 export type Color = "default" | "gray" | "brown" | "orange" | "yellow" | "green" | "blue" | "purple" | "pink" | "red";
 
@@ -38,7 +39,7 @@ interface Box {
   x: number;
   y: number;
   w: number;
-  /** null：高度跟著內容（只有卡片與文字可以） */
+  /** null：高度跟著內容（只有卡片、文字、文件可以） */
   h: number | null;
   color: Color;
   /** 堆疊順序，數字大的在上面 */
@@ -175,6 +176,17 @@ export interface SectionItem extends Box {
   title: string;
 }
 
+/** 白板表格：欄與列照順序；w 是各欄的總和 */
+export interface TableItem extends Box {
+  type: "table";
+  cols: { id: string; w: number }[];
+  rows: { id: string }[];
+  /** "列 id:欄 id" → 純文字（快照用）；內容本身在 Yjs */
+  cells: Record<string, string>;
+  headRow: boolean;
+  headCol: boolean;
+}
+
 /** 心智圖的文字節點 */
 export interface NodeItem extends Box {
   type: "node";
@@ -184,6 +196,21 @@ export interface NodeItem extends Box {
 export interface BoardItem extends Box {
   type: "board";
   boardId: string;
+}
+
+/** 文件：內容另外存在 docs，物件只記 id */
+export interface DocItem extends Box {
+  type: "doc";
+  docId: string;
+  collapsed?: boolean;
+}
+
+export interface Doc {
+  id: string;
+  /** 文件名稱，和章名分開；沒取名是空字串 */
+  name: string;
+  updatedAt: number;
+  page: PageSetup;
 }
 
 export type Arrow = "none" | "end" | "start" | "both";
@@ -219,7 +246,7 @@ export interface EdgeItem {
   color: Color;
 }
 
-export type BoxItem = CardItem | TextItem | SectionItem | NodeItem | BoardItem | DatabaseItem;
+export type BoxItem = CardItem | TextItem | SectionItem | NodeItem | BoardItem | DatabaseItem | TableItem | DocItem;
 export type Item = BoxItem | EdgeItem;
 
 export const isBox = (i: Item): i is BoxItem => i.type !== "edge";

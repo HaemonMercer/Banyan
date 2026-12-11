@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import * as A from "../store/actions";
-import type { BoxItem, EdgeItem, Item, Rect, Side, CardItem, DatabaseItem, DbRef } from "../store/model";
+import type { BoxItem, EdgeItem, Item, Rect, Side, CardItem, DatabaseItem, DbRef, DocItem } from "../store/model";
 import { EDGE_WIDTH, edgeDashArray, isBox } from "../store/model";
 import { buildMind, inMind, kidsOf, layoutMind, mindRoot, mindTarget, mindTree, type MindPlace, type MindTarget } from "../store/mind";
 import { linkAt } from "../editor/cardLinkUi";
@@ -25,10 +25,16 @@ import {
 } from "./geometry";
 import { ContextMenu, itemMenu } from "./ContextMenu";
 import { FloatingBar } from "./FloatingBar";
+import { usePeers, useSync } from "../sync/ctx";
+import type { Sync } from "../sync/session";
+import { RemoteLayer } from "../sync/RemoteLayer";
 import { Icon } from "./Icon";
+import * as T from "../store/table";
 import * as D from "../store/dbActions";
+import * as Docs from "../store/docs";
+import { DEFAULT_PAGE, docSize, PAGE_GAP, pageBox, ROW_GAP, toPage, type PageSetup, type Row } from "../store/paper";
 import { arrange, dbOf, groupProp, homeOf, rowsOf } from "../store/database";
-import { DbHostCtx, dropAt, type DbDrop, type DbHost } from "./database/host";
+import { DbHostCtx, dropAt, nextRow, type DbDrop, type DbHost } from "./database/host";
 import { currentView, getLocal, setFolded } from "./database/local";
 import { DbPick } from "./database/menus";
 import { Pop } from "./database/Pop";
@@ -51,16 +57,28 @@ const MIN_W = 80;
 const MIN_H = 40;
 /** 摺疊的卡片只剩一列的高度 */
 const COLLAPSED_H = 40;
-const isCollapsed = (it: BoxItem) => it.type === "card" && !!it.collapsed;
-/** 高度固定，只能改寬度：摺疊的卡片、子白板 */
-const fixedHeight = (it: BoxItem) => it.type === "board" || isCollapsed(it);
+const isCollapsed = (it: BoxItem) => (it.type === "card" || it.type === "doc") && !!it.collapsed;
+/** 可以拖出範圍來新增的工具 */
+const drawable = (t: string): t is "section" => t === "section";
+/** 卡片拖到文件上停這麼久才算要放進去（毫秒） */
+const DWELL = 300;
+/** 卡片會放進文件的哪裡；line 是插入線，視窗座標 */
+interface DocDrop {
+  id: string;
+  /** 第幾章的第幾個區塊前面 */
+  chapter: number;
+  index: number;
+  line: { x: number; y: number; w: number };
+}
+/** 高度固定，只能改寬度：摺疊的卡片、子白板、表格 */
+const fixedHeight = (it: BoxItem) => it.type === "board" || it.type === "table" || isCollapsed(it);
 
 /** 從某個角拖曳調整大小後的範圍，對角固定不動 */
-function resized(r: Rect, corner: Corner, dx: number, dy: number): Rect {
+function resized(r: Rect, corner: Corner, dx: number, dy: number, minW = MIN_W): Rect {
   let { x, y, w, h } = r;
-  if (corner === "ne" || corner === "se") w = Math.max(MIN_W, w + dx);
+  if (corner === "ne" || corner === "se") w = Math.max(minW, w + dx);
   else {
-    const nw = Math.max(MIN_W, w - dx);
+    const nw = Math.max(minW, w - dx);
     x += w - nw;
     w = nw;
   }
@@ -74,7 +92,7 @@ function resized(r: Rect, corner: Corner, dx: number, dy: number): Rect {
 }
 
 /** 用區塊工具拖出來的範圍，太小時撐到最小 */
-function drawnSection(start: Point, now: Point): Rect {
+function drawnRect(start: Point, now: Point): Rect {
   const w = Math.max(120, Math.abs(now.x - start.x));
   const h = Math.max(80, Math.abs(now.y - start.y));
   return { x: now.x < start.x ? start.x - w : start.x, y: now.y < start.y ? start.y - h : start.y, w, h };
@@ -87,6 +105,8 @@ const DEFAULT_SIZE: Record<BoxItem["type"], { w: number; h: number | null }> = {
   node: { w: 132, h: null },
   board: A.ENTRY,
   database: { w: 848, h: null },
+  table: { w: T.COL_W * 3, h: null },
+  doc: { w: Docs.DOC_W, h: null },
 };
 
 type Drag =
@@ -102,6 +122,8 @@ type Drag =
       base: Rect;
       others: Rect[];
       guides: Guide[];
+      /** 按的是本來就選取的表格：沒拖就編輯點到的那一格 */
+      cell: boolean;
       link: string | null;
       /** 游標按住的那個物件原本的範圍，用來判斷拖進哪個區塊 */
       held: { id: string; rect: Rect };
@@ -118,11 +140,17 @@ type Drag =
       /** 可以放進資料庫的卡片；選的有別的東西就不行 */
       cards: string[];
       drop: DbDrop | null;
+      /** 放開會複製進哪份文件 */
+      doc: DocDrop | null;
     }
   /** 拖資料庫裡面的卡片；start、now 是視窗座標 */
-  | { kind: "inner"; dbId: string; ids: string[]; start: Point; now: Point; moved: boolean; click?: () => void; drop: DbDrop | null; target: MindTarget | null }
+  | { kind: "inner"; dbId: string; ids: string[]; start: Point; now: Point; moved: boolean; click?: () => void; drop: DbDrop | null; doc: DocDrop | null; target: MindTarget | null }
   /** 用區塊工具拖出範圍 */
-  | { kind: "draw"; start: Point; now: Point }
+  | { kind: "draw"; tool: "section"; start: Point; now: Point }
+  /** 拖文件的一章換順序：放開會在第 to 章前面 */
+  | { kind: "chapter"; id: string; from: number; to: number; count: number; start: Point; moved: boolean }
+  /** 拖文件的子章節；to 是放開會在哪一章的第幾個子章節前面 */
+  | { kind: "sub"; id: string; ch: number; sub: number; start: Point; now: Point; moved: boolean; to: { ch: number; at: number } | null }
   | { kind: "resize"; id: string; corner: Corner; start: Point; rect: Rect; cur: Rect; others: Rect[]; guides: Guide[] }
   | { kind: "connect"; from: string; fromSide: Side; start: Point; now: Point }
   /** 拖既有連線的一端改接；from 是另一端（不動的那端）的物件 */
@@ -160,12 +188,25 @@ export function Canvas() {
   const dragRef = useRef(drag);
   dragRef.current = drag;
   const [editing, setEditing] = useState<string | null>(null);
+  // 開始寫文件：記到左側欄的「最近」
+  const editingItem = editing ? items[editing] : undefined;
+  const editingDoc = editingItem?.type === "doc" ? editingItem.docId : null;
+  const { touchRecent } = app;
+  useEffect(() => {
+    if (editingDoc) touchRecent({ kind: "doc", id: editingDoc });
+  }, [editingDoc, touchRecent]);
   const [flash, setFlash] = useState<string | null>(null);
   const placed = useRef(false);
   const [space, setSpace] = useState(false);
+  // 別人正在做的事（spec「協作畫面」）：拖著的物件、正在編輯的內文
+  const sync = useSync();
+  const onBoard = useCallback((s: Sync) => s.peers.filter((p) => p.page?.kind === "board" && p.page.id === boardId), [boardId]);
+  const remoteDrag = usePeers(sync, useCallback((s) => JSON.stringify(Object.assign({}, ...onBoard(s).map((p) => p.drag ?? {}))), [onBoard]));
+  const moved = useMemo<Record<string, number[]>>(() => JSON.parse(remoteDrag || "{}"), [remoteDrag]);
+  const watched = new Set(usePeers(sync, useCallback((s) => s.peers.flatMap((p) => p.edit ?? []).sort().join(","), [])).split(","));
   const [heights, setHeights] = useState<Record<string, number>>({});
   const [widths, setWidths] = useState<Record<string, number>>({});
-  const [dropHint, setDropHint] = useState<{ p: Point; icon: "card" | "board"; many: boolean; drop: DbDrop | null } | null>(null);
+  const [dropHint, setDropHint] = useState<{ p: Point; icon: "card" | "board"; many: boolean; drop: DbDrop | null; doc: DocDrop | null } | null>(null);
   /** 資料庫裡有連線的卡片，相對於資料庫左上角的位置 */
   const [innerRects, setInnerRects] = useState<Record<string, Record<string, Rect>>>({});
   const showToast = app.toast;
@@ -192,11 +233,18 @@ export function Canvas() {
   // 心智圖：樹的結構、每個看得到的節點的位置（收合起來的不在 spots 裡）
   const mind = useMemo(() => buildMind(items), [items]);
   const sizeOf = useCallback(
-    (it: BoxItem) => ({
+    (it: BoxItem) => {
+      // 文件：紙張和頁數決定大小
+      if (it.type === "doc" && !isCollapsed(it)) {
+        const one = docSize(toPage(snap.docs[it.docId]?.page), [1]);
+        return { w: widths[it.id] ?? one.w, h: heights[it.id] ?? one.h };
+      }
+      return {
       w: it.type === "node" ? (widths[it.id] ?? 60) : it.type === "database" ? (widths[it.id] ?? it.w) : it.w,
       h: it.type === "board" ? A.ENTRY.h : isCollapsed(it) ? COLLAPSED_H : (it.h ?? heights[it.id] ?? (it.type === "node" ? 30 : it.type === "database" ? 320 : 80)),
-    }),
-    [heights, widths],
+      };
+    },
+    [heights, widths, snap.docs],
   );
   const spots = useMemo(() => layoutMind(items, mind, sizeOf), [items, mind, sizeOf]);
   const isHidden = useCallback((it: Item) => inMind(mind, it) && !spots.has(it.id), [mind, spots]);
@@ -227,6 +275,8 @@ export function Canvas() {
       let { x, y } = mind.parent.has(it.id) ? (spots.get(it.id)?.rect ?? it) : it;
       const { w, h } = sizeOf(it);
       const d = drag;
+      const far = moved[it.id];
+      if (far && !(d?.kind === "move" && d.ids.includes(it.id)) && !(d?.kind === "resize" && d.id === it.id)) return { x: far[0], y: far[1], w: far[2] ?? w, h: far[3] ?? h };
       if (d?.kind === "move" && d.ids.includes(it.id)) {
         x += d.dx;
         y += d.dy;
@@ -234,8 +284,25 @@ export function Canvas() {
       if (d?.kind === "resize" && d.id === it.id) return d.cur;
       return { x, y, w, h };
     },
-    [sizeOf, mind, spots, drag, items, innerRects],
+    [sizeOf, mind, spots, drag, items, innerRects, moved],
   );
+
+  // 告訴別人：選取了什麼、正在拖什麼
+  useEffect(() => sync?.setPresence({ sel: [...selection].slice(0, 100) }), [sync, selection]);
+  useEffect(() => {
+    if (!sync) return;
+    let out: Record<string, number[]> | null = null;
+    if (drag?.kind === "move" && drag.moved)
+      out = Object.fromEntries(drag.ids.slice(0, 300).flatMap((id) => {
+        const it = items[id];
+        if (!it || !isBox(it)) return [];
+        const r = rectOf(it);
+        return [[id, [Math.round(r.x), Math.round(r.y)]]];
+      }));
+    else if (drag?.kind === "resize") out = { [drag.id]: [drag.cur.x, drag.cur.y, drag.cur.w, drag.cur.h].map(Math.round) };
+    sync.setPresence({ drag: out });
+  }, [sync, drag, items, rectOf]);
+  useEffect(() => () => sync?.setPresence({ ptr: null, sel: [], drag: null }), [sync, boardId]);
 
   const capture = (e: React.PointerEvent) => {
     try {
@@ -322,6 +389,33 @@ export function Canvas() {
         return it && isBox(it) ? rectOf(it) : null;
       },
       placeCards: (ids) => placeCardsRef.current(ids),
+      goTo: (p) => {
+        const { w, h } = viewSize();
+        setCam((c) => ({ ...c, x: w / 2 - p.x * c.z, y: h / 2 - p.y * c.z }));
+      },
+      overItem: (id, x, y) => {
+        const it = items[id];
+        return !!it && isBox(it) && hits(rectOf(it), worldPoint({ clientX: x, clientY: y }));
+      },
+      reveal: (r) => {
+        const box = rootRef.current?.getBoundingClientRect();
+        if (!box) return;
+        // 留一點邊；下面有 Floating Bar
+        const shift = (a: number, b: number, min: number, max: number) => (a < min ? min - a : b > max ? Math.max(max - b, min - a) : 0);
+        const dx = shift(r.left, r.right, box.left + 60, box.right - 60);
+        const dy = shift(r.top, r.bottom, box.top + 60, box.bottom - 100);
+        const c = camRef.current; // 以畫面上現在的鏡頭算：畫面更新前叫好幾次也只移一次
+        if (dx || dy) setCam({ ...c, x: c.x + dx, y: c.y + dy });
+      },
+      dropBlock: (content, x, y) => {
+        const at = { clientX: x, clientY: y };
+        if (store.readOnly || !onCanvasAt(at)) return null;
+        const p = worldPoint(at);
+        store.undo.stopCapturing();
+        const cardId = Docs.cardFromBlocks(store, boardId, content as [], { x: p.x - 40, y: p.y - 20, ...DEFAULT_SIZE.card });
+        store.undo.stopCapturing();
+        return cardId;
+      },
     };
   }, [app.canvas, focusItem, items, rectOf]);
 
@@ -377,6 +471,7 @@ export function Canvas() {
 
   // ---------- 新增 ----------
   const place = (type: BoxItem["type"], at: Point, source?: DbRef | "new") => {
+    if (store.readOnly) return;
     // 已經有資料庫：先選要新的，還是連結現有的
     if (type === "database" && !source && D.allDatabases(store).length) {
       const r = rootRef.current!.getBoundingClientRect();
@@ -384,7 +479,9 @@ export function Canvas() {
     }
     store.undo.stopCapturing();
     const size = DEFAULT_SIZE[type];
-    const pos = { x: at.x - size.w / 2, y: at.y - (size.h ?? 60) / 2, ...size };
+    // 紙很大：點的地方當成紙的上緣中間
+    const paper = docSize(DEFAULT_PAGE, [1]);
+    const pos = type === "doc" ? { x: at.x - paper.w / 2, y: at.y - 60, ...size } : { x: at.x - size.w / 2, y: at.y - (size.h ?? 60) / 2, ...size };
     let id: string;
     if (type === "card") {
       const cardId = A.createCard(store);
@@ -399,6 +496,10 @@ export function Canvas() {
       return setSelection(new Set([id]));
     } else if (type === "database") {
       id = D.createDatabase(store, boardId, { x: at.x - size.w / 2, y: at.y - 60 });
+    } else if (type === "table") {
+      id = T.addTable(store, boardId, { x: at.x - size.w / 2, y: at.y - 18 });
+    } else if (type === "doc") {
+      id = Docs.createDoc(store, boardId, pos);
     } else if (type === "node") {
       id = A.addItem(store, boardId, { type, text: "", ...pos }).id;
     } else {
@@ -416,11 +517,36 @@ export function Canvas() {
     setEditing(id);
   };
 
+  /** 寫成文件：放在選取的東西右邊 */
+  const writeUp = () => {
+    const ids = [...selection];
+    const content = Docs.writeUp(store, boardId, ids, {
+      rectOf: (id) => rectOf(items[id] as BoxItem),
+      inside: (id) => contentsOf(items[id] as BoxItem).map((b) => b.id),
+    });
+    if (!content.length) return showToast("沒有內容可以寫成文件");
+    const r = bounds(Docs.withMind(store, boardId, ids).map((id) => items[id]).filter((i): i is BoxItem => !!i && isBox(i) && !isHidden(i)).map(rectOf))!;
+    store.undo.stopCapturing();
+    const id = Docs.createDoc(store, boardId, { x: r.x + r.w + 80, y: r.y, w: Docs.DOC_W, h: null }, content);
+    store.undo.stopCapturing();
+    setSelection(new Set([id]));
+  };
+
   /** 用區塊包住選取的物件：四周留 24，上面留 56 放標題 */
   const wrapSelected = () => {
     const all = new Set([...selection].flatMap(visibleTree));
-    const b = bounds(boxes.filter((i) => all.has(i.id)).map(rectOf));
-    if (b) addSection({ x: b.x - 24, y: b.y - 56, w: b.w + 48, h: b.h + 80 });
+    // 文件的名稱在頁面上面，要包進來，才不會和區塊的標題疊在一起
+    const names = Math.min(13 / cam.z, 120) * 1.8 + 30 / cam.z;
+    const withName = (i: BoxItem): Rect => {
+      const r = rectOf(i);
+      return i.type === "doc" && !isCollapsed(i) ? { ...r, y: r.y - names, h: r.h + names } : r;
+    };
+    const picked = boxes.filter((i) => all.has(i.id));
+    const b = bounds(picked.map(withName));
+    if (!b) return;
+    // 文件很大，常在縮小時包：四周至少留畫面上的 16px，不然外框貼著紙看不出來
+    const pad = picked.some((i) => i.type === "doc") ? Math.max(24, 16 / cam.z) : 24;
+    addSection({ x: b.x - pad, y: b.y - 56, w: b.w + 2 * pad, h: b.h + 56 + pad });
   };
 
   // ---------- 心智圖 ----------
@@ -533,6 +659,65 @@ export function Canvas() {
     return null;
   };
 
+  // 卡片拖到文件上（設計圖 49c）：停一下才出現插入線，免得只是要移動卡片
+  const dwell = useRef<{ id: string; since: number; x: number; y: number; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const clearDwell = () => {
+    clearTimeout(dwell.current?.timer);
+    dwell.current = null;
+  };
+  useEffect(() => clearDwell, []);
+  /** 放在這份文件第幾章的第幾個區塊前面 */
+  const dropInDoc = (id: string, x: number, y: number): DocDrop | null => {
+    const view = rootRef.current?.querySelector<HTMLElement>(`[data-doc="${id}"]`);
+    const inside = (r: DOMRect, px: number, py: number) => px >= r.left && px <= r.right && py >= r.top && py <= r.bottom;
+    const paper = [...(view?.querySelectorAll<HTMLElement>(".doc-paper") ?? [])].find((p) => inside(p.getBoundingClientRect(), x, y));
+    const chapter = Number(paper?.dataset.chapterIndex ?? -1);
+    const section = view?.querySelectorAll<HTMLElement>(".doc-body > section")[chapter];
+    if (!paper || !section) return null;
+    const page = paper.getBoundingClientRect();
+    // 這一頁上的段落；一段跨頁時只看在這一頁的部分
+    const blocks = [...section.children].flatMap((el, i) => {
+      const r = [...el.getClientRects()].find((r) => inside(page, (r.left + r.right) / 2, (r.top + r.bottom) / 2));
+      return r ? [{ i, r }] : [];
+    });
+    if (!blocks.length) return null;
+    const below = blocks.findIndex(({ r }) => y < (r.top + r.bottom) / 2);
+    let k = below < 0 ? blocks.length : below;
+    // 章名前面不能放：那裡是上一章的最後
+    if (chapter > 0 && blocks[0].i === 0 && k === 0) k = 1;
+    const above = blocks[k - 1];
+    const next = blocks[k];
+    const line = !above ? next.r.top - 3 : !next ? above.r.bottom + 3 : (above.r.bottom + next.r.top) / 2;
+    const { left, width } = blocks[0].r;
+    return { id, chapter, index: next ? next.i : above.i + 1, line: { x: left, w: width, y: line } };
+  };
+  /** 游標下最上面的是文件，而且停得夠久；show 在剛停夠久、游標又沒動的時候叫 */
+  const docUnder = (e: { clientX: number; clientY: number }, skip: string[], show: (d: DocDrop | null) => void): DocDrop | null => {
+    const p = worldPoint(e);
+    let hit: BoxItem | null = null;
+    for (let i = boxes.length - 1; i >= 0 && !hit; i--) if (!skip.includes(boxes[i].id) && hits(rectOf(boxes[i]), p)) hit = boxes[i];
+    if (hit?.type !== "doc" || isCollapsed(hit) || !onCanvasAt(e)) {
+      clearDwell();
+      return null;
+    }
+    const id = hit.id;
+    if (dwell.current?.id !== id) {
+      clearDwell();
+      const d = { id, since: Date.now(), x: e.clientX, y: e.clientY, timer: setTimeout(() => dwell.current === d && show(dropInDoc(id, d.x, d.y)), DWELL) };
+      dwell.current = d;
+    }
+    dwell.current.x = e.clientX;
+    dwell.current.y = e.clientY;
+    return Date.now() - dwell.current.since >= DWELL ? dropInDoc(id, e.clientX, e.clientY) : null;
+  };
+  const putInDoc = (cardIds: string[], d: DocDrop) => {
+    const doc = items[d.id];
+    if (doc?.type !== "doc") return;
+    store.undo.stopCapturing();
+    Docs.insertCards(store, doc.docId, d.chapter, d.index, [...new Set(cardIds)]);
+    store.undo.stopCapturing();
+  };
+
   const putIn = (cardIds: string[], drop: DbDrop, from?: string[]) => {
     store.undo.stopCapturing();
     const r = D.putInDb(store, boardId, cardIds, drop, from);
@@ -548,7 +733,7 @@ export function Canvas() {
 
   const anchorRow = useRef<string | null>(null);
   const onInnerDown: DbHost["innerDown"] = (e, dbId, id, click) => {
-    if (e.button !== 0 || space || tool === "section") return; // 交給畫布
+    if (e.button !== 0 || space || drawable(tool)) return; // 交給畫布
     e.stopPropagation();
     capture(e);
     (document.activeElement as HTMLElement | null)?.blur?.();
@@ -582,6 +767,7 @@ export function Canvas() {
       moved: false,
       click: extend ? undefined : (click ?? (() => setSelection(new Set([id])))),
       drop: null,
+      doc: null,
       target: null,
     });
   };
@@ -599,6 +785,7 @@ export function Canvas() {
   const dropInner = (e: React.PointerEvent, d: Drag & { kind: "inner" }) => {
     if (!d.moved) return d.click?.();
     if (!onCanvasAt(e)) return;
+    if (d.doc) return putInDoc(d.ids.map(cardIdOf), d.doc);
     const drop = dbUnder(e, d.ids);
     if (drop) return putIn(d.ids.map(cardIdOf), drop, d.ids);
     const p = worldPoint(e);
@@ -631,8 +818,21 @@ export function Canvas() {
     });
   };
 
+  /** 移除文件會連內容一起刪除：寫過東西就先問 */
+  const confirmDocs = async (ids: string[]): Promise<boolean> => {
+    const docs = ids.flatMap((id) => (items[id]?.type === "doc" ? [items[id].docId] : [])).filter((d) => Docs.wordCount(store, d));
+    if (!docs.length) return true;
+    const n = docs.reduce((sum, d) => sum + Docs.wordCount(store, d), 0).toLocaleString();
+    return app.confirm({
+      title: docs.length === 1 ? `移除「${snap.docs[docs[0]]?.name || "未命名文件"}」？` : `移除 ${docs.length} 份文件？`,
+      body: `裡面的 ${n} 字會一起刪除。`,
+      confirmLabel: "移除",
+      danger: true,
+    });
+  };
+
   const removeIds = async (ids: string[], withCards = false) => {
-    if (!ids.length || !(await confirmDbs(ids, withCards))) return;
+    if (!ids.length || !(await confirmDbs(ids, withCards)) || !(await confirmDocs(ids))) return;
     store.undo.stopCapturing();
     store.transact(() => {
       ids.filter((id) => items[id]?.type === "database").forEach((id) => D.removeDatabase(store, boardId, id, orderIn(id), withCards));
@@ -673,24 +873,7 @@ export function Canvas() {
     const box = boxOf(id);
     const root = box && dbEl(box);
     if (!root) return;
-    const lanes = [...root.querySelectorAll<HTMLElement>("[data-lane]")].map((l) => [...l.querySelectorAll<HTMLElement>("[data-item]")].map((r) => r.dataset.item!));
-    if (!lanes.length) lanes.push(shownIn(box)); // 日曆沒有分段
-    const { kind } = root.dataset;
-    const board = kind === "board";
-    const c = lanes.findIndex((l) => l.includes(id));
-    if (c < 0) return;
-    const step = key === "ArrowDown" || key === "ArrowRight" ? 1 : -1;
-    let to: string | undefined;
-    const vertical = key === "ArrowUp" || key === "ArrowDown";
-    if (vertical || kind === "gallery" || kind === "calendar") {
-      const list = board ? lanes[c] : lanes.flat();
-      to = list[list.indexOf(id) + step * (vertical && kind === "gallery" ? 3 : 1)];
-    } else if (board) {
-      let k = c + step;
-      while (lanes[k] && !lanes[k].length) k += step;
-      const list = lanes[k];
-      to = list?.[Math.min(lanes[c].indexOf(id), list.length - 1)];
-    }
+    const to = nextRow(root, id, key);
     if (!to) return;
     anchorRow.current = to;
     setSelection(new Set([to]));
@@ -699,7 +882,7 @@ export function Canvas() {
   const startDraw = (e: React.PointerEvent) => {
     const p = worldPoint(e);
     setSelection(new Set());
-    setDrag({ kind: "draw", start: p, now: p });
+    if (drawable(tool)) setDrag({ kind: "draw", tool, start: p, now: p });
   };
 
   const onBackgroundDown = (e: React.PointerEvent) => {
@@ -712,7 +895,7 @@ export function Canvas() {
       return;
     }
     if (e.button !== 0) return;
-    if (tool === "section") return startDraw(e);
+    if (drawable(tool)) return startDraw(e);
     if (tool !== "select") {
       place(tool, worldPoint(e));
       placed.current = true;
@@ -761,12 +944,21 @@ export function Canvas() {
     return boxes.filter((b) => !exclude.has(b.id)).map(rectOf).filter((r) => intersects(view, r));
   };
 
+  /** 文件每一章的頁數、子章節從第幾頁開始（畫面上量到的） */
+  const layoutOf = (id: string): Row[] => JSON.parse(rootRef.current?.querySelector<HTMLElement>(`[data-doc="${id}"]`)?.dataset.layout ?? "[]");
+
   const onItemDown = (e: React.PointerEvent, id: string) => {
     if (e.button === 1 || space) return onBackgroundDown(e);
-    if (e.button !== 0 || editing === id) return;
+    if (e.button !== 0) return;
+    if (editing === id) {
+      // 編輯中抓文件、章節的名稱：先離開編輯再拖
+      if (!(e.target instanceof Element && e.target.closest(".doc-name, .doc-chapter-name"))) return;
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      setEditing(null);
+    }
     e.stopPropagation();
     capture(e);
-    if (tool === "section") {
+    if (drawable(tool)) {
       (document.activeElement as HTMLElement | null)?.blur?.();
       setEditing(null);
       return startDraw(e);
@@ -786,9 +978,28 @@ export function Canvas() {
       setEditing(null);
     }
     const moving = [...sel].filter((i) => items[i] && isBox(items[i]));
-    if (!moving.length || !sel.has(id)) return;
+    if (!moving.length || !sel.has(id) || store.readOnly) return;
     store.undo.stopCapturing();
     A.bringToFront(store, boardId, moving);
+    // 文件有好幾章時，拖一章是調換順序；拖名稱才是移動整份
+    const it = items[id];
+    const paper = e.target instanceof Element ? e.target.closest(".doc-view") : null;
+    const count = paper && it.type === "doc" && moving.length === 1 ? (Docs.docBody(store, it.docId)?.length ?? 1) : 1;
+    const rowAt = (p: Point) => Math.floor((p.y - rectOf(it as BoxItem).y + ROW_GAP - 1) / (pageBox(toPage(snap.docs[(it as DocItem).docId]?.page)).h + ROW_GAP));
+    if (paper && it.type === "doc" && moving.length === 1) {
+      // 拖子章節的頁或名稱
+      const p = worldPoint(e);
+      const ch = rowAt(p);
+      const row = layoutOf(id)[ch];
+      const page = Math.floor((p.x - rectOf(it).x) / (pageBox(toPage(snap.docs[it.docId]?.page)).w + PAGE_GAP));
+      const sub = row ? row.subs.filter((n) => n > 0 && n <= page).length - 1 + row.subs.filter((n) => n === 0).length : -1;
+      if (row && sub >= 0 && row.subs[sub] > 0) return setDrag({ kind: "sub", id, ch, sub, start: p, now: p, moved: false, to: null });
+    }
+    if (count > 1 && it.type === "doc") {
+      const p = worldPoint(e);
+      const from = Math.max(0, Math.min(count - 1, rowAt(p)));
+      return setDrag({ kind: "chapter", id, from, to: from, count, start: p, moved: false });
+    }
     // 心智圖的下層不能自己擺位置：只拖一個是搬移分支，多選時跟著中心主題走
     const detach = moving.length === 1 && isMindChild(id) ? id : null;
     const free = moving.filter((i) => !isMindChild(i));
@@ -807,6 +1018,7 @@ export function Canvas() {
       base,
       others,
       guides: [],
+      cell: !e.shiftKey && items[id].type === "table" && selection.size === 1 && selection.has(id),
       link: e.shiftKey ? null : linkAt(e.target),
       held,
       home: sectionAt(held.rect, id, ids),
@@ -816,13 +1028,14 @@ export function Canvas() {
       target: null,
       cards: moving.every((i) => items[i].type === "card") ? moving : [],
       drop: null,
+      doc: null,
     });
   };
 
   const onResizeDown = (e: React.PointerEvent, id: string, corner: Corner) => {
     e.stopPropagation();
     const it = items[id];
-    if (!it || !isBox(it)) return;
+    if (!it || !isBox(it) || store.readOnly) return;
     capture(e);
     const rect = rectOf(it);
     setDrag({ kind: "resize", id, corner, start: worldPoint(e), rect, cur: rect, others: snapTargets(new Set([id])), guides: [] });
@@ -830,6 +1043,7 @@ export function Canvas() {
 
   const onConnectDown = (e: React.PointerEvent, id: string, side: Side) => {
     e.stopPropagation();
+    if (store.readOnly) return;
     capture(e);
     const p = worldPoint(e);
     setDrag({ kind: "connect", from: id, fromSide: side, start: p, now: p });
@@ -837,6 +1051,7 @@ export function Canvas() {
 
   const onEdgeEndDown = (e: React.PointerEvent, ed: EdgeItem, end: EdgeEnd) => {
     e.stopPropagation();
+    if (store.readOnly) return;
     if (e.button !== 0) return;
     capture(e);
     const p = worldPoint(e);
@@ -856,11 +1071,33 @@ export function Canvas() {
       const moved = d.moved || Math.hypot(now.x - d.start.x, now.y - d.start.y) > 4;
       const ok = moved && onCanvasAt(e);
       const drop = ok ? dbUnder(e, d.ids) : null;
-      setDrag({ ...d, now, moved, drop, target: ok && !drop ? innerTarget(d.ids, worldPoint(e)) : null });
+      const doc = ok && !drop ? docUnder(e, [], (doc) => setDrag((x) => (x?.kind === "inner" ? { ...x, doc, target: null } : x))) : null;
+      if (!ok) clearDwell();
+      setDrag({ ...d, now, moved, drop, doc, target: ok && !drop && !doc ? innerTarget(d.ids, worldPoint(e)) : null });
       return;
     }
     const p = worldPoint(e);
-    if (d.kind === "marquee") {
+    if (d.kind === "sub") {
+      const it = items[d.id];
+      const rows = layoutOf(d.id);
+      if (it?.type !== "doc" || !rows.length) return;
+      const { w, h } = pageBox(toPage(snap.docs[it.docId]?.page));
+      const r = rectOf(it);
+      const ch = Math.max(0, Math.min(rows.length - 1, Math.floor((p.y - r.y + ROW_GAP / 2) / (h + ROW_GAP))));
+      // 可以放的地方：每個子章節前面、這一章的最後；挑最近的
+      const spots = subSpots(rows[ch]);
+      const x = (p.x - r.x + PAGE_GAP / 2) / (w + PAGE_GAP);
+      const at = spots.reduce((best, n, i) => (Math.abs(n - x) < Math.abs(spots[best] - x) ? i : best), 0);
+      // 拖到文件外面放開：不動
+      const out = p.x < r.x - w / 2 || p.x > r.x + r.w + w || p.y < r.y - ROW_GAP || p.y > r.y + r.h + ROW_GAP;
+      setDrag({ ...d, now: p, to: out ? null : { ch, at }, moved: d.moved || Math.hypot(p.x - d.start.x, p.y - d.start.y) * cam.z > 3 });
+    } else if (d.kind === "chapter") {
+      const it = items[d.id];
+      if (it?.type !== "doc") return;
+      const row = pageBox(toPage(snap.docs[it.docId]?.page)).h + ROW_GAP;
+      const to = Math.max(0, Math.min(d.count, Math.round((p.y - rectOf(it).y) / row)));
+      setDrag({ ...d, to, moved: d.moved || Math.hypot(p.x - d.start.x, p.y - d.start.y) * cam.z > 3 });
+    } else if (d.kind === "marquee") {
       const r = rectFrom(d.start, p);
       const sel = new Set(d.base);
       for (const b of boxes) {
@@ -876,8 +1113,9 @@ export function Canvas() {
       let guides: Guide[] = [];
       // 按住 ⌘／Ctrl 暫時不吸附
       const drop = moved && d.cards.length ? dbUnder(e, d.ids) : null;
-      const target = moved && !drop && d.canAttach ? mindTarget(mind, spots, p, d.ids) : null;
-      if (moved && !d.detach && !target && !drop && !(e.metaKey || e.ctrlKey)) {
+      const doc = moved && !drop && d.cards.length ? docUnder(e, d.ids, (doc) => setDrag((x) => (x?.kind === "move" ? { ...x, doc, target: null, into: null, guides: [] } : x))) : null;
+      const target = moved && !drop && !doc && d.canAttach ? mindTarget(mind, spots, p, d.ids) : null;
+      if (moved && !d.detach && !target && !drop && !doc && !(e.metaKey || e.ctrlKey)) {
         const s = snapMove({ ...d.base, x: d.base.x + dx, y: d.base.y + dy }, d.others, { zoom: cam.z });
         dx += s.dx;
         dy += s.dy;
@@ -885,15 +1123,16 @@ export function Canvas() {
       }
       const at = moved ? sectionAt({ ...d.held.rect, x: d.held.rect.x + dx, y: d.held.rect.y + dy }, d.held.id, d.ids) : d.home;
       const home = at === d.home ? d.home : null;
-      setDrag({ ...d, dx, dy, moved, guides, home, into: target || drop || d.detach || at === home ? null : at, target, drop });
+      setDrag({ ...d, dx, dy, moved, guides, home, into: target || drop || doc || d.detach || at === home ? null : at, target, drop, doc });
     } else if (d.kind === "resize") {
       const it = items[d.id];
       // 摺疊的卡片、子白板只能改寬度
       const flat = it && isBox(it) && fixedHeight(it);
-      const raw = resized(d.rect, d.corner, p.x - d.start.x, flat ? 0 : p.y - d.start.y);
+      const minW = it?.type === "table" ? it.cols.length * T.MIN_COL : MIN_W;
+      const raw = resized(d.rect, d.corner, p.x - d.start.x, flat ? 0 : p.y - d.start.y, minW);
       if (e.metaKey || e.ctrlKey) setDrag({ ...d, cur: raw, guides: [] });
       else {
-        const s = snapResize(raw, d.corner, d.others, { zoom: cam.z, minW: MIN_W, minH: MIN_H });
+        const s = snapResize(raw, d.corner, d.others, { zoom: cam.z, minW, minH: MIN_H });
         const cur = flat ? { ...s.rect, y: d.rect.y, h: d.rect.h } : s.rect;
         setDrag({ ...d, cur, guides: flat ? s.guides.filter((g) => g.kind === "measure" || g.a.x === g.b.x) : s.guides });
       }
@@ -905,15 +1144,35 @@ export function Canvas() {
   const onUp = (e: React.PointerEvent) => {
     const d = dragRef.current;
     setDrag(null);
+    clearDwell();
     if (!d) return;
     if (d.kind === "draw") {
       const now = worldPoint(e);
       setTool("select");
-      if (Math.hypot(now.x - d.start.x, now.y - d.start.y) * cam.z < 4) place("section", d.start);
-      else addSection(drawnSection(d.start, now));
+      if (Math.hypot(now.x - d.start.x, now.y - d.start.y) * cam.z < 4) place(d.tool, d.start);
+      else addSection(drawnRect(d.start, now));
     } else if (d.kind === "move" && !d.moved && d.link) app.openLink(d.link);
-    else if (d.kind === "inner") dropInner(e, d);
+    else if (d.kind === "sub") {
+      const doc = items[d.id];
+      if (d.moved && d.to && doc?.type === "doc") {
+        store.undo.stopCapturing();
+        Docs.moveSubchapter(store, doc.docId, d.ch, d.sub, d.to.ch, d.to.at);
+        store.undo.stopCapturing();
+      }
+    } else if (d.kind === "chapter") {
+      const doc = items[d.id];
+      if (d.moved && doc?.type === "doc") {
+        store.undo.stopCapturing();
+        Docs.moveChapter(store, doc.docId, d.from, d.to);
+        store.undo.stopCapturing();
+      }
+    } else if (d.kind === "move" && !d.moved && d.cell) {
+      // 選取的表格再點一下：當成雙擊那一格
+      const el = document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-cell]");
+      el?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: e.clientX, clientY: e.clientY }));
+    } else if (d.kind === "inner") dropInner(e, d);
     else if (d.kind === "move" && d.moved && d.drop) putIn(d.cards.map(cardIdOf), d.drop);
+    else if (d.kind === "move" && d.moved && d.doc) putInDoc(Docs.readingOrder(d.cards, (id) => rectOf(items[id] as BoxItem)).map(cardIdOf), d.doc);
     else if (d.kind === "move" && d.moved && d.target) {
       store.undo.stopCapturing();
       A.attachMind(store, boardId, d.held.id, d.target);
@@ -936,7 +1195,14 @@ export function Canvas() {
     } else if (d.kind === "resize") {
       const it = items[d.id];
       const { cur, rect } = d;
-      if (it && isBox(it) && (cur.x !== rect.x || cur.y !== rect.y || cur.w !== rect.w || cur.h !== rect.h)) {
+      if (it?.type === "table") {
+        if (cur.w === rect.w) return;
+        const ws = T.scaleCols(it.cols, cur.w);
+        const left = d.corner === "nw" || d.corner === "sw";
+        store.undo.stopCapturing();
+        T.setColWidths(store, boardId, it.id, Object.fromEntries(it.cols.map((c, i) => [c.id, ws[i]])), left ? rect.x + rect.w - ws.reduce((a, b) => a + b, 0) : undefined);
+        store.undo.stopCapturing();
+      } else if (it && isBox(it) && (cur.x !== rect.x || cur.y !== rect.y || cur.w !== rect.w || cur.h !== rect.h)) {
         A.updateItem(store, boardId, d.id, fixedHeight(it) ? { x: cur.x, w: cur.w } : cur);
         store.undo.stopCapturing();
       }
@@ -973,10 +1239,13 @@ export function Canvas() {
   const onContextMenu = (e: React.MouseEvent) => {
     const t = e.target as HTMLElement;
     // 正在輸入時保留瀏覽器自己的選單（拼字、貼上）
-    if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable) return;
+    // 文件紙上沒有字的地方不算
+    if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || (t.isContentEditable && !t.matches(".doc-body, .doc-body > section"))) return;
     e.preventDefault();
     if (dragRef.current) return;
-    const hit = topBoxAt(worldPoint(e));
+    // 文件的名稱在框的外面
+    const name = t.closest<HTMLElement>(".doc-name")?.dataset.itemName;
+    const hit = (name && byId(name)) || topBoxAt(worldPoint(e));
     if (!hit) return setCtx(null);
     if (!selection.has(hit.id)) setSelection(new Set([hit.id]));
     setEditing(null);
@@ -1016,6 +1285,7 @@ export function Canvas() {
   // ---------- 拖放（卡片庫、白板列表） ----------
   /** 一次放好幾張卡片；at 是第一張的左上角，沒給就放在畫面正中央 */
   const placeCards = (ids: string[], at?: Point) => {
+    if (store.readOnly) return;
     const { w, h } = viewSize();
     const c = toWorld(camRef.current, { x: w / 2, y: h / 2 });
     const fresh = ids.filter((id) => !A.findOnCanvas(store, boardId, id));
@@ -1029,18 +1299,26 @@ export function Canvas() {
   placeCardsRef.current = placeCards;
 
   const onDragOver = (e: React.DragEvent) => {
+    if (store.readOnly) return;
     const card = e.dataTransfer.types.includes(CARD_DRAG);
     if (card || e.dataTransfer.types.includes(BOARD_DRAG)) {
       e.preventDefault();
       e.dataTransfer.dropEffect = "copy";
-      setDropHint({ p: screenPoint(e), icon: card ? "card" : "board", many: e.dataTransfer.types.includes(CARDS_DRAG), drop: card ? dbUnder(e, []) : null });
+      const drop = card ? dbUnder(e, []) : null;
+      setDropHint({ p: screenPoint(e), icon: card ? "card" : "board", many: e.dataTransfer.types.includes(CARDS_DRAG), drop, doc: card && !drop ? docUnder(e, [], (doc) => setDropHint((x) => x && { ...x, doc })) : null });
     }
   };
   const onDragLeave = (e: React.DragEvent) => {
-    if (!rootRef.current?.contains(e.relatedTarget as Node)) setDropHint(null);
+    if (!rootRef.current?.contains(e.relatedTarget as Node)) {
+      setDropHint(null);
+      clearDwell();
+    }
   };
   const onDrop = (e: React.DragEvent) => {
+    const toDoc = dropHint?.doc ?? null;
     setDropHint(null);
+    clearDwell();
+    if (store.readOnly) return;
     const p = worldPoint(e);
     const cardId = e.dataTransfer.getData(CARD_DRAG);
     const sub = e.dataTransfer.getData(BOARD_DRAG);
@@ -1049,6 +1327,9 @@ export function Canvas() {
     if (into) {
       e.preventDefault();
       putIn(cardId.split(","), into);
+    } else if (cardId && toDoc) {
+      e.preventDefault();
+      putInDoc(cardId.split(","), toDoc);
     } else if (cardId.includes(",")) {
       e.preventDefault();
       placeCards(cardId.split(","), { x: p.x - DEFAULT_SIZE.card.w / 2, y: p.y - 30 });
@@ -1080,14 +1361,22 @@ export function Canvas() {
       const mod = e.metaKey || e.ctrlKey;
       if (e.key === "Escape" && dragRef.current?.kind === "reconnect") return setDrag(null); // 取消改接，連線維持選取
       if (e.key === "Escape" && dragRef.current?.kind === "move" && dragRef.current.detach) return setDrag(null);
-      if (e.key === "Escape" && (dragRef.current?.kind === "inner" || (dragRef.current?.kind === "move" && dragRef.current.drop))) return setDrag(null);
+      if (e.key === "Escape" && (dragRef.current?.kind === "inner" || (dragRef.current?.kind === "move" && (dragRef.current.drop || dragRef.current.doc)))) {
+        clearDwell();
+        return setDrag(null);
+      }
+      if (e.key === "Escape" && (dragRef.current?.kind === "sub" || dragRef.current?.kind === "chapter")) return setDrag(null);
       if (e.key === "Escape" && dragRef.current?.kind === "draw") {
         setTool("select");
         return setDrag(null);
       }
       if (mod && (e.key.toLowerCase() === "z" || e.key.toLowerCase() === "y")) return; // 復原在 App 處理
       if (typing(e.target)) {
-        if (e.key === "Escape") (e.target as HTMLElement).blur();
+        if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229) {
+          (e.target as HTMLElement).blur();
+          // 卡片、文件打字中：離開編輯，才可以接著拖
+          if ((e.target as HTMLElement).closest(".ProseMirror")?.closest(".item-doc, .item-card")) setEditing(null);
+        }
         return;
       }
       if (e.key === " " && !e.repeat) {
@@ -1100,10 +1389,13 @@ export function Canvas() {
         setEditing(null);
         setTool("select");
       } else if (e.key === "Delete" || e.key === "Backspace") {
-        if (selection.size) removeSelected();
+        if (selection.size && !store.readOnly) removeSelected();
       } else if (innerPicked && !mod && e.key.startsWith("Arrow")) {
         e.preventDefault();
         moveInner(e.key);
+      } else if (e.key === "Enter" && !mod && !e.shiftKey && single && (items[single]?.type === "table" || items[single]?.type === "doc") && !store.readOnly) {
+        e.preventDefault();
+        setEditing(single);
       } else if (mod && e.key === "Enter") {
         const only = selection.size === 1 ? (items[[...selection][0]] ?? foreign.get([...selection][0])) : null;
         if (only?.type === "card") {
@@ -1124,8 +1416,18 @@ export function Canvas() {
         const box = items[innerBox.current ?? ""];
         if (box && isBox(box)) picked.push(...[...foreign.values()].filter((r) => sel.has(r.id)).map((r) => ({ ...r, x: rectOf(box).x, y: rectOf(box).y })));
         if (picked.length) clipboard = { sourceBoard: boardId, items: picked };
+      } else if (mod && e.key.toLowerCase() === "x") {
+        // 只有文件可以剪下：貼到別的白板還是同一份
+        const picked = [...selection].map((id) => items[id]);
+        if (store.readOnly || !picked.length || picked.some((i) => i?.type !== "doc")) return;
+        e.preventDefault();
+        clipboard = { sourceBoard: boardId, items: picked };
+        store.undo.stopCapturing();
+        A.removeItems(store, boardId, picked.map((i) => i.id), true);
+        store.undo.stopCapturing();
+        setSelection(new Set());
       } else if (mod && e.key.toLowerCase() === "v") {
-        if (!clipboard) return;
+        if (!clipboard || store.readOnly) return;
         e.preventDefault();
         store.undo.stopCapturing();
         let dx = 24;
@@ -1167,8 +1469,8 @@ export function Canvas() {
       } else if (e.shiftKey && e.code === "Digit1") {
         fitAll();
       } else if (!mod && !e.altKey) {
-        const t = ({ v: "select", c: "card", t: "text", s: "section", m: "node", b: "board", d: "database" } as const)[e.key.toLowerCase()];
-        if (t) setTool(t);
+        const t = ({ v: "select", c: "card", t: "text", s: "section", m: "node", b: "board", d: "database", g: "table", w: "doc" } as const)[e.key.toLowerCase()];
+        if (t && !store.readOnly) setTool(t);
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -1187,7 +1489,7 @@ export function Canvas() {
   useEffect(() => {
     const id = selection.size === 1 ? [...selection][0] : null;
     const spot = id ? spots.get(id) : undefined;
-    if (!id || !spot || editing || app.focusCard) return;
+    if (!id || !spot || editing || app.focusCard || store.readOnly) return;
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || dragRef.current) return;
@@ -1252,7 +1554,7 @@ export function Canvas() {
   const mindDrop =
     drag?.kind === "move" || drag?.kind === "inner"
       ? drag.target
-      : dropHint?.icon === "card" && !dropHint.many && !dropHint.drop
+      : dropHint?.icon === "card" && !dropHint.many && !dropHint.drop && !dropHint.doc
         ? mindTarget(mind, spots, toWorld(cam, dropHint.p))
         : null;
   const mindLine = (id: string): string | null => {
@@ -1307,9 +1609,10 @@ export function Canvas() {
   // 接到資料庫裡面卡片的線要畫在資料庫上面，不然會被蓋住
   const overDb = (ed: EdgeItem) => [ed.from, ed.to].some((id) => innerRects[dbOf(items, items[id])?.id ?? ""]?.[id]);
   const dropLine = host.drop?.line;
-  const canvasBox = dropLine || drag?.kind === "inner" ? rootRef.current?.getBoundingClientRect() : undefined;
+  const docLine = (drag?.kind === "inner" || drag?.kind === "move" ? drag.doc : dropHint?.doc)?.line;
+  const canvasBox = dropLine || docLine || drag?.kind === "inner" ? rootRef.current?.getBoundingClientRect() : undefined;
   const single = selection.size === 1 ? [...selection][0] : null;
-  const drawn = drag?.kind === "draw" ? drawnSection(drag.start, drag.now) : null;
+  const drawn = drag?.kind === "draw" ? drawnRect(drag.start, drag.now) : null;
   const marquee = drag?.kind === "marquee" ? rectFrom(drag.start, drag.now) : null;
 
   const drawEdge = (ed: EdgeItem) => {
@@ -1337,7 +1640,7 @@ export function Canvas() {
           }}
           onDoubleClick={(e) => {
             e.stopPropagation();
-            setEditing(ed.id);
+            if (!store.readOnly) setEditing(ed.id);
           }}
           onContextMenu={(e) => {
             e.preventDefault();
@@ -1368,11 +1671,25 @@ export function Canvas() {
       className="canvas"
       style={{ cursor }}
       onPointerDown={onBackgroundDown}
+      onScroll={(e) => {
+        // 打字打到畫面外，瀏覽器會把畫布整個捲走：改成移動鏡頭，游標一樣留在畫面裡
+        const el = e.currentTarget;
+        const { scrollLeft: dx, scrollTop: dy } = el;
+        if (e.target !== el || (!dx && !dy)) return;
+        el.scrollTo(0, 0);
+        setCam((c) => ({ ...c, x: c.x - dx, y: c.y - dy }));
+      }}
       onMouseDown={(e) => {
         // 剛放好的物件正在等著打字，不要讓滑鼠按下把焦點搶走
         if (placed.current) e.preventDefault();
         placed.current = false;
       }}
+      onPointerMoveCapture={(e) => {
+        if (!sync) return;
+        const p = worldPoint(e);
+        sync.setPresence({ ptr: { x: Math.round(p.x), y: Math.round(p.y) } });
+      }}
+      onPointerLeave={() => sync?.setPresence({ ptr: null })}
       onPointerMove={onMove}
       onPointerUp={onUp}
       onPointerCancel={() => setDrag(null)}
@@ -1413,7 +1730,7 @@ export function Canvas() {
               }}
               onDoubleClick={(e) => {
                 e.stopPropagation();
-                setEditing(ed.id);
+                if (!store.readOnly) setEditing(ed.id);
               }}
             >
               {editing === ed.id ? (
@@ -1438,10 +1755,12 @@ export function Canvas() {
             rect={rectOf(it)}
             z={it.type === "section" ? i - sectionCount : it.z}
             into={(drag?.kind === "move" && drag.into === it.id) || host.drop?.dbId === it.id}
-            autoHeight={it.h === null && !isCollapsed(it) && !(drag?.kind === "resize" && drag.id === it.id)}
+            autoHeight={it.h === null && !isCollapsed(it) && (it.type === "table" || !(drag?.kind === "resize" && drag.id === it.id))}
             selected={selection.has(it.id)}
             single={single === it.id}
             editing={editing === it.id}
+            watched={(it.type === "card" && watched.has(it.cardId)) || (it.type === "doc" && watched.has(it.docId)) || watched.has(it.id)}
+            watchedCells={it.type === "table" ? [...watched].filter((k) => k.startsWith(`${it.id}/`)).join() : undefined}
             flash={flash === it.id}
             lod={lod}
             anchor={anchorOf(it.id)}
@@ -1460,12 +1779,27 @@ export function Canvas() {
           />
         ))}
         </DbHostCtx.Provider>
+        {drag?.kind === "chapter" && drag.moved && <ChapterDrag drag={drag} item={byId(drag.id)} rectOf={rectOf} page={toPage(snap.docs[(items[drag.id] as DocItem).docId]?.page)} />}
+        {drag?.kind === "sub" && drag.moved && byId(drag.id)?.type === "doc" && (
+          <SubDrag drag={drag} rect={rectOf(byId(drag.id)!)} rows={layoutOf(drag.id)} page={toPage(snap.docs[(items[drag.id] as DocItem).docId]?.page)} />
+        )}
         {edges.some(overDb) && (
           <svg className="edges" style={{ zIndex: 1e6 }}>
             {edges.filter(overDb).map(drawEdge)}
           </svg>
         )}
       </div>
+      {sync && (
+        <RemoteLayer
+          sync={sync}
+          boardId={boardId}
+          cam={cam}
+          rect={(id) => {
+            const it = byId(id);
+            return it && rectOf(it);
+          }}
+        />
+      )}
       {/* 框選的框畫在 .world 外面、用整數像素：畫在縮放過的 .world 裡，WebKit 放開後會留下沒擦掉的線 */}
       {marquee && (
         <div
@@ -1481,6 +1815,7 @@ export function Canvas() {
       {dropLine && canvasBox && (
         <div className="db-line" style={{ left: dropLine.x - canvasBox.left, top: dropLine.y - canvasBox.top, width: dropLine.w, height: dropLine.h }} />
       )}
+      {docLine && canvasBox && <div className="db-line doc-line" style={{ left: docLine.x - canvasBox.left, top: docLine.y - canvasBox.top - 1.5, width: docLine.w, height: 3 }} />}
       {drag?.kind === "inner" && drag.moved && canvasBox && (
         <div className="db-ghost" style={{ left: drag.now.x - canvasBox.left, top: drag.now.y - canvasBox.top }}>
           <span>{snap.cards[cardIdOf(drag.ids[0])]?.name || "未命名卡片"}</span>
@@ -1519,7 +1854,7 @@ export function Canvas() {
         );
       })}
       <div className="canvas-ui" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
-        {selection.size > 0 && !innerPicked ? <FloatingBar /> : <Toolbar />}
+        {store.readOnly ? null : selection.size > 0 && !innerPicked ? <FloatingBar /> : <Toolbar />}
         <div className="zoom float">
           <Tip label="縮小">
             <button className="icon-btn" onClick={() => zoomAt({ x: viewSize().w / 2, y: viewSize().h / 2 }, cam.z / 1.25)}>
@@ -1552,7 +1887,7 @@ export function Canvas() {
           />
         </Pop>
       )}
-      {ctx && selection.size > 0 && !innerPicked && (
+      {ctx && selection.size > 0 && !innerPicked && !store.readOnly && (
         <ContextMenu
           x={ctx.x}
           y={ctx.y}
@@ -1568,6 +1903,7 @@ export function Canvas() {
             rename: (id) => setEditing(id),
             remove: removeSelected,
             wrap: wrapSelected,
+            writeUp: Docs.canWriteUp([...selection].map((id) => items[id]).filter((i): i is BoxItem => !!i && isBox(i))) ? writeUp : undefined,
             isFixed: isMindChild,
             toCard: (id) => {
               store.undo.stopCapturing();
@@ -1609,5 +1945,56 @@ function EdgeLabelInput({ value, onDone }: { value: string; onDone(v: string): v
         onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && e.currentTarget.blur()}
       />
     </span>
+  );
+}
+
+/** 拖文件的一章：這一列變淡，藍線是放開後的位置 */
+function ChapterDrag({ drag, item, rectOf, page }: { drag: { from: number; to: number }; item: BoxItem | null; rectOf(it: BoxItem): Rect; page: PageSetup }) {
+  if (!item) return null;
+  const r = rectOf(item);
+  const row = pageBox(page).h + ROW_GAP;
+  const stay = drag.to === drag.from || drag.to === drag.from + 1;
+  return (
+    <>
+      <div className="chapter-dim" style={{ left: r.x, top: r.y + drag.from * row, width: r.w, height: row - ROW_GAP }} />
+      {!stay && <div className="chapter-line" style={{ left: r.x, top: r.y + drag.to * row - ROW_GAP / 2, width: r.w }} />}
+    </>
+  );
+}
+
+/** 子章節可以放的地方，用第幾頁表示：每個子章節前面、最後 */
+const subSpots = (row: Row) => [...row.subs, row.pages];
+
+/** 拖文件的子章節（設計圖 56b）：原本的頁變淡，直的藍線是放開後的位置，拿著的第一頁跟著滑鼠 */
+function SubDrag({ drag, rect, rows, page }: { drag: { id: string; ch: number; sub: number; start: Point; now: Point; to: { ch: number; at: number } | null }; rect: Rect; rows: Row[]; page: PageSetup }) {
+  const ghost = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    // 把這個子章節的內容複製到拿著的紙上
+    const section = document.querySelectorAll(`[data-doc="${drag.id}"] .doc-body > section`)[drag.ch];
+    const el = ghost.current;
+    if (!section || !el) return;
+    let n = -1;
+    el.replaceChildren(...[...section.children].filter((c) => (c.tagName === "H2" && n++, n === drag.sub)).slice(0, 40).map((c) => c.cloneNode(true)));
+  }, [drag.id, drag.ch, drag.sub]);
+  const { w, h, m, cw, ch } = pageBox(page);
+  const x = (n: number) => rect.x + n * (w + PAGE_GAP);
+  const y = (n: number) => rect.y + n * (h + ROW_GAP);
+  const row = rows[drag.ch];
+  if (!row) return null;
+  const from = row.subs[drag.sub];
+  const end = row.subs[drag.sub + 1] ?? row.pages;
+  const { to } = drag;
+  const stay = !to || (to.ch === drag.ch && (to.at === drag.sub || to.at === drag.sub + 1));
+  return (
+    <>
+      <div className="chapter-dim" style={{ left: x(from), top: y(drag.ch), width: Math.max(1, end - from) * (w + PAGE_GAP) - PAGE_GAP, height: h }} />
+      {to && !stay && rows[to.ch] && <div className="sub-line" style={{ left: x(subSpots(rows[to.ch])[to.at]) - PAGE_GAP / 2, top: y(to.ch), height: h }} />}
+      <div
+        className="doc-ghost"
+        style={{ left: x(from) + drag.now.x - drag.start.x, top: y(drag.ch) + drag.now.y - drag.start.y, width: w, height: h, "--m": `${m}px` } as React.CSSProperties}
+      >
+        <div ref={ghost} className="md doc-body" style={{ width: cw, height: ch, overflow: "hidden", boxSizing: "content-box" }} />
+      </div>
+    </>
   );
 }

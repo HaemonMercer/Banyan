@@ -1,8 +1,9 @@
 // 所有修改資料的操作。每個操作都是一個 Yjs transaction，可以整筆復原。
 import * as Y from "yjs";
 import { fragmentFromJSON, fragmentFromMarkdown, fragmentToJSON, markdownToJSON, mentionOf, NEW_CARD, writeFragment } from "../editor/markdown";
-import { PROP_KEY, UNTRACKED, type Store } from "./doc";
+import { isLoose, PROP_KEY, UNTRACKED, type Store } from "./doc";
 import { buildMind, kidsOf, HUES, mindRoot, mindTree, type MindPlace } from "./mind";
+import { copyOf } from "./table";
 import { isBox } from "./model";
 import type { BoxItem, CardItem, Color, EdgeItem, Item, MindLayout, MindPalette } from "./model";
 
@@ -191,12 +192,15 @@ export function deleteBoard(s: Store, id: string) {
   s.transact(() => {
     const gone = new Set([id, ...descendantsOf(s, id)]);
     const sources = new Set<string>();
+    const docs: string[] = [];
     gone.forEach((b) => {
       const dbs = itemIdsWhere(s, b, (m) => m.get("type") === "database");
       purgeValues(s, dbs.flatMap((d) => propIdsOf(s, b, d)));
       dbs.forEach((d) => sources.add(d));
+      docs.push(...docIdsOf(s, b, [...(itemsOf(s, b)?.keys() ?? [])]));
       s.boards.delete(b);
     });
+    purgeDocs(s, docs);
     s.boards.forEach((_, bid) => {
       const ids = itemIdsWhere(s, bid, (m) => m.get("type") === "board" && gone.has(m.get("boardId") as string));
       if (ids.length) removeItemsRaw(s, bid, ids);
@@ -267,7 +271,7 @@ export function createNamedCard(s: Store, name: string): string {
   return id;
 }
 
-/** 連到某張卡片的地方：別張卡片的內文，或白板上的文字物件 */
+/** 連到某張卡片的地方：別張卡片的內文，或白板上的文字物件、表格 */
 export interface Backlink {
   /** 卡片 id，或文字物件的 id */
   id: string;
@@ -286,7 +290,15 @@ export function backlinksOf(s: Store, cardId: string): Backlink[] {
     if (text !== null) out.push({ id, boardId, text, updatedAt: (updatedAt as number) ?? 0 });
   };
   s.cards.forEach((m, id) => id !== cardId && add(m.get("body"), id, null, m.get("updatedAt")));
-  s.boards.forEach((b, bid) => itemsOf(s, bid)?.forEach((m, id) => m.get("type") === "text" && add(m.get("doc"), id, bid, b.get("updatedAt"))));
+  s.boards.forEach((b, bid) =>
+    itemsOf(s, bid)?.forEach((m, id) => {
+      if (m.get("type") === "text") add(m.get("doc"), id, bid, b.get("updatedAt"));
+      // 表格：好幾格都連到，只算一個
+      const cells = m.get("type") === "table" ? [...((m.get("cells") as Y.Map<Y.XmlFragment> | undefined)?.values() ?? [])] : [];
+      const cell = cells.find((f) => mentionOf(f, cardId) !== null);
+      if (cell) add(cell, id, bid, b.get("updatedAt"));
+    }),
+  );
   return out.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
@@ -309,6 +321,7 @@ function replaceFragment(frag: Y.XmlFragment, markdown: string) {
 
 /** 編輯器改了內文：只更新最後修改時間，不進復原紀錄（內文的復原由編輯器自己處理） */
 export function touchCard(s: Store, id: string) {
+  if (s.readOnly) return;
   s.doc.transact(() => s.cards.get(id)?.set("updatedAt", now()), UNTRACKED);
 }
 
@@ -367,7 +380,7 @@ export function migrateRichText(s: Store) {
 export function boardsWithCard(s: Store, cardId: string): string[] {
   const out: string[] = [];
   s.boards.forEach((_, bid) => {
-    if (itemIdsWhere(s, bid, (m) => m.get("type") === "card" && m.get("cardId") === cardId).length) out.push(bid);
+    if (!isLoose(bid) && itemIdsWhere(s, bid, (m) => m.get("type") === "card" && m.get("cardId") === cardId).length) out.push(bid);
   });
   return out;
 }
@@ -531,17 +544,30 @@ export function updateItem(s: Store, boardId: string, id: string, patch: Partial
   updateItems(s, boardId, { [id]: patch });
 }
 
-/** 摺疊或展開白板上的卡片；不是卡片的物件略過 */
+/** 摺疊或展開白板上的卡片、文件；其他物件略過 */
 export function setCollapsed(s: Store, boardId: string, ids: string[], collapsed: boolean) {
   const items = itemsOf(s, boardId);
   if (!items) return;
   const patches: Record<string, Partial<Item>> = {};
-  for (const id of ids) if (items.get(id)?.get("type") === "card") patches[id] = { collapsed };
+  for (const id of ids) if (["card", "doc"].includes(items.get(id)?.get("type") as string)) patches[id] = { collapsed };
   s.undo.stopCapturing();
   updateItems(s, boardId, patches);
 }
 
-function removeItemsRaw(s: Store, boardId: string, ids: string[]) {
+/** 這些物件裡的文件 */
+const docIdsOf = (s: Store, boardId: string, ids: Iterable<string>): string[] =>
+  [...ids].map((id) => itemsOf(s, boardId)?.get(id)).flatMap((m) => (m?.get("type") === "doc" ? [m.get("docId") as string] : []));
+
+/** 有沒有白板上的物件用著這份文件 */
+const docInUse = (s: Store, docId: string) => [...s.boards.keys()].some((b) => itemIdsWhere(s, b, (m) => m.get("type") === "doc" && m.get("docId") === docId).length > 0);
+
+/** 文件的物件已經移除了：內容也刪掉（別的白板還有的留著） */
+function purgeDocs(s: Store, docIds: string[]) {
+  docIds.forEach((id) => !docInUse(s, id) && s.docs.delete(id));
+}
+
+/** keepDocs：剪下文件時，內容留著等貼上 */
+function removeItemsRaw(s: Store, boardId: string, ids: string[], keepDocs = false) {
   const items = itemsOf(s, boardId);
   if (!items) return;
   const gone = new Set(ids);
@@ -561,7 +587,9 @@ function removeItemsRaw(s: Store, boardId: string, ids: string[]) {
     releaseItems(s, boardId, inside, { x: items.get(id)!.get("x") as number, y: items.get(id)!.get("y") as number });
   }
   const sources = new Set(ids.filter((id) => items.get(id)?.get("type") === "database"));
+  const docs = docIdsOf(s, boardId, gone);
   gone.forEach((id) => items.delete(id));
+  if (!keepDocs) purgeDocs(s, docs);
   touchBoard(s, boardId);
   removeLinks(s, sources);
 }
@@ -619,8 +647,8 @@ export function releaseItems(s: Store, boardId: string, ids: string[], at: { x: 
 }
 
 /** 從白板移除物件（卡片本身不刪），連到它們的線一起移除。 */
-export function removeItems(s: Store, boardId: string, ids: string[]) {
-  s.transact(() => removeItemsRaw(s, boardId, ids));
+export function removeItems(s: Store, boardId: string, ids: string[], keepDocs = false) {
+  s.transact(() => removeItemsRaw(s, boardId, ids, keepDocs));
 }
 
 // ---------- 心智圖 ----------
@@ -848,6 +876,22 @@ export function paste(s: Store, boardId: string, clip: Clip, dx: number, dy: num
         const src = textDoc(s, clip.sourceBoard, it.id);
         extra = { text: undefined, doc: src ? src.clone() : fragmentFromMarkdown(it.text) };
       }
+      if (it.type === "doc") {
+        const src = s.docs.get(it.docId);
+        if (!src) continue;
+        // 剪下的：同一份搬過來；還在某個白板上的：複製一份
+        if (docInUse(s, it.docId)) {
+          const copy = new Y.Map<unknown>();
+          copy.set("body", (src.get("body") as Y.XmlFragment).clone());
+          for (const k of ["title", "page"]) if (src.get(k) !== undefined) copy.set(k, src.get(k));
+          copy.set("createdAt", now());
+          copy.set("updatedAt", now());
+          const docId = uid();
+          s.docs.set(docId, copy);
+          extra = { docId };
+        }
+      }
+      if (it.type === "table") extra = copyOf(s, clip.sourceBoard, it);
       if (it.type === "card") {
         const dbId = it.dbId && dbMap.has(it.dbId) ? dbMap.get(it.dbId) : (into ?? undefined);
         extra = { ...extra, dbId, dbOrder: dbId ? (inDb(it) && dbMap.has(it.dbId!) ? it.dbOrder : Date.now() + created.length) : undefined };

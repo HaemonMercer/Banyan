@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent } from "react";
 import { RichView } from "../editor/RichEditor";
 import * as A from "../store/actions";
+import { isLoose } from "../store/doc";
 import type { Card, Color } from "../store/model";
 import { formatTime, loadLocal, saveLocal, useApp, useSnapshot } from "./app-state";
 import { CARD_DRAG, CARDS_DRAG } from "./Canvas";
@@ -80,6 +81,7 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
   const usage = useMemo(() => {
     const m: Record<string, { boards: string[]; color: Color }> = {};
     for (const [bid, items] of Object.entries(snap.items)) {
+      if (isLoose(bid)) continue;
       for (const it of Object.values(items)) {
         if (it.type !== "card") continue;
         const u = (m[it.cardId] ??= { boards: [], color: "default" });
@@ -243,7 +245,7 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
     store.undo.stopCapturing();
     setOpenCard(A.createCard(store));
   };
-  const menuFor = (c: Card) => (
+  const menuFor = (c: Card) => store.readOnly ? null : (
     <MoreMenu
       className="row-more"
       title="卡片選項"

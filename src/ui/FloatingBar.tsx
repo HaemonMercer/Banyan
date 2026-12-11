@@ -2,6 +2,8 @@
 import type { ReactNode, SVGProps } from "react";
 import * as A from "../store/actions";
 import { COLORS, EDGE_COLORS, EDGE_WIDTH, edgeDashArray, isBox, type Arrow, type Color, type EdgeDash, type EdgeItem, type EdgeStyle, type EdgeWeight, type Item, type MindLayout, type MindPalette } from "../store/model";
+import * as Docs from "../store/docs";
+import { MARGINS, PAPERS, toPage, type PageSetup, type PaperMargin, type PaperSize } from "../store/paper";
 import { buildMind, inMind, MIND_PALETTES, mindRoot } from "../store/mind";
 import { useApp, useSnapshot } from "./app-state";
 import { Icon } from "./Icon";
@@ -162,6 +164,87 @@ function PaletteMenu(p: { value: MindPalette; onPick(v: MindPalette): void }) {
   );
 }
 
+const MARGIN_NAMES: Record<PaperMargin, string> = { narrow: "窄", normal: "標準", wide: "寬" };
+
+/** 文字按鈕，點了往上彈出選單；右邊是淡色的尺寸 */
+function TextMenu<T extends string>(p: { label: string; button: string; options: [value: T, name: string, note: string][]; value: T; onPick(v: T): void }) {
+  return (
+    <Popover
+      className="edge-pop"
+      align="center"
+      up
+      button={(open, toggle) => (
+        <Tip label={p.label}>
+          <button className={`color-btn text-btn${open ? " on" : ""}`} aria-label={p.label} onClick={toggle}>
+            {p.button}
+            <Icon name="chevD" size={12} />
+          </button>
+        </Tip>
+      )}
+    >
+      {(close) => (
+        <div className="edge-opts paper-opts">
+          {p.options.map(([v, name, note]) => (
+            <button
+              key={v}
+              className={`edge-opt${v === p.value ? " on" : ""}`}
+              onClick={() => {
+                p.onPick(v);
+                close();
+              }}
+            >
+              {name}
+              <span className="note">{note}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </Popover>
+  );
+}
+
+/** 文件的紙張、方向、邊界（設計圖 55b） */
+function PageMenus({ docIds }: { docIds: string[] }) {
+  const { store } = useApp();
+  const page = toPage(useSnapshot(store).docs[docIds[0]]?.page);
+  const set = (patch: Partial<PageSetup>) => {
+    store.undo.stopCapturing();
+    Docs.setPage(store, docIds, patch);
+    store.undo.stopCapturing();
+  };
+  return (
+    <>
+      <div className="fbar-group">
+        <TextMenu
+          label="紙張"
+          button={page.size}
+          options={(Object.keys(PAPERS) as PaperSize[]).map((k) => [k, k, PAPERS[k].map(Math.round).join(" × ")])}
+          value={page.size}
+          onPick={(size) => set({ size })}
+        />
+      </div>
+      <div className="fbar-group">
+        {([[false, "直式", "M7 4.5h10v15H7z"], [true, "橫式", "M4.500 7h15v10h-15z"]] as const).map(([landscape, label, d]) => (
+          <Tip key={label} label={label}>
+            <button className={`icon-btn${page.landscape === landscape ? " on" : ""}`} aria-label={label} aria-pressed={page.landscape === landscape} onClick={() => set({ landscape })}>
+              {draw(24, d, { strokeLinejoin: "round" })}
+            </button>
+          </Tip>
+        ))}
+      </div>
+      <div className="fbar-group">
+        <TextMenu
+          label="邊界"
+          button={`${MARGIN_NAMES[page.margin]}邊界`}
+          options={(Object.keys(MARGINS) as PaperMargin[]).map((k) => [k, MARGIN_NAMES[k], `${MARGINS[k]} 公分`])}
+          value={page.margin}
+          onPick={(margin) => set({ margin })}
+        />
+      </div>
+    </>
+  );
+}
+
 /** 只放可以調整外觀的東西；動作（打開、進入、改名、移除、對齊）在右鍵選單 */
 export function FloatingBar() {
   const { store, boardId, selection } = useApp();
@@ -179,6 +262,12 @@ export function FloatingBar() {
   };
   const color = (onlyEdges ? picked[0] : boxes[0]).color;
   const fixed = boxes.filter((b) => (b.type === "card" || b.type === "text") && b.h !== null);
+  // 選的都是表格：標題列、標題欄的開關
+  const tables = boxes.filter((b) => b.type === "table");
+  const heads = tables.length === boxes.length ? tables : [];
+  // 選的都是文件：紙張設定
+  const docs = boxes.filter((b) => b.type === "doc");
+  const onlyDocs = docs.length > 0 && docs.length === boxes.length;
   const mind = buildMind(items);
   const inTree = boxes.find((b) => inMind(mind, b));
   const root = inTree && items[mindRoot(mind, inTree.id)];
@@ -226,7 +315,8 @@ export function FloatingBar() {
               />
             </div>
           )}
-          <div className="fbar-group">
+          {onlyDocs && <PageMenus docIds={docs.map((d) => d.docId)} />}
+          {!onlyDocs && <div className="fbar-group">
             {/* 中心主題改的是整組配色；卡片當中心主題時，還是可以改卡片的底色 */}
             {onRoot && (
               <PaletteMenu
@@ -237,8 +327,19 @@ export function FloatingBar() {
                 }}
               />
             )}
-            {onRoot?.type !== "node" && <ColorMenu colors={COLORS} value={color} onPick={(c) => patchAll({ color: c }, boxes)} />}
-          </div>
+            {onRoot?.type !== "node" && !onlyDocs && <ColorMenu colors={COLORS} value={color} onPick={(c) => patchAll({ color: c }, boxes)} />}
+          </div>}
+          {heads.length > 0 && (
+            <div className="fbar-group">
+              {([["headRow", "標題列"], ["headCol", "標題欄"]] as const).map(([k, label]) => (
+                <Tip key={k} label={label}>
+                  <button className={`icon-btn${heads[0][k] ? " on" : ""}`} aria-label={label} aria-pressed={heads[0][k]} onClick={() => patchAll({ [k]: !heads[0][k] }, heads)}>
+                    <Icon name={k} size={22} />
+                  </button>
+                </Tip>
+              ))}
+            </div>
+          )}
           {fixed.length > 0 && (
             <div className="fbar-group">
               <Tip label="高度自動">

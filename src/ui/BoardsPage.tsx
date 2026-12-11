@@ -79,6 +79,7 @@ export function BoardsPage() {
 
   const newBoard = (parent: string | null) => {
     store.undo.stopCapturing();
+    if (store.readOnly) return;
     const { id } = A.createBoardIn(store, "", { parent });
     if (parent) expand(parent);
     setRenaming(id);
@@ -245,7 +246,7 @@ export function BoardsPage() {
                         className={`name${depth === 0 ? " top" : ""}${b.title ? "" : " empty"}`}
                         onDoubleClick={(e) => {
                           e.stopPropagation();
-                          setRenaming(b.id);
+                          if (!store.readOnly) setRenaming(b.id);
                         }}
                       >
                         {b.title || "未命名白板"}

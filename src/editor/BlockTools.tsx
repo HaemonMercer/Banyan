@@ -18,6 +18,7 @@ import {
   firstTextPos,
   isItem,
   isList,
+  isOuter,
   listBlocks,
   moveBlock,
   type Block,
@@ -63,10 +64,14 @@ function Glyph({ k }: { k: Kind }) {
 const el = (view: EditorView, pos: number) => view.nodeDOM(pos) as HTMLElement | null;
 
 /** 區塊第一行的中線與左邊（清單項目從項目符號算起） */
-function blockGeom(view: EditorView, b: Block) {
+function blockGeom(view: EditorView, b: Block, page?: DOMRect) {
   const dom = el(view, b.pos);
-  if (!dom) return null;
-  const rect = dom.getBoundingClientRect();
+  const rect = dom && rectOn(dom, page);
+  if (!dom || !rect) return null;
+  // 從前一頁接過來的：對齊這一頁的第一行
+  if (page && dom.getClientRects()[0].top !== rect.top) {
+    return { rect, cy: rect.top + Math.min(rect.height / 2, page.width / 57), left: rect.left };
+  }
   const text = firstTextPos(b);
   let cy = rect.top + rect.height / 2;
   if (text != null) {
@@ -77,19 +82,76 @@ function blockGeom(view: EditorView, b: Block) {
       /* 版面還沒好 */
     }
   }
-  const left = isItem(b.node) && dom.parentElement ? dom.parentElement.getBoundingClientRect().left : rect.left;
+  const left = isItem(b.node) && dom.parentElement ? (rectOn(dom.parentElement, page)?.left ?? rect.left) : rect.left;
   return { rect, cy, left };
 }
 
+// ── 文件的頁面：一段可能跨好幾頁，每一頁的部分分開算 ──
+
+/** 滑鼠在文件的哪一頁；不是文件是 undefined，不在任何一頁是 null */
+function pageAt(view: EditorView, x: number, y: number): DOMRect | null | undefined {
+  const doc = view.dom.closest(".doc-view");
+  if (!doc) return undefined;
+  for (const p of doc.querySelectorAll(".doc-paper")) {
+    const r = p.getBoundingClientRect();
+    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return r;
+  }
+  return null;
+}
+
+/** 區塊在這一頁的部分 */
+function rectOn(dom: HTMLElement, page: DOMRect | undefined): DOMRect | null {
+  if (!page) return dom.getBoundingClientRect();
+  for (const r of dom.getClientRects()) {
+    const cx = (r.left + r.right) / 2;
+    const cy = (r.top + r.bottom) / 2;
+    if (cx > page.left && cx < page.right && cy > page.top && cy < page.bottom) return r;
+  }
+  return null;
+}
+
+/** 這一頁內容的範圍 */
+function contentOn(view: EditorView, blocks: Block[], page: DOMRect | undefined): { left: number; right: number; top: number; bottom: number } | null {
+  if (!page) return view.dom.getBoundingClientRect();
+  const rs = blocks.flatMap((b) => {
+    const dom = el(view, b.pos);
+    return (dom && rectOn(dom, page)) ?? [];
+  });
+  if (!rs.length) return null;
+  return {
+    left: Math.min(...rs.map((r) => r.left)),
+    right: Math.max(...rs.map((r) => r.right)),
+    top: Math.min(...rs.map((r) => r.top)),
+    bottom: Math.max(...rs.map((r) => r.bottom)),
+  };
+}
+
+/** 把游標放到紙上最靠近這一點的文字 */
+export function caretOnPage(editor: Editor, x: number, y: number) {
+  const view = editor.view;
+  const page = pageAt(view, x, y);
+  const blocks = page ? listBlocks(view.state.doc) : [];
+  const b = page ? blockFromY(view, blocks, y, page) : null;
+  const dom = b && el(view, b.pos);
+  const r = dom && rectOn(dom, page!);
+  if (!b || !r) return void editor.commands.focus("end", { scrollIntoView: false });
+  const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
+  // 點在內容下面：放在那一段的最後
+  const hit = view.posAtCoords({ left: y > r.bottom ? r.right - 1 : clamp(x, r.left + 1, r.right - 1), top: clamp(y, r.top + 3, r.bottom - 3) });
+  const pos = hit?.pos ?? firstTextPos(b) ?? b.pos;
+  view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(pos))));
+  view.focus(); // 不能只讓 dom 拿焦點：畫面上的游標會留在舊的地方
+}
+
 /** 滑鼠所在的區塊：垂直方向蓋住滑鼠的最裡面那一個，都沒有就找最近的 */
-function blockFromY(view: EditorView, blocks: Block[], y: number): Block | null {
+function blockFromY(view: EditorView, blocks: Block[], y: number, page?: DOMRect): Block | null {
   let hit: Block | null = null;
   let near: Block | null = null;
   let best = Infinity;
   for (const b of blocks) {
     const dom = el(view, b.pos);
-    if (!dom) continue;
-    const r = dom.getBoundingClientRect();
+    const r = dom && rectOn(dom, page);
+    if (!r) continue;
     if (y >= r.top && y < r.bottom) hit = b;
     const d = y < r.top ? r.top - y : y >= r.bottom ? y - r.bottom : 0;
     if (d < best) {
@@ -108,18 +170,22 @@ interface Drop {
 }
 
 /** 拖曳時放下的位置：滑鼠在哪個區塊的上半或下半 */
-function dropTarget(view: EditorView, src: Block, y: number): Drop | null {
+function dropTarget(view: EditorView, src: Block, x: number, y: number): Drop | null {
+  const on = pageAt(view, x, y);
+  if (on === null) return null;
+  const page = on;
   const doc = view.state.doc;
   const all = listBlocks(doc);
   const inside = (b: Block, p: Block) => b.pos > p.pos && b.pos < blockEnd(p);
-  const content = view.dom.getBoundingClientRect();
+  const content = contentOn(view, all, page);
+  if (!content) return null;
   const geo = all.map((b, i) => {
     const dom = el(view, b.pos);
-    if (!dom) return null;
-    const r = dom.getBoundingClientRect();
+    const r = dom && rectOn(dom, page);
+    if (!r) return null;
     const next = all[i + 1];
     const nextDom = next && inside(next, b) ? el(view, next.pos) : null;
-    return { b, top: r.top, own: nextDom ? nextDom.getBoundingClientRect().top : r.bottom, bottom: r.bottom, left: r.left };
+    return { b, top: r.top, own: (nextDom && rectOn(nextDom, page)?.top) ?? r.bottom, bottom: r.bottom, left: r.left };
   });
   const cands = geo.filter((g): g is NonNullable<typeof g> => !!g && g.b.pos !== src.pos && !inside(g.b, src));
   if (!cands.length) return null;
@@ -152,9 +218,11 @@ function dropTarget(view: EditorView, src: Block, y: number): Drop | null {
   else if (!canEnterList(src.node)) {
     // 程式碼、引用、分隔線不能放進清單：改成放在整個清單的上面或下面
     const $ = doc.resolve(pick.b.pos);
-    const top = $.before(1);
+    let d = 1;
+    while (!isList($.node(d))) d++;
+    const top = $.before(d);
     const topDom = el(view, top);
-    const r = topDom?.getBoundingClientRect();
+    const r = topDom && rectOn(topDom, page);
     pos = before ? top : top + doc.nodeAt(top)!.nodeSize;
     lineY = r ? (before ? r.top : r.bottom) : lineY;
     left = content.left;
@@ -179,7 +247,15 @@ interface Hover {
   left: number;
 }
 
-export function BlockHandles({ editor }: { editor: Editor }) {
+/** 把區塊拖到編輯器外面 */
+export interface DragOut {
+  /** 這個位置（視窗座標）還在自己的範圍裡 */
+  inside(x: number, y: number): boolean;
+  /** 放在外面；回傳變成了哪張卡片，放不了是 null */
+  drop(content: unknown[], x: number, y: number): string | null;
+}
+
+export function BlockHandles({ editor, dragOut }: { editor: Editor; dragOut?: DragOut }) {
   const view = editor.view;
   const [hover, setHover] = useState<Hover | null>(null);
   const [compact, setCompact] = useState(false);
@@ -195,17 +271,22 @@ export function BlockHandles({ editor }: { editor: Editor }) {
       if (dragging.current || menu) return;
       if (e.clientX === last.current.x && e.clientY === last.current.y) return;
       last.current = { x: e.clientX, y: e.clientY };
+      if (e.target instanceof Element && e.target.closest(".block-handles")) return; // 縮小時把手會超出頁面
       setTyping(false);
       if (!editor.isEditable || view.isDestroyed) return setHover(null);
-      const r = view.dom.getBoundingClientRect();
-      const box = view.dom.closest(".item-card, .panel-body, .focus-scroll")?.getBoundingClientRect();
+      const page = pageAt(view, e.clientX, e.clientY);
+      if (page === null) return setHover(null);
+      const blocks = listBlocks(view.state.doc);
+      const r = contentOn(view, blocks, page);
+      if (!r) return setHover(null);
+      const box = view.dom.closest(".item-card, .panel-body, .focus-scroll")?.getBoundingClientRect() ?? page;
       const space = box ? r.left - box.left : 56;
       const reach = Math.min(Math.max(space, 16), 64);
       if (e.clientX < r.left - reach || e.clientX > r.right + 8 || e.clientY < r.top - 6 || e.clientY > r.bottom + 6) return setHover(null);
-      const b = blockFromY(view, listBlocks(view.state.doc), e.clientY);
-      const g = b && blockGeom(view, b);
+      const b = blockFromY(view, blocks, e.clientY, page);
+      const g = b && blockGeom(view, b, page);
       if (!b || !g) return setHover(null);
-      setCompact(space < 44);
+      setCompact(!page && space < 44); // 文件縮得再小也要能按 ＋
       setHover({ block: b, cy: g.cy, left: g.left });
     };
     const hide = () => !dragging.current && setHover(null);
@@ -252,7 +333,7 @@ export function BlockHandles({ editor }: { editor: Editor }) {
 
     const update = (x: number, y: number) => {
       if (ghost) ghost.style.transform = `translate(${x - grab.x}px, ${y - grab.y}px) scale(${scale})`;
-      target = dropTarget(view, src, y);
+      target = dragOut && !dragOut.inside(x, y) ? null : dropTarget(view, src, x, y);
       setDrop(target);
     };
     const tick = () => {
@@ -316,6 +397,12 @@ export function BlockHandles({ editor }: { editor: Editor }) {
       const now = view.state.doc.nodeAt(src.pos);
       const ok = ev.type === "pointerup" && target && now === src.node;
       const at = ok ? moveBlock(tr, src, target!.pos) : null;
+      if (ev.type === "pointerup" && dragOut && now === src.node && !dragOut.inside(last.current.x, last.current.y)) {
+        // 拖到外面：變成一張新卡片；原本的段落留著，來源指向那張卡片
+        const body = isItem(src.node) ? src.node.content.toJSON() : [src.node.toJSON()];
+        const card = dragOut.drop(body, last.current.x, last.current.y);
+        if (card && isOuter(view.state.doc.resolve(src.pos).parent)) tr.setNodeAttribute(src.pos, "src", card);
+      }
       if (at != null) tr.setSelection(TextSelection.near(tr.doc.resolve(at + 1))).scrollIntoView();
       view.dispatch(tr);
       view.focus();
@@ -582,7 +669,11 @@ export function SlashMenu({ editor, keys }: { editor: Editor; keys: SlashKeys })
         t.replaceWith(b.pos, blockEnd(b), [schema.nodes.horizontalRule.create(), schema.nodes.paragraph.create()]);
         t.setSelection(TextSelection.create(t.doc, b.pos + 2));
       } else {
-        const top = state.doc.resolve(b.pos).depth > 0 ? state.doc.resolve(b.pos).before(1) : b.pos;
+        // 清單裡面的放到整個清單下面
+        const $b = state.doc.resolve(b.pos);
+        let d = $b.depth;
+        while (!isOuter($b.node(d))) d--;
+        const top = d < $b.depth ? $b.before(d + 1) : b.pos;
         const end = top + state.doc.nodeAt(top)!.nodeSize;
         t.insert(end, [schema.nodes.horizontalRule.create(), schema.nodes.paragraph.create()]);
         t.setSelection(TextSelection.create(t.doc, end + 2));
