@@ -36,6 +36,7 @@ import { ItemView, type Corner } from "./ItemView";
 import { Tip } from "./Menu";
 import { Toolbar } from "./Toolbar";
 import { snapMove, snapResize, type Guide } from "./snap";
+import { GridBackground } from "./GridBackground";
 import { SnapGuides } from "./SnapGuides";
 
 /** 拖卡片：內容是卡片 id，好幾張用逗號隔開 */
@@ -1365,7 +1366,7 @@ export function Canvas() {
     <div
       ref={rootRef}
       className="canvas"
-      style={{ cursor, backgroundPosition: `${cam.x}px ${cam.y}px`, backgroundSize: `${24 * cam.z}px ${24 * cam.z}px` }}
+      style={{ cursor }}
       onPointerDown={onBackgroundDown}
       onMouseDown={(e) => {
         // 剛放好的物件正在等著打字，不要讓滑鼠按下把焦點搶走
@@ -1381,6 +1382,7 @@ export function Canvas() {
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
+      <GridBackground cam={cam} />
       <div className="world" style={{ transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.z})`, "--z": cam.z } as React.CSSProperties}>
         <svg className="edges">
           {[...spots].map(([id, spot]) => {

@@ -139,8 +139,8 @@ input, textarea { font: inherit; color: inherit; }
 .canvas {
   position: relative; flex: 1; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none;
   background-color: var(--bg);
-  background-image: radial-gradient(circle, #d3d2ce 1px, transparent 1.2px);
 }
+.grid-bg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; color: #dcdbd6; pointer-events: none; }
 /* 桌面版（WebKit）只認 -webkit- 開頭的 user-select；而且它會傳給編輯區，要再打開 */
 .canvas [contenteditable="true"] { -webkit-user-select: text; user-select: text; }
 /* .world 裡面不要用 overflow: auto／scroll、will-change、opacity 或 transform 的動畫：
