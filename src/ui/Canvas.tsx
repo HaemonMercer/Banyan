@@ -23,7 +23,10 @@ import {
   type Camera,
   type Point,
 } from "./geometry";
-import { ContextMenu, itemMenu } from "./ContextMenu";
+import { ContextMenu, itemMenu, type CtxItem } from "./ContextMenu";
+import { pageCuts } from "./docPages";
+import type { ChapterAt } from "../editor/chapters";
+import { unitAt, withoutPage } from "../editor/pages";
 import { FloatingBar } from "./FloatingBar";
 import { usePeers, useSync } from "../sync/ctx";
 import type { Sync } from "../sync/session";
@@ -158,6 +161,11 @@ type Drag =
 
 type EdgeEnd = "from" | "to";
 
+interface PageAt {
+  ch: number;
+  page: number;
+}
+
 let clipboard: A.Clip | null = null;
 
 function loadCam(boardId: string): Camera {
@@ -210,10 +218,38 @@ export function Canvas() {
   /** 資料庫裡有連線的卡片，相對於資料庫左上角的位置 */
   const [innerRects, setInnerRects] = useState<Record<string, Record<string, Rect>>>({});
   const showToast = app.toast;
-  const [ctx, setCtx] = useState<{ x: number; y: number; alignRight?: boolean } | null>(null);
+  const [ctx, setCtx] = useState<{ x: number; y: number; alignRight?: boolean; items?: CtxItem[] } | null>(null);
   /** 正在選要放哪個資料庫；白板上的位置 */
   const [dbPick, setDbPick] = useState<{ at: Point; x: number; y: number } | null>(null);
-  const closeCtx = useCallback(() => setCtx(null), []);
+  const closeCtx = useCallback(() => {
+    setCtx(null);
+    setDoomed(null);
+  }, []);
+  /** 文件只選了一頁；換了選取（就算還是同一份）就不算了 */
+  const [pagePick, setPagePick] = useState<{ sel: Set<string>; id: string; ch: number; page: number } | null>(null);
+  const page = pagePick?.sel === selection ? pagePick : null;
+  /** 滑過刪除時會被刪掉的頁 */
+  const [doomed, setDoomed] = useState<{ id: string; pages: string } | null>(null);
+  /** 文件剛新增的地方，游標放這裡 */
+  const [startAt, setStartAt] = useState<{ id: string; at: ChapterAt } | null>(null);
+  useEffect(() => {
+    if (!editing) setStartAt(null);
+  }, [editing]);
+  const onStartAt = useCallback(
+    (id: string, at: ChapterAt) => {
+      setSelection(new Set([id]));
+      setEditing(id);
+      setStartAt({ id, at });
+    },
+    [setSelection],
+  );
+  const selRef = useRef(selection);
+  selRef.current = selection;
+  const onPage = useCallback((id: string, ch: number, page: number) => {
+    const sel = selRef.current;
+    if (sel.size !== 1 || !sel.has(id)) return;
+    setPagePick((prev) => (prev?.sel === sel && prev.id === id && prev.ch === ch && prev.page === page ? prev : { sel, id, ch, page }));
+  }, []);
 
   // 切換白板時換成那個白板的相機位置
   useEffect(() => {
@@ -947,12 +983,76 @@ export function Canvas() {
   /** 文件每一章的頁數、子章節從第幾頁開始（畫面上量到的） */
   const layoutOf = (id: string): Row[] => JSON.parse(rootRef.current?.querySelector<HTMLElement>(`[data-doc="${id}"]`)?.dataset.layout ?? "[]");
 
+  /** 滑鼠在文件的哪一頁；不在紙上、名稱上是 null */
+  const pageAt = (e: React.MouseEvent, id: string): PageAt | null => {
+    const it = items[id];
+    if (it?.type !== "doc" || it.collapsed || !(e.target instanceof Element) || !e.target.closest(".doc-view")) return null;
+    const rows = layoutOf(id);
+    const { w, h } = pageBox(toPage(snap.docs[it.docId]?.page));
+    const p = worldPoint(e);
+    const ch = Math.floor((p.y - rectOf(it).y + ROW_GAP - 1) / (h + ROW_GAP));
+    return rows[ch] ? { ch, page: Math.max(0, Math.min(rows[ch].pages - 1, Math.floor((p.x - rectOf(it).x) / (w + PAGE_GAP)))) } : null;
+  };
+  /** 選一頁；整份只有一頁時就是選整份 */
+  const pickPage = (sel: Set<string>, id: string, at: PageAt | null) =>
+    setPagePick(at && layoutOf(id).reduce((n, r) => n + r.pages, 0) > 1 ? { sel, id, ...at } : null);
+
+  /** 對這一頁能做的事 */
+  const pageActions = (id: string, at: PageAt) => {
+    const it = items[id];
+    if (it?.type !== "doc" || store.readOnly) return null;
+    const rows = layoutOf(id);
+    const row = rows[at.ch];
+    if (!row || at.page >= row.pages) return null;
+    const setup = toPage(snap.docs[it.docId]?.page);
+    const cuts = pageCuts(store, it.docId, at.ch, setup, row.pages);
+    const chapter = Docs.chapterNode(store, it.docId, at.ch);
+    if (!cuts || !chapter) return null;
+    const unit = unitAt(row, at.page);
+    const step = (run: () => void) => {
+      store.undo.stopCapturing();
+      run();
+      store.undo.stopCapturing();
+    };
+    const gone = (run: () => void) => () => {
+      step(run);
+      setSelection(new Set());
+      setEditing(null); // 還在打字的狀態會擋住點選
+    };
+    const list = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => `${at.ch}/${from + i}`).join();
+    return {
+      add: () =>
+        step(() => {
+          const block = Docs.addPage(store, it.docId, at.ch, row, at.page, cuts);
+          if (block !== null) onStartAt(id, { chapter: at.ch, sub: -1, block });
+        }),
+      remove: rows.reduce((n, r) => n + r.pages, 0) > 1 && withoutPage(chapter, row, at.page, cuts) ? { label: "刪除頁面", pages: list(at.page, at.page + 1), run: gone(() => Docs.deletePage(store, it.docId, at.ch, row, at.page, cuts)) } : null,
+      /** 在子章節裡就是刪子章節，不然是整章 */
+      unit:
+        unit.start > 0
+          ? unit.end - unit.start > 1
+            ? { label: "刪除子章節", pages: list(unit.start, unit.end), run: gone(() => Docs.deleteUnit(store, it.docId, at.ch, unit.sub)) }
+            : null
+          : row.pages > 1 && rows.length > 1
+            ? { label: "刪除章節", pages: list(0, row.pages), run: gone(() => Docs.deleteUnit(store, it.docId, at.ch, -1)) }
+            : null,
+    };
+  };
+
   const onItemDown = (e: React.PointerEvent, id: string) => {
     if (e.button === 1 || space) return onBackgroundDown(e);
     if (e.button !== 0) return;
     if (editing === id) {
       // 編輯中抓文件、章節的名稱：先離開編輯再拖
-      if (!(e.target instanceof Element && e.target.closest(".doc-name, .doc-chapter-name"))) return;
+      if (!(e.target instanceof Element && e.target.closest(".doc-name, .doc-chapter-name"))) {
+        // 選取不見了（例如剛復原）：補回來
+        if (!selection.has(id)) {
+          const sel = new Set([id]);
+          setSelection(sel);
+          pickPage(sel, id, pageAt(e, id));
+        }
+        return;
+      }
       (document.activeElement as HTMLElement | null)?.blur?.();
       setEditing(null);
     }
@@ -973,6 +1073,7 @@ export function Canvas() {
       sel = new Set([id]);
       setSelection(sel);
     }
+    if (!e.shiftKey) pickPage(sel, id, sel.size === 1 ? pageAt(e, id) : null);
     if (editing && editing !== id) {
       (document.activeElement as HTMLElement | null)?.blur?.();
       setEditing(null);
@@ -1247,9 +1348,12 @@ export function Canvas() {
     const name = t.closest<HTMLElement>(".doc-name")?.dataset.itemName;
     const hit = (name && byId(name)) || topBoxAt(worldPoint(e));
     if (!hit) return setCtx(null);
-    if (!selection.has(hit.id)) setSelection(new Set([hit.id]));
+    const sel = selection.has(hit.id) ? selection : new Set([hit.id]);
+    setSelection(sel);
+    const at = !name && sel.size === 1 ? pageAt(e, hit.id) : null;
+    pickPage(sel, hit.id, at);
     setEditing(null);
-    setCtx({ x: e.clientX, y: e.clientY });
+    setCtx({ x: e.clientX, y: e.clientY, items: at ? pageMenu(hit.id, at) : undefined });
   };
 
   // 卡片上的 ⋮：選取這張卡片，在按鈕下方靠右打開選單
@@ -1261,6 +1365,18 @@ export function Canvas() {
     },
     [selection, setSelection],
   );
+
+  /** 頁面的右鍵選單 */
+  const pageMenu = (id: string, at: PageAt): CtxItem[] => {
+    const acts = pageActions(id, at);
+    if (!acts) return [];
+    // 選的時候再算一次：選單開著時別人可能改了內容
+    const del = [acts.remove && { ...acts.remove, run: () => pageActions(id, at)?.remove?.run() }, acts.unit].filter((d) => !!d);
+    return [
+      { label: "在後面新增頁面", icon: "plus", onSelect: () => pageActions(id, at)?.add() },
+      ...del.map((d, i): CtxItem => ({ label: d.label, icon: "trash", danger: true, sep: i === 0, onSelect: d.run, onHover: (on) => setDoomed(on ? { id, pages: d.pages } : null) })),
+    ];
+  };
 
   const removeSelected = () => void removeIds([...selection]);
 
@@ -1389,7 +1505,8 @@ export function Canvas() {
         setEditing(null);
         setTool("select");
       } else if (e.key === "Delete" || e.key === "Backspace") {
-        if (selection.size && !store.readOnly) removeSelected();
+        if (page) pageActions(page.id, page)?.remove?.run();
+        else if (selection.size && !store.readOnly) removeSelected();
       } else if (innerPicked && !mod && e.key.startsWith("Arrow")) {
         e.preventDefault();
         moveInner(e.key);
@@ -1407,6 +1524,7 @@ export function Canvas() {
         e.preventDefault();
         setSelection(new Set(outerOf(Object.keys(items))));
       } else if (mod && e.key.toLowerCase() === "c") {
+        if (page) return; // 頁不能複製
         // 心智圖的節點連同下層一起複製
         const sel = new Set([...selection].flatMap((id) => (items[id] && inMind(mind, items[id]) ? mindTree(mind, id) : [id])));
         const picked = Object.values(items)
@@ -1419,7 +1537,7 @@ export function Canvas() {
       } else if (mod && e.key.toLowerCase() === "x") {
         // 只有文件可以剪下：貼到別的白板還是同一份
         const picked = [...selection].map((id) => items[id]);
-        if (store.readOnly || !picked.length || picked.some((i) => i?.type !== "doc")) return;
+        if (page || store.readOnly || !picked.length || picked.some((i) => i?.type !== "doc")) return;
         e.preventDefault();
         clipboard = { sourceBoard: boardId, items: picked };
         store.undo.stopCapturing();
@@ -1762,6 +1880,11 @@ export function Canvas() {
             watched={(it.type === "card" && watched.has(it.cardId)) || (it.type === "doc" && watched.has(it.docId)) || watched.has(it.id)}
             watchedCells={it.type === "table" ? [...watched].filter((k) => k.startsWith(`${it.id}/`)).join() : undefined}
             flash={flash === it.id}
+            page={page?.id === it.id ? `${page.ch}/${page.page}` : undefined}
+            doomed={doomed?.id === it.id ? doomed.pages : undefined}
+            startAt={startAt?.id === it.id ? startAt.at : null}
+            onStartAt={onStartAt}
+            onPage={onPage}
             lod={lod}
             anchor={anchorOf(it.id)}
             mind={mindProps(it)}
@@ -1893,7 +2016,7 @@ export function Canvas() {
           y={ctx.y}
           alignRight={ctx.alignRight}
           onClose={closeCtx}
-          items={itemMenu({
+          items={ctx.items ?? itemMenu({
             store,
             boardId,
             picked: [...selection].map((id) => items[id]).filter(Boolean),

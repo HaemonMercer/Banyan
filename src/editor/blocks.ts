@@ -4,6 +4,7 @@ import type { Editor } from "@tiptap/core";
 import { Fragment, type Node as PMNode, type ResolvedPos } from "@tiptap/pm/model";
 import { TextSelection, type Transaction } from "@tiptap/pm/state";
 import { Transform } from "@tiptap/pm/transform";
+import { PAGE_BREAK } from "./pages";
 
 const LISTS = new Set(["bulletList", "orderedList", "taskList"]);
 const ITEMS = new Set(["listItem", "taskItem"]);
@@ -29,6 +30,7 @@ export function listBlocks(doc: PMNode): Block[] {
       const pos = start + offset;
       if (child.type.name === "chapter") walk(child, pos + 1, level);
       else if (isList(child)) walk(child, pos + 1, level + 1);
+      else if (child.type.name === PAGE_BREAK) return;
       else if (isItem(child)) {
         out.push({ pos, node: child, level });
         child.forEach((grand, o) => isList(grand) && walk(grand, pos + 1 + o + 1, level + 1));

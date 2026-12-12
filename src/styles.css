@@ -692,11 +692,14 @@ button.twisty:hover { background: var(--active); color: var(--text); }
 .item-doc.paper.into { background: none; outline: none; }
 .doc-view { position: absolute; inset: 0; }
 .doc-paper { position: absolute; width: var(--pw); height: var(--ph); background: #fff; box-shadow: var(--shadow-card); pointer-events: auto; }
-.item-doc.selected .doc-paper, .item-doc.editing .doc-paper { outline: calc(2px / var(--z)) solid var(--accent); }
+.item-doc:is(.selected, .editing):not(.one-page) .doc-paper, .doc-paper.picked { outline: calc(2px / var(--z)) solid var(--accent); }
 .item-doc.editing .doc-paper { cursor: text; }
 .doc-no { position: absolute; left: 0; right: 0; bottom: calc(var(--m) / 2 - 9px); text-align: center; font-size: 12px; line-height: 18px; color: var(--muted); -webkit-user-select: none; user-select: none; }
 .doc-view .doc-body { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: flex-start; gap: calc(2 * var(--m) + var(--rgap)); padding: var(--m); font-size: 16px; line-height: 1.75; color: var(--text); pointer-events: none; }
 .doc-body > section { flex: none; width: var(--cw); height: var(--ch); column-width: var(--cw); column-gap: calc(2 * var(--m) + var(--gap)); column-fill: auto; pointer-events: auto; orphans: 2; widows: 2; }
+.doc-view .doc-paper.doomed { background: #fce9e9; outline: calc(2px / var(--z)) solid #c4554d; }
+.doc-body > section > [data-page-break] { height: 0; margin: 0; -webkit-column-break-before: always; break-before: column; }
+.doc-body > section > [data-page-break] + * { margin-top: 0; }
 .doc-body > section > :first-child { margin-top: 0; }
 .doc-body.md :is(h1, h2, h3) { break-after: avoid; break-inside: avoid; }
 .doc-body.md h1 { font-size: 29px; margin: 0 0 0.55em; }

@@ -6,11 +6,12 @@ import * as Y from "yjs";
 import { CARD_LINK } from "./cardLink";
 import { Chapter, ChapterDoc, flatten, toChapters } from "./chapters";
 import { syntaxExtensions } from "./extensions";
+import { PAGE_BREAK, PageBreak } from "./pages";
 import { SourceMark } from "./source";
 
 export const schema = getSchema(syntaxExtensions);
 /** 文件的語法：最外層是章節，多了來源標記 */
-export const docExtensions = [...syntaxExtensions.map((e) => (e.name === "starterKit" ? e.configure({ document: false }) : e)), ChapterDoc, Chapter, SourceMark];
+export const docExtensions = [...syntaxExtensions.map((e) => (e.name === "starterKit" ? e.configure({ document: false }) : e)), ChapterDoc, Chapter, PageBreak, SourceMark];
 export const docSchema = getSchema(docExtensions);
 
 let manager: MarkdownManager | null = null;
@@ -48,7 +49,7 @@ export function markdownToJSON(text: string): JSONContent {
 export function jsonToMarkdown(json: JSONContent, doc: Y.Doc | null = null): string {
   const plain = (n: JSONContent): JSONContent => {
     if (n.type === CARD_LINK) return { type: "text", text: `@${linkName(linkTarget(doc, n.attrs?.id))}`, marks: n.marks };
-    return n.content ? { ...n, content: n.content.map(plain) } : n;
+    return n.content ? { ...n, content: n.content.filter((c) => c.type !== PAGE_BREAK).map(plain) } : n;
   };
   return md().serialize(plain({ ...json, content: flatten(json.content) }));
 }

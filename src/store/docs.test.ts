@@ -86,12 +86,10 @@ describe("文件", () => {
 
   it("子章節：改名、新增、搬到別章", () => {
     const { s, b, docOf } = setup();
-    const id = docOf(Docs.createDoc(s, b, at, [h(1, "一"), p("甲"), h(2, "A"), p("a"), h(2, "B"), h(1, "二"), p("乙")]));
+    const id = docOf(Docs.createDoc(s, b, at, [h(1, "一"), p("甲"), h(2, "A"), p("a"), h(2, "B"), h(1, "二"), p("乙"), { type: "heading", attrs: { level: 2 } }]));
     Docs.renameChapter(s, id, 0, 1, " B2 ");
     Docs.renameChapter(s, id, 1, -1, "貳");
-    expect(shape(s, id)).toEqual(["#一|甲|##A|a|##B2", "#貳|乙"]);
-    Docs.addSubchapter(s, id, 1);
-    expect(shape(s, id)[1]).toBe("#貳|乙|##");
+    expect(shape(s, id)).toEqual(["#一|甲|##A|a|##B2", "#貳|乙|##"]);
     s.undo.stopCapturing();
     Docs.moveSubchapter(s, id, 0, 0, 1, 0);
     expect(shape(s, id)).toEqual(["#一|甲|##B2", "#貳|乙|##A|a|##"]);
@@ -109,6 +107,74 @@ describe("文件", () => {
     const b3 = docOf(Docs.createDoc(s, b, at, [p("前")]));
     Docs.renameChapter(s, b3, 0, -1, "新名");
     expect(shape(s, b3)).toEqual(["#新名|前"]);
+  });
+
+  // 每個字佔 1 格、段落多 2 格、分頁記號 1 格
+  const pages = (s: Store, id: string) => fragmentToJSON(Docs.docBody(s, id)!).content!.map((c) => (c.content ?? []).map((n) => (n.type === "pageBreak" ? "~" : `${n.type === "heading" ? "#".repeat(n.attrs!.level) : ""}${n.content?.[0]?.text ?? ""}`)).join("|"));
+  const br = { type: "pageBreak" };
+  const li = (text: string) => ({ type: "listItem", content: [p(text)] });
+
+  it("新增頁面：不加標題，可以加在中間", () => {
+    const { s, b, docOf } = setup();
+    const make = (...c: JSONContent[]) => docOf(Docs.createDoc(s, b, at, c));
+    // 章的內文後面、子章節前面
+    const id = make(h(1, "一"), p("甲"), h(2, "A"), p("a"));
+    expect(Docs.addPage(s, id, 0, { pages: 2, subs: [1] }, 0, [])).toBe(3);
+    expect(pages(s, id)).toEqual(["#一|甲|~||##A|a"]);
+    s.undo.stopCapturing();
+    expect(Docs.addPage(s, id, 0, { pages: 3, subs: [2] }, 2, [])).toBe(7);
+    expect(pages(s, id)).toEqual(["#一|甲|~||##A|a|~|"]);
+    s.undo.undo();
+    expect(pages(s, id)).toEqual(["#一|甲|~||##A|a"]);
+    // 段落跨頁：從中間切開
+    const id2 = make(p("一二三四"), p("五"));
+    Docs.addPage(s, id2, 0, { pages: 2, subs: [] }, 0, [0, 3, 9]);
+    expect(pages(s, id2)).toEqual(["一二|~||~|三四|五"]);
+    // 清單切在項目之間
+    const id3 = make({ type: "orderedList", attrs: { start: 1 }, content: [li("甲"), li("乙")] });
+    Docs.addPage(s, id3, 0, { pages: 2, subs: [] }, 0, [0, 6, 12]);
+    const c3 = fragmentToJSON(Docs.docBody(s, id3)!).content![0].content!;
+    expect(c3.map((n) => [n.type, n.content?.length ?? 0, n.attrs?.start])).toEqual([["orderedList", 1, 1], ["pageBreak", 0, undefined], ["paragraph", 0, undefined], ["pageBreak", 0, undefined], ["orderedList", 1, 2]]);
+  });
+
+  it("刪除頁面", () => {
+    const { s, b, docOf } = setup();
+    const del = (c: JSONContent[], row: { pages: number; subs: number[] }, page: number, cuts: number[], ch = 0) => {
+      const id = docOf(Docs.createDoc(s, b, at, c));
+      Docs.deletePage(s, id, ch, row, page, cuts);
+      return pages(s, id);
+    };
+    // 段落跨三頁：中間那頁拿掉，前後接回一段
+    expect(del([p("一二三四五六")], { pages: 3, subs: [] }, 1, [0, 3, 5, 8])).toEqual(["一二五六"]);
+    // 第一頁，後面還有頁：名稱留著，後面補上來
+    expect(del([h(1, "一"), p("甲"), p("乙")], { pages: 2, subs: [] }, 0, [0, 6, 9])).toEqual(["#一|乙"]);
+    expect(del([h(1, "一"), p("甲"), br, p("乙")], { pages: 2, subs: [] }, 0, [0, 6, 10])).toEqual(["#一|乙"]);
+    expect(del([h(1, "一"), br, p("乙")], { pages: 2, subs: [] }, 0, [0, 3, 7])).toEqual(["#一|乙"]);
+    // 空白頁
+    expect(del([h(1, "一"), br, p("")].map((n) => (n === br ? n : { ...n, content: (n as JSONContent).content?.filter((t) => t.text) })), { pages: 2, subs: [] }, 1, [0, 3, 6])).toEqual(["#一"]);
+    // 分頁記號後面寫了兩頁：刪第一頁，記號留給第二頁
+    expect(del([h(1, "一"), br, p("甲"), p("乙")], { pages: 3, subs: [] }, 1, [0, 3, 7, 10])).toEqual(["#一|~|乙"]);
+    // 子章節只有一頁：連名稱刪掉
+    expect(del([h(1, "一"), p("甲"), h(2, "A"), p("a"), h(2, "B")], { pages: 3, subs: [1, 2] }, 1, [])).toEqual(["#一|甲|##B"]);
+    // 章後面有子章節：章名留著
+    expect(del([h(1, "一"), p("甲"), h(2, "A")], { pages: 2, subs: [1] }, 0, [])).toEqual(["#一|##A"]);
+    expect(del([h(1, "一"), h(2, "A")], { pages: 2, subs: [1] }, 0, [])).toEqual(["#一|##A"]);
+    // 章只有一頁：整章
+    expect(del([h(1, "一"), h(1, "二"), p("乙")], { pages: 1, subs: [] }, 1 - 1, [], 1)).toEqual(["#一"]);
+    expect(del([h(1, "一"), h(1, "二"), p("乙")], { pages: 1, subs: [] }, 0, [])).toEqual(["#二|乙"]);
+  });
+
+  it("刪除章節、子章節，可以復原", () => {
+    const { s, b, docOf } = setup();
+    const id = docOf(Docs.createDoc(s, b, at, [h(1, "一"), p("甲"), h(2, "A"), p("a"), h(2, "B"), h(1, "二")]));
+    s.undo.stopCapturing();
+    Docs.deleteUnit(s, id, 0, 0);
+    expect(pages(s, id)).toEqual(["#一|甲|##B", "#二"]);
+    s.undo.undo();
+    expect(pages(s, id)).toEqual(["#一|甲|##A|a|##B", "#二"]);
+    Docs.deleteUnit(s, id, 0, -1);
+    Docs.deleteUnit(s, id, 0, -1);
+    expect(pages(s, id)).toEqual(["#"]);
   });
 
   it("編輯時：章中間出現標題 1 就切開，章名變段落就接回上一章", () => {

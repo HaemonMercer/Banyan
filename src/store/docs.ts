@@ -3,14 +3,16 @@
 // 內容在 docs: Y.Map<文件 id, Y.Map{ title, body, page, createdAt, updatedAt }>，白板物件只存位置和 docId；
 // 所以剪下貼到別的白板時內容不用複製。一份內容只有一個物件。
 import type { JSONContent } from "@tiptap/core";
+import type { Fragment, Node as PMNode } from "@tiptap/pm/model";
 import * as Y from "yjs";
 import { normalizeChapters } from "../editor/chapters";
-import { blocksFromJSON, docFragment, fragmentText, fragmentTitle, fragmentToJSON, writeFragment } from "../editor/markdown";
+import { withNewPage, withoutPage } from "../editor/pages";
+import { blocksFromJSON, docFragment, docSchema, fragmentText, fragmentTitle, fragmentToJSON, writeFragment } from "../editor/markdown";
 import { addItem, cardBody, createCard, itemsOf, textDoc, uid } from "./actions";
 import { UNTRACKED, type Store } from "./doc";
 import { buildMind, inMind, kidsOf, mindRoot, mindTree } from "./mind";
 import { isBox, type BoxItem, type Rect } from "./model";
-import { toPage, type PageSetup } from "./paper";
+import { toPage, type PageSetup, type Row } from "./paper";
 
 /** 摺疊時的寬度 */
 export const DOC_W = 320;
@@ -115,14 +117,77 @@ export function renameChapter(s: Store, docId: string, ch: number, sub: number, 
   });
 }
 
-/** 一章的最後面加一個子章節 */
-export function addSubchapter(s: Store, docId: string, ch: number) {
+/** 一章的內容（ProseMirror 的節點），給算頁用 */
+export function chapterNode(s: Store, docId: string, ch: number): PMNode | null {
+  const b = docBody(s, docId);
+  const json = b && fragmentToJSON(b).content?.[ch];
+  return json?.type === "chapter" ? docSchema.nodeFromJSON(json) : null;
+}
+
+/** 一章換成新的內容：沒變的區塊不動 */
+function writeChapter(c: Y.XmlElement, old: PMNode, content: Fragment) {
+  const min = Math.min(old.childCount, content.childCount);
+  let a = 0;
+  while (a < min && old.child(a).eq(content.child(a))) a++;
+  let z = 0;
+  while (z < min - a && old.child(old.childCount - 1 - z).eq(content.child(content.childCount - 1 - z))) z++;
+  const add: JSONContent[] = [];
+  for (let i = a; i < content.childCount - z; i++) add.push(content.child(i).toJSON() as JSONContent);
+  if (old.childCount - z > a) c.delete(a, old.childCount - z - a);
+  if (add.length) c.insert(a, blocksFromJSON(add));
+}
+
+/** 在第 ch 章的第 page 頁後面加一張空白頁；回傳游標要放在第幾個區塊 */
+export function addPage(s: Store, docId: string, ch: number, row: Row, page: number, cuts: number[]): number | null {
   const c = chapterAt(s, docId, ch);
-  if (!c) return;
+  const old = chapterNode(s, docId, ch);
+  if (!c || !old) return null;
+  const { content, block } = withNewPage(old, row, page, cuts);
   s.transact(() => {
-    c.insert(c.length, blocksFromJSON([heading(2, "")]));
+    writeChapter(c, old, content);
     s.docs.get(docId)!.set("updatedAt", Date.now());
   });
+  return block;
+}
+
+/** 刪掉第 ch 章的第 page 頁 */
+export function deletePage(s: Store, docId: string, ch: number, row: Row, page: number, cuts: number[]) {
+  const b = docBody(s, docId);
+  const c = chapterAt(s, docId, ch);
+  const old = chapterNode(s, docId, ch);
+  const content = old && withoutPage(old, row, page, cuts);
+  if (!b || !c || !content) return;
+  s.transact(() => {
+    if (content.childCount) writeChapter(c, old, content);
+    else dropChapter(b, ch);
+    normalizeChapters(b);
+    s.docs.get(docId)!.set("updatedAt", Date.now());
+  });
+}
+
+/** 刪掉整章（sub 是 -1，連同子章節）或一個子章節 */
+export function deleteUnit(s: Store, docId: string, ch: number, sub: number) {
+  const b = docBody(s, docId);
+  const c = chapterAt(s, docId, ch);
+  if (!b || !c) return;
+  s.transact(() => {
+    const starts = subStarts(c);
+    const from = sub < 0 ? 0 : (starts[sub] ?? c.length);
+    const to = sub < 0 ? c.length : (starts[sub + 1] ?? c.length);
+    if (from === 0 && to === c.length) dropChapter(b, ch);
+    else if (to > from) c.delete(from, to - from);
+    normalizeChapters(b);
+    s.docs.get(docId)!.set("updatedAt", Date.now());
+  });
+}
+
+/** 拿掉一章；最後一章拿掉就剩一張白紙 */
+function dropChapter(b: Y.XmlFragment, ch: number) {
+  b.delete(ch, 1);
+  if (b.length) return;
+  const c = new Y.XmlElement("chapter");
+  c.insert(0, blocksFromJSON([heading(1, "")]));
+  b.insert(0, [c]);
 }
 
 /** 把第 ch 章的第 sub 個子章節搬到第 toCh 章的第 at 個子章節前面（at 等於個數就是最後；都是搬之前的順序） */

@@ -12,6 +12,8 @@ export interface CtxItem {
   danger?: boolean;
   /** 這一項前面畫一條分隔線 */
   sep?: boolean;
+  /** 滑過、離開 */
+  onHover?(on: boolean): void;
   onSelect(): void;
 }
 
@@ -178,6 +180,8 @@ export function ContextMenu({
           <button
             role="menuitem"
             className={it.danger ? "danger" : ""}
+            onPointerEnter={() => it.onHover?.(true)}
+            onPointerLeave={() => it.onHover?.(false)}
             onClick={() => {
               onClose();
               it.onSelect();

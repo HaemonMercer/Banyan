@@ -4,7 +4,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSPropert
 import { RichEditor, RichView, type CaretAt } from "../editor/RichEditor";
 import { sourceAt } from "../editor/sourceUi";
 import type { ChapterAt } from "../editor/chapters";
-import { addChapter, addSubchapter, docBody, ensureChapters, renameChapter, renameDoc, touchDoc } from "../store/docs";
+import { addChapter, addPage, docBody, ensureChapters, renameChapter, renameDoc, touchDoc } from "../store/docs";
 import type { DocItem } from "../store/model";
 import { docSize, PAGE_GAP, pageBox, ROW_GAP, type Row } from "../store/paper";
 import { useApp, useSnapshot } from "./app-state";
@@ -28,23 +28,24 @@ interface Props {
   editing: boolean;
   watched?: boolean;
   caretAt: CaretAt | null;
-  setEditing(id: string | null): void;
   onMeasure(id: string, h: number, w?: number): void;
+  /** 只選了這一頁：第幾章/第幾頁 */
+  picked?: string;
+  /** 滑過刪除時會被刪掉的頁 */
+  doomed?: string;
+  startAt: ChapterAt | null;
+  onStartAt(id: string, at: ChapterAt): void;
+  onPage(id: string, chapter: number, page: number): void;
 }
 
-export function DocView({ item, editing, watched, caretAt, setEditing, onMeasure }: Props) {
-  const { store, canvas, setOpenCard, setSelection, toast } = useApp();
+export function DocView({ item, editing, watched, caretAt, onMeasure, picked, doomed, startAt, onStartAt, onPage }: Props) {
+  const { store, canvas, setOpenCard, toast } = useApp();
   const doc = useSnapshot(store).docs[item.docId];
   const body = docBody(store, item.docId);
   const ref = useRef<HTMLDivElement>(null);
   const [rows, setRows] = useState<Chapter[]>([{ pages: 1, subs: [], name: "", subNames: [] }]);
   /** 滑鼠在哪一章 */
   const [hover, setHover] = useState<number | null>(null);
-  /** 剛新增的章或子章節：游標放進它的標題 */
-  const [startAt, setStartAt] = useState<ChapterAt | null>(null);
-  useEffect(() => {
-    if (!editing) setStartAt(null);
-  }, [editing]);
   const page = doc?.page;
   const box = page && pageBox(page);
 
@@ -83,18 +84,38 @@ export function DocView({ item, editing, watched, caretAt, setEditing, onMeasure
     };
   }, [key, item.id, onMeasure, !!body]);
 
+  // 打字的時候，藍框跟著游標所在的那一頁
+  useEffect(() => {
+    const el = ref.current;
+    if (!editing || !el || !box) return;
+    const onMove = () => {
+      const sel = getSelection();
+      const at = sel?.focusNode;
+      if (!sel?.rangeCount || !at || !el.querySelector(".ProseMirror")?.contains(at)) return;
+      const range = document.createRange();
+      range.setStart(at, sel.focusOffset);
+      // 空的段落量不到游標，用段落自己的位置
+      const r = [...range.getClientRects()].pop() ?? (at instanceof Element ? (at.childNodes[sel.focusOffset] instanceof Element ? (at.childNodes[sel.focusOffset] as Element) : at) : at.parentElement!).getBoundingClientRect();
+      const all = el.getBoundingClientRect();
+      const z = all.width / el.offsetWidth || 1;
+      onPage(item.id, Math.floor(((r.top - all.top) / z + ROW_GAP / 2) / (box.h + ROW_GAP)), Math.floor(((r.left - all.left) / z + PAGE_GAP / 2) / (box.w + PAGE_GAP)));
+    };
+    document.addEventListener("selectionchange", onMove);
+    // 換頁不一定會動到游標
+    onMove();
+    return () => document.removeEventListener("selectionchange", onMove);
+  }, [editing, key, rows, item.id, onPage]);
+
   if (!doc || !body || !box) return <div className="card-missing">文件已刪除</div>;
   const starts = rows.map((_, i) => rows.slice(0, i).reduce((a, r) => a + r.pages, 0));
   const left = (n: number) => n * (box.w + PAGE_GAP);
   const top = (n: number) => n * (box.h + ROW_GAP);
-  /** 新增之後直接開始打標題 */
-  const add = (run: () => void, at: ChapterAt) => {
+  /** 新增之後直接開始打字 */
+  const add = (run: () => ChapterAt | null) => {
     store.undo.stopCapturing();
-    run();
+    const at = run();
     store.undo.stopCapturing();
-    setSelection(new Set([item.id]));
-    setEditing(item.id);
-    setStartAt(at);
+    if (at) onStartAt(item.id, at);
   };
   return (
     <>
@@ -126,7 +147,7 @@ export function DocView({ item, editing, watched, caretAt, setEditing, onMeasure
       >
         {rows.map(({ pages }, chapter) =>
           Array.from({ length: pages }, (_, i) => (
-            <div key={`${chapter}/${i}`} className="doc-paper" data-chapter-index={chapter} style={{ left: left(i), top: top(chapter) }}>
+            <div key={`${chapter}/${i}`} className={`doc-paper${picked === `${chapter}/${i}` ? " picked" : ""}${doomed?.split(",").includes(`${chapter}/${i}`) ? " doomed" : ""}`} data-chapter-index={chapter} style={{ left: left(i), top: top(chapter) }}>
               <span className="doc-no">{starts[chapter] + i + 1}</span>
             </div>
           )),
@@ -161,11 +182,16 @@ export function DocView({ item, editing, watched, caretAt, setEditing, onMeasure
             {!store.readOnly && (
               <button
                 className={`doc-add-sub${hover === ch ? " on" : ""}`}
-                aria-label="新增子章節"
+                aria-label="新增頁面"
                 style={{ left: left(r.pages), top: top(ch), height: box.h }}
                 onPointerDown={(e) => e.stopPropagation()}
                 onDoubleClick={(e) => e.stopPropagation()}
-                onClick={() => add(() => addSubchapter(store, item.docId, ch), { chapter: ch, sub: r.subs.length })}
+                onClick={() =>
+                  add(() => {
+                    const block = addPage(store, item.docId, ch, r, r.pages - 1, []);
+                    return block === null ? null : { chapter: ch, sub: -1, block };
+                  })
+                }
               >
                 <Icon name="plus" size={18} />
               </button>
@@ -180,7 +206,7 @@ export function DocView({ item, editing, watched, caretAt, setEditing, onMeasure
           style={{ width: box.w }}
           onPointerDown={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
-          onClick={() => add(() => addChapter(store, item.docId), { chapter: rows.length, sub: -1 })}
+          onClick={() => add(() => (addChapter(store, item.docId), { chapter: rows.length, sub: -1 }))}
         >
           <Icon name="plus" size={18} />
         </button>

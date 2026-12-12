@@ -5,6 +5,7 @@ import { Fragment, Slice, type Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, type Transaction } from "@tiptap/pm/state";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
+import { strayBreaks } from "./pages";
 
 export const CHAPTER = "chapter";
 
@@ -90,10 +91,11 @@ export function normalizeChapters(frag: Y.XmlFragment): boolean {
 
 // ---------- 編輯時 ----------
 
-/** 第幾章；sub 是第幾個子章節，-1 是章本身 */
+/** 第幾章；sub 是第幾個子章節，-1 是章本身；有 block 就是第幾個區塊 */
 export interface ChapterAt {
   chapter: number;
   sub: number;
+  block?: number;
 }
 
 /** 這一章（子章節）的標題最後面的位置 */
@@ -102,10 +104,10 @@ export function chapterPos(doc: PMNode, at: ChapterAt): number | null {
   doc.forEach((c, offset, i) => {
     if (i !== at.chapter) return;
     let n = -1;
-    c.forEach((node, o) => {
+    c.forEach((node, o, j) => {
       const h2 = node.type.name === "heading" && node.attrs.level === 2;
       if (h2) n++;
-      if (at.sub < 0 ? o === 0 : h2 && n === at.sub) pos = offset + 1 + o + node.nodeSize - 1;
+      if (at.block !== undefined ? j === at.block : at.sub < 0 ? o === 0 : h2 && n === at.sub) pos = offset + 1 + o + node.nodeSize - 1;
     });
   });
   return pos;
@@ -127,6 +129,13 @@ export function splitChapters(tr: Transaction): Transaction | null {
   tr.doc.forEach((c, offset) => c.forEach((n, o, i) => void (i > 0 && h1(n) && cuts.push(offset + 1 + o))));
   for (const at of cuts.reverse()) {
     tr.split(at);
+    changed = true;
+  }
+  const stray: number[] = [];
+  tr.doc.forEach((c, offset) => strayBreaks(c).forEach((o) => stray.push(offset + 1 + o)));
+  for (const at of stray.reverse()) {
+    if (tr.doc.resolve(at).parent.childCount < 2) continue;
+    tr.delete(at, at + 1);
     changed = true;
   }
   return changed ? tr : null;

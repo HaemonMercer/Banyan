@@ -3,6 +3,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as A from "../store/actions";
 import type { BoxItem, Color, NodeItem, Rect, Side } from "../store/model";
 import { useApp, useSnapshot } from "./app-state";
+import type { ChapterAt } from "../editor/chapters";
 import { RichEditor, RichView, type CaretAt } from "../editor/RichEditor";
 import { DocView } from "./DocView";
 import { DatabaseView } from "./database/DatabaseView";
@@ -42,6 +43,16 @@ interface Props {
   /** 別人正在編輯表格的哪幾格 */
   watchedCells?: string;
   flash: boolean;
+  /** 文件：只選了這一頁（第幾章/第幾頁） */
+  page?: string;
+  /** 文件：滑過刪除時會被刪掉的頁 */
+  doomed?: string;
+  /** 文件：剛新增的地方，游標放這裡 */
+  startAt?: ChapterAt | null;
+  /** 文件：開始編輯，游標放在這一章或這一段 */
+  onStartAt(id: string, at: ChapterAt): void;
+  /** 文件：打字的游標在哪一頁 */
+  onPage(id: string, chapter: number, page: number): void;
   lod: boolean;
   dragging: boolean;
   onDown(e: React.PointerEvent, id: string): void;
@@ -110,6 +121,7 @@ export const ItemView = memo(function ItemView(p: Props) {
     lod && !paper && "lod",
     collapsed && "collapsed",
     paper && "paper",
+    p.page && "one-page",
   ]
     .filter(Boolean)
     .join(" ");
@@ -250,7 +262,7 @@ function Body(p: Props & { caretAt: CaretAt | null }) {
 
   if (item.type === "doc") {
     const name = snap.docs[item.docId]?.name ?? "";
-    if (!item.collapsed) return <DocView item={item} editing={p.editing} watched={p.watched} caretAt={p.caretAt} setEditing={p.setEditing} onMeasure={p.onMeasure} />;
+    if (!item.collapsed) return <DocView item={item} editing={p.editing} watched={p.watched} caretAt={p.caretAt} onMeasure={p.onMeasure} picked={p.page} doomed={p.doomed} startAt={p.startAt ?? null} onStartAt={p.onStartAt} onPage={p.onPage} />;
     if (p.lod) return <div className="lod-title">{name || "未命名文件"}</div>;
     return (
         <CardHead
