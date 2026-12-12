@@ -25,6 +25,7 @@ import {
   type BlockKind,
 } from "./blocks";
 import { blockUiKey, slashKey, type SlashKeys, type TriggerState } from "./blockUi";
+import { canBreakAt, PAGE_BREAK, pageBreakAt } from "./pages";
 
 // ── 區塊類型（斜線選單與「轉換成」共用） ──
 
@@ -48,14 +49,18 @@ export const KINDS: Kind[] = [
 ];
 const DIVIDER: Kind = { kind: "hr", label: "分隔線", glyph: "—", md: "---", alias: ["hr", "divider", "line", "---"] };
 const SLASH_KINDS = [...KINDS, DIVIDER];
+/** 文件才有（spec「換頁」） */
+type SlashItem = Omit<Kind, "kind"> & { kind: BlockKind | "pageBreak" };
+const PAGE: SlashItem = { kind: "pageBreak", label: "換頁", glyph: "⤓", md: "⌘↵", alias: ["page", "break", "pagebreak", "huanye"] };
 
-export function filterKinds(query: string): Kind[] {
+export function filterKinds(query: string, page = false): SlashItem[] {
   const q = query.trim().toLowerCase().replace(/\s+/g, "");
-  if (!q) return SLASH_KINDS;
-  return SLASH_KINDS.filter((k) => k.label.replace(/\s+/g, "").toLowerCase().includes(q) || k.alias.some((a) => a.startsWith(q)));
+  const all: SlashItem[] = page ? [...SLASH_KINDS, PAGE] : SLASH_KINDS;
+  if (!q) return all;
+  return all.filter((k) => k.label.replace(/\s+/g, "").toLowerCase().includes(q) || k.alias.some((a) => a.startsWith(q)));
 }
 
-function Glyph({ k }: { k: Kind }) {
+function Glyph({ k }: { k: { glyph: string } }) {
   return <span className="kind-glyph">{k.glyph}</span>;
 }
 
@@ -655,7 +660,7 @@ export function useTriggerMenu<T>(
 
 export function SlashMenu({ editor, keys }: { editor: Editor; keys: SlashKeys }) {
   const view = editor.view;
-  const apply = (k: Kind, s: TriggerState) => {
+  const apply = (k: SlashItem, s: TriggerState) => {
     const tr = view.state.tr.delete(s.from, view.state.selection.head).setMeta(slashKey, { close: true });
     view.dispatch(tr);
     const state = view.state;
@@ -663,6 +668,11 @@ export function SlashMenu({ editor, keys }: { editor: Editor; keys: SlashKeys })
     if (!b) return;
     const empty = b.node.textContent === "" && (b.node.isTextblock || (isItem(b.node) && b.node.childCount === 1));
     const schema = state.schema;
+    if (k.kind === "pageBreak") {
+      const t = pageBreakAt(state);
+      if (t) view.dispatch(t.scrollIntoView());
+      return;
+    }
     if (k.kind === "hr") {
       const t = state.tr;
       if (empty && b.node.type.name === "paragraph") {
@@ -693,7 +703,7 @@ export function SlashMenu({ editor, keys }: { editor: Editor; keys: SlashKeys })
     if (nb) convertBlock(editor, nb, k.kind);
   };
 
-  const { state, items, active, setActive, pick, box } = useTriggerMenu(editor, slashKey, keys, filterKinds, apply);
+  const { state, items, active, setActive, pick, box } = useTriggerMenu(editor, slashKey, keys, (q) => filterKinds(q, !!editor.schema.nodes[PAGE_BREAK] && canBreakAt(editor.state)), apply);
   if (!state) return null;
   return createPortal(
     <div {...box}>

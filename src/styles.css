@@ -595,6 +595,10 @@ button.twisty:hover { background: var(--active); color: var(--text); }
 .drag-stack > b { left: 0; top: 10px; padding: 12px 14px; border: 2px solid var(--accent); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 15px; }
 .drag-stack > em { position: absolute; left: 174px; top: 0; min-width: 26px; padding: 2px 8px; border-radius: 12px; background: var(--accent); color: #fff; font: 600 13px/20px sans-serif; text-align: center; }
 .toast button { margin-left: 12px; color: #8ec5ff; font-weight: 600; }
+.toast:has(> svg, > .toast-spin, > .toast-error) { display: flex; align-items: center; gap: 8px; }
+.toast-spin { width: 14px; height: 14px; border-radius: 50%; border: 1.6px solid rgba(255, 255, 255, 0.35); border-top-color: var(--accent); animation: toast-spin 0.8s linear infinite; }
+@keyframes toast-spin { to { transform: rotate(360deg); } }
+.toast-error { width: 14px; height: 14px; border-radius: 50%; background: #e03e3e; color: #fff; font-size: 10px; font-weight: 700; line-height: 14px; text-align: center; }
 
 /* ---------- 白板上的卡片庫右欄 ---------- */
 .lib-col { width: clamp(300px, 24vw, 480px); flex: none; background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
@@ -700,6 +704,12 @@ button.twisty:hover { background: var(--active); color: var(--text); }
 .doc-view .doc-paper.doomed { background: #fce9e9; outline: calc(2px / var(--z)) solid #c4554d; }
 .doc-body > section > [data-page-break] { height: 0; margin: 0; -webkit-column-break-before: always; break-before: column; }
 .doc-body > section > [data-page-break] + * { margin-top: 0; }
+/* 換頁（spec「換頁」，設計圖 63b）：編輯時在上一頁內容的下面畫一條虛線；不佔位置，不會把內容擠到下一頁 */
+.doc-body.ProseMirror-focused > section > :has(+ [data-page-break])::after {
+  content: "換頁"; display: block; height: 16px; margin-top: -16px; transform: translateY(26px); pointer-events: none;
+  font-family: -apple-system, BlinkMacSystemFont, "Noto Sans TC", "PingFang TC", sans-serif; font-size: 11px; line-height: 16px; font-weight: 400; color: #9b9a97; text-align: center; letter-spacing: 0; white-space: nowrap; font-style: normal;
+  background: linear-gradient(#fff, #fff) center / 44px 100% no-repeat, repeating-linear-gradient(90deg, #c7c6c3 0 4px, transparent 4px 8px) center / 100% 1px no-repeat;
+}
 .doc-body > section > :first-child { margin-top: 0; }
 .doc-body.md :is(h1, h2, h3) { break-after: avoid; break-inside: avoid; }
 .doc-body.md h1 { font-size: 29px; margin: 0 0 0.55em; }
@@ -720,7 +730,18 @@ button.twisty:hover { background: var(--active); color: var(--text); }
 .doc-chapter-name { position: absolute; max-width: var(--pw); translate: 0 -100%; padding-bottom: calc(var(--label) * 0.35); font-size: var(--label); line-height: 1.4; font-weight: 600; color: var(--text); white-space: nowrap; pointer-events: auto; cursor: default; -webkit-user-select: none; user-select: none; }
 .doc-chapter-name.sub { font-weight: 400; color: var(--text-2); }
 .doc-chapter-name.empty { color: var(--muted); }
-.doc-chapter-name > span { display: block; overflow: hidden; text-overflow: ellipsis; }
+.doc-chapter-name { display: flex; align-items: center; gap: calc(var(--label) * 0.3); }
+.doc-chapter-name > span:first-of-type { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* 摺疊（設計圖 59）：章的箭頭在名稱左邊外面，子章節的在名稱前面；滑過名稱才出現，收起來時一直在 */
+.doc-fold { flex: none; display: flex; align-items: center; justify-content: center; width: calc(var(--label) * 1.3); height: calc(var(--label) * 1.3); padding: 0; border: 0; border-radius: calc(var(--label) * 0.25); background: none; color: var(--text-2); opacity: 0; cursor: pointer; }
+.doc-chapter-name:not(.sub) > .doc-fold { position: absolute; right: calc(100% + var(--label) * 0.2); top: 0; }
+.doc-fold .icon { width: var(--label); height: var(--label); }
+.doc-fold:hover:not(:disabled) { background: rgba(55, 53, 47, 0.08); }
+.doc-fold:disabled { cursor: default; }
+.doc-chapter-name:hover > .doc-fold, .doc-chapter-name.folded > .doc-fold { opacity: 1; }
+.doc-fold-pages { flex: none; font-weight: 400; color: var(--muted); }
+.doc-fold-slot { position: absolute; width: var(--pw); height: var(--ph); display: flex; align-items: center; justify-content: center; border-radius: calc(4px / var(--z)); background: rgba(55, 53, 47, 0.07); color: var(--text-2); font-size: var(--label); pointer-events: auto; -webkit-user-select: none; user-select: none; }
+.doc-measure { position: fixed; inset: auto; left: -100000px; top: 0; visibility: hidden; pointer-events: none; }
 .doc-chapter-name.edit { padding: 0; margin-top: calc(var(--label) * -0.25); }
 .doc-chapter-name input { display: block; box-sizing: border-box; width: calc(var(--label) * 14); max-width: var(--pw); margin-left: calc(var(--label) * -0.35); padding: 0 calc(var(--label) * 0.35); border: 0; outline: calc(var(--label) * 0.12) solid var(--accent); border-radius: calc(var(--label) * 0.3); background: #fff; font: inherit; color: var(--text); }
 .doc-chapter-name input::placeholder { color: #c7c6c3; }
@@ -1036,6 +1057,14 @@ body.block-dragging, body.block-dragging * { cursor: grabbing !important; -webki
 /* 連結的資料庫（設計圖 38、38b） */
 .db-row.active { background: var(--hover); }
 .db-pick { width: 312px; }
+.db-pick-head { padding: 6px 10px 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.db-kind { display: flex; align-items: center; gap: 12px; width: 100%; height: 48px; padding: 0 8px; border-radius: 6px; text-align: left; }
+.db-kind:hover, .db-kind.active { background: var(--hover); }
+.db-kind-icon { flex: none; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; border-radius: 6px; background: #f1f1ef; color: var(--text); }
+.db-kind-text { display: flex; flex-direction: column; min-width: 0; line-height: 18px; }
+.db-kind-text b { font-size: 14px; font-weight: 600; }
+.db-kind-text small { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.db-pick-keys { position: absolute; width: 0; height: 0; opacity: 0; border: 0; padding: 0; }
 .db-pick-search { display: flex; align-items: center; gap: 8px; height: 34px; margin: 6px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 6px; color: var(--muted); }
 .db-pick-search:focus-within { border-color: var(--accent); }
 .db-pick-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font: inherit; }
@@ -1301,3 +1330,68 @@ button.set-row:hover { background: var(--hover); }
 .view-only .link-btn { margin: 0; align-self: center; }
 
 .auth-back { position: fixed; top: 12px; left: 12px; }
+
+/* 文件名稱旁的全螢幕（spec「文件的全螢幕」） */
+.doc-full { display: none; align-items: center; justify-content: center; width: calc(22px / var(--z)); height: calc(22px / var(--z)); margin-left: calc(2px / var(--z)); border-radius: calc(5px / var(--z)); color: var(--text-2); }
+.doc-full .icon { width: calc(14px / var(--z)) !important; height: calc(14px / var(--z)) !important; }
+.doc-full:hover { background: var(--hover); color: var(--text); }
+.doc-name:hover .doc-full, .item-doc.selected .doc-full { display: flex; }
+
+/* 文件的全螢幕：紙一頁一頁往下排（設計圖 58b） */
+.doc-focus { background: #f3f2ef; }
+.doc-focus .focus-top { background: var(--panel); border-bottom: 1px solid var(--line); }
+.doc-focus-words { font-size: 13px; color: var(--muted); margin-right: 8px; }
+.doc-focus-scroll { padding: 40px 0 160px; }
+.doc-focus-pages { position: relative; margin: 0 auto; }
+.doc-focus-paper { position: absolute; left: 0; right: 0; background: #fff; box-shadow: var(--shadow-card); }
+.doc-focus .doc-body.doc-flow { position: relative; width: var(--cw); padding: var(--m); box-sizing: content-box; font-size: 16px; line-height: 1.75; color: var(--text); outline: none; }
+.doc-focus .doc-flow > section { width: auto; height: auto; columns: auto; display: flow-root; }
+.doc-focus .doc-flow > section > h2:not(:first-child) { margin-top: 0; }
+.doc-focus .doc-flow > section > [data-page-break] { height: 0; }
+.doc-focus .pg-gap { display: block; width: 100%; pointer-events: none; -webkit-user-select: none; user-select: none; }
+.doc-focus-bar { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 5; }
+.focus-esc { position: absolute; right: 20px; bottom: 24px; font-size: 12px; color: var(--muted); }
+.doc-focus .focus-back { max-width: 420px; }
+/* 大綱面板（spec「文件的大綱面板」，設計圖 61） */
+.doc-focus-body { flex: 1; min-height: 0; display: flex; position: relative; }
+.doc-focus-body > .focus-scroll { flex: 1; min-width: 0; }
+.doc-outline-btn { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; margin-left: 6px; border-radius: 6px; color: var(--text-2); }
+.doc-outline-btn:hover { background: var(--hover); }
+.doc-outline-btn.on { background: var(--hover); color: var(--text); }
+.doc-outline { flex: none; width: 240px; overflow: auto; padding: 12px 8px 40px; background: #fbfbfa; border-right: 1px solid var(--line); box-sizing: border-box; }
+.doc-outline-row { position: relative; display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 4px 8px 4px 12px; margin-bottom: 4px; border-radius: 5px; font-size: 14px; color: var(--text); cursor: pointer; }
+.doc-outline-row:hover { background: var(--hover); }
+.doc-outline-row.on { background: #ededeb; }
+.doc-outline-row.l1 { font-weight: 600; }
+.doc-outline-row.l2 { padding-left: 28px; }
+.doc-outline-row.l3 { padding-left: 44px; font-size: 13px; color: var(--muted); }
+.doc-outline-row.empty .doc-outline-text { color: #b4b4b0; }
+.doc-outline-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc-outline-page { flex: none; font-size: 12px; font-weight: 400; color: #b4b4b0; }
+.doc-outline-fold { position: absolute; left: -6px; top: 50%; transform: translateY(-50%); display: flex; width: 18px; height: 18px; align-items: center; justify-content: center; color: #b4b4b0; opacity: 0; border-radius: 4px; }
+.doc-outline-row.l2 .doc-outline-fold { left: 10px; }
+.doc-outline-row:hover .doc-outline-fold, .doc-outline-fold[aria-label="展開"] { opacity: 1; }
+.doc-outline-fold:hover { background: var(--line); color: var(--text-2); }
+.doc-outline-none { padding: 8px 12px; font-size: 14px; color: #b4b4b0; }
+
+/* 尋找與取代（spec「尋找與取代」，設計圖 62、62b） */
+.find-hit { background: rgba(255, 216, 77, 0.45); border-radius: 2px; }
+.find-hit.current { background: rgba(255, 159, 26, 0.55); }
+.find-bar { position: absolute; top: 8px; right: 16px; z-index: 30; width: 404px; display: flex; flex-direction: column; gap: 8px; padding: 8px 10px 8px 6px; box-sizing: border-box; height: auto; align-items: stretch; }
+.find-row { display: flex; align-items: center; gap: 4px; }
+.find-toggle { flex: none; display: flex; align-items: center; justify-content: center; width: 20px; height: 24px; color: var(--muted); border-radius: 4px; }
+button.find-toggle:hover { background: var(--hover); }
+.find-input { flex: none; width: 208px; height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 10px; border: 1px solid var(--line); border-radius: 5px; box-sizing: border-box; background: #fff; }
+.find-input:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.find-input.none { background: #fdf0ef; border-color: #e7b3ae; }
+.find-input input { flex: 1; min-width: 0; border: 0; outline: none; background: none; font: inherit; font-size: 13px; color: var(--text); padding: 0; }
+.find-count { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.find-btn { flex: none; display: flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; padding: 0 2px; border-radius: 4px; color: var(--text-2); font-size: 13px; font-weight: 600; }
+.find-btn:hover:not(:disabled) { background: var(--hover); }
+.find-btn:disabled { opacity: 0.4; }
+.find-btn.on { background: #e7f0fb; color: var(--accent); }
+.find-btn .flip { transform: rotate(180deg); }
+.find-text-btn { flex: none; height: 28px; padding: 0 12px; border-radius: 5px; background: #f1f1ef; font-size: 13px; color: var(--text); }
+.find-text-btn:hover:not(:disabled) { background: #e8e8e5; }
+.find-text-btn:disabled { opacity: 0.5; }
+.find-bar.board-find { top: 16px; right: 16px; }

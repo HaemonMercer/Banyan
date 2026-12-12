@@ -10,7 +10,7 @@ import { chapterNode } from "../store/docs";
 import type { Store } from "../store/doc";
 import { PAGE_GAP, pageBox, type PageSetup } from "../store/paper";
 
-/** 第 ch 章每一頁的開頭在這一章的哪個位置，最後多一個結尾；null 是量不出來 */
+/** 第 ch 章每一頁的開頭在這一章的哪個位置，最後多一個結尾；null 是量不出來。pages 是負的就自己數有幾頁 */
 export function pageCuts(store: Store, docId: string, ch: number, page: PageSetup, pages: number): number[] | null {
   const chapter = chapterNode(store, docId, ch);
   if (!chapter) return null;
@@ -28,7 +28,9 @@ export function pageCuts(store: Store, docId: string, ch: number, page: PageSetu
     nodeViews: { [CARD_LINK]: (node) => ({ dom: links.serializeNode(node) as HTMLElement }) },
   });
   try {
-    const left = view.dom.querySelector("section")!.getBoundingClientRect().left;
+    const section = view.dom.querySelector("section")!;
+    const left = section.getBoundingClientRect().left;
+    if (pages < 0) pages = Math.max(1, Math.round((section.scrollWidth + 2 * box.m + PAGE_GAP) / (box.cw + 2 * box.m + PAGE_GAP)));
     const pageOf = (r: { left: number }) => Math.floor((r.left - left + step / 4) / step);
     /** 裡面第一個在第 n 頁以後的位置；start 是內容開頭在整份的位置 */
     const find = (parent: PMNode, start: number, n: number): number | null => {

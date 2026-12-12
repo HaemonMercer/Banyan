@@ -84,9 +84,13 @@ export function moveChapter(s: Store, docId: string, from: number, to: number) {
   const b = docBody(s, docId);
   if (!b || to === from || to === from + 1 || from < 0 || from >= b.length) return;
   s.transact(() => {
-    const c = (b.get(from) as unknown as Y.XmlElement).clone() as Y.XmlElement;
+    const old = b.get(from) as unknown as Y.XmlElement;
+    const oldSubs = old.toArray().filter((n) => headingLevel(n) === 2);
+    const c = old.clone() as Y.XmlElement;
     b.delete(from, 1);
     b.insert(to > from ? to - 1 : to, [c]);
+    const newSubs = c.toArray().filter((n) => headingLevel(n) === 2);
+    carryFolds(s, docId, [[old, c], ...oldSubs.map((n, i): [unknown, unknown] => [n, newSubs[i]])]);
     normalizeChapters(b);
     s.docs.get(docId)!.set("updatedAt", Date.now());
   });
@@ -201,15 +205,54 @@ export function moveSubchapter(s: Store, docId: string, ch: number, sub: number,
   s.transact(() => {
     const start = starts[sub];
     const n = (starts[sub + 1] ?? from.length) - start;
-    const blocks = from.slice(start, start + n).map((x) => (x as Y.XmlElement).clone() as Y.XmlElement);
+    const olds = from.slice(start, start + n);
+    const blocks = olds.map((x) => (x as Y.XmlElement).clone() as Y.XmlElement);
     let i = subStarts(to)[at] ?? to.length;
     from.delete(start, n);
     if (from === to && i > start) i -= n;
     to.insert(i, blocks);
+    carryFolds(s, docId, [[olds[0], blocks[0]]]);
     if (!from.length) b.delete(ch, 1);
     normalizeChapters(b);
     s.docs.get(docId)!.set("updatedAt", Date.now());
   });
+}
+
+// ---------- 摺疊章節（spec「章節和子章節摺疊」） ----------
+
+/** Yjs 節點自己的 id，換順序、別人編輯都不變（搬動時會複製，要自己接過去） */
+export function yKey(n: unknown): string {
+  const id = (n as { _item?: { id: { client: number; clock: number } } } | null)?._item?.id;
+  return id ? `${id.client}:${id.clock}` : "";
+}
+
+/** 每一章和它的子章節（標題 2）的 key */
+export function chapterKeys(s: Store, docId: string): { key: string; subs: string[] }[] {
+  return (docBody(s, docId)?.toArray() ?? []).map((c) => {
+    const el = c as Y.XmlElement;
+    const kids = el instanceof Y.XmlElement ? el.toArray() : [];
+    return { key: yKey(el), subs: kids.filter((n) => headingLevel(n) === 2).map(yKey) };
+  });
+}
+
+const foldList = (s: Store, docId: string) => (s.docs.get(docId)?.get("folds") as string[] | undefined) ?? [];
+
+/** 收起或展開這些章、子章節；可以復原 */
+export function setFolds(s: Store, docId: string, keys: string[], folded: boolean) {
+  const m = s.docs.get(docId);
+  if (!m || !keys.length) return;
+  const now = new Set(foldList(s, docId));
+  keys.forEach((k) => (folded ? now.add(k) : now.delete(k)));
+  // 已經不在的章節順便清掉
+  const alive = new Set(chapterKeys(s, docId).flatMap((c) => [c.key, ...c.subs]));
+  s.transact(() => m.set("folds", [...now].filter((k) => alive.has(k))));
+}
+
+/** 搬動時節點換成複製的：收起來的記號跟著換 */
+function carryFolds(s: Store, docId: string, pairs: [from: unknown, to: unknown][]) {
+  const list = foldList(s, docId);
+  const map = new Map(pairs.map(([a, b]) => [yKey(a), yKey(b)]));
+  if (list.some((k) => map.has(k))) s.docs.get(docId)!.set("folds", list.map((k) => map.get(k) ?? k));
 }
 
 /** 文件在哪個白板的哪個物件 */

@@ -41,8 +41,8 @@ const statusOptions = (): PropOption[] => [
 
 const newView = (v: Partial<DbView> & Pick<DbView, "name" | "kind" | "pos">) => toYMap({ group: null, ...v, id: undefined, order: undefined });
 
-/** 放一個新的資料庫：看板與表格兩個檢視，一個「狀態」屬性 */
-export function createDatabase(s: Store, boardId: string, at: { x: number; y: number }): string {
+/** 放一個新的資料庫：第一個檢視是 kind，第二個是表格（選表格的話是看板）；有「狀態」，日曆加「日期」，時間軸加「開始」「結束」 */
+export function createDatabase(s: Store, boardId: string, at: { x: number; y: number }, kind: ViewKind = "board"): string {
   const id = uid();
   s.transact(() => {
     const items = itemsOf(s, boardId);
@@ -50,9 +50,16 @@ export function createDatabase(s: Store, boardId: string, at: { x: number; y: nu
     const status = uid();
     const props = new Y.Map<unknown>();
     props.set(status, { name: "狀態", type: "select", options: statusOptions(), order: 0 });
+    const dates = (kind === "calendar" ? ["日期"] : kind === "timeline" ? ["開始", "結束"] : []).map((name, i) => {
+      const p = uid();
+      props.set(p, { name, type: "date", options: [], order: i + 1 });
+      return p;
+    });
+    const second: ViewKind = kind === "table" ? "board" : "table";
     const views = new Y.Map<unknown>();
-    views.set(uid(), newView({ name: "看板", kind: "board", pos: 0, group: status }));
-    views.set(uid(), newView({ name: "表格", kind: "table", pos: 1 }));
+    const shape = (k: ViewKind) => ({ group: k === "board" ? status : null, ...(dates[0] && (k === "calendar" || k === "timeline") ? { date: dates[0] } : {}), ...(k === "timeline" ? { end: dates[1] } : {}), ...(k === "chart" ? { by: status } : {}) });
+    views.set(uid(), newView({ name: VIEW_NAMES[kind], kind, pos: 0, ...shape(kind) }));
+    views.set(uid(), newView({ name: VIEW_NAMES[second], kind: second, pos: 1, ...shape(second) }));
     items.set(id, toYMap({ type: "database", title: "", ...at, w: 848, h: null, color: "default", z: maxZ(s, boardId) + 1, props, views }));
     touchBoard(s, boardId);
   });
@@ -60,13 +67,13 @@ export function createDatabase(s: Store, boardId: string, at: { x: number; y: nu
 }
 
 /** 新的資料庫，不屬於任何白板 */
-export function createLooseDatabase(s: Store): string {
+export function createLooseDatabase(s: Store, kind: ViewKind = "board"): string {
   let id = "";
   s.undo.stopCapturing();
   s.transact(() => {
     const box = LOOSE + uid();
     s.boards.set(box, toYMap({ parent: LOOSE, items: new Y.Map() }));
-    id = createDatabase(s, box, { x: 0, y: 0 });
+    id = createDatabase(s, box, { x: 0, y: 0 }, kind);
   });
   s.undo.stopCapturing();
   return id;

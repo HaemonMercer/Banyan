@@ -86,14 +86,23 @@ export function itemMenu(opts: {
   removeWithContents?(): void;
   setCollapsed(ids: string[], collapsed: boolean): void;
   autoHeight(ids: string[]): void;
+  /** 選的東西可以畫成圖片時才有（只選連線時沒有） */
+  copyImage?(): void;
+  /** 文件的章節：摺疊全部、展開全部（有可以做的才有） */
+  chapters?: { fold?(): void; unfold?(): void };
+  /** 文件：全螢幕打開 */
+  openDoc?(itemId: string): void;
 }): CtxItem[] {
   const { store, boardId, picked } = opts;
   const single = picked.length === 1 ? picked[0] : null;
   const out: CtxItem[] = [];
   if (single?.type === "card") out.push({ label: "打開", icon: "expand", shortcut: "⌘↵", onSelect: () => opts.open(single.cardId) });
+  if (single?.type === "doc" && opts.openDoc) out.push({ label: "全螢幕", icon: "expand", shortcut: "⌘↵", onSelect: () => opts.openDoc!(single.id) });
   if (single?.type === "board") out.push({ label: "進入", icon: "enter", onSelect: () => opts.enter(single.boardId) });
   if (single?.type === "section") out.push({ label: "改名", icon: "pencil", onSelect: () => opts.rename(single.id) });
   if (single?.type === "node") out.push({ label: "轉成卡片", icon: "card", onSelect: () => opts.toCard(single.id) });
+  if (opts.chapters?.fold) out.push({ label: "摺疊全部章節", icon: "chevD", onSelect: opts.chapters.fold });
+  if (opts.chapters?.unfold) out.push({ label: "展開全部章節", icon: "chevR", onSelect: opts.chapters.unfold });
   if (opts.writeUp) out.push({ label: "寫成文件", icon: "doc", onSelect: opts.writeUp });
   if (picked.some(isBox)) out.push({ label: "建立區塊", icon: "section", onSelect: opts.wrap });
   const cards = picked.filter((i) => i.type === "card" || i.type === "doc");
@@ -108,6 +117,7 @@ export function itemMenu(opts: {
   }
   const fixed = picked.filter((i) => (i.type === "card" && !i.collapsed && i.h !== null) || (i.type === "text" && i.h !== null));
   if (fixed.length) out.push({ label: "高度自動", icon: "height", onSelect: () => opts.autoHeight(fixed.map((i) => i.id)) });
+  if (opts.copyImage) out.push({ label: "複製成圖片", icon: "image", shortcut: "⇧⌘C", onSelect: opts.copyImage });
   const boxes = picked.filter(isBox).filter((b) => !opts.isFixed(b.id));
   if (boxes.length >= 2) {
     const placed = () => boxes.map((b) => ({ b, r: opts.rectOf(b.id) }));

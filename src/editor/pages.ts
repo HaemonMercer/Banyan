@@ -2,6 +2,7 @@
 // 只有「從這裡換新的一頁」要存，用一個看不見的分頁記號。這裡放記號的語法、加頁和刪頁的算法，不碰畫面。
 import { Node } from "@tiptap/core";
 import { Fragment, type Node as PMNode } from "@tiptap/pm/model";
+import { TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import type { Row } from "../store/paper";
 
 export const PAGE_BREAK = "pageBreak";
@@ -13,7 +14,67 @@ export const PageBreak = Node.create({
   selectable: false,
   parseHTML: () => [{ tag: "div[data-page-break]" }],
   renderHTML: () => ["div", { "data-page-break": "" }],
+  // 換頁（spec「換頁」）：⌘↵
+  addKeyboardShortcuts() {
+    return {
+      "Mod-Enter": ({ editor }) => {
+        const tr = pageBreakAt(editor.state);
+        if (tr) editor.view.dispatch(tr.scrollIntoView());
+        return true;
+      },
+    };
+  },
 });
+
+/** 游標在表格裡：不能換頁 */
+export const canBreakAt = (state: EditorState) => {
+  const $p = state.selection.$from;
+  for (let d = $p.depth; d > 0; d--) if ($p.node(d).type.name.startsWith("table")) return false;
+  return $p.depth >= 2;
+};
+
+/**
+ * 在游標的地方換頁（spec「換頁」）：後面的內容從下一頁的最上面開始，游標放在那裡。
+ * 段落、清單從游標的地方斷開；章、子章節的開頭本來就是新的一頁，不放記號。null 是這裡不能換頁。
+ */
+export function pageBreakAt(state: EditorState): Transaction | null {
+  if (!canBreakAt(state)) return null;
+  const tr = state.tr;
+  if (!tr.selection.empty) tr.deleteSelection();
+  const { schema } = state;
+  let $q = tr.selection.$from;
+  // 在區塊的頭尾：移到外面，不留空殼
+  while ($q.depth > 1 && $q.parentOffset === 0) $q = tr.doc.resolve($q.before());
+  while ($q.depth > 1 && $q.parentOffset === $q.parent.content.size) $q = tr.doc.resolve($q.after());
+  let at: number;
+  if ($q.depth > 1) {
+    // 從中間斷開，一路斷到章的下面一層
+    const depth = $q.depth - 1;
+    const top = $q.node(2);
+    const index = $q.index(2);
+    // 標題斷開：後半段變成內文，不會多一個章節
+    tr.split($q.pos, depth, $q.parent.type.name === "heading" && depth === 1 ? [{ type: schema.nodes.paragraph }] : undefined);
+    at = $q.pos + depth;
+    // 編號接著數
+    if (top.type.name === "orderedList") {
+      const list = tr.doc.nodeAt(at);
+      if (list) tr.setNodeMarkup(at, undefined, { ...list.attrs, start: ((top.attrs.start as number) ?? 1) + index });
+    }
+  } else at = $q.pos;
+  const $at = tr.doc.resolve(at);
+  const before = $at.nodeBefore;
+  const after = $at.nodeAfter;
+  const moveTo = (pos: number) => tr.setSelection(TextSelection.near(tr.doc.resolve(pos), 1));
+  const inAfter = tr.selection.$from.depth >= 2 && tr.selection.$from.before(2) === at;
+  // 章的開頭、剛換過頁、章或子章節的標題開頭：本來就是新的一頁
+  if (!before || isBreak(before) || (inAfter && after && level(after) >= 1 && level(after) <= 2)) return tr;
+  if (isBreak(after)) return moveTo(at + 1);
+  const add: PMNode[] = [schema.nodes[PAGE_BREAK].create()];
+  // 這一段的最後：放一張空白的下一頁
+  if (!after || level(after) === 2) add.push(schema.nodes.paragraph.create());
+  tr.insert(at, add);
+  return moveTo(at + 1);
+}
 
 const isBreak = (n: PMNode | null | undefined) => n?.type.name === PAGE_BREAK;
 const level = (n: PMNode | null | undefined) => (n?.type.name === "heading" ? (n.attrs.level as number) : 0);

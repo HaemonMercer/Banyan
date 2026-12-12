@@ -204,7 +204,7 @@ function TextMenu<T extends string>(p: { label: string; button: string; options:
 }
 
 /** 文件的紙張、方向、邊界（設計圖 55b） */
-function PageMenus({ docIds }: { docIds: string[] }) {
+export function PageMenus({ docIds }: { docIds: string[] }) {
   const { store } = useApp();
   const page = toPage(useSnapshot(store).docs[docIds[0]]?.page);
   const set = (patch: Partial<PageSetup>) => {

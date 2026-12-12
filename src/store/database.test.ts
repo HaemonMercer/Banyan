@@ -402,4 +402,22 @@ describe("資料庫", () => {
     t.s.undo.undo();
     expect(t.rows()).toHaveLength(3);
   });
+
+  it("新增時選檢視：第一個是選的，第二個是表格；日曆、時間軸帶日期屬性", () => {
+    const s = new Store();
+    const b = A.createBoard(s, "A");
+    const make = (k: Parameters<typeof D.createDatabase>[3]) => D.getDb(s, b, D.createDatabase(s, b, { x: 0, y: 0 }, k))!;
+    const cal = make("calendar");
+    expect(cal.views.map((v) => v.kind)).toEqual(["calendar", "table"]);
+    expect(cal.props.map((p) => p.name)).toEqual(["狀態", "日期"]);
+    expect(dateProp(cal, cal.views[0])?.name).toBe("日期");
+    const time = make("timeline");
+    expect(time.props.map((p) => p.name)).toEqual(["狀態", "開始", "結束"]);
+    expect(time.views[0].date).toBe(time.props[1].id);
+    expect(time.views[0].end).toBe(time.props[2].id);
+    expect(make("table").views.map((v) => v.kind)).toEqual(["table", "board"]);
+    const ch = make("chart");
+    expect(ch.views[0].by).toBe(ch.props[0].id);
+    expect(make(undefined).views.map((v) => v.name)).toEqual(["看板", "表格"]);
+  });
 });

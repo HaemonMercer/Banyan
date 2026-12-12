@@ -1,7 +1,7 @@
 // Markdown Editor（spec「第一步：Markdown 語法」，設計圖 21–21d）。
 // RichEditor：可編輯，直接綁定 Yjs 的文件片段，內容即時存進資料、可以多處同時編輯。
 // RichView：不編輯時的顯示（白板上的卡片與文字），不建編輯器，比較省。
-import { Extension } from "@tiptap/core";
+import { Extension, type AnyExtension } from "@tiptap/core";
 import { Plugin, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { Collaboration } from "@tiptap/extension-collaboration";
@@ -26,6 +26,7 @@ import type { Sync } from "../sync/session";
 import { ChapterKeys, chapterPos, toChapters, type ChapterAt } from "./chapters";
 import { dropLastDoc, keepLastDoc } from "./lastDoc";
 import { createBlockUi, type SlashKeys } from "./blockUi";
+import { FindExtension } from "./find";
 
 const MARKDOWN_HINT =
   /(^|\n)\s{0,3}(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s?|```|~~~|\[[ xX]?\]\s)|\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|`[^`]+`|\[[^\]]+\]\([^)]+\)|(^|\n)(-{3,}|\*{3,}|_{3,})\s*(\n|$)/;
@@ -188,9 +189,11 @@ interface EditorProps {
   doc?: boolean;
   /** 區塊可以拖到外面（文件的段落拖到白板上變成卡片） */
   dragOut?: DragOut;
+  /** 另外加的擴充（建立時就決定） */
+  extra?: AnyExtension[];
 }
 
-export function RichEditor({ fragment, docId, watch, className, placeholder, autoFocus, caretAt, startAt, onChange, onBlur, handles = true, below, cell, doc, dragOut }: EditorProps) {
+export function RichEditor({ fragment, docId, watch, className, placeholder, autoFocus, caretAt, startAt, onChange, onBlur, handles = true, below, cell, doc, dragOut, extra }: EditorProps) {
   // 有沒有「標題下面」在建立編輯器時就決定
   const [hasBelow] = useState(below !== undefined);
   const cb = useRef({ onChange, onBlur });
@@ -225,7 +228,8 @@ export function RichEditor({ fragment, docId, watch, className, placeholder, aut
         createBlockUi(slashKeys, mentionKeys, inline),
         ...(inline ? [cellExtension(cellKeys)] : []),
         ...(hasBelow ? [afterTitle] : []),
-        ...(doc ? [sourceDecorations(store), ChapterKeys] : []),
+        ...(doc ? [sourceDecorations(store), ChapterKeys, FindExtension] : []),
+        ...(extra ?? []),
       ],
       editable: !readOnly,
       // 文件放在點的地方：先跳到最後會把畫面帶走
@@ -250,6 +254,8 @@ export function RichEditor({ fragment, docId, watch, className, placeholder, aut
         // 文件在白板上：游標跑到畫面外就移動鏡頭（瀏覽器自己捲不到左邊和上面）
         handleScrollToSelection: doc
           ? (view) => {
+              // 全螢幕：照一般的捲動
+              if (view.dom.closest(".doc-focus")) return false;
               const r = view.coordsAtPos(view.state.selection.head);
               canvas.current?.reveal(r);
               return true;

@@ -53,6 +53,8 @@ interface Props {
   onStartAt(id: string, at: ChapterAt): void;
   /** 文件：打字的游標在哪一頁 */
   onPage(id: string, chapter: number, page: number): void;
+  /** 文件：雙擊時看要不要打開全螢幕；打開了回傳 true */
+  onDocDouble(e: React.MouseEvent, id: string): boolean;
   lod: boolean;
   dragging: boolean;
   onDown(e: React.PointerEvent, id: string): void;
@@ -129,12 +131,14 @@ export const ItemView = memo(function ItemView(p: Props) {
   return (
     <div
       ref={ref}
+      data-id={item.id}
       className={cls}
       style={{ left: rect.x, top: rect.y, width: table || (fit && auto) ? undefined : rect.w, height: auto ? undefined : rect.h, zIndex: p.z }}
       onPointerDown={(e) => p.onDown(e, item.id)}
       onDoubleClick={(e) => {
         e.stopPropagation();
         if (p.editing) return;
+        if (item.type === "doc" && p.onDocDouble(e, item.id)) return;
         // 檢視者：雙擊卡片打開來看
         if (store.readOnly) return item.type === "card" ? openFocus(item.cardId) : undefined;
         // 摺疊或縮小時看不到內文，游標放在最後

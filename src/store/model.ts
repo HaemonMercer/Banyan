@@ -211,6 +211,8 @@ export interface Doc {
   name: string;
   updatedAt: number;
   page: PageSetup;
+  /** 收起來的章、子章節（spec「章節和子章節摺疊」），見 docs.ts 的 yKey */
+  folds: string[];
 }
 
 export type Arrow = "none" | "end" | "start" | "both";

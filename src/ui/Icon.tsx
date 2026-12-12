@@ -41,6 +41,7 @@ const PATHS = {
   filter: '<path d="M4 6h16M7 12h10M10 18h4"/>',
   sort: '<path d="M7 4v16M4 17l3 3 3-3M17 20V4M14 7l3-3 3 3"/>',
   check: '<path d="M5 12l4 4 10-10"/>',
+  image: '<rect x="4" y="5" width="16" height="14" rx="2.5"/><circle cx="15" cy="9.5" r="1.5"/><path d="M4.5 17l4.5-5 3.5 3.5 2-2 4.5 4.5"/>',
   copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/>',
   archive: '<rect x="3.5" y="5" width="17" height="4.5" rx="1"/><path d="M5.5 9.5V19h13V9.5M10 13h4"/>',
   user: '<circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c0-3.6 3-6 7-6s7 2.4 7 6"/>',

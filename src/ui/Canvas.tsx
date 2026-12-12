@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import * as A from "../store/actions";
-import type { BoxItem, EdgeItem, Item, Rect, Side, CardItem, DatabaseItem, DbRef, DocItem } from "../store/model";
+import type { BoxItem, EdgeItem, Item, Rect, Side, CardItem, DatabaseItem, DbRef, DocItem, ViewKind } from "../store/model";
 import { EDGE_WIDTH, edgeDashArray, isBox } from "../store/model";
 import { buildMind, inMind, kidsOf, layoutMind, mindRoot, mindTarget, mindTree, type MindPlace, type MindTarget } from "../store/mind";
 import { linkAt } from "../editor/cardLinkUi";
@@ -36,16 +36,21 @@ import * as T from "../store/table";
 import * as D from "../store/dbActions";
 import * as Docs from "../store/docs";
 import { DEFAULT_PAGE, docSize, PAGE_GAP, pageBox, ROW_GAP, toPage, type PageSetup, type Row } from "../store/paper";
+import { chapterLineY, chapterSlotAtY, pageAtX, rowAtY, slotX, type Geo } from "../store/docGeo";
 import { arrange, dbOf, groupProp, homeOf, rowsOf } from "../store/database";
 import { DbHostCtx, dropAt, nextRow, type DbDrop, type DbHost } from "./database/host";
 import { currentView, getLocal, setFolded } from "./database/local";
 import { DbPick } from "./database/menus";
 import { Pop } from "./database/Pop";
 import { ItemView, type Corner } from "./ItemView";
+import { copyPng, shootElement, shootParts } from "./snapshot";
 import { Tip } from "./Menu";
 import { Toolbar } from "./Toolbar";
 import { snapMove, snapResize, type Guide } from "./snap";
 import { GridBackground } from "./GridBackground";
+import { FindBar } from "./FindBar";
+import { viewIn, type Hit } from "../editor/find";
+import type { EditorView } from "@tiptap/pm/view";
 import { SnapGuides } from "./SnapGuides";
 
 /** 拖卡片：內容是卡片 id，好幾張用逗號隔開 */
@@ -56,6 +61,8 @@ export const BOARD_DRAG = "application/x-banyan-board";
 
 /** 縮到比這個小，卡片只顯示標題 */
 const LOD_ZOOM = 0.45;
+/** 比這個小時，雙擊文件打開全螢幕；比這個大時在紙上打字 */
+const FOCUS_ZOOM = 0.5;
 const MIN_W = 80;
 const MIN_H = 40;
 /** 摺疊的卡片只剩一列的高度 */
@@ -196,6 +203,8 @@ export function Canvas() {
   const dragRef = useRef(drag);
   dragRef.current = drag;
   const [editing, setEditing] = useState<string | null>(null);
+  /** 白板上的尋找列：找哪一份文件 */
+  const [find, setFind] = useState<{ itemId: string; seed: string; replace: boolean; n: number } | null>(null);
   // 開始寫文件：記到左側欄的「最近」
   const editingItem = editing ? items[editing] : undefined;
   const editingDoc = editingItem?.type === "doc" ? editingItem.docId : null;
@@ -375,9 +384,27 @@ export function Canvas() {
   }, []);
 
   const focusItem = useCallback(
-    (id: string) => {
+    (id: string, at?: { ch: number; page: number }) => {
       const it = items[id];
       if (!it || !isBox(it)) return;
+      // 文件的某一頁：移到那一頁並選取它（收起來的章、子章節就移到整份）
+      const row = at && it.type === "doc" && !it.collapsed ? geoOf(id)?.rows[at.ch] : undefined;
+      if (at && row && it.type === "doc" && !row.folded && !row.folds.some((f) => f.slot === row.slotOf[at.page])) {
+        const setup = toPage(snap.docs[it.docId]?.page);
+        const box = pageBox(setup);
+        const o = rectOf(it);
+        const cx = o.x + slotX(setup, row.slotOf[at.page]) + box.w / 2;
+        const cy = o.y + row.top + box.h / 2;
+        const { w, h } = viewSize();
+        const z = camRef.current.z;
+        setCam({ z, x: w / 2 - cx * z, y: h / 2 - cy * z });
+        const sel = new Set([id]);
+        setSelection(sel);
+        setPagePick({ sel, id, ...at });
+        setFlash(id);
+        setTimeout(() => setFlash((f) => (f === id ? null : f)), 1200);
+        return;
+      }
       if (isHidden(it)) {
         // 收合在心智圖裡：先展開上層
         const patches: Record<string, Partial<Item>> = {};
@@ -415,7 +442,7 @@ export function Canvas() {
       setFlash(shown);
       setTimeout(() => setFlash((f) => (f === shown ? null : f)), 1200);
     },
-    [items, snap.cards, rectOf, setSelection, isHidden, mind, store, boardId, app],
+    [items, snap.cards, snap.docs, rectOf, setSelection, isHidden, mind, store, boardId, app],
   );
   useEffect(() => {
     app.canvas.current = {
@@ -452,6 +479,7 @@ export function Canvas() {
         store.undo.stopCapturing();
         return cardId;
       },
+      removeItems: (ids) => void removeRef.current(ids),
     };
   }, [app.canvas, focusItem, items, rectOf]);
 
@@ -506,10 +534,10 @@ export function Canvas() {
   }, [zoomAt]);
 
   // ---------- 新增 ----------
-  const place = (type: BoxItem["type"], at: Point, source?: DbRef | "new") => {
+  const place = (type: BoxItem["type"], at: Point, source?: DbRef | ViewKind) => {
     if (store.readOnly) return;
-    // 已經有資料庫：先選要新的，還是連結現有的
-    if (type === "database" && !source && D.allDatabases(store).length) {
+    // 先選新的要用哪種檢視，或連結現有的
+    if (type === "database" && !source) {
       const r = rootRef.current!.getBoundingClientRect();
       return setDbPick({ at, x: r.left + cam.x + at.x * cam.z, y: r.top + cam.y + at.y * cam.z });
     }
@@ -526,12 +554,12 @@ export function Canvas() {
       id = A.addItem(store, boardId, { type, text: "", ...pos }).id;
     } else if (type === "section") {
       id = A.addItem(store, boardId, { type, title: "", ...pos }).id;
-    } else if (type === "database" && source && source !== "new") {
+    } else if (type === "database" && typeof source === "object") {
       id = D.createLink(store, boardId, { x: at.x - size.w / 2, y: at.y - 60 }, source);
       store.undo.stopCapturing();
       return setSelection(new Set([id]));
     } else if (type === "database") {
-      id = D.createDatabase(store, boardId, { x: at.x - size.w / 2, y: at.y - 60 });
+      id = D.createDatabase(store, boardId, { x: at.x - size.w / 2, y: at.y - 60 }, source as ViewKind | undefined);
     } else if (type === "table") {
       id = T.addTable(store, boardId, { x: at.x - size.w / 2, y: at.y - 18 });
     } else if (type === "doc") {
@@ -706,10 +734,19 @@ export function Canvas() {
   const dropInDoc = (id: string, x: number, y: number): DocDrop | null => {
     const view = rootRef.current?.querySelector<HTMLElement>(`[data-doc="${id}"]`);
     const inside = (r: DOMRect, px: number, py: number) => px >= r.left && px <= r.right && py >= r.top && py <= r.bottom;
-    const paper = [...(view?.querySelectorAll<HTMLElement>(".doc-paper") ?? [])].find((p) => inside(p.getBoundingClientRect(), x, y));
+    const paper = [...(view?.querySelectorAll<HTMLElement>(".doc-paper, [data-fold]") ?? [])].find((p) => inside(p.getBoundingClientRect(), x, y));
     const chapter = Number(paper?.dataset.chapterIndex ?? -1);
     const section = view?.querySelectorAll<HTMLElement>(".doc-body > section")[chapter];
     if (!paper || !section) return null;
+    if (paper.dataset.fold !== undefined) {
+      // 收起來的章、子章節：放到它的最後面，不展開
+      const kids = [...section.children];
+      const h2 = kids.filter((k) => k.tagName === "H2");
+      const sub = paper.dataset.sub === undefined ? -1 : Number(paper.dataset.sub);
+      const next = sub < 0 ? undefined : h2[sub + 1];
+      const r = paper.getBoundingClientRect();
+      return { id, chapter, index: next ? kids.indexOf(next) : kids.length, line: { x: r.left, w: r.width, y: sub < 0 ? r.bottom : r.bottom - 3 } };
+    }
     const page = paper.getBoundingClientRect();
     // 這一頁上的段落；一段跨頁時只看在這一頁的部分
     const blocks = [...section.children].flatMap((el, i) => {
@@ -878,6 +915,8 @@ export function Canvas() {
     store.undo.stopCapturing();
     setSelection(new Set());
   };
+  const removeRef = useRef(removeIds);
+  removeRef.current = removeIds;
 
   const ends = useMemo(() => new Set(edges.flatMap((e) => [e.from, e.to]).filter((id) => dbOf(items, items[id]))), [edges, items]);
   const report = useCallback<DbHost["report"]>((dbId, rects) => {
@@ -982,17 +1021,38 @@ export function Canvas() {
 
   /** 文件每一章的頁數、子章節從第幾頁開始（畫面上量到的） */
   const layoutOf = (id: string): Row[] => JSON.parse(rootRef.current?.querySelector<HTMLElement>(`[data-doc="${id}"]`)?.dataset.layout ?? "[]");
+  /** 文件畫在哪裡：收起來的章、子章節不佔位置（spec「章節和子章節摺疊」） */
+  const geoOf = (id: string): Geo | null => JSON.parse(rootRef.current?.querySelector<HTMLElement>(`[data-doc="${id}"]`)?.dataset.geo ?? "null");
 
   /** 滑鼠在文件的哪一頁；不在紙上、名稱上是 null */
   const pageAt = (e: React.MouseEvent, id: string): PageAt | null => {
     const it = items[id];
     if (it?.type !== "doc" || it.collapsed || !(e.target instanceof Element) || !e.target.closest(".doc-view")) return null;
-    const rows = layoutOf(id);
-    const { w, h } = pageBox(toPage(snap.docs[it.docId]?.page));
+    if (e.target.closest(".doc-fold-slot, .doc-chapter-name.folded:not(.sub)")) return null;
+    const geo = geoOf(id);
+    const setup = toPage(snap.docs[it.docId]?.page);
     const p = worldPoint(e);
-    const ch = Math.floor((p.y - rectOf(it).y + ROW_GAP - 1) / (h + ROW_GAP));
-    return rows[ch] ? { ch, page: Math.max(0, Math.min(rows[ch].pages - 1, Math.floor((p.x - rectOf(it).x) / (w + PAGE_GAP)))) } : null;
+    const ch = geo ? rowAtY(geo, setup, p.y - rectOf(it).y) : -1;
+    const g = geo?.rows[ch];
+    return g && !g.folded ? { ch, page: pageAtX(g, setup, p.x - rectOf(it).x) } : null;
   };
+  /** 雙擊文件（spec「雙擊頁面打開全螢幕」方案 C）：字小到不好改、按著 ⌘、檢視者時打開全螢幕，停在那一頁 */
+  const docDouble = (e: React.MouseEvent, id: string): boolean => {
+    const it = items[id];
+    if (it?.type !== "doc" || !(store.readOnly || e.metaKey || e.ctrlKey || camRef.current.z < FOCUS_ZOOM)) return false;
+    if (it.collapsed) return app.openDocFocus(id), true;
+    const at = pageAt(e, id);
+    const paper = document.elementsFromPoint(e.clientX, e.clientY).find((el) => el.classList.contains("doc-paper"));
+    const { w } = pageBox(toPage(snap.docs[it.docId]?.page));
+    const r = paper?.getBoundingClientRect();
+    const k = r ? w / r.width : 1;
+    app.openDocFocus(id, at ? { ...at, ...(r && { x: (e.clientX - r.left) * k, y: (e.clientY - r.top) * k }) } : undefined);
+    return true;
+  };
+  const docDoubleRef = useRef(docDouble);
+  docDoubleRef.current = docDouble;
+  const onDocDouble = useCallback((e: React.MouseEvent, id: string) => docDoubleRef.current(e, id), []);
+
   /** 選一頁；整份只有一頁時就是選整份 */
   const pickPage = (sel: Set<string>, id: string, at: PageAt | null) =>
     setPagePick(at && layoutOf(id).reduce((n, r) => n + r.pages, 0) > 1 ? { sel, id, ...at } : null);
@@ -1027,12 +1087,10 @@ export function Canvas() {
           if (block !== null) onStartAt(id, { chapter: at.ch, sub: -1, block });
         }),
       remove: rows.reduce((n, r) => n + r.pages, 0) > 1 && withoutPage(chapter, row, at.page, cuts) ? { label: "刪除頁面", pages: list(at.page, at.page + 1), run: gone(() => Docs.deletePage(store, it.docId, at.ch, row, at.page, cuts)) } : null,
-      /** 在子章節裡就是刪子章節，不然是整章 */
+      /** 整章刪除；子章節不另外給刪除（用刪除頁面） */
       unit:
         unit.start > 0
-          ? unit.end - unit.start > 1
-            ? { label: "刪除子章節", pages: list(unit.start, unit.end), run: gone(() => Docs.deleteUnit(store, it.docId, at.ch, unit.sub)) }
-            : null
+          ? null
           : row.pages > 1 && rows.length > 1
             ? { label: "刪除章節", pages: list(0, row.pages), run: gone(() => Docs.deleteUnit(store, it.docId, at.ch, -1)) }
             : null,
@@ -1086,13 +1144,16 @@ export function Canvas() {
     const it = items[id];
     const paper = e.target instanceof Element ? e.target.closest(".doc-view") : null;
     const count = paper && it.type === "doc" && moving.length === 1 ? (Docs.docBody(store, it.docId)?.length ?? 1) : 1;
-    const rowAt = (p: Point) => Math.floor((p.y - rectOf(it as BoxItem).y + ROW_GAP - 1) / (pageBox(toPage(snap.docs[(it as DocItem).docId]?.page)).h + ROW_GAP));
+    const geo = it.type === "doc" ? geoOf(id) : null;
+    const setup = it.type === "doc" ? toPage(snap.docs[it.docId]?.page) : DEFAULT_PAGE;
+    const rowAt = (p: Point) => (geo ? rowAtY(geo, setup, p.y - rectOf(it as BoxItem).y) : 0);
     if (paper && it.type === "doc" && moving.length === 1) {
       // 拖子章節的頁或名稱
       const p = worldPoint(e);
       const ch = rowAt(p);
       const row = layoutOf(id)[ch];
-      const page = Math.floor((p.x - rectOf(it).x) / (pageBox(toPage(snap.docs[it.docId]?.page)).w + PAGE_GAP));
+      const g = geo?.rows[ch];
+      const page = g && !g.folded ? pageAtX(g, setup, p.x - rectOf(it).x) : -1;
       const sub = row ? row.subs.filter((n) => n > 0 && n <= page).length - 1 + row.subs.filter((n) => n === 0).length : -1;
       if (row && sub >= 0 && row.subs[sub] > 0) return setDrag({ kind: "sub", id, ch, sub, start: p, now: p, moved: false, to: null });
     }
@@ -1181,22 +1242,27 @@ export function Canvas() {
     if (d.kind === "sub") {
       const it = items[d.id];
       const rows = layoutOf(d.id);
-      if (it?.type !== "doc" || !rows.length) return;
-      const { w, h } = pageBox(toPage(snap.docs[it.docId]?.page));
+      const geo = geoOf(d.id);
+      if (it?.type !== "doc" || !rows.length || !geo) return;
+      const setup = toPage(snap.docs[it.docId]?.page);
+      const { w } = pageBox(setup);
       const r = rectOf(it);
-      const ch = Math.max(0, Math.min(rows.length - 1, Math.floor((p.y - r.y + ROW_GAP / 2) / (h + ROW_GAP))));
-      // 可以放的地方：每個子章節前面、這一章的最後；挑最近的
-      const spots = subSpots(rows[ch]);
+      const ch = rowAtY(geo, setup, p.y - r.y);
+      // 可以放的地方：每個子章節前面、這一章的最後；挑最近的（收起來的章只能放最後）
+      const spots = geo.rows[ch]?.folded ? [rows[ch].pages] : subSpots(rows[ch]);
       const x = (p.x - r.x + PAGE_GAP / 2) / (w + PAGE_GAP);
-      const at = spots.reduce((best, n, i) => (Math.abs(n - x) < Math.abs(spots[best] - x) ? i : best), 0);
+      const slot = (n: number) => spotSlot(geo.rows[ch], n);
+      const best = spots.reduce((b, n, i) => (Math.abs(slot(n) - x) < Math.abs(slot(spots[b]) - x) ? i : b), 0);
+      const at = geo.rows[ch]?.folded ? rows[ch].subs.length : best;
       // 拖到文件外面放開：不動
       const out = p.x < r.x - w / 2 || p.x > r.x + r.w + w || p.y < r.y - ROW_GAP || p.y > r.y + r.h + ROW_GAP;
       setDrag({ ...d, now: p, to: out ? null : { ch, at }, moved: d.moved || Math.hypot(p.x - d.start.x, p.y - d.start.y) * cam.z > 3 });
     } else if (d.kind === "chapter") {
       const it = items[d.id];
       if (it?.type !== "doc") return;
-      const row = pageBox(toPage(snap.docs[it.docId]?.page)).h + ROW_GAP;
-      const to = Math.max(0, Math.min(d.count, Math.round((p.y - rectOf(it).y) / row)));
+      const geo = geoOf(d.id);
+      if (!geo) return;
+      const to = Math.max(0, Math.min(d.count, chapterSlotAtY(geo, toPage(snap.docs[it.docId]?.page), p.y - rectOf(it).y)));
       setDrag({ ...d, to, moved: d.moved || Math.hypot(p.x - d.start.x, p.y - d.start.y) * cam.z > 3 });
     } else if (d.kind === "marquee") {
       const r = rectFrom(d.start, p);
@@ -1270,7 +1336,7 @@ export function Canvas() {
     } else if (d.kind === "move" && !d.moved && d.cell) {
       // 選取的表格再點一下：當成雙擊那一格
       const el = document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-cell]");
-      el?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: e.clientX, clientY: e.clientY }));
+      el?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: e.clientX, clientY: e.clientY, metaKey: e.metaKey, ctrlKey: e.ctrlKey }));
     } else if (d.kind === "inner") dropInner(e, d);
     else if (d.kind === "move" && d.moved && d.drop) putIn(d.cards.map(cardIdOf), d.drop);
     else if (d.kind === "move" && d.moved && d.doc) putInDoc(Docs.readingOrder(d.cards, (id) => rectOf(items[id] as BoxItem)).map(cardIdOf), d.doc);
@@ -1350,10 +1416,12 @@ export function Canvas() {
     if (!hit) return setCtx(null);
     const sel = selection.has(hit.id) ? selection : new Set([hit.id]);
     setSelection(sel);
-    const at = !name && sel.size === 1 ? pageAt(e, hit.id) : null;
+    const cname = !name && sel.size === 1 ? t.closest<HTMLElement>(".doc-chapter-name") : null;
+    const named = cname ? nameMenu(hit.id, cname) : undefined;
+    const at = !name && !named && sel.size === 1 ? pageAt(e, hit.id) : null;
     pickPage(sel, hit.id, at);
     setEditing(null);
-    setCtx({ x: e.clientX, y: e.clientY, items: at ? pageMenu(hit.id, at) : undefined });
+    setCtx({ x: e.clientX, y: e.clientY, items: named ?? (at ? pageMenu(hit.id, at) : undefined) });
   };
 
   // 卡片上的 ⋮：選取這張卡片，在按鈕下方靠右打開選單
@@ -1365,6 +1433,86 @@ export function Canvas() {
     },
     [selection, setSelection],
   );
+
+  // ---------- 複製成圖片（spec「複製成圖片」） ----------
+  /** 選取的東西裡有可以畫的物件（只選連線不算） */
+  const canShoot = (sel: Set<string>) => [...sel].some((id) => !!byId(id) || foreign.has(id));
+  const copyImage = () => {
+    const sel = selection;
+    if (!canShoot(sel)) return;
+    const z = camRef.current.z;
+    const world = rootRef.current?.querySelector<HTMLElement>(".world");
+    if (!world) return;
+    // 只選資料庫裡的卡片：只畫那張卡片
+    const inner = innerPicked && sel.size === 1 ? [...sel][0] : null;
+    const box = inner && boxOf(inner);
+    const innerEl = box ? dbEl(box)?.querySelector<HTMLElement>(`[data-item="${inner}"]`) : null;
+    // 區塊帶著裡面的物件，心智圖的節點帶著下層
+    const ids = new Set(withSectionContents(outerOf(sel).filter((id) => items[id] && isBox(items[id]))));
+    const lines = new Set<string>();
+    for (const ed of edges) if (ids.has(ed.from) && ids.has(ed.to)) lines.add(ed.id);
+    for (const id of ids) {
+      const parent = mind.parent.get(id);
+      if (parent && ids.has(parent) && spots.has(id)) lines.add(id);
+    }
+    const simple = z < LOD_ZOOM;
+    if (simple) flushSync(() => setShooting(true));
+    const blob = (async () => {
+      try {
+        // 等畫面換回正常的樣子、量好大小、心智圖重新排好（量大小會再觸發一次重畫）
+        if (simple) for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(() => requestAnimationFrame(r), 30));
+        if (innerEl) return await shootElement({ el: innerEl, zoom: z });
+        // 文件裡只選一頁：只畫那一頁
+        const clip = page ? world.querySelector<HTMLElement>(`[data-id="${page.id}"] .doc-paper.picked`) ?? undefined : undefined;
+        return await shootParts({ world, zoom: z, items: ids, lines, clip });
+      } finally {
+        if (simple) setShooting(false);
+      }
+    })();
+    const slow = setTimeout(() => app.toast("正在產生圖片…", undefined, { icon: "spin", stay: true }), 300);
+    copyPng(blob)
+      .then(
+        () => app.toast("已複製成圖片", undefined, { icon: "image" }),
+        (err) => {
+          console.error("複製成圖片失敗", err);
+          app.toast("無法複製成圖片", undefined, { icon: "error" });
+        },
+      )
+      .finally(() => clearTimeout(slow));
+  };
+  const copyImageRef = useRef(copyImage);
+  copyImageRef.current = copyImage;
+
+  // ---------- 章節摺疊（spec「章節和子章節摺疊」） ----------
+  const foldKeys = (id: string, keys: string[], on: boolean) => {
+    const it = items[id];
+    if (it?.type !== "doc" || store.readOnly) return;
+    store.undo.stopCapturing();
+    Docs.setFolds(store, it.docId, keys, on);
+    store.undo.stopCapturing();
+  };
+  /** 文件名稱的右鍵：摺疊全部章節、展開全部章節 */
+  const chapterFolds = (id: string) => {
+    const it = items[id];
+    if (it?.type !== "doc" || it.collapsed || store.readOnly) return undefined;
+    const keys = Docs.chapterKeys(store, it.docId);
+    const folded = new Set(snap.docs[it.docId]?.folds ?? []);
+    const all = keys.flatMap((k) => [k.key, ...k.subs]).filter((k) => folded.has(k));
+    const open = keys.length > 1 ? keys.map((k) => k.key).filter((k) => !folded.has(k)) : [];
+    return { fold: open.length ? () => foldKeys(id, open, true) : undefined, unfold: all.length ? () => foldKeys(id, all, false) : undefined };
+  };
+  /** 章名、子章節名稱的右鍵：摺疊或展開它 */
+  const nameMenu = (id: string, el: HTMLElement): CtxItem[] | undefined => {
+    const it = items[id];
+    if (it?.type !== "doc" || store.readOnly) return undefined;
+    const keys = Docs.chapterKeys(store, it.docId);
+    const ch = Number(el.dataset.chapterIndex);
+    const sub = el.dataset.sub === undefined ? -1 : Number(el.dataset.sub);
+    const key = sub < 0 ? (keys.length > 1 ? keys[ch]?.key : undefined) : keys[ch]?.subs[sub];
+    if (!key) return undefined;
+    const on = (snap.docs[it.docId]?.folds ?? []).includes(key);
+    return [on ? { label: "展開", icon: "chevR", onSelect: () => foldKeys(id, [key], false) } : { label: "摺疊", icon: "chevD", onSelect: () => foldKeys(id, [key], true) }];
+  };
 
   /** 頁面的右鍵選單 */
   const pageMenu = (id: string, at: PageAt): CtxItem[] => {
@@ -1390,7 +1538,7 @@ export function Canvas() {
     if (e.target === e.currentTarget) {
       const hit = document.elementFromPoint(e.clientX, e.clientY);
       if (hit && hit !== e.currentTarget && e.currentTarget.contains(hit) && !hit.classList.contains("world")) {
-        hit.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: e.clientX, clientY: e.clientY }));
+        hit.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: e.clientX, clientY: e.clientY, metaKey: e.metaKey, ctrlKey: e.ctrlKey }));
         return;
       }
     }
@@ -1475,6 +1623,18 @@ export function Canvas() {
       t instanceof HTMLElement && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable);
     const onKey = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
+      // ⌘F 尋找、⌘⌥F 尋找與取代（spec「尋找與取代」）：選取或正在編輯一份文件時；沒有就不攔
+      if (mod && !e.shiftKey && e.code === "KeyF" && !e.defaultPrevented) {
+        const one = selection.size === 1 ? [...selection][0] : null;
+        const id = [editing, one].find((x) => x && items[x]?.type === "doc" && !(items[x] as DocItem).collapsed);
+        if (id) {
+          e.preventDefault();
+          const sel = getSelection();
+          const inDoc = sel && !sel.isCollapsed && sel.anchorNode && rootRef.current?.querySelector(`[data-doc="${id}"]`)?.contains(sel.anchorNode);
+          setFind((f) => ({ itemId: id, seed: inDoc ? sel.toString().slice(0, 200) : "", replace: e.altKey, n: (f?.n ?? 0) + 1 }));
+          return;
+        }
+      }
       if (e.key === "Escape" && dragRef.current?.kind === "reconnect") return setDrag(null); // 取消改接，連線維持選取
       if (e.key === "Escape" && dragRef.current?.kind === "move" && dragRef.current.detach) return setDrag(null);
       if (e.key === "Escape" && (dragRef.current?.kind === "inner" || (dragRef.current?.kind === "move" && (dragRef.current.drop || dragRef.current.doc)))) {
@@ -1519,10 +1679,20 @@ export function Canvas() {
           e.preventDefault();
           if (isInner(only.id)) app.setOpenCard(only.cardId);
           else app.openFocus(only.cardId);
+        } else if (page) {
+          // 選了文件的一頁：從那一頁打開
+          e.preventDefault();
+          app.openDocFocus(page.id, { ch: page.ch, page: page.page });
+        } else if (only?.type === "doc") {
+          e.preventDefault();
+          app.openDocFocus(only.id);
         }
       } else if (mod && e.key.toLowerCase() === "a") {
         e.preventDefault();
         setSelection(new Set(outerOf(Object.keys(items))));
+      } else if (mod && e.shiftKey && e.key.toLowerCase() === "c") {
+        e.preventDefault();
+        copyImageRef.current();
       } else if (mod && e.key.toLowerCase() === "c") {
         if (page) return; // 頁不能複製
         // 心智圖的節點連同下層一起複製
@@ -1600,7 +1770,7 @@ export function Canvas() {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [store, boardId, items, selection, setSelection, setTool, fitAll, resetZoom, app]);
+  }, [store, boardId, items, selection, setSelection, setTool, fitAll, resetZoom, app, editing]);
 
   // 選取一個心智圖節點時的鍵盤：Tab、Enter 新增，方向鍵移動，直接打字編輯。
   // 用 capture 搶在工具快捷鍵前面
@@ -1690,7 +1860,9 @@ export function Canvas() {
     const mx = (x1 + x2) / 2;
     return `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
   };
-  const lod = cam.z < LOD_ZOOM;
+  // 複製成圖片時暫時用正常的樣子畫（縮小時的簡化樣子不進圖片）
+  const [shooting, setShooting] = useState(false);
+  const lod = cam.z < LOD_ZOOM && !shooting;
   const snapTo = drag?.kind === "connect" || drag?.kind === "reconnect" ? connectTarget(drag) : null;
   const reconnecting = drag?.kind === "reconnect" ? drag : null;
   /** 拖曳連線時，這個物件要亮起來的連接點 */
@@ -1730,6 +1902,27 @@ export function Canvas() {
   const docLine = (drag?.kind === "inner" || drag?.kind === "move" ? drag.doc : dropHint?.doc)?.line;
   const canvasBox = dropLine || docLine || drag?.kind === "inner" ? rootRef.current?.getBoundingClientRect() : undefined;
   const single = selection.size === 1 ? [...selection][0] : null;
+  /** 尋找：鏡頭移到現在這一個（縮放不變）；在收起來的地方就先展開 */
+  const revealHit = (view: EditorView, hit: Hit) => {
+    const it = find && items[find.itemId];
+    const dom = view.domAtPos(hit.from).node;
+    const el = dom instanceof Element ? dom : dom.parentElement;
+    if (it?.type === "doc" && el && !el.getClientRects().length) {
+      const $p = view.state.doc.resolve(hit.from);
+      const ch = $p.index(0);
+      let sub = -1;
+      const rel = hit.from - $p.start(1);
+      view.state.doc.child(ch).forEach((n, o) => void (n.type.name === "heading" && n.attrs.level === 2 && o < rel && sub++));
+      const k = Docs.chapterKeys(store, it.docId)[ch];
+      const open = [k?.key, sub >= 0 ? k?.subs[sub] : undefined].filter((x): x is string => !!x);
+      if (open.length && !store.readOnly) {
+        Docs.setFolds(store, it.docId, open, false);
+        requestAnimationFrame(() => requestAnimationFrame(() => app.canvas.current?.reveal(view.coordsAtPos(hit.from))));
+      }
+      return;
+    }
+    app.canvas.current?.reveal(view.coordsAtPos(hit.from));
+  };
   const drawn = drag?.kind === "draw" ? drawnRect(drag.start, drag.now) : null;
   const marquee = drag?.kind === "marquee" ? rectFrom(drag.start, drag.now) : null;
 
@@ -1742,7 +1935,7 @@ export function Canvas() {
     const sel = selection.has(ed.id);
     const w = EDGE_WIDTH[ed.weight ?? "thin"];
     return (
-      <g key={ed.id} className={`edge c-${ed.color}${sel ? " selected" : ""}`}>
+      <g key={ed.id} data-id={ed.id} className={`edge c-${ed.color}${sel ? " selected" : ""}`}>
         <path
           d={g.d}
           className="edge-hit"
@@ -1818,12 +2011,23 @@ export function Canvas() {
       onDrop={onDrop}
     >
       <GridBackground cam={cam} />
+      {find && items[find.itemId] && (
+        <FindBar
+          className="board-find"
+          target={() => viewIn(rootRef.current?.querySelector(`[data-doc="${find.itemId}"]`))}
+          seed={find.seed}
+          replace={find.replace}
+          nonce={find.n}
+          reveal={revealHit}
+          onClose={() => setFind(null)}
+        />
+      )}
       <div className="world" style={{ transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.z})`, "--z": cam.z } as React.CSSProperties}>
         <svg className="edges">
           {[...spots].map(([id, spot]) => {
             if (!spot.depth || (drag?.kind === "move" && drag.moved && drag.detach === id)) return null;
             const d = mindLine(id);
-            return d && <path key={id} className={`mind-line c-${spot.color}`} style={{ stroke: spot.stroke }} d={d} strokeWidth={spot.depth === 1 ? 2 : 1.5} />;
+            return d && <path key={id} data-id={id} className={`mind-line c-${spot.color}`} style={{ stroke: spot.stroke }} d={d} strokeWidth={spot.depth === 1 ? 2 : 1.5} />;
           })}
           {mindDrop?.line && (
             <path className="mind-insert" d={`M${mindDrop.line.x},${mindDrop.line.y} h${mindDrop.line.w}`} />
@@ -1840,6 +2044,7 @@ export function Canvas() {
           return (
             <div
               key={ed.id}
+              data-id={ed.id}
               className={`edge-label${selection.has(ed.id) ? " selected" : ""}`}
               style={{ left: mid.x, top: mid.y }}
               onPointerDown={(e) => {
@@ -1877,7 +2082,7 @@ export function Canvas() {
             selected={selection.has(it.id)}
             single={single === it.id}
             editing={editing === it.id}
-            watched={(it.type === "card" && watched.has(it.cardId)) || (it.type === "doc" && watched.has(it.docId)) || watched.has(it.id)}
+            watched={(it.type === "card" && watched.has(it.cardId)) || (it.type === "doc" && (watched.has(it.docId) || find?.itemId === it.id)) || watched.has(it.id)}
             watchedCells={it.type === "table" ? [...watched].filter((k) => k.startsWith(`${it.id}/`)).join() : undefined}
             flash={flash === it.id}
             page={page?.id === it.id ? `${page.ch}/${page.page}` : undefined}
@@ -1899,12 +2104,13 @@ export function Canvas() {
             setEditing={setEditing}
             onMeasure={onMeasure}
             onMore={onMore}
+            onDocDouble={onDocDouble}
           />
         ))}
         </DbHostCtx.Provider>
-        {drag?.kind === "chapter" && drag.moved && <ChapterDrag drag={drag} item={byId(drag.id)} rectOf={rectOf} page={toPage(snap.docs[(items[drag.id] as DocItem).docId]?.page)} />}
+        {drag?.kind === "chapter" && drag.moved && <ChapterDrag drag={drag} item={byId(drag.id)} rectOf={rectOf} page={toPage(snap.docs[(items[drag.id] as DocItem).docId]?.page)} geo={geoOf(drag.id)} />}
         {drag?.kind === "sub" && drag.moved && byId(drag.id)?.type === "doc" && (
-          <SubDrag drag={drag} rect={rectOf(byId(drag.id)!)} rows={layoutOf(drag.id)} page={toPage(snap.docs[(items[drag.id] as DocItem).docId]?.page)} />
+          <SubDrag drag={drag} rect={rectOf(byId(drag.id)!)} rows={layoutOf(drag.id)} geo={geoOf(drag.id)} page={toPage(snap.docs[(items[drag.id] as DocItem).docId]?.page)} />
         )}
         {edges.some(overDb) && (
           <svg className="edges" style={{ zIndex: 1e6 }}>
@@ -2005,18 +2211,21 @@ export function Canvas() {
       {dbPick && (
         <Pop at={dbPick} onClose={() => setDbPick(null)}>
           <DbPick
-            onNew={() => (setDbPick(null), place("database", dbPick.at, "new"))}
+            onNew={(k) => (setDbPick(null), place("database", dbPick.at, k))}
             onLink={(ref) => (setDbPick(null), place("database", dbPick.at, ref))}
           />
         </Pop>
       )}
-      {ctx && selection.size > 0 && !innerPicked && !store.readOnly && (
+      {ctx && selection.size > 0 && (!innerPicked || canShoot(selection)) && (
         <ContextMenu
           x={ctx.x}
           y={ctx.y}
           alignRight={ctx.alignRight}
           onClose={closeCtx}
-          items={ctx.items ?? itemMenu({
+          items={ctx.items ?? (store.readOnly || innerPicked
+            // 檢視者、資料庫裡的卡片：只能複製成圖片
+            ? [{ label: "複製成圖片", icon: "image", shortcut: "⇧⌘C", onSelect: copyImage }]
+            : itemMenu({
             store,
             boardId,
             picked: [...selection].map((id) => items[id]).filter(Boolean),
@@ -2038,7 +2247,10 @@ export function Canvas() {
               store.undo.stopCapturing();
               A.updateItems(store, boardId, Object.fromEntries(ids.map((id) => [id, { h: null }])));
             },
-          })}
+            copyImage: canShoot(selection) ? copyImage : undefined,
+            chapters: single ? chapterFolds(single) : undefined,
+            openDoc: (id) => app.openDocFocus(id),
+          }))}
         />
       )}
       {dropHint && (
@@ -2072,24 +2284,29 @@ function EdgeLabelInput({ value, onDone }: { value: string; onDone(v: string): v
 }
 
 /** 拖文件的一章：這一列變淡，藍線是放開後的位置 */
-function ChapterDrag({ drag, item, rectOf, page }: { drag: { from: number; to: number }; item: BoxItem | null; rectOf(it: BoxItem): Rect; page: PageSetup }) {
-  if (!item) return null;
+function ChapterDrag({ drag, item, rectOf, page, geo }: { drag: { from: number; to: number }; item: BoxItem | null; rectOf(it: BoxItem): Rect; page: PageSetup; geo: Geo | null }) {
+  const g = geo?.rows[drag.from];
+  if (!item || !geo || !g) return null;
   const r = rectOf(item);
-  const row = pageBox(page).h + ROW_GAP;
   const stay = drag.to === drag.from || drag.to === drag.from + 1;
+  // 收起來的章只有名稱：淡掉名稱那一行
+  const top = g.folded ? g.top - ROW_GAP / 2 : g.top;
+  const height = g.folded ? ROW_GAP / 2 : pageBox(page).h;
   return (
     <>
-      <div className="chapter-dim" style={{ left: r.x, top: r.y + drag.from * row, width: r.w, height: row - ROW_GAP }} />
-      {!stay && <div className="chapter-line" style={{ left: r.x, top: r.y + drag.to * row - ROW_GAP / 2, width: r.w }} />}
+      <div className="chapter-dim" style={{ left: r.x, top: r.y + top, width: r.w, height }} />
+      {!stay && <div className="chapter-line" style={{ left: r.x, top: r.y + chapterLineY(geo, drag.to), width: r.w }} />}
     </>
   );
 }
 
 /** 子章節可以放的地方，用第幾頁表示：每個子章節前面、最後 */
 const subSpots = (row: Row) => [...row.subs, row.pages];
+/** 第幾頁前面在畫面上是第幾格（最後一頁後面是格數） */
+const spotSlot = (g: Geo["rows"][number] | undefined, page: number) => (!g ? page : page >= g.slotOf.length ? g.slots : g.slotOf[page]);
 
 /** 拖文件的子章節（設計圖 56b）：原本的頁變淡，直的藍線是放開後的位置，拿著的第一頁跟著滑鼠 */
-function SubDrag({ drag, rect, rows, page }: { drag: { id: string; ch: number; sub: number; start: Point; now: Point; to: { ch: number; at: number } | null }; rect: Rect; rows: Row[]; page: PageSetup }) {
+function SubDrag({ drag, rect, rows, geo, page }: { drag: { id: string; ch: number; sub: number; start: Point; now: Point; to: { ch: number; at: number } | null }; rect: Rect; rows: Row[]; geo: Geo | null; page: PageSetup }) {
   const ghost = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     // 把這個子章節的內容複製到拿著的紙上
@@ -2100,21 +2317,27 @@ function SubDrag({ drag, rect, rows, page }: { drag: { id: string; ch: number; s
     el.replaceChildren(...[...section.children].filter((c) => (c.tagName === "H2" && n++, n === drag.sub)).slice(0, 40).map((c) => c.cloneNode(true)));
   }, [drag.id, drag.ch, drag.sub]);
   const { w, h, m, cw, ch } = pageBox(page);
-  const x = (n: number) => rect.x + n * (w + PAGE_GAP);
-  const y = (n: number) => rect.y + n * (h + ROW_GAP);
   const row = rows[drag.ch];
-  if (!row) return null;
+  const g = geo?.rows[drag.ch];
+  if (!row || !geo || !g) return null;
+  /** 第 n 頁前面在畫面上的 x */
+  const xOf = (gr: Geo["rows"][number], n: number) => rect.x + slotX(page, spotSlot(gr, n));
+  const y = (n: number) => rect.y + (geo.rows[n]?.top ?? 0);
   const from = row.subs[drag.sub];
   const end = row.subs[drag.sub + 1] ?? row.pages;
   const { to } = drag;
   const stay = !to || (to.ch === drag.ch && (to.at === drag.sub || to.at === drag.sub + 1));
+  const tg = to ? geo.rows[to.ch] : undefined;
+  const width = spotSlot(g, end) - spotSlot(g, from);
   return (
     <>
-      <div className="chapter-dim" style={{ left: x(from), top: y(drag.ch), width: Math.max(1, end - from) * (w + PAGE_GAP) - PAGE_GAP, height: h }} />
-      {to && !stay && rows[to.ch] && <div className="sub-line" style={{ left: x(subSpots(rows[to.ch])[to.at]) - PAGE_GAP / 2, top: y(to.ch), height: h }} />}
+      <div className="chapter-dim" style={{ left: xOf(g, from), top: y(drag.ch), width: Math.max(1, width) * (w + PAGE_GAP) - PAGE_GAP, height: h }} />
+      {to && !stay && rows[to.ch] && tg && (
+        <div className="sub-line" style={{ left: xOf(tg, tg.folded ? rows[to.ch].pages : subSpots(rows[to.ch])[to.at]) - PAGE_GAP / 2, top: tg.folded ? y(to.ch) - ROW_GAP / 2 : y(to.ch), height: tg.folded ? ROW_GAP / 2 : h }} />
+      )}
       <div
         className="doc-ghost"
-        style={{ left: x(from) + drag.now.x - drag.start.x, top: y(drag.ch) + drag.now.y - drag.start.y, width: w, height: h, "--m": `${m}px` } as React.CSSProperties}
+        style={{ left: xOf(g, from) + drag.now.x - drag.start.x, top: y(drag.ch) + drag.now.y - drag.start.y, width: w, height: h, "--m": `${m}px` } as React.CSSProperties}
       >
         <div ref={ghost} className="md doc-body" style={{ width: cw, height: ch, overflow: "hidden", boxSizing: "content-box" }} />
       </div>

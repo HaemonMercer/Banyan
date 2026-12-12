@@ -10,6 +10,9 @@ import {
   saveLocal,
   useSnapshot,
   type AppState,
+  type ToastOpts,
+  type DocFocusAt,
+  type DocPageAt,
   type CanvasApi,
   type ConfirmOpts,
   type Page,
@@ -20,6 +23,7 @@ import {
 import { BoardsPage } from "./ui/BoardsPage";
 import { Canvas } from "./ui/Canvas";
 import { CardFocus, CardPanel } from "./ui/CardPanel";
+import { DocFocus } from "./ui/DocFocus";
 import { CardsPage } from "./ui/CardsPage";
 import { DatabasesPage } from "./ui/DatabasesPage";
 import { ConfirmDialog } from "./ui/Dialog";
@@ -47,6 +51,8 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
   const RECENT = keyFor("banyan.recent", ws);
   const sync = useSync();
   const snap = useSnapshot(store);
+  const snapRef = useRef(snap);
+  snapRef.current = snap;
   const [page, setPage] = useState<Page>(() => loadLocal<Page>(PAGE, { kind: "boards" }));
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [openCard, setOpenCardRaw] = useState<string | null>(null);
@@ -69,9 +75,10 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
   const libOpen = layout === "narrow" ? libOver : libDocked;
   const [recent, setRecent] = useState<RecentItem[]>(() => loadLocal(RECENT, []));
   const [dialog, setDialog] = useState<{ opts: ConfirmOpts; resolve(ok: boolean): void } | null>(null);
-  const [toastMsg, setToastMsg] = useState<{ msg: string; action?: { label: string; run(): void } } | null>(null);
+  const [toastMsg, setToastMsg] = useState<{ msg: string; action?: { label: string; run(): void }; opts?: ToastOpts } | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [focus, setFocus] = useState<{ cardId: string; from: Page; trail: string[] } | null>(null);
+  const [docFocus, setDocFocus] = useState<DocFocusAt | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const canvas = useRef<CanvasApi | null>(null);
   const pendingFocus = useRef<{ card?: string; item?: string; at?: { x: number; y: number } } | null>(null);
@@ -158,6 +165,35 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
     [page, touchRecent],
   );
 
+  // 文件的全螢幕（spec「文件的全螢幕」）：只在白板上打開；返回時移到文件並閃一下
+  const openDocFocus = useCallback(
+    (itemId: string, at?: DocPageAt) => {
+      const it = boardId ? store.boards.get(boardId) && snapRef.current.items[boardId]?.[itemId] : undefined;
+      if (it?.type !== "doc") return;
+      setFocus(null);
+      setDocFocus({ itemId, docId: it.docId, at });
+      touchRecent({ kind: "doc", id: it.docId });
+    },
+    [boardId, store, touchRecent],
+  );
+  /** 全螢幕裡現在看到的那一頁；返回時移到那一頁 */
+  const docPage = useRef<{ ch: number; page: number } | undefined>(undefined);
+  const closeDocFocus = useCallback(() => {
+    const at = docPage.current;
+    docPage.current = undefined;
+    setDocFocus((f) => {
+      if (f) requestAnimationFrame(() => canvas.current?.focusItem(f.itemId, at));
+      return null;
+    });
+  }, []);
+  // 換頁面、文件被刪除時離開
+  useEffect(() => {
+    if (docFocus && (!boardId || !snap.items[boardId]?.[docFocus.itemId])) {
+      if (boardId && snap.items[boardId] && !snap.docs[docFocus.docId]) toast("這份文件已經被刪除");
+      setDocFocus(null);
+    }
+  }, [docFocus, boardId, snap.items, snap.docs]);
+
   // 離開專注畫面：回到原本的白板時移到這張卡片並閃一下
   const exitFocus = useCallback(() => {
     setFocus((f) => {
@@ -211,7 +247,7 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
       if (e.target instanceof Element && e.target.closest(".main, .lib-col.collapsed")) close();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented && !dialog && !focus && !typing(e.target)) close();
+      if (e.key === "Escape" && !e.defaultPrevented && !dialog && !focus && !docFocus && !typing(e.target)) close();
     };
     let dragging = false;
     let out = false;
@@ -245,10 +281,10 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
 
   const confirm = useCallback((opts: ConfirmOpts) => new Promise<boolean>((resolve) => setDialog({ opts, resolve })), []);
 
-  const toast = useCallback<AppState["toast"]>((msg, action) => {
-    setToastMsg({ msg, action });
+  const toast = useCallback<AppState["toast"]>((msg, action, opts) => {
+    setToastMsg({ msg, action, opts });
     clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToastMsg(null), action ? 5000 : 2400);
+    if (!opts?.stay) toastTimer.current = setTimeout(() => setToastMsg(null), action ? 5000 : 2400);
   }, []);
 
   // 專注編輯的卡片被刪除（例如在別的裝置）
@@ -296,8 +332,8 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return; // 編輯器已經處理（例如文字的復原）
-      if (dialog || focus) {
-        if (focus && (e.metaKey || e.ctrlKey) && ["z", "y"].includes(e.key.toLowerCase())) {
+      if (dialog || focus || docFocus) {
+        if ((focus || docFocus) && (e.metaKey || e.ctrlKey) && ["z", "y"].includes(e.key.toLowerCase())) {
           e.preventDefault();
           if (e.key.toLowerCase() === "y" || e.shiftKey) store.undo.redo();
           else store.undo.undo();
@@ -321,7 +357,7 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [store, dialog, focus, page.kind, libOpen, openCard, setLibOpen]);
+  }, [store, dialog, focus, docFocus, page.kind, libOpen, openCard, setLibOpen]);
 
   const recentAlive = useMemo(
     () => recent.filter((r) => (r.kind === "board" ? snap.boards[r.id] : r.kind === "doc" ? snap.docs[r.id] && findDoc(store, r.id) : snap.cards[r.id])),
@@ -331,10 +367,10 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
   const state = useMemo<AppState>(
     () => ({
       store, page, boardId, openBoard, openDatabase, openPage, showDatabase, jumpTo, selection, setSelection, openCard, setOpenCard, tool, setTool,
-      focusCard: focus?.cardId ?? null, openFocus, closeFocus, openLink,
+      focusCard: focus?.cardId ?? null, openFocus, closeFocus, openLink, focusDoc: docFocus, openDocFocus, closeDocFocus,
       layout, libOpen, setLibOpen, recent: recentAlive, touchRecent, forgetRecent, confirm, toast, canvas,
     }),
-    [store, page, boardId, openBoard, openDatabase, openPage, showDatabase, jumpTo, selection, openCard, setOpenCard, tool, focus, openFocus, closeFocus, openLink, layout, libOpen, setLibOpen, recentAlive, touchRecent, forgetRecent, confirm, toast],
+    [store, page, boardId, openBoard, openDatabase, openPage, showDatabase, jumpTo, selection, openCard, setOpenCard, tool, focus, openFocus, closeFocus, openLink, docFocus, openDocFocus, closeDocFocus, layout, libOpen, setLibOpen, recentAlive, touchRecent, forgetRecent, confirm, toast],
   );
 
   if (page.kind === "board" && !snap.boards[page.id]) return null;
@@ -365,6 +401,9 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
     const last = crumbs[crumbs.length - 1];
     last.go = exitFocus;
     crumbs.push({ label: snap.cards[focused.cardId].name || "未命名卡片", icon: "card" });
+  } else if (docFocus && snap.docs[docFocus.docId]) {
+    crumbs[crumbs.length - 1].go = closeDocFocus;
+    crumbs.push({ label: snap.docs[docFocus.docId].name || "未命名文件", icon: "doc" });
   }
 
   const sideDocked = layout === "wide" && sidebar;
@@ -392,7 +431,7 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
                 return (
                   <span key={i} className="crumb-wrap">
                     {i > 0 && <span className="crumb-sep">/</span>}
-                    {last && page.kind === "board" && !focused && !store.readOnly ? (
+                    {last && page.kind === "board" && !focused && !docFocus && !store.readOnly ? (
                       <BoardNameCrumb
                         key={page.id}
                         store={store}
@@ -461,8 +500,16 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
               }
             />
           )}
+          {docFocus && !focused && <DocFocus key={docFocus.itemId} focus={docFocus} onPage={(at) => (docPage.current = at)} backLabel={snap.boards[boardId]?.title || "未命名白板"} />}
           {toastMsg && (
             <div className="toast">
+              {toastMsg.opts?.icon === "spin" ? (
+                <span className="toast-spin" />
+              ) : toastMsg.opts?.icon === "error" ? (
+                <span className="toast-error">!</span>
+              ) : toastMsg.opts?.icon ? (
+                <Icon name={toastMsg.opts.icon} size={16} />
+              ) : null}
               {toastMsg.msg}
               {toastMsg.action && (
                 <button
@@ -477,7 +524,7 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
             </div>
           )}
         </main>
-        {focused ? null : page.kind === "board" ? (
+        {focused || docFocus ? null : page.kind === "board" ? (
           <LibraryColumn away={away} />
         ) : (
           openCard && snap.cards[openCard] && <CardPanel cardId={openCard} />

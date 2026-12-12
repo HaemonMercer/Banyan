@@ -4,11 +4,12 @@ import { createPortal } from "react-dom";
 import { arrange, rowsOf } from "../store/database";
 import * as D from "../store/dbActions";
 import { isLoose } from "../store/doc";
-import type { DatabaseItem, DbRef } from "../store/model";
+import type { DatabaseItem, DbRef, ViewKind } from "../store/model";
 import { AppCtx, loadLocal, saveLocal, useApp, useSnapshot } from "./app-state";
 import { DatabaseView } from "./database/DatabaseView";
 import { DbHostCtx, dropAt, nextRow, type DbDrop, type DbHost } from "./database/host";
 import { currentView } from "./database/local";
+import { KindPick } from "./database/menus";
 import { Pop, Row } from "./database/Pop";
 import { Icon } from "./Icon";
 import { Tip } from "./Menu";
@@ -52,8 +53,10 @@ export function DatabasesPage() {
     showDatabase(near.find((id) => ids.includes(id)) ?? ids[0]);
   }, [all, current, openId, narrow, showDatabase]);
 
-  const create = () => {
-    const id = D.createLooseDatabase(store);
+  const [kinds, setKinds] = useState<DOMRect | null>(null);
+  const create = (kind: ViewKind) => {
+    setKinds(null);
+    const id = D.createLooseDatabase(store, kind);
     if (!id) return;
     setQuery("");
     showDatabase(id);
@@ -73,7 +76,7 @@ export function DatabasesPage() {
   };
   const add = (
     <Tip label="新增資料庫">
-      <button className="icon-btn" aria-label="新增資料庫" onClick={create}>
+      <button className={`icon-btn${kinds ? " on" : ""}`} aria-label="新增資料庫" onClick={(e) => setKinds(e.currentTarget.getBoundingClientRect())}>
         <Icon name="plus" size={18} />
       </button>
     </Tip>
@@ -136,7 +139,7 @@ export function DatabasesPage() {
               <div>沒有資料庫</div>
               {!store.readOnly && (
                 <Tip label="新增資料庫">
-                  <button className="btn primary icon-only" aria-label="新增資料庫" onClick={create}>
+                  <button className="btn primary icon-only" aria-label="新增資料庫" onClick={(e) => setKinds(e.currentTarget.getBoundingClientRect())}>
                     <Icon name="plus" />
                   </button>
                 </Tip>
@@ -144,6 +147,11 @@ export function DatabasesPage() {
             </div>
           </div>
         )
+      )}
+      {kinds && (
+        <Pop at={kinds} onClose={() => setKinds(null)}>
+          <KindPick onPick={create} />
+        </Pop>
       )}
       {menu && (
         <Pop at={menu.at} onClose={() => setMenu(null)}>

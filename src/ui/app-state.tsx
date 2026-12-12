@@ -1,4 +1,5 @@
 // 畫面共用的狀態：目前的頁面、選取、右欄、最近打開、對話框與提示，和畫布的控制介面。
+import type { IconName } from "./Icon";
 import { createContext, useContext, useSyncExternalStore } from "react";
 import type { Store, Snapshot } from "../store/doc";
 import type { DatabaseItem, DbRef, Rect } from "../store/model";
@@ -33,8 +34,8 @@ export interface ConfirmOpts {
 }
 
 export interface CanvasApi {
-  /** 畫面移到這個物件並閃一下 */
-  focusItem(itemId: string): void;
+  /** 畫面移到這個物件並閃一下；文件可以指定移到哪一頁（選取那一頁） */
+  focusItem(itemId: string, page?: { ch: number; page: number }): void;
   /** 物件的實際範圍（自動高度的卡片用量到的高度） */
   rectOf(itemId: string): Rect | null;
   /** 把卡片放到畫面正中央 */
@@ -47,6 +48,27 @@ export interface CanvasApi {
   /** 這一塊跑到畫面外就移動鏡頭 */
   reveal(r: { left: number; right: number; top: number; bottom: number }): void;
   dropBlock(content: unknown[], x: number, y: number): string | null;
+  /** 從白板移除（文件有寫過字會先問） */
+  removeItems(ids: string[]): void;
+}
+
+export interface DocFocusAt {
+  itemId: string;
+  docId: string;
+  /** 從這一頁打開；x、y 是在那張紙上的位置（100% 時的像素），游標放在那裡 */
+  at?: DocPageAt;
+}
+
+export interface DocPageAt {
+  ch: number;
+  page: number;
+  x?: number;
+  y?: number;
+}
+
+export interface ToastOpts {
+  icon?: IconName | "spin" | "error";
+  stay?: boolean;
 }
 
 export interface AppState {
@@ -71,6 +93,10 @@ export interface AppState {
   openFocus(cardId: string): void;
   /** 返回：點連結過來的先回到上一張卡片，最後才離開專注畫面 */
   closeFocus(): void;
+  /** 全螢幕打開的文件（spec「文件的全螢幕」）；at 是從哪一頁打開 */
+  focusDoc: DocFocusAt | null;
+  openDocFocus(itemId: string, at?: DocPageAt): void;
+  closeDocFocus(): void;
   /** 打開 @ 連結的卡片：專注編輯中就換成那張，否則開在卡片面板 */
   openLink(cardId: string): void;
   tool: Tool;
@@ -84,8 +110,8 @@ export interface AppState {
   touchRecent(item: RecentItem): void;
   forgetRecent(item: RecentItem): void;
   confirm(opts: ConfirmOpts): Promise<boolean>;
-  /** 提示；可以帶一個按鈕 */
-  toast(msg: string, action?: { label: string; run(): void }): void;
+  /** 提示；可以帶一個按鈕。icon：前面的圖示（spin 是轉圈、error 是紅色驚嘆號）；stay：不自動消失，等下一個提示取代 */
+  toast(msg: string, action?: { label: string; run(): void }, opts?: ToastOpts): void;
   canvas: { current: CanvasApi | null };
 }
 

@@ -1,5 +1,5 @@
 // 資料庫的選單：⋯、檢視分頁、篩選、排序、裡面的卡片。
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import * as A from "../../store/actions";
 import * as D from "../../store/dbActions";
 import { canChart, canGroup, chartBy, chartMeasure, dateProp, endProp, filterActive, groupProp, isAuto, isDate, OP_NAMES, opsOf, propOf, shortDay, valueOf, visibleProps } from "../../store/database";
@@ -318,8 +318,60 @@ export function SortMenu(p: Ctx) {
   );
 }
 
-/** 放資料庫：新的，或連結現有的 */
-export function DbPick({ onNew, onLink }: { onNew(): void; onLink(ref: DbRef): void }) {
+const KIND_NOTES: Record<ViewKind, string> = {
+  board: "照狀態分成幾欄",
+  table: "一列一張，每欄一個屬性",
+  list: "只有名稱和幾個屬性",
+  gallery: "卡片排成格子，看得到內容",
+  calendar: "照日期排在月曆上",
+  timeline: "有開始和結束的長條",
+  chart: "依狀態畫長條圖",
+};
+const KINDS = Object.keys(VIEW_ICONS) as ViewKind[];
+
+/** 新的資料庫要用哪一種檢視（設計圖 64、64c） */
+function NewKinds({ at, onPick }: { at: number; onPick(k: ViewKind): void }) {
+  return (
+    <>
+      <div className="db-pick-head">新的資料庫</div>
+      {KINDS.map((k, i) => (
+        <button key={k} className={`db-kind${at === i ? " active" : ""}`} onClick={() => onPick(k)}>
+          <span className="db-kind-icon">
+            <Icon name={VIEW_ICONS[k]} size={16} />
+          </span>
+          <span className="db-kind-text">
+            <b>{D.VIEW_NAMES[k]}</b>
+            <small>{KIND_NOTES[k]}</small>
+          </span>
+        </button>
+      ))}
+    </>
+  );
+}
+
+/** 資料庫頁的 ＋：只有七種 */
+export function KindPick({ onPick }: { onPick(k: ViewKind): void }) {
+  const [at, setAt] = useState(0);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Enter") onPick(KINDS[at]);
+      else if (e.key === "ArrowDown") setAt(Math.min(at + 1, KINDS.length - 1));
+      else if (e.key === "ArrowUp") setAt(Math.max(at - 1, 0));
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [at, onPick]);
+  return (
+    <div className="db-pick">
+      <NewKinds at={at} onPick={onPick} />
+    </div>
+  );
+}
+
+/** 放資料庫：新的（選一種檢視），或連結現有的 */
+export function DbPick({ onNew, onLink }: { onNew(k: ViewKind): void; onLink(ref: DbRef): void }) {
   const { store } = useApp();
   const { boards } = useSnapshot(store);
   const [query, setQuery] = useState("");
@@ -328,8 +380,9 @@ export function DbPick({ onNew, onLink }: { onNew(): void; onLink(ref: DbRef): v
   const list = D.allDatabases(store)
     .map(({ boardId, db }) => ({ ref: { boardId, dbId: db.id }, name: db.title || "未命名資料庫", board: isLoose(boardId) ? "" : boards[boardId]?.title || "未命名白板" }))
     .filter((x) => `${x.name} ${x.board}`.toLowerCase().includes(q));
-  const picks = [...(q ? [] : [onNew]), ...list.map((x) => () => onLink(x.ref))];
-  const base = q ? 0 : 1;
+  const all = D.allDatabases(store).length > 0;
+  const picks = [...(q ? [] : KINDS.map((k) => () => onNew(k))), ...list.map((x) => () => onLink(x.ref))];
+  const base = q ? 0 : KINDS.length;
   return (
     <div
       className="db-pick"
@@ -342,29 +395,32 @@ export function DbPick({ onNew, onLink }: { onNew(): void; onLink(ref: DbRef): v
         e.preventDefault();
       }}
     >
-      {!q && (
+      {!q && <NewKinds at={at} onPick={onNew} />}
+      {all && (
         <>
-          <Row icon="plus" label="新的資料庫" active={at === 0} onClick={onNew} />
-          <Sep />
+          {!q && <Sep />}
+          <div className="db-pick-head">連結現有的</div>
+          <label className="db-pick-search">
+            <Icon name="search" size={16} />
+            <input
+              autoFocus
+              value={query}
+              placeholder="搜尋"
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setAt(0);
+              }}
+            />
+          </label>
+          <div className="db-pick-list">
+            {list.map((x, i) => (
+              <Row key={x.ref.dbId} icon="database" label={x.name} note={x.board} active={at === i + base} onClick={() => onLink(x.ref)} />
+            ))}
+          </div>
         </>
       )}
-      <label className="db-pick-search">
-        <Icon name="search" size={16} />
-        <input
-          autoFocus
-          value={query}
-          placeholder="搜尋"
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setAt(0);
-          }}
-        />
-      </label>
-      <div className="db-pick-list">
-        {list.map((x, i) => (
-          <Row key={x.ref.dbId} icon="database" label={x.name} note={x.board} active={at === i + base} onClick={() => onLink(x.ref)} />
-        ))}
-      </div>
+      {/* 沒有搜尋框時，鍵盤要有地方可以收 */}
+      {!all && <input className="db-pick-keys" autoFocus readOnly aria-label="選擇類型" />}
     </div>
   );
 }

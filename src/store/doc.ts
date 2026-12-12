@@ -161,7 +161,7 @@ export class Store {
       docs = { ...docs };
       for (const id of d.docs) {
         const m = this.docs.get(id);
-        if (m) docs[id] = { id, name: (m.get("title") as string | undefined) ?? "", updatedAt: (m.get("updatedAt") as number) ?? 0, page: toPage(m.get("page")) };
+        if (m) docs[id] = { id, name: (m.get("title") as string | undefined) ?? "", updatedAt: (m.get("updatedAt") as number) ?? 0, page: toPage(m.get("page")), folds: (m.get("folds") as string[] | undefined) ?? [] };
         else delete docs[id];
       }
     }
