@@ -28,15 +28,22 @@ export function Pop({ at, onClose, children, className, alignRight }: { at: At; 
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
+    // 從這個選單打開的選單（例如篩選裡的日期選單）畫在後面；點它、在它上面按 Esc 都不算外面
+    const above = (el: Element | null) => !!el && el !== ref.current && !!(ref.current!.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const top = () => {
+      const all = document.querySelectorAll(".db-pop");
+      return !above(all[all.length - 1] ?? null);
+    };
     const outside = (e: Event) => {
       if (ref.current?.contains(e.target as Node)) return;
+      if (above((e.target as Element).closest?.(".db-pop") ?? null)) return;
       // 正在打的字先存起來
       const a = document.activeElement as HTMLElement | null;
       if (a && ref.current?.contains(a)) a.blur();
       close.current();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || !top()) return;
       e.stopPropagation();
       close.current();
     };

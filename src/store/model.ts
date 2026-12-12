@@ -90,7 +90,13 @@ export interface PropDef {
   type: PropType;
   options: PropOption[];
   order: number;
+  /** 日期、建立時間、最後修改的顯示格式；沒有就是簡短 */
+  dateFormat?: DateFormat;
+  /** 日期後面加星期 */
+  weekday?: boolean;
 }
+
+export type DateFormat = "short" | "ymd" | "full" | "mdy" | "dmy" | "relative";
 
 export type FilterOp =
   | "contains" | "notContains" | "eq" | "gt" | "lt" | "any" | "yes" | "no" | "empty"

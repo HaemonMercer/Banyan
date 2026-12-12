@@ -373,7 +373,7 @@ export function addProp(s: Store, boardId: string, dbId: string, name: string, t
   return id;
 }
 
-export function updateProp(s: Store, boardId: string, dbId: string, id: string, patch: Partial<Pick<PropDef, "name" | "options">>) {
+export function updateProp(s: Store, boardId: string, dbId: string, id: string, patch: Partial<Pick<PropDef, "name" | "options" | "dateFormat" | "weekday">>) {
   s.undo.stopCapturing();
   s.transact(() => {
     const m = propsMap(s, boardId, dbId);

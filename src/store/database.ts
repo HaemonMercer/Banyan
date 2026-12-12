@@ -1,5 +1,5 @@
 // 資料庫（spec「資料庫（看板與表格）」）的純計算：篩選、排序、分組、計算、屬性值的轉換。
-import type { CalcKind, Card, CardItem, DatabaseItem, DbRef, DbFilter, DbSort, DbView, FilterOp, Item, PropDef, PropOption, PropType, PropValue } from "./model";
+import type { CalcKind, Card, CardItem, DatabaseItem, DateFormat, DbRef, DbFilter, DbSort, DbView, FilterOp, Item, PropDef, PropOption, PropType, PropValue } from "./model";
 
 export const TYPE_NAMES: Record<PropType, string> = {
   text: "文字",
@@ -430,7 +430,7 @@ export function calc(kind: CalcKind, p: PropDef | undefined, cards: Card[]): str
     case "earliest":
     case "latest": {
       const days = (vals as string[]).slice().sort();
-      return days.length ? shortDay(kind === "earliest" ? days[0] : days[days.length - 1]) : "—";
+      return days.length ? formatDay(kind === "earliest" ? days[0] : days[days.length - 1], p) : "—";
     }
   }
   const ns = vals.filter((v): v is number => typeof v === "number");
@@ -440,9 +440,94 @@ export function calc(kind: CalcKind, p: PropDef | undefined, cards: Card[]): str
 }
 
 /** 日期的短寫法：今年不寫年份 */
-export function shortDay(v: string): string {
+export function shortDay(v: string, today = dayOf(Date.now())): string {
   const [y, m, d] = v.split("-");
-  return y === String(new Date().getFullYear()) ? `${m}/${d}` : `${y}/${m}/${d}`;
+  return y === today.slice(0, 4) ? `${m}/${d}` : `${y}/${m}/${d}`;
+}
+
+// ---------- 日期格式 ----------
+
+export const DATE_FORMATS: DateFormat[] = ["short", "ymd", "full", "mdy", "dmy", "relative"];
+export const FORMAT_NAMES: Record<DateFormat, string> = { short: "簡短", ymd: "年/月/日", full: "完整", mdy: "月/日/年", dmy: "日/月/年", relative: "相對" };
+const WEEK = "日一二三四五六";
+export const weekdayOf = (day: string) => WEEK[new Date(utc(day)).getUTCDay()];
+
+/** 照屬性的格式顯示日期（值是 YYYY-MM-DD） */
+export function formatDay(v: string, p?: Pick<PropDef, "dateFormat" | "weekday">, today = dayOf(Date.now())): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+  const [y, m, d] = v.split("-");
+  const text = (() => {
+    switch (p?.dateFormat ?? "short") {
+      case "ymd":
+        return `${y}/${m}/${d}`;
+      case "full":
+        return `${Number(y)}年${Number(m)}月${Number(d)}日`;
+      case "mdy":
+        return `${m}/${d}/${y}`;
+      case "dmy":
+        return `${d}/${m}/${y}`;
+      case "relative": {
+        const n = diffDays(today, v);
+        if (n === 0) return "今天";
+        if (n === 1) return "明天";
+        if (n === -1) return "昨天";
+        if (Math.abs(n) <= 7) return n > 0 ? `${n} 天後` : `${-n} 天前`;
+        return shortDay(v, today);
+      }
+      default:
+        return shortDay(v, today);
+    }
+  })();
+  return p?.weekday ? `${text}（${weekdayOf(v)}）` : text;
+}
+
+/** 日期選單輸入框裡的寫法：相對格式用年/月/日，不加星期 */
+export function inputDay(v: string, p?: Pick<PropDef, "dateFormat">): string {
+  const f = p?.dateFormat ?? "short";
+  return formatDay(v, { dateFormat: f === "short" || f === "relative" ? "ymd" : f });
+}
+
+const valid = (y: number, m: number, d: number): string | null => {
+  if (!(y >= 1 && y <= 9999 && m >= 1 && m <= 12 && d >= 1 && d <= 31)) return null;
+  const s = `${String(y).padStart(4, "0")}-${pad(m)}-${pad(d)}`;
+  return addDays(s, 0) === s ? s : null;
+};
+
+/** 把打的字變成日期；看不懂是 null。前兩段都可能是月的，照屬性的格式判斷（只有日/月/年把第一段當日） */
+export function parseDay(text: string, p?: Pick<PropDef, "dateFormat">, today = dayOf(Date.now())): string | null {
+  const t = text
+    .trim()
+    .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/[／－．]/g, "/")
+    .replace(/[（(][日一二三四五六][)）]$/, "")
+    .replace(/^(週|星期)/, "")
+    .trim();
+  if (!t) return null;
+  const words: Record<string, number> = { 今天: 0, 今日: 0, 明天: 1, 明日: 1, 後天: 2, 昨天: -1, 昨日: -1, 前天: -2 };
+  if (t in words) return addDays(today, words[t]);
+  const rel = /^([+-])\s*(\d{1,4})$/.exec(t);
+  if (rel) return addDays(today, (rel[1] === "-" ? -1 : 1) * Number(rel[2]));
+  const next = /^(下|這|上)(週|星期|禮拜)([日天一二三四五六])$/.exec(t);
+  if (next) {
+    // 一週算到星期日為止：「下週日」是下週一之後那個星期日
+    const wd = next[3] === "天" || next[3] === "日" ? 7 : WEEK.indexOf(next[3]);
+    return addDays(sundayOf(today), wd + (next[1] === "下" ? 7 : next[1] === "上" ? -7 : 0));
+  }
+  const [ty, tm] = today.split("-").map(Number);
+  const cjk = /^(?:(\d{1,4})\s*年)?\s*(?:(\d{1,2})\s*月)?\s*(\d{1,2})\s*[日號号]?$/.exec(t);
+  if (cjk && /[年月日號号]/.test(t)) return valid(cjk[1] ? Number(cjk[1]) : ty, cjk[2] ? Number(cjk[2]) : tm, Number(cjk[3]));
+  if (/^\d{8}$/.test(t)) return valid(Number(t.slice(0, 4)), Number(t.slice(4, 6)), Number(t.slice(6)));
+  const parts = t.split(/[/.\-\s]+/);
+  if (!parts.every((x) => /^\d+$/.test(x))) return null;
+  const n = parts.map(Number);
+  const dmy = p?.dateFormat === "dmy";
+  if (n.length === 3) {
+    if (parts[0].length >= 3) return valid(n[0], n[1], n[2]);
+    return dmy ? valid(n[2], n[1], n[0]) : valid(n[2], n[0], n[1]);
+  }
+  if (n.length === 2) return dmy ? valid(ty, n[1], n[0]) : valid(ty, n[0], n[1]);
+  if (n.length === 1 && parts[0].length <= 2) return valid(ty, tm, n[0]);
+  return null;
 }
 
 // ---------- 換類型 ----------

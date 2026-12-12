@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import * as A from "../../store/actions";
 import * as D from "../../store/dbActions";
-import { canChart, canGroup, chartBy, chartMeasure, dateProp, endProp, filterActive, groupProp, isAuto, isDate, OP_NAMES, opsOf, propOf, shortDay, valueOf, visibleProps } from "../../store/database";
+import { canChart, canGroup, chartBy, chartMeasure, dateProp, endProp, filterActive, groupProp, isAuto, isDate, formatDay, OP_NAMES, opsOf, propOf, valueOf, visibleProps } from "../../store/database";
 import type { CardItem, DatabaseItem, DbFilter, DbRef, DbSort, DbView, FilterOp, PropDef, PropValue, ViewKind } from "../../store/model";
 import { isLoose } from "../../store/doc";
 import { uid } from "../../store/actions";
@@ -11,6 +11,7 @@ import { Icon, type IconName } from "../Icon";
 import { useHost } from "./host";
 import { move, Row, Sep, useReorder } from "./Pop";
 import { Tag, TYPE_ICONS, ValueEditor } from "./props";
+import { DateField } from "./DatePicker";
 
 interface Ctx {
   boardId: string;
@@ -201,7 +202,7 @@ export function filterText(db: DatabaseItem, f: DbFilter): string {
   if (!filterActive(f)) return name;
   if (f.op === "any") return `${name}：${(f.value as string[]).map((v) => propOf(db, f.prop)?.options.find((o) => o.id === v)?.name ?? "").join("、")}`;
   const v = f.value as string;
-  if (f.op === "after" || f.op === "before") return `${name}：${shortDay(v)} ${f.op === "after" ? "之後" : "之前"}`;
+  if (f.op === "after" || f.op === "before") return `${name}：${formatDay(v, propOf(db, f.prop))} ${f.op === "after" ? "之後" : "之前"}`;
   return `${name}：${OP_NAMES[f.op]}${["contains", "notContains", "eq", "gt", "lt"].includes(f.op) ? ` ${v}` : ""}`;
 }
 
@@ -252,7 +253,7 @@ export function FilterMenu(p: Ctx) {
               ))}
             </select>
             {opKind(f.op) === "text" && <FilterInput key={f.prop + f.op} number={type === "number"} value={(f.value as string) ?? ""} onSet={(value) => set(f.id, { value })} />}
-            {opKind(f.op) === "date" && <input className="db-select" type="date" value={(f.value as string) ?? ""} onChange={(e) => set(f.id, { value: e.target.value })} />}
+            {opKind(f.op) === "date" && <DateField value={(f.value as string) || undefined} fmt={prop} onSet={(value) => set(f.id, { value })} />}
             <span className="grow" />
             <Remove onClick={() => update({ filters: view.filters.filter((x) => x.id !== f.id) })} />
             {f.op === "any" && prop && (

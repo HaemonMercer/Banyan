@@ -1395,3 +1395,52 @@ button.find-toggle:hover { background: var(--hover); }
 .find-text-btn:hover:not(:disabled) { background: #e8e8e5; }
 .find-text-btn:disabled { opacity: 0.5; }
 .find-bar.board-find { top: 16px; right: 16px; }
+
+/* 日期選單（spec「選日期的方式」，設計圖 65、65c、65e） */
+.dp-pop { width: 284px; }
+.dp { display: flex; flex-direction: column; }
+.dp-input.bad, .dp-input.bad:focus { box-shadow: 0 0 0 2px var(--danger); }
+.dp-input.away:focus { box-shadow: 0 0 0 1px var(--line-strong); }
+.dp-bad { margin: -2px 8px 4px; font-size: 12px; color: var(--danger); }
+.dp-quick { display: flex; gap: 6px; padding: 2px 4px 8px; }
+.dp-quick button { height: 26px; padding: 0 10px; border-radius: 5px; background: var(--hover); font-size: 13px; }
+.dp-quick button:hover { background: var(--line); }
+.dp-head { display: flex; align-items: center; gap: 2px; padding: 6px 2px 4px; border-top: 1px solid var(--line); }
+.dp-title { height: 28px; padding: 0 6px; border-radius: 5px; font-weight: 600; font-size: 14px; line-height: 28px; white-space: nowrap; }
+button.dp-title:hover { background: var(--hover); }
+.dp-today { height: 26px; padding: 0 6px; border-radius: 5px; font-size: 12px; color: var(--text-2); }
+.dp-today:hover { background: var(--hover); }
+.dp-days { display: grid; grid-template-columns: repeat(7, 1fr); padding: 0 2px 4px; }
+.dp-week { height: 24px; line-height: 24px; text-align: center; font-size: 11px; color: var(--muted); }
+.dp-day { display: flex; align-items: center; justify-content: center; height: 32px; font-size: 13px; }
+.dp-day span { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 6px; }
+.dp-day:hover span { background: var(--hover); }
+.dp-day.out { color: #c7c6c3; }
+.dp-day.today span { color: var(--accent); font-weight: 600; }
+.dp-day.range { background: var(--accent-soft); }
+.dp-day.range.start { border-radius: 14px 0 0 14px; }
+.dp-day.range.end { border-radius: 0 14px 14px 0; }
+.dp-day.mark span { background: var(--accent-soft); }
+.dp-day.on span, .dp-day.on:hover span { background: var(--accent); color: #fff; font-weight: 600; }
+.dp-day.cursor span { box-shadow: 0 0 0 2px var(--accent); }
+.dp-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 6px 4px 8px; }
+.dp-cell { height: 52px; border-radius: 8px; font-size: 14px; }
+.dp-cell:hover:not(:disabled) { background: var(--hover); }
+.dp-cell.today { color: var(--accent); }
+.dp-cell.on, .dp-cell.on:hover { background: var(--accent); color: #fff; font-weight: 600; }
+.dp-cell.cursor { box-shadow: inset 0 0 0 2px var(--accent); }
+.dp-cell:disabled { opacity: 0.3; }
+.dp-field { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.dp-field.empty { color: var(--muted); }
+.db-date { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+/* 日期格式清單（設計圖 65f）：預覽、選著的打勾加藍字 */
+.fmt-menu { width: 300px; }
+.fmt-preview { display: flex; flex-direction: column; gap: 2px; margin: 4px 6px 6px; padding: 8px 12px; border-radius: 8px; background: rgba(35, 131, 226, 0.08); animation: fmt-flash 0.8s ease-out; }
+.fmt-preview small { font-size: 11px; color: var(--text-2); }
+.fmt-preview b { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@keyframes fmt-flash { from { background: rgba(35, 131, 226, 0.28); } to { background: rgba(35, 131, 226, 0.08); } }
+.fmt-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 10px 6px 6px; border-radius: 6px; text-align: left; }
+.fmt-row:hover { background: var(--hover); }
+.fmt-row.on .db-row-label { color: var(--accent); font-weight: 600; }
+.fmt-check { display: flex; width: 16px; color: var(--accent); }

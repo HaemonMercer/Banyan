@@ -1,13 +1,14 @@
 // 屬性的顯示與編輯：表格、看板的卡片、卡片面板共用。
 import { useLayoutEffect, useRef, useState } from "react";
 import * as D from "../../store/dbActions";
-import { isAuto, shortDay, TYPE_NAMES, valueOf } from "../../store/database";
+import { DATE_FORMATS, dateProp, dayOf, dayValue, endProp, FORMAT_NAMES, formatDay, isAuto, TYPE_NAMES, valueOf } from "../../store/database";
 import { COLORS, type Card, type DatabaseItem, type PropDef, type PropOption, type PropType, type PropValue } from "../../store/model";
 import { openUrl } from "../../editor/openUrl";
-import { useApp, type AppState } from "../app-state";
+import { useApp, useSnapshot, type AppState } from "../app-state";
 import { Icon, type IconName } from "../Icon";
 import { Tip } from "../Menu";
 import { move, Pop, Row, Sep, useReorder, type At } from "./Pop";
+import { DatePicker } from "./DatePicker";
 
 export const TYPE_ICONS: Record<PropType | "name", IconName> = {
   name: "card",
@@ -29,7 +30,7 @@ const isWeb = (v: string) => /^https?:\/\//i.test(v);
 export const Tag = ({ option }: { option: PropOption }) => <span className={`db-tag c-${option.color}`}>{option.name || "未命名"}</span>;
 
 /** 一個屬性的值 */
-export function ValueView({ p, card, long }: { p: PropDef; card: Card | undefined; long?: boolean }) {
+export function ValueView({ p, card }: { p: PropDef; card: Card | undefined }) {
   const v = valueOf(card, p);
   if (p.type === "check") return <span className={`db-check${v ? " on" : ""}`}>{v ? <Icon name="check" size={12} /> : null}</span>;
   if (v === undefined) return null;
@@ -44,10 +45,7 @@ export function ValueView({ p, card, long }: { p: PropDef; card: Card | undefine
       </span>
     );
   }
-  if (p.type === "date" || isAuto(p.type)) {
-    const [y, m, d] = String(v).split("-").map(Number);
-    return <span className={isAuto(p.type) ? "db-auto" : undefined}>{long ? `${y}年${m}月${d}日` : shortDay(String(v))}</span>;
-  }
+  if (p.type === "date" || isAuto(p.type)) return <span className={`db-date${isAuto(p.type) ? " db-auto" : ""}`}>{formatDay(String(v), p)}</span>;
   if (p.type === "url")
     return (
       <span className="db-url">
@@ -115,6 +113,7 @@ export function ValueEditor(p: { boardId: string; db: DatabaseItem; prop: PropDe
   const ref = useRef<HTMLSpanElement>(null);
   const [at, setAt] = useState<DOMRect | null>(null);
   useLayoutEffect(() => setAt(ref.current?.parentElement?.getBoundingClientRect() ?? null), []);
+  if (prop.type === "date") return <DateEditor {...p} at={at} spanRef={ref} />;
   if (prop.type === "select" || prop.type === "multi")
     return (
       <span ref={ref} className="db-editing">
@@ -147,7 +146,6 @@ export function ValueEditor(p: { boardId: string; db: DatabaseItem; prop: PropDe
     );
   return (
     <LineInput
-      type={prop.type === "date" ? "date" : "text"}
       value={v === undefined ? "" : String(v)}
       onDone={(text, dir) => {
         const next = text === null ? null : parseValue(prop, text);
@@ -155,6 +153,43 @@ export function ValueEditor(p: { boardId: string; db: DatabaseItem; prop: PropDe
         p.onDone(dir);
       }}
     />
+  );
+}
+
+/** 日期：在格子下面打開日期選單；點外面時，打的字看得懂就填上 */
+function DateEditor(p: { db: DatabaseItem; prop: PropDef; card: Card | undefined; at: DOMRect | null; spanRef: React.RefObject<HTMLSpanElement | null>; onSet(v: PropValue | undefined): void; onDone(dir: Dir): void }) {
+  const { prop, db, card } = p;
+  const value = dayValue(card, prop);
+  const draft = useRef<string | null>(null);
+  // 時間軸用到這個屬性時，把開始到結束連起來
+  const tl = db.views.find((v) => v.kind === "timeline" && endProp(db, v) && (dateProp(db, v)?.id === prop.id || endProp(db, v)?.id === prop.id));
+  const range: [string | undefined, string | undefined] | undefined = tl && [dayValue(card, dateProp(db, tl)), dayValue(card, endProp(db, tl))];
+  return (
+    <span ref={p.spanRef} className="db-editing">
+      <ValueView p={prop} card={card} />
+      {p.at && (
+        <Pop
+          at={p.at}
+          className="dp-pop"
+          onClose={() => {
+            if (draft.current && draft.current !== value) p.onSet(draft.current);
+            p.onDone(null);
+          }}
+        >
+          <DatePicker
+            value={value}
+            fmt={prop}
+            range={range}
+            onDraft={(v) => (draft.current = v)}
+            onCancel={() => p.onDone(null)}
+            onPick={(v, dir) => {
+              if (v !== value) p.onSet(v);
+              p.onDone(dir);
+            }}
+          />
+        </Pop>
+      )}
+    </span>
   );
 }
 
@@ -294,10 +329,16 @@ export function AddProp({ boardId, db, onDone }: { boardId: string; db: Database
 }
 
 /** 屬性本身的選單：改名、換類型、刪除；表格多兩項排序 */
-export function PropMenu({ boardId, db, prop, onSort, onDone }: { boardId: string; db: DatabaseItem; prop: PropDef; onSort?(dir: "asc" | "desc"): void; onDone(): void }) {
+export function PropMenu({ boardId, db: opened, prop: openedProp, onSort, onDone }: { boardId: string; db: DatabaseItem; prop: PropDef; onSort?(dir: "asc" | "desc"): void; onDone(): void }) {
   const app = useApp();
+  // 選單是打開時畫的，改了格式、名稱要看到新的，所以從最新的資料讀
+  useSnapshot(app.store);
+  const db = D.getDb(app.store, boardId, opened.id) ?? opened;
+  const prop = db.props.find((x) => x.id === openedProp.id) ?? openedProp;
   const [types, setTypes] = useState(false);
+  const [formats, setFormats] = useState(false);
   const locked = D.usedByView(app.store, boardId, db.id, prop.id);
+  const dated = prop.type === "date" || isAuto(prop.type);
   const change = async (t: PropType) => {
     onDone();
     if (t === prop.type) return;
@@ -319,6 +360,38 @@ export function PropMenu({ boardId, db, prop, onSort, onDone }: { boardId: strin
         ))}
       </>
     );
+  if (formats && dated) {
+    // 預覽與例子用這一欄真的值（沒有就今天）；日小於等於 12 時改用 25 日，月/日/年和日/月/年才看得出差別
+    const today = dayOf(Date.now());
+    const real = prop.type === "date" ? Object.values(app.store.getSnapshot().cards).map((c) => dayValue(c, prop)).find(Boolean) : undefined;
+    const value = real ?? today;
+    const sampleDay = Number(value.slice(8)) <= 12 ? `${value.slice(0, 8)}25` : value;
+    const fmt = prop.dateFormat ?? "short";
+    const sample = (f: (typeof DATE_FORMATS)[number]) => formatDay(f === "relative" ? value : sampleDay, { dateFormat: f });
+    const set = (patch: Partial<PropDef>) => D.updateProp(app.store, boardId, db.id, prop.id, patch);
+    return (
+      <div className="fmt-menu">
+        <Row icon="chevL" label="日期格式" onClick={() => setFormats(false)} />
+        <div key={`${fmt}-${!!prop.weekday}`} className="fmt-preview">
+          <small>預覽</small>
+          <b>{formatDay(value, prop)}</b>
+        </div>
+        {DATE_FORMATS.map((f) => (
+          <button key={f} className={`fmt-row${fmt === f ? " on" : ""}`} onClick={() => set({ dateFormat: f })}>
+            <span className="fmt-check">{fmt === f && <Icon name="check" size={16} />}</span>
+            <span className="db-row-label">{FORMAT_NAMES[f]}</span>
+            <span className="db-row-note">{sample(f)}</span>
+          </button>
+        ))}
+        <Sep />
+        <button className="fmt-row" onClick={() => set({ weekday: !prop.weekday })}>
+          <span className="fmt-check" />
+          <span className="db-row-label">顯示星期</span>
+          <span className={`db-switch${prop.weekday ? " on" : ""}`} />
+        </button>
+      </div>
+    );
+  }
   return (
     <>
       <LineInput
@@ -330,6 +403,7 @@ export function PropMenu({ boardId, db, prop, onSort, onDone }: { boardId: strin
         }}
       />
       <Row icon={TYPE_ICONS[prop.type]} label="換類型" note={TYPE_NAMES[prop.type]} disabled={locked} onClick={() => setTypes(true)} />
+      {dated && <Row icon="calendar" label="日期格式" note={FORMAT_NAMES[prop.dateFormat ?? "short"]} onClick={() => setFormats(true)} />}
       {onSort && prop.type !== "multi" && (
         <>
           <Sep />
@@ -371,7 +445,7 @@ export function CardProps({ cardId, onJump }: { cardId: string; onJump(boardId: 
                   className={`card-prop-value${isAuto(p.type) ? " auto" : ""}`}
                   onClick={() => (p.type === "check" ? set(!valueOf(card, p)) : !isAuto(p.type) && setEdit(p.id))}
                 >
-                  {edit === p.id ? <ValueEditor boardId={boardId} db={db} prop={p} card={card} onSet={set} onDone={() => setEdit(null)} /> : <ValueView p={p} card={card} long />}
+                  {edit === p.id ? <ValueEditor boardId={boardId} db={db} prop={p} card={card} onSet={set} onDone={() => setEdit(null)} /> : <ValueView p={p} card={card} />}
                 </div>
               </div>
             );

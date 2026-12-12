@@ -1,4 +1,5 @@
 // 卡片庫頁（設計圖 11、11b、11c、11d）與白板右欄的卡片庫（設計圖 27、27b）共用：Notion 式的檢視工具列、清單／圖示兩種檢視、篩選、排序、搜尋。
+import { DateField } from "./database/DatePicker";
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent } from "react";
 import { RichView } from "../editor/RichEditor";
 import * as A from "../store/actions";
@@ -728,7 +729,7 @@ function FilterEditor({ filter: f, onChange, onRemove }: { filter: Filter; onCha
           </label>
         ))}
         {(df.op === "after" || df.op === "before") && (
-          <input className="fe-date" type="date" value={df.date} onChange={(e) => onChange({ ...df, date: e.target.value })} />
+          <DateField className="fe-date" value={df.date || undefined} onSet={(date) => onChange({ ...df, date: date ?? "" })} />
         )}
       </div>
     );

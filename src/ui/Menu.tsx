@@ -101,6 +101,8 @@ export function Popover({
   useEffect(() => {
     if (!open) return;
     const close = (e: Event) => {
+      // 從這裡打開的浮動選單（例如日期選單）畫在 body 最後面，點它、在它上面按 Esc 都不算
+      if (document.querySelector(".db-pop")) return;
       if (e instanceof KeyboardEvent ? e.key === "Escape" : !ref.current?.contains(e.target as Node)) setOpen(false);
     };
     window.addEventListener("pointerdown", close, true);

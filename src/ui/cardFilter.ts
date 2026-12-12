@@ -1,4 +1,5 @@
 // 卡片庫的篩選、排序、搜尋（設計圖 11、11d）。純函式，畫面只負責顯示。
+import { formatDay } from "../store/database";
 import type { Card } from "../store/model";
 
 export type DateOp = "today" | "7d" | "30d" | "after" | "before";
@@ -116,5 +117,5 @@ export function filterLabel(f: Filter, boardName: (id: string) => string): strin
   if (f.field === "title" || f.field === "body") return f.text.trim() ? `${name}：${TEXT_OPS[f.op]}「${f.text.trim()}」` : name;
   const d = f as DateFilter;
   if ((d.op === "after" || d.op === "before") && !d.date) return name;
-  return `${name}：${d.op === "after" ? `${d.date} 之後` : d.op === "before" ? `${d.date} 之前` : DATE_OPS[d.op]}`;
+  return `${name}：${d.op === "after" ? `${formatDay(d.date)} 之後` : d.op === "before" ? `${formatDay(d.date)} 之前` : DATE_OPS[d.op]}`;
 }
