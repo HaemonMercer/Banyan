@@ -52,7 +52,7 @@ function Avatars({ sync }: { sync: Sync }) {
   const list: Face[] = JSON.parse(usePeers(sync, faces) || "[]");
   if (!list.length) return null;
   const where = (p: Face["page"]) =>
-    p?.kind === "board" ? snap.boards[p.id!]?.title || "未命名白板" : p?.kind === "cards" ? "卡片庫" : p?.kind === "databases" ? "資料庫" : "白板";
+    p?.kind === "board" ? snap.boards[p.id!]?.title || "未命名白板" : p?.kind === "cards" ? "卡片庫" : p?.kind === "databases" ? "資料庫" : p?.kind === "calendar" ? "行事曆" : "白板";
   const rest = list.slice(MAX);
   return (
     <span className="avatars">

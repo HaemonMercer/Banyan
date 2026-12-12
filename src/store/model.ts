@@ -19,9 +19,22 @@ export interface Card {
   rest: string;
   createdAt: number;
   updatedAt: number;
-  /** 在資料庫裡填的屬性的值：屬性 id → 值 */
+  /** 在資料庫裡填的屬性的值：屬性 id → 值。彙總、公式算出來的值也放在這裡（只在算過的快照副本裡） */
   props?: Record<string, PropValue>;
+  /** 彙總、公式算出來的結果（compute.ts） */
+  calc?: Record<string, Calc>;
 }
+
+/** 彙總、公式算出來的值 */
+export type Calc =
+  | { t: "num"; v: number; pct?: boolean }
+  | { t: "text"; v: string }
+  | { t: "date"; v: string }
+  | { t: "range"; a: string; b: string }
+  | { t: "bool"; v: boolean }
+  | { t: "list"; prop: PropDef | null; values: PropValue[] }
+  | { t: "err"; v: string; msg?: string }
+  | { t: "empty" };
 
 export interface Board {
   id: string;
@@ -74,8 +87,8 @@ export interface CardItem extends Box {
 
 // ---------- 資料庫（spec「資料庫（看板與表格）」） ----------
 
-export type PropType = "select" | "multi" | "text" | "number" | "date" | "check" | "url" | "created" | "updated";
-/** 單選是選項 id，多選是選項 id 的陣列，日期是 YYYY-MM-DD */
+export type PropType = "select" | "multi" | "text" | "number" | "date" | "check" | "url" | "created" | "updated" | "relation" | "rollup" | "formula";
+/** 單選是選項 id，多選是選項 id 的陣列，日期是 YYYY-MM-DD，關係是卡片 id 的陣列 */
 export type PropValue = string | number | boolean | string[];
 
 export interface PropOption {
@@ -94,12 +107,52 @@ export interface PropDef {
   dateFormat?: DateFormat;
   /** 日期後面加星期 */
   weekday?: boolean;
+  /** 時間用 12 小時制（下午 2:00）；沒有就是 24 小時 */
+  hour12?: boolean;
+  /** 建立時間、最後修改：顯示時間 */
+  showTime?: boolean;
+  /** 關係：連到哪個資料庫（來源） */
+  target?: DbRef;
+  /** 關係：雙向時，對面那個關係屬性的 id */
+  twin?: string;
+  /** 彙總的設定 */
+  rollup?: RollupDef;
+  /** 公式（存的寫法，屬性引用是 [#id]） */
+  formula?: string;
+  /** 數字的顯示格式（公式、彙總） */
+  numFormat?: NumFormat;
+}
+
+export type RollupFn =
+  | "show" | "count" | "filled" | "empty" | "unique"
+  | "sum" | "avg" | "min" | "max" | "range"
+  | "checked" | "checkedPct"
+  | "optPct" | "optCount"
+  | "earliest" | "latest" | "dateRange";
+
+export interface RollupDef {
+  /** 這個資料庫的關係屬性 */
+  rel: string;
+  /** 對面的屬性；name 是卡片名稱 */
+  prop: string;
+  fn: RollupFn;
+  /** 選項的比例、有幾張：算哪些選項 */
+  options?: string[];
+  /** 比例顯示成進度條或數字；沒有就是進度條 */
+  show?: "bar" | "num";
+}
+
+export interface NumFormat {
+  decimals?: number;
+  thousands?: boolean;
+  percent?: boolean;
+  currency?: "NT$" | "$" | "";
 }
 
 export type DateFormat = "short" | "ymd" | "full" | "mdy" | "dmy" | "relative";
 
 export type FilterOp =
-  | "contains" | "notContains" | "eq" | "gt" | "lt" | "any" | "yes" | "no" | "empty"
+  | "contains" | "notContains" | "eq" | "gt" | "lt" | "any" | "yes" | "no" | "empty" | "filled"
   | "today" | "7d" | "30d" | "year" | "after" | "before";
 
 export interface DbFilter {
@@ -115,7 +168,7 @@ export interface DbSort {
   dir: "asc" | "desc";
 }
 
-export type CalcKind = "count" | "filled" | "empty" | "sum" | "avg" | "min" | "max" | "checked" | "earliest" | "latest";
+export type CalcKind = "count" | "filled" | "empty" | "sum" | "avg" | "min" | "max" | "checked" | "earliest" | "latest" | "links";
 
 export type ViewKind = "board" | "table" | "list" | "gallery" | "calendar" | "timeline" | "chart";
 
@@ -163,6 +216,17 @@ export interface DatabaseItem extends Box {
   source?: DbRef;
   /** 快照算的：來源已經不在了 */
   lost?: boolean;
+  /** 屬於哪個專案（spec「資料庫的專案」）；連結沒有，跟著來源 */
+  project?: string;
+}
+
+/** 資料庫的專案：只用來分組 */
+export interface Project {
+  id: string;
+  name: string;
+  order: number;
+  archived: boolean;
+  createdAt: number;
 }
 
 /** 一個資料庫在哪裡 */

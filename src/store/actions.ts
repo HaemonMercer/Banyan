@@ -483,6 +483,54 @@ export function addCards(s: Store, boardId: string, cardIds: string[], at?: { x:
   return { added, existed: cardIds.length - ids.length };
 }
 
+export type SendResult = { added: string[]; existed: number; total: number };
+
+/**
+ * 把白板上的卡片送到另一個白板（spec「把卡片拖到別的白板」）。
+ * 放在目標內容的右邊、保持相對位置；已經在目標上的不再加。
+ * 兩端都在送走的卡片之間的連線跟著過去；move 時從原本的白板拿掉（連到它們的線一起拿掉）。
+ */
+export function sendCards(s: Store, from: string, to: string, itemIds: string[], move: boolean): SendResult {
+  const snap = s.getSnapshot();
+  const src = snap.items[from] ?? {};
+  if (from === to || !snap.boards[to] || !snap.items[to]) return { added: [], existed: 0, total: 0 };
+  const cards = itemIds.map((id) => src[id]).filter((it): it is CardItem => it?.type === "card" && !it.dbId);
+  const twin = new Map<string, string>();
+  for (const c of cards) {
+    const t = findOnCanvas(s, to, c.cardId);
+    if (t) twin.set(c.id, t);
+  }
+  const fresh = cards.filter((c) => !twin.has(c.id));
+  const boxes = Object.values(snap.items[to]).filter(isBox).filter((b) => !(b.type === "card" && b.dbId));
+  const start = boxes.length ? { x: Math.max(...boxes.map((b) => b.x + b.w)) + 80, y: Math.min(...boxes.map((b) => b.y)) } : { x: 80, y: 80 };
+  const minX = Math.min(...fresh.map((c) => c.x));
+  const minY = Math.min(...fresh.map((c) => c.y));
+  const added: string[] = [];
+  s.transact(() => {
+    for (const c of fresh) {
+      const { id: _id, z: _z, dbId: _db, dbOrder: _o, mindParent: _p, mindOrder: _m, ...rest } = c as CardItem & { mindParent?: unknown; mindOrder?: unknown };
+      const { id } = addItem(s, to, { ...rest, x: start.x + c.x - minX, y: start.y + c.y - minY } as NewItem);
+      twin.set(c.id, id);
+      added.push(id);
+    }
+    const inSet = new Set(cards.map((c) => c.id));
+    for (const ed of Object.values(src)) {
+      if (ed.type !== "edge" || !inSet.has(ed.from) || !inSet.has(ed.to)) continue;
+      const a = twin.get(ed.from)!;
+      const b = twin.get(ed.to)!;
+      if (a === b) continue;
+      const dup = Object.values(s.getSnapshot().items[to] ?? {}).some((e) => e.type === "edge" && ((e.from === a && e.to === b) || (e.from === b && e.to === a)));
+      if (dup) continue;
+      const { id: _id, ...rest } = ed;
+      addItem(s, to, { ...rest, from: a, to: b } as NewItem);
+    }
+    if (move) removeItemsRaw(s, from, cards.map((c) => c.id), true);
+    touchBoard(s, to);
+    touchBoard(s, from);
+  });
+  return { added, existed: cards.length - fresh.length, total: cards.length };
+}
+
 export function maxZ(s: Store, boardId: string) {
   let z = 0;
   itemsOf(s, boardId)?.forEach((m) => {

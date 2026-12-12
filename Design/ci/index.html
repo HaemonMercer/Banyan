@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Banyan CI 設計</title>
+<meta name="claude:search" content="Banyan 專案的持續整合（CI）設計稿：GitHub Actions 的檢查流程與發佈流程畫成流程圖，列出每個工作的步驟、邊界情況與這一版不做的事。最下面有六個待確認問題，可以逐題選擇並複製成回覆。類似 CI/CD pipeline 設計文件。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600&family=Inter:wght@400;600&family=Noto+Sans+TC:wght@400;600;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#16191c);--ink:light-dark(#0d0f11,#eef1f3);--panel:light-dark(#d5dbe0,#22272b);--box:light-dark(#ffffff,#16191c);--mute:light-dark(#4a535b,#a7b0b8);--line:light-dark(#b5bec6,#3a4248);--red:light-dark(#d81f14,#ff5a4f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,"Noto Sans TC","PingFang TC",system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Inter Tight","Noto Sans TC","PingFang TC",sans-serif;font-weight:700;line-height:1.1;margin:0}
+h1{font-size:clamp(32px,5vw,50px)}
+h2{font-size:clamp(22px,3vw,30px);margin-bottom:18px}
+.band{padding-block:clamp(28px,4vw,56px);padding-inline:max(5vw,16px)}
+.in{max-width:1240px;margin:0 auto}
+.hero{background:var(--panel)}
+.lede{font-size:18px;max-width:62ch;margin:14px 0 6px}
+.status{display:inline-block;background:var(--red);color:#fff;font-weight:600;font-size:14px;padding:3px 10px;border-radius:4px}
+.meta{color:var(--mute);font-size:14px;margin:0}
+figure{margin:24px 0 0}
+.dia{overflow-x:auto;background:var(--box);border-radius:8px;padding:12px}
+svg{display:block;width:100%;min-width:760px;height:auto;color:var(--ink)}
+figcaption{color:var(--mute);font-size:14px;margin-top:10px}
+nav{display:flex;gap:18px;flex-wrap:wrap;margin-top:20px;font-size:15px}
+nav a{color:var(--ink);font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px}
+.job{border-top:3px solid var(--ink);padding-top:12px}
+.job b{display:block;font-size:18px}
+.job .on{color:var(--mute);font-size:14px}
+ol,ul{padding-inline-start:1.3em;margin:6px 0}
+li{margin:3px 0}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em;background:var(--panel);padding:1px 5px;border-radius:3px;overflow-wrap:anywhere}
+.steps{display:grid;gap:10px;counter-reset:s}
+.step{display:grid;grid-template-columns:2.2em minmax(0,1fr);gap:12px;align-items:start;border-bottom:1px solid var(--line);padding-bottom:10px}
+.step::before{counter-increment:s;content:counter(s);font:600 20px "Inter Tight",sans-serif}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:32px}
+.big{font:600 clamp(36px,6vw,56px)/1 "Inter Tight",sans-serif}
+.figs{display:flex;flex-wrap:wrap;gap:32px;margin:10px 0 0}
+.figs div span{display:block;color:var(--mute);font-size:14px}
+.q{border-top:1px solid var(--line);padding:16px 0;display:grid;gap:10px}
+.q p{margin:0}
+.q .why{color:var(--mute);font-size:15px}
+.opts{display:flex;flex-wrap:wrap;gap:8px}
+.opts button{font:inherit;font-size:15px;min-height:44px;padding:8px 14px;border-radius:6px;border:1px solid var(--line);background:var(--box);color:var(--ink);cursor:pointer}
+.opts button[aria-pressed=true]{background:var(--red);color:#fff;border-color:var(--red)}
+button:focus-visible{outline:3px solid #ffb000;outline-offset:2px}
+.copy{margin-top:18px;display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.copy button{font:600 16px Inter,"Noto Sans TC",sans-serif;min-height:44px;padding:10px 18px;border-radius:6px;border:0;background:var(--red);color:#fff;cursor:pointer}
+#out{white-space:pre-wrap;background:var(--panel);color:var(--ink);padding:12px;border-radius:6px;font-size:15px;margin:12px 0 0}
+.dark{background:var(--ink);color:var(--bg)}
+.dark code{background:color-mix(in srgb,var(--bg) 18%,transparent)}
+</style>
+</head>
+<body>
+
+<header class="band hero"><div class="in">
+  <span class="status">待確認・還沒建任何檔案</span>
+  <h1 style="margin-top:14px">Banyan 的 CI：每次推都檢查，打標籤就發佈</h1>
+  <p class="lede">用 GitHub Actions。推上去或開 PR 時，四個檢查同時跑，全過才能合併進 <code>main</code>；打 <code>v*</code> 標籤時，自動做三個平台的安裝檔和伺服器映像檔，開一個 Release 草稿等你按發佈。</p>
+  <p class="meta">要你做的事：看完回答最下面六個問題，按「複製回覆」貼回對話。</p>
+  <figure>
+    <div class="dia">
+    <svg viewBox="0 0 1000 470" role="img" aria-label="兩條流程：每次 push 或 PR 同時跑前端、伺服器、桌面版、Docker 四個檢查，全過才能合併進 main；打 v 標籤時先檢查版本號，再同時打包 macOS、Windows、Linux 並推送 Docker 映像檔，最後開 Release 草稿等人按發佈。" font-family="Inter, 'Noto Sans TC', 'PingFang TC', sans-serif" font-size="13">
+      <defs>
+        <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+        <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--red)"/></marker>
+      </defs>
+      <g fill="none" stroke="currentColor" stroke-width="1.5">
+        <!-- row 1 -->
+        <text x="20" y="16" stroke="none" fill="currentColor" font-weight="700" font-size="14">ci.yml　每次 push、PR</text>
+        <rect x="20" y="97" width="130" height="56" rx="6" fill="var(--box)"/>
+        <rect x="230" y="30" width="250" height="40" rx="6" fill="var(--box)"/>
+        <rect x="230" y="80" width="250" height="40" rx="6" fill="var(--box)"/>
+        <rect x="230" y="130" width="250" height="40" rx="6" fill="var(--box)"/>
+        <rect x="230" y="180" width="250" height="40" rx="6" fill="var(--box)"/>
+        <rect x="570" y="97" width="190" height="56" rx="6" fill="var(--ink)" stroke="none"/>
+        <path d="M150 125C190 125 190 50 228 50M150 125C190 125 190 100 228 100M150 125C190 125 190 150 228 150M150 125C190 125 190 200 228 200" marker-end="url(#ar)"/>
+        <path d="M480 50C530 50 530 125 568 125M480 100C530 100 530 125 568 125M480 150C530 150 530 125 568 125M480 200C530 200 530 125 568 125" marker-end="url(#ar)"/>
+        <path d="M760 125H820" marker-end="url(#ar)"/>
+        <rect x="822" y="105" width="150" height="40" rx="6" fill="var(--box)" stroke-dasharray="4 3"/>
+        <!-- row 2 -->
+        <line x1="20" y1="240" x2="980" y2="240" stroke="var(--line)" stroke-width="1"/>
+        <text x="20" y="266" stroke="none" fill="currentColor" font-weight="700" font-size="14">release.yml　打 v* 標籤</text>
+        <rect x="20" y="332" width="130" height="56" rx="6" fill="var(--box)"/>
+        <rect x="200" y="332" width="150" height="56" rx="6" fill="var(--box)" stroke="var(--red)" stroke-width="2"/>
+        <rect x="420" y="280" width="230" height="38" rx="6" fill="var(--box)"/>
+        <rect x="420" y="326" width="230" height="38" rx="6" fill="var(--box)"/>
+        <rect x="420" y="372" width="230" height="38" rx="6" fill="var(--box)"/>
+        <rect x="420" y="418" width="230" height="38" rx="6" fill="var(--box)"/>
+        <rect x="720" y="332" width="130" height="56" rx="6" fill="var(--ink)" stroke="none"/>
+        <rect x="880" y="340" width="100" height="40" rx="6" fill="var(--box)" stroke-dasharray="4 3"/>
+        <path d="M150 360H198" marker-end="url(#ar)"/>
+        <path d="M350 360C385 360 385 299 418 299M350 360C385 360 385 345 418 345M350 360C385 360 385 391 418 391M350 360C385 360 385 437 418 437" marker-end="url(#ar)"/>
+        <path d="M650 299C690 299 690 360 718 360M650 345C690 345 690 360 718 360M650 391C690 391 690 360 718 360" marker-end="url(#ar)"/>
+        <path d="M850 360H878" marker-end="url(#ar)"/>
+        <path d="M275 388V430H330" stroke="var(--red)" marker-end="url(#arr)"/>
+      </g>
+      <g fill="currentColor" text-anchor="middle">
+        <text x="85" y="122" font-weight="600">push／PR</text>
+        <text x="85" y="140" font-size="11.5" fill="var(--mute)">main、rewrite</text>
+        <text x="85" y="185" font-size="11.5" fill="var(--mute)">只改 Design/、*.md</text>
+        <text x="85" y="201" font-size="11.5" fill="var(--mute)">→ 不跑</text>
+        <text x="355" y="55"><tspan font-weight="600">前端</tspan>　build・vitest</text>
+        <text x="355" y="105"><tspan font-weight="600">伺服器</tspan>　tsc・vitest</text>
+        <text x="355" y="155"><tspan font-weight="600">桌面版</tspan>　clippy・fmt</text>
+        <text x="355" y="205"><tspan font-weight="600">Docker</tspan>　建置・/api/health</text>
+        <text x="665" y="122" fill="var(--bg)" font-weight="600">四個都過</text>
+        <text x="665" y="140" fill="var(--bg)" font-size="11.5">才能合併進 main</text>
+        <text x="897" y="129" font-size="12">PR 上的綠勾、紅叉</text>
+        <text x="535" y="88" font-size="11" fill="var(--mute)">同時跑</text>
+        <text x="85" y="357" font-weight="600">標籤 v0.2.0</text>
+        <text x="85" y="375" font-size="11.5" fill="var(--mute)">自己打</text>
+        <text x="275" y="357" font-weight="600">版本號一致？</text>
+        <text x="275" y="375" font-size="11.5" fill="var(--mute)">四個設定檔＝標籤</text>
+        <text x="372" y="434" font-size="12" fill="var(--red)" font-weight="600">不一致就停</text>
+        <text x="535" y="304"><tspan font-weight="600">macOS</tspan>　通用版 .dmg</text>
+        <text x="535" y="350"><tspan font-weight="600">Windows</tspan>　.msi・.exe</text>
+        <text x="535" y="396"><tspan font-weight="600">Linux</tspan>　.AppImage・.deb</text>
+        <text x="535" y="442"><tspan font-weight="600">Docker</tspan>　推到 ghcr.io</text>
+        <text x="785" y="357" fill="var(--bg)" font-weight="600">Release 草稿</text>
+        <text x="785" y="375" fill="var(--bg)" font-size="11.5">附上安裝檔</text>
+        <text x="930" y="365" font-size="12">你按發佈</text>
+      </g>
+    </svg>
+    </div>
+    <figcaption>上面是平常每次推都會跑的檢查，下面是發佈新版本時才跑的流程。虛線框是人看或人做的事。</figcaption>
+  </figure>
+  <nav class="scroll"><a href="#jobs">檢查</a><a href="#release">發佈</a><a href="#edges">邊界情況</a><a href="#nope">不做什麼</a><a href="#qs">待確認</a></nav>
+</div></header>
+
+<section class="band" id="jobs"><div class="in">
+  <h2>檢查：四個工作同時跑，有快取時 5 分鐘內跑完</h2>
+  <div class="grid" id="jobgrid"></div>
+  <div class="figs" style="margin-top:28px">
+    <div><b class="big">165</b><span>前端測試，本機全過（2 秒）</span></div>
+    <div><b class="big">23</b><span>伺服器測試，本機全過（4 秒）</span></div>
+    <div><b class="big">0</b><span>Rust 測試；桌面版只做靜態檢查</span></div>
+  </div>
+  <p class="meta" style="margin-top:12px">2026-12-12 在本機跑過一次，建置與型別檢查也都通過，所以 CI 一開就會是綠的。時間大多花在安裝套件和編譯 Rust。</p>
+  <ul style="margin-top:18px">
+    <li>Node 24（伺服器要求 24.7 以上，Dockerfile 也用 24）；Rust stable。</li>
+    <li>快取：npm 用 <code>setup-node</code> 內建快取（前端、伺服器兩份 lock 檔），Rust 用 <code>Swatinem/rust-cache</code>。</li>
+    <li>同一個分支連續推，舊的那次自動取消，只跑最新的。</li>
+    <li>CI 統一設 <code>TZ=Asia/Taipei</code>，和伺服器預設一樣，避免日期測試只在 CI 壞。</li>
+  </ul>
+</div></section>
+
+<section class="band hero" id="release"><div class="in">
+  <h2>發佈：打 v* 標籤，等一個 Release 草稿</h2>
+  <div class="steps" id="relsteps"></div>
+</div></section>
+
+<section class="band" id="edges"><div class="in two">
+  <div>
+    <h2>邊界情況</h2>
+    <ul>
+      <li><b>只在 CI 壞、本機好</b>：多半是時區或檔名大小寫（CI 是 Linux）。時區已經固定成台北。</li>
+      <li><b>lock 檔沒更新</b>：<code>npm ci</code> 會失敗，這是對的，提醒要把 lock 檔一起提交。</li>
+      <li><b>建置產生的檔案</b>：<code>tsconfig.node.tsbuildinfo</code> 加進 <code>.gitignore</code>，不要提交。</li>
+      <li><b>沒簽章的桌面版</b>：macOS 會跳「無法確認開發者」，Windows 會跳 SmartScreen。第一版先接受，見問題 3。</li>
+      <li><b>合併規則</b>：「四個都過才能合併」要在 GitHub 網頁上開 <code>main</code> 的分支保護，CI 檔做不到；<code>rewrite</code> 不限制。</li>
+    </ul>
+  </div>
+  <div id="nope">
+    <h2>這一版不做</h2>
+    <ul>
+      <li>開瀏覽器點畫面的端對端測試（Playwright）：功能穩定再加。</li>
+      <li>程式碼風格檢查（ESLint、Prettier）：專案還沒設定。</li>
+      <li>測試覆蓋率門檻。</li>
+      <li>自動部署到自架的伺服器：那邊自己 <code>docker compose pull</code>。</li>
+      <li>桌面版自動更新（Tauri updater）：需要簽章金鑰。</li>
+    </ul>
+  </div>
+</div></section>
+
+<section class="band dark" id="qs"><div class="in">
+  <h2>待確認：六個問題</h2>
+  <p class="meta" style="color:inherit;opacity:.8">預設選的是建議；改完按「複製回覆」，貼回和 Claude 的對話。</p>
+  <div id="qlist"></div>
+  <div class="copy"><button id="copybtn" type="button">複製回覆</button><span id="copied" aria-live="polite"></span></div>
+  <pre id="out"></pre>
+</div></section>
+
+<script>
+{
+const jobs=[
+  ['前端','Ubuntu',['<code>npm ci</code>','<code>npm run build</code>（tsc + vite）','<code>npm test</code>（vitest）']],
+  ['伺服器','Ubuntu',['在 <code>server/</code> 裡 <code>npm ci</code>','<code>npm run check</code>（tsc）','<code>npm test</code>']],
+  ['桌面版','Ubuntu',['裝 WebKitGTK 等系統套件','<code>cargo clippy -D warnings</code>','<code>cargo fmt --check</code>，不打包']],
+  ['Docker','Ubuntu',['<code>docker build -f server/Dockerfile .</code>','跑起來打 <code>/api/health</code>','不推送']]
+];
+document.getElementById('jobgrid').innerHTML=jobs.map(([n,m,s])=>`<div class="job"><b>${n}</b><span class="on">${m}</span><ol>${s.map(x=>`<li>${x}</li>`).join('')}</ol></div>`).join('');
+
+const rel=[
+  '檢查四個版本號一致，而且等於標籤：<code>package.json</code>、<code>server/package.json</code>、<code>src-tauri/tauri.conf.json</code>、<code>src-tauri/Cargo.toml</code>。<code>v0.2.0</code> 就要都是 <code>0.2.0</code>，不一致就停。',
+  '用 <code>tauri-apps/tauri-action</code> 在三種機器上打包：macOS 通用版 <code>.dmg</code>（Apple 晶片與 Intel）、Windows <code>.msi</code> 與 <code>.exe</code>、Linux <code>.AppImage</code> 與 <code>.deb</code>。',
+  '伺服器映像檔推到 <code>ghcr.io/haemonmercer/banyan</code>，標 <code>0.2.0</code> 和 <code>latest</code>。',
+  '開 GitHub Release 草稿，附上安裝檔；確認內容後再手動按發佈。'
+];
+document.getElementById('relsteps').innerHTML=rel.map(t=>`<div class="step"><div>${t}</div></div>`).join('');
+
+const qs=[
+  ['觸發的分支','除了 main 和 rewrite，其他分支直接推要不要也跑？','開了 PR 一定會跑，所以其他分支直接推不跑也不會漏。',['只跑 main、rewrite 和 PR','所有分支都跑'],0],
+  ['repo 公開還是私人','私人 repo 每月有免費分鐘數，macOS 機器一分鐘算十分鐘。','現在的設計已經只在發佈時跑 macOS，兩種都可以；這題只是確認費用。',['公開','私人'],-1],
+  ['桌面版簽章','macOS 簽章與公證要 Apple 開發者帳號（一年 99 美元），Windows 要程式碼簽章憑證。','第一版先不簽，使用者第一次打開要多按一步。',['第一版先不簽','現在就簽'],0],
+  ['映像檔推到 ghcr.io','推上去之後安裝說明可以改成直接拉映像檔，不用在伺服器上建置。','',['要推','不推'],0],
+  ['Dependabot','每週自動開 PR 更新套件。','同類套件合成一個 PR，不會一次冒出一堆。',['要，每週一次','不要'],0],
+  ['Rust 警告','clippy 有警告就算失敗，會不會太嚴？','現在 Rust 程式碼很少，從一開始就保持乾淨最省事。',['有警告就失敗','只顯示不擋'],0]
+];
+let pick;
+try{pick=JSON.parse(localStorage.getItem('ci-picks'))}catch(e){}
+if(!Array.isArray(pick)||pick.length!==qs.length)pick=qs.map(q=>q[4]);
+const ql=document.getElementById('qlist');
+function render(){
+  ql.innerHTML=qs.map(([t,a,w,o,rec],i)=>`<div class="q"><p><b>${i+1}. ${t}</b>　${a}</p>${w?`<p class="why" style="color:inherit;opacity:.75">${w}</p>`:''}<div class="opts">${o.map((x,j)=>`<button type="button" id="q${i}o${j}" data-q="${i}" data-o="${j}" aria-pressed="${pick[i]===j}">${x}${j===rec?'（建議）':''}</button>`).join('')}</div></div>`).join('');
+  document.getElementById('out').textContent='CI 待確認的回答：\n'+qs.map(([t,,,o],i)=>`${i+1}. ${t}：${pick[i]<0?'（還沒選）':o[pick[i]]}`).join('\n');
+}
+ql.addEventListener('click',e=>{
+  const b=e.target.closest('button[data-q]');if(!b)return;
+  pick[+b.dataset.q]=+b.dataset.o;
+  try{localStorage.setItem('ci-picks',JSON.stringify(pick))}catch(e){}
+  render();
+  document.getElementById(b.id)?.focus();
+});
+document.getElementById('copybtn').addEventListener('click',async()=>{
+  const s=document.getElementById('copied');
+  try{await navigator.clipboard.writeText(document.getElementById('out').textContent);s.textContent='已複製'}
+  catch(e){s.textContent='沒辦法自動複製，請直接選取下面的文字'}
+});
+render();
+}
+</script>
+</body>
+</html>

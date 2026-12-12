@@ -9,8 +9,8 @@ import type { Layout } from "./layout";
 
 export type Tool = "select" | "card" | "text" | "section" | "node" | "table" | "database" | "doc" | "board";
 
-/** 主區域的頁面：白板頁、卡片庫頁、資料庫頁、或某個白板 */
-export type Page = { kind: "boards" } | { kind: "cards" } | { kind: "databases"; db?: string } | { kind: "board"; id: string };
+/** 主區域的頁面：白板頁、卡片庫頁、資料庫頁、行事曆頁、或某個白板 */
+export type Page = { kind: "boards" } | { kind: "cards" } | { kind: "databases"; db?: string } | { kind: "calendar" } | { kind: "board"; id: string };
 
 export type PageKind = Exclude<Page["kind"], "board">;
 

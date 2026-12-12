@@ -26,6 +26,7 @@ import { CardFocus, CardPanel } from "./ui/CardPanel";
 import { DocFocus } from "./ui/DocFocus";
 import { CardsPage } from "./ui/CardsPage";
 import { DatabasesPage } from "./ui/DatabasesPage";
+import { CalendarPage } from "./ui/CalendarPage";
 import { ConfirmDialog } from "./ui/Dialog";
 import { Icon, type IconName } from "./ui/Icon";
 import { useLayout } from "./ui/layout";
@@ -376,7 +377,7 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
   if (page.kind === "board" && !snap.boards[page.id]) return null;
 
   const shownDb = page.kind === "databases" && page.db ? allDatabases(store).find(({ db }) => db.id === page.db) : undefined;
-  const crumbs: { label: string; icon?: IconName; go?: () => void }[] =
+  const crumbs: { label: string; icon?: IconName; go?: () => void; board?: string }[] =
     page.kind === "cards"
       ? [{ label: "卡片庫", icon: "cards" }]
       : page.kind === "databases"
@@ -384,6 +385,8 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
           { label: "資料庫", icon: "database", go: layout === "narrow" ? () => showDatabase(null) : undefined },
           ...(shownDb ? [{ label: shownDb.db.title || "未命名資料庫" }] : []),
         ]
+      : page.kind === "calendar"
+        ? [{ label: "行事曆", icon: "calendar" }]
       : page.kind === "boards"
         ? [{ label: "白板", icon: "board" }]
         : [
@@ -392,6 +395,7 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
               label: snap.boards[id]?.title || "未命名白板",
               icon: "board" as IconName,
               go: () => openBoard(id),
+              board: id,
             })),
           ];
 
@@ -441,7 +445,7 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
                         setEditing={setRenaming}
                       />
                     ) : (
-                      <button className={`crumb${last ? " current" : ""}`} disabled={last || !c.go} onClick={c.go}>
+                      <button className={`crumb${last ? " current" : ""}`} disabled={last || !c.go} onClick={c.go} data-drop-board={!last && c.board ? c.board : undefined}>
                         {c.icon && <Icon name={c.icon} size={16} />}
                         <span>{c.label}</span>
                       </button>
@@ -481,7 +485,7 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
               )}
             </div>
           )}
-          {page.kind === "board" ? <Canvas /> : page.kind === "boards" ? <BoardsPage /> : page.kind === "databases" ? <DatabasesPage /> : <CardsPage />}
+          {page.kind === "board" ? <Canvas /> : page.kind === "boards" ? <BoardsPage /> : page.kind === "databases" ? <DatabasesPage /> : page.kind === "calendar" ? <CalendarPage /> : <CardsPage />}
           {/* 專注畫面只佔滿導航列下面的區域，蓋住畫布或卡片庫頁；右欄收起（方案 A，設計圖 16a） */}
           {focused && (
             <CardFocus
@@ -496,6 +500,8 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
                     ? "卡片庫"
                     : focused.from.kind === "databases"
                       ? "資料庫"
+                      : focused.from.kind === "calendar"
+                        ? "行事曆"
                       : "白板"
               }
             />

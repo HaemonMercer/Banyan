@@ -21,6 +21,8 @@ export interface DbHost {
   innerDown(e: React.PointerEvent, dbId: string, itemId: string, click?: () => void): void;
   /** 在資料庫頁上，不是在白板上 */
   page?: boolean;
+  /** 資料庫頁：名稱旁邊的灰色標籤（例如「已歸檔」） */
+  tag?: string;
   /** 裡面的卡片相對於資料庫左上角的位置 */
   report(dbId: string, rects: Record<string, Rect>): void;
   select(ids: string[]): void;

@@ -3,7 +3,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import * as D from "../../store/dbActions";
 import { isLoose } from "../../store/doc";
 import { arrange, calc, CALC_NAMES, calcsOf, dayOf, filterActive, groupProp, homeOf, isAuto, monthTitle, NONE, rowsOf, valueOf, visibleProps, type Lane } from "../../store/database";
-import type { CalcKind, Card, CardItem, DatabaseItem, DbView, PropDef, Rect } from "../../store/model";
+import type { Calc, CalcKind, Card, CardItem, DatabaseItem, DbView, PropDef, Rect } from "../../store/model";
+import { computedCards, effType, isComputed } from "../../store/compute";
+import { describeCalc } from "./linked";
 import { useApp, useSnapshot } from "../app-state";
 import { Icon } from "../Icon";
 import { Tip } from "../Menu";
@@ -37,9 +39,11 @@ export function DatabaseView({ item: db, lod, editing, onEdit }: { item: Databas
   const home = homeOf(boardId, db);
   const items = snap.items[home.boardId];
   const rows = useMemo(() => rowsOf(items ?? {}, home.dbId), [items, home.dbId]);
-  const fresh = useMemo(() => arrange(db, view, rows, snap.cards, query ?? ""), [db, view, rows, snap.cards, query]);
+  // 彙總、公式算好的卡片（spec「彙總屬性」「公式屬性」）
+  const cards = useMemo(() => computedCards(snap, home), [snap, home.boardId, home.dbId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fresh = useMemo(() => arrange(db, view, rows, cards, query ?? ""), [db, view, rows, cards, query]);
   // 計算不受搜尋影響
-  const all = useMemo(() => (query ? arrange(db, view, rows, snap.cards) : fresh), [fresh, query, db, view, rows, snap.cards]);
+  const all = useMemo(() => (query ? arrange(db, view, rows, cards) : fresh), [fresh, query, db, view, rows, cards]);
 
   // 改完值之後先留在原地，點別的地方才換位置（spec「檢視、篩選、排序、搜尋」）
   const lanes = useMemo(() => {
@@ -144,7 +148,7 @@ export function DatabaseView({ item: db, lod, editing, onEdit }: { item: Databas
       <div ref={root} className="db lod" data-db={db.id} data-view={view.id} data-kind={view.kind} data-sorted="1">
         <div className="db-lod-title">{name}</div>
         {view.kind === "chart" ? (
-          <ChartView db={db} view={view} cards={fresh.flatMap((l) => l.rows).map((x) => snap.cards[x.cardId])} />
+          <ChartView db={db} view={view} cards={fresh.flatMap((l) => l.rows).map((x) => cards[x.cardId])} />
         ) : view.kind !== "board" ? (
           <div className="db-lod-count">{fresh.reduce((n, l) => n + l.rows.length, 0)} 張卡片{view.kind === "calendar" && `・${monthTitle(local.at?.[view.id] ?? dayOf(Date.now()))}`}</div>
         ) : (
@@ -184,7 +188,7 @@ export function DatabaseView({ item: db, lod, editing, onEdit }: { item: Databas
 
   const commitName = (row: CardItem, text: string | null) => text !== null && D.renameCard(store, row.cardId, text);
 
-  const body = { db, view, lanes, all, cards: snap.cards, edit, setEdit, freeze, open, add, cardMenu, commitName, more, setMore, update, boardId, group: g };
+  const body = { db, view, lanes, all, cards, edit, setEdit, freeze, open, add, cardMenu, commitName, more, setMore, update, boardId, group: g };
 
   return (
     <div
@@ -225,6 +229,7 @@ export function DatabaseView({ item: db, lod, editing, onEdit }: { item: Databas
             {name}
           </span>
         )}
+        {host.tag && !editing && <span className="db-head-tag">{host.tag}</span>}
         {host.page && !isLoose(boardId) && !editing && (
           <Tip label="在白板上打開">
             <button className="db-mini" aria-label="在白板上打開" {...own} onClick={() => app.openDatabase({ boardId, dbId: db.id })}>
@@ -345,7 +350,7 @@ export function DatabaseView({ item: db, lod, editing, onEdit }: { item: Databas
       {(view.filters.length > 0 || (view.sorts.length > 0 && !chart)) && (
         <div className="db-conds">
           {view.filters.map((f) => (
-            <Cond key={f.id} icon="filter" text={filterText(db, f)} active={filterActive(f)} onOpen={(el) => open("filter", el, () => null)} onRemove={() => update({ filters: view.filters.filter((x) => x.id !== f.id) })} />
+            <Cond key={f.id} icon="filter" text={filterText(db, f, cards)} active={filterActive(f)} onOpen={(el) => open("filter", el, () => null)} onRemove={() => update({ filters: view.filters.filter((x) => x.id !== f.id) })} />
           ))}
           {(chart ? [] : view.sorts).map((s) => (
             <Cond key={s.prop} icon="sort" text={sortText(db, s)} active onOpen={(el) => open("sort", el, () => null)} onRemove={() => update({ sorts: view.sorts.filter((x) => x.prop !== s.prop) })} />
@@ -369,7 +374,7 @@ export function DatabaseView({ item: db, lod, editing, onEdit }: { item: Databas
         <ChartView
           db={db}
           view={view}
-          cards={all.flatMap((l) => l.rows).map((x) => snap.cards[x.cardId])}
+          cards={all.flatMap((l) => l.rows).map((x) => cards[x.cardId])}
           onPick={(at, seg) =>
             open(`seg${seg.key}`, at, (done) => (
               <div className="db-pick-list">
@@ -527,7 +532,7 @@ function BoardCard({ p, row, props }: { p: BodyProps; row: CardItem; props: Prop
                   {x.name}
                 </span>
               ) : (
-                <ValueView p={x} card={card} />
+                <ValueView p={x} card={card} max={3} />
               )}
             </Tip>
           ))}
@@ -542,6 +547,7 @@ function BoardCard({ p, row, props }: { p: BodyProps; row: CardItem; props: Prop
 function Table(p: BodyProps & { folded: string[] }) {
   const { db, view, lanes, boardId, group } = p;
   const host = useHost();
+  const { store } = useApp();
   const props = visibleProps(db, view);
   const [sizing, setSizing] = useState<{ col: string; w: number; start: number; base: number; z: number } | null>(null);
   const width = (id: string) => (sizing?.col === id ? sizing.w : (view.widths[id] ?? (id === "name" ? NAME_W : COL_W)));
@@ -561,7 +567,7 @@ function Table(p: BodyProps & { folded: string[] }) {
     const i = rows.findIndex((r) => r.id === from.item);
     if (dir === "down") p.setEdit(rows[i + 1] ? { item: rows[i + 1].id, col: from.col } : null);
     else if (dir === "right") {
-      const can = ["name", ...props.filter((x) => !isAuto(x.type)).map((x) => x.id)];
+      const can = ["name", ...props.filter((x) => !isAuto(x.type) && x.type !== "rollup" && x.type !== "formula").map((x) => x.id)];
       const next = can[can.indexOf(from.col) + 1];
       p.setEdit(next ? { item: from.item, col: next } : rows[i + 1] ? { item: rows[i + 1].id, col: "name" } : null);
     } else p.setEdit(null);
@@ -609,7 +615,7 @@ function Table(p: BodyProps & { folded: string[] }) {
         </div>
         {props.map((x, i) => (
           <div key={x.id} className="db-th" {...own} {...drag(i)} draggable={!sizing}>
-            <button onClick={(e) => p.open(`col${x.id}`, e.currentTarget, (done) => <PropMenu boardId={boardId} db={db} prop={x} onSort={sort(x.id)} onDone={done} />)}>
+            <button title={isComputed(x) ? describeCalc(db, x, store.getSnapshot()) : undefined} onClick={(e) => p.open(`col${x.id}`, e.currentTarget, (done) => <PropMenu boardId={boardId} db={db} prop={x} onSort={sort(x.id)} onDone={done} />)}>
               <Icon name={TYPE_ICONS[x.type]} size={14} />
               <span>{x.name}</span>
             </button>
@@ -670,7 +676,7 @@ function Table(p: BodyProps & { folded: string[] }) {
 }
 
 function Calc({ p, id, prop, cards }: { p: BodyProps; id: string; prop: PropDef | undefined; cards: Card[] }) {
-  const kinds = calcsOf(prop?.type ?? "name");
+  const kinds = calcsOf(prop ? effType(prop) : "name");
   const on = p.view.calcs[id];
   const kind = on && kinds.includes(on) ? on : null;
   const set = (k: CalcKind | null) => {
@@ -704,6 +710,9 @@ function Calc({ p, id, prop, cards }: { p: BodyProps; id: string; prop: PropDef 
   );
 }
 
+/** 算出來的數字靠右（比例的進度條不算） */
+const numCell = (c: Calc | undefined) => c?.t === "num" && !c.pct;
+
 function TableRow({ p, row, props, go }: { p: BodyProps; row: CardItem; props: PropDef[]; go(from: Edit, dir: Dir): void }) {
   const { store, setOpenCard } = useApp();
   const host = useHost();
@@ -714,7 +723,7 @@ function TableRow({ p, row, props, go }: { p: BodyProps; row: CardItem; props: P
     if (editing === col) return e.stopPropagation();
     host.innerDown(e, p.db.id, row.id, () => {
       host.select([]);
-      if (x && isAuto(x.type)) return;
+      if (x && (isAuto(x.type) || x.type === "rollup")) return;
       if (x?.type !== "check") return p.setEdit({ item: row.id, col });
       p.freeze();
       set(x)(!valueOf(card, x));
@@ -753,7 +762,7 @@ function TableRow({ p, row, props, go }: { p: BodyProps; row: CardItem; props: P
         )}
       </div>
       {props.map((x) => (
-        <div key={x.id} className="db-td" onPointerDown={down(x.id, x)}>
+        <div key={x.id} className={`db-td${x.type === "rollup" ? " ro" : ""}${numCell(card.calc?.[x.id]) ? " num" : ""}`} title={x.type === "rollup" ? describeCalc(p.db, x, store.getSnapshot()) : undefined} onPointerDown={down(x.id, x)}>
           {editing === x.id ? (
             <ValueEditor boardId={p.boardId} db={p.db} prop={x} card={card} onSet={set(x)} onDone={(dir) => go({ item: row.id, col: x.id }, dir)} />
           ) : (

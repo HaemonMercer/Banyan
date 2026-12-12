@@ -1,7 +1,8 @@
 // 修改資料庫的操作（spec「資料庫（看板與表格）」）。
 import * as Y from "yjs";
 import { addItem, cardBody, createCard, deleteBoard, findInDb, itemsOf, maxZ, purgeValues, redirectEdges, releaseItems, removeItems, touchBoard, toYMap, uid, updateItem, type Clip } from "./actions";
-import { addDays, autofill, canGroup, convertValue, dateProp, dayValue, diffDays, endProp, groupProp, laneValue, manualOrder, matchAll, needs, propOf, rowsOf } from "./database";
+import { autofill, canGroup, convertValue, dateProp, dateValue, dayValue, diffDays, endProp, groupProp, laneValue, manualOrder, matchAll, needs, propOf, rowsOf, SAME_END, shiftDate, splitDate, withDays } from "./database";
+import { computedCards, findProp, isComputed } from "./compute";
 import { isLoose, LOOSE, PROP_KEY, type Store } from "./doc";
 import type { Card, CardItem, Color, DatabaseItem, DbRef, DbView, PropDef, PropOption, PropType, PropValue, ViewKind } from "./model";
 
@@ -195,9 +196,11 @@ export function putInDb(s: Store, boardId: string, cardIds: string[], at: DropAt
       if (d?.type === "date") {
         const props = cardProps(card);
         const end = view.kind === "timeline" ? endProp(db, view) : undefined;
-        const [a, b] = [dayValue({ props } as Card, d), dayValue({ props } as Card, end)];
-        if (at.day && a && b && end) setValueRaw(card, end.id, addDays(b, diffDays(a, at.day)));
-        setValueRaw(card, d.id, at.day || undefined);
+        // 換到另一天：整個一起移（時間、長度不變）
+        const [a, cur, b] = [dayValue({ props } as Card, d), dateValue({ props } as Card, d), dateValue({ props } as Card, end)];
+        const by = at.day && a ? diffDays(a, at.day) : 0;
+        if (b && end && by) setValueRaw(card, end.id, shiftDate(b, by));
+        setValueRaw(card, d.id, at.day ? (cur ? shiftDate(cur, by) : at.day) : undefined);
       }
       if (fresh) {
         const snapCard = { props: cardProps(card) } as Card;
@@ -306,18 +309,46 @@ function setValueRaw(card: YMap, prop: string, v: PropValue | undefined) {
   card.set("updatedAt", Date.now());
 }
 
+/** 關係屬性的定義（找所有資料庫）；不是關係就是 null */
+function relationDef(s: Store, prop: string): PropDef | null {
+  const found = findProp(s.getSnapshot(), prop);
+  return found?.prop.type === "relation" ? found.prop : null;
+}
+
+/** 填一格；雙向的關係順便改對面那一格（spec「關係屬性」） */
+function writeValue(s: Store, cardId: string, prop: string, v: PropValue | undefined, rel = relationDef(s, prop)) {
+  const card = s.cards.get(cardId);
+  if (!card) return;
+  if (rel?.twin) {
+    const before = (card.get(PROP_KEY + prop) as string[] | undefined) ?? [];
+    const after = Array.isArray(v) ? v : [];
+    for (const other of after.filter((x) => !before.includes(x))) editLinks(s, other, rel.twin, (ids) => (ids.includes(cardId) ? ids : [...ids, cardId]));
+    for (const other of before.filter((x) => !after.includes(x))) editLinks(s, other, rel.twin, (ids) => ids.filter((x) => x !== cardId));
+  }
+  setValueRaw(card, prop, v);
+}
+
+function editLinks(s: Store, cardId: string, prop: string, f: (ids: string[]) => string[]) {
+  const c = s.cards.get(cardId);
+  if (!c) return;
+  const cur = c.get(PROP_KEY + prop);
+  setValueRaw(c, prop, f(Array.isArray(cur) ? (cur as string[]) : []));
+}
+
 export function setValue(s: Store, cardIds: string[], prop: string, v: PropValue | undefined) {
   s.undo.stopCapturing();
-  s.transact(() => cardIds.forEach((id) => s.cards.get(id) && setValueRaw(s.cards.get(id)!, prop, v)));
+  const rel = relationDef(s, prop);
+  s.transact(() => cardIds.forEach((id) => writeValue(s, id, prop, v, rel)));
 }
 
 /** 每張卡片各自從原本的值算出新的值 */
 export function setEach(s: Store, cardIds: string[], prop: string, f: (v: PropValue | undefined) => PropValue | undefined) {
   s.undo.stopCapturing();
+  const rel = relationDef(s, prop);
   s.transact(() =>
     cardIds.forEach((id) => {
       const c = s.cards.get(id);
-      if (c) setValueRaw(c, prop, f(c.get(PROP_KEY + prop) as PropValue | undefined));
+      if (c) writeValue(s, id, prop, f(c.get(PROP_KEY + prop) as PropValue | undefined), rel);
     }),
   );
 }
@@ -360,7 +391,7 @@ export function renameCard(s: Store, cardId: string, name: string) {
 
 // ---------- 屬性 ----------
 
-export function addProp(s: Store, boardId: string, dbId: string, name: string, type: PropType): string {
+export function addProp(s: Store, boardId: string, dbId: string, name: string, type: PropType, extra: Partial<PropDef> = {}): string {
   const id = uid();
   s.undo.stopCapturing();
   s.transact(() => {
@@ -368,12 +399,68 @@ export function addProp(s: Store, boardId: string, dbId: string, name: string, t
     if (!m) return;
     let order = 0;
     m.forEach((p) => (order = Math.max(order, p.order + 1)));
-    m.set(id, { name, type, options: [], order });
+    m.set(id, { name, type, options: [], order, ...extra });
   });
   return id;
 }
 
-export function updateProp(s: Store, boardId: string, dbId: string, id: string, patch: Partial<Pick<PropDef, "name" | "options" | "dateFormat" | "weekday">>) {
+/** 新增關係屬性；雙向時對面也加一個（名稱是這邊資料庫的名稱）。連到自己沒有雙向 */
+export function addRelation(s: Store, boardId: string, dbId: string, name: string, target: DbRef, twoWay: boolean): string {
+  const h = home(s, boardId, dbId);
+  const self = target.boardId === h.boardId && target.dbId === h.dbId;
+  let id = "";
+  s.undo.stopCapturing();
+  s.transact(() => {
+    id = addProp(s, boardId, dbId, name, "relation", { target });
+    if (twoWay && !self) linkTwin(s, h, id, target);
+  });
+  s.undo.stopCapturing();
+  return id;
+}
+
+/** 在對面加一個關係屬性和這邊配成一對，現有的值補到對面 */
+function linkTwin(s: Store, h: DbRef, id: string, target: DbRef) {
+  const tm = propsMap(s, target.boardId, target.dbId);
+  const mine = propsMap(s, h.boardId, h.dbId);
+  const me = mine?.get(id);
+  if (!tm || !mine || !me) return;
+  const twin = uid();
+  let order = 0;
+  tm.forEach((p) => (order = Math.max(order, p.order + 1)));
+  const title = (dbMap(s, h.boardId, h.dbId)?.get("title") as string) || "未命名資料庫";
+  tm.set(twin, { name: title, type: "relation", options: [], order, target: h, twin: id });
+  mine.set(id, { ...me, twin });
+  s.cards.forEach((c, cardId) => {
+    const ids = c.get(PROP_KEY + id);
+    if (Array.isArray(ids)) for (const other of ids as string[]) editLinks(s, other, twin, (list) => (list.includes(cardId) ? list : [...list, cardId]));
+  });
+}
+
+/** 打開、關掉雙向；關掉時對面的關係屬性一起刪掉 */
+export function setTwoWay(s: Store, boardId: string, dbId: string, id: string, on: boolean) {
+  const h = home(s, boardId, dbId);
+  const p = propsMap(s, boardId, dbId)?.get(id) as Omit<PropDef, "id"> | undefined;
+  if (!p?.target || !!p.twin === on) return;
+  s.undo.stopCapturing();
+  s.transact(() => {
+    if (on) linkTwin(s, h, id, p.target!);
+    else {
+      propsMap(s, boardId, dbId)!.set(id, { ...p, twin: undefined });
+      dropProp(s, p.target!, p.twin!);
+    }
+  });
+  s.undo.stopCapturing();
+}
+
+/** 刪掉某個資料庫（來源）的一個屬性和它的值 */
+function dropProp(s: Store, ref: DbRef, id: string) {
+  if (!propsMap(s, ref.boardId, ref.dbId)?.has(id)) return;
+  propsMap(s, ref.boardId, ref.dbId)!.delete(id);
+  forgetInViews(s, ref.boardId, ref.dbId, id, true);
+  purgeValues(s, [id]);
+}
+
+export function updateProp(s: Store, boardId: string, dbId: string, id: string, patch: Partial<Pick<PropDef, "name" | "options" | "dateFormat" | "weekday" | "hour12" | "showTime" | "rollup" | "formula" | "numFormat">>) {
   s.undo.stopCapturing();
   s.transact(() => {
     const m = propsMap(s, boardId, dbId);
@@ -391,14 +478,33 @@ export function addOption(s: Store, boardId: string, dbId: string, prop: string,
   return id;
 }
 
-/** 拿掉一個屬性，用到它的篩選、排序、分組一起拿掉 */
-export function removeProp(s: Store, boardId: string, dbId: string, id: string) {
+/** 拿掉一個屬性，用到它的篩選、排序、分組一起拿掉。雙向的關係：both 是對面的也刪，不然對面變成單向 */
+export function removeProp(s: Store, boardId: string, dbId: string, id: string, both = false) {
+  const p = propsMap(s, boardId, dbId)?.get(id) as Omit<PropDef, "id"> | undefined;
   s.undo.stopCapturing();
   s.transact(() => {
+    if (p?.type === "relation" && p.twin && p.target) unpair(s, p.target, p.twin, both);
     propsMap(s, boardId, dbId)?.delete(id);
     forgetInViews(s, boardId, dbId, id, true);
     purgeValues(s, [id]);
   });
+}
+
+/** 對面那個關係屬性：刪掉，或拿掉配對變成單向 */
+function unpair(s: Store, target: DbRef, twin: string, drop: boolean) {
+  const tm = propsMap(s, target.boardId, target.dbId);
+  const tp = tm?.get(twin);
+  if (!tm || !tp) return;
+  if (drop) dropProp(s, target, twin);
+  else tm.set(twin, { ...tp, twin: undefined });
+}
+
+/** 雙向關係的對面：資料庫的名稱和屬性名稱；不是雙向是 null */
+export function twinOf(s: Store, p: PropDef): { db: string; prop: string } | null {
+  if (p.type !== "relation" || !p.twin || !p.target) return null;
+  const db = getDb(s, p.target.boardId, p.target.dbId);
+  const tp = db?.props.find((x) => x.id === p.twin);
+  return db && tp ? { db: db.title || "未命名資料庫", prop: tp.name } : null;
 }
 
 /** 來源和連結的每一個檢視 */
@@ -441,7 +547,7 @@ export function pasteIntoLink(s: Store, boardId: string, dbId: string, viewId: s
       if (clip.sourceBoard !== boardId) return [it.cardId];
       const copy = createCard(s, cardBody(s, it.cardId) ?? "");
       if (it.dbId === h.dbId)
-        Object.entries(cardProps(s.cards.get(it.cardId)!)).forEach(([p, v]) => propsMap(s, boardId, dbId)?.has(p) && setValueRaw(s.cards.get(copy)!, p, v));
+        Object.entries(cardProps(s.cards.get(it.cardId)!)).forEach(([p, v]) => propsMap(s, boardId, dbId)?.has(p) && writeValue(s, copy, p, v));
       return [copy];
     });
     out = putInDb(s, boardId, cards, { dbId, viewId }).ids;
@@ -481,6 +587,7 @@ const option = (name: string): PropOption => ({ id: uid(), name, color: "gray" }
 
 /** 換類型會清掉幾張卡片的值 */
 export function lossOf(s: Store, p: PropDef, to: PropType): number {
+  if (isComputed(p)) return 0;
   return Object.values(s.getSnapshot().cards).filter((c) => {
     const v = c.props?.[p.id];
     if (v === undefined) return false;
@@ -493,14 +600,25 @@ export function setPropType(s: Store, boardId: string, dbId: string, id: string,
   const db = getDb(s, boardId, dbId);
   const p = db && propOf(db, id);
   if (!p || p.type === to) return;
+  // 公式、彙總：先把算出來的值當成原本的值（spec「公式屬性」換類型）
+  const computed = isComputed(p) ? computedCards(s.getSnapshot(), home(s, boardId, dbId)) : null;
   s.undo.stopCapturing();
   s.transact(() => {
     const keep = (t: PropType) => t === "select" || t === "multi";
     const options = keep(p.type) ? [...p.options] : [];
-    s.cards.forEach((c) => {
-      const v = c.get(PROP_KEY + id) as PropValue | undefined;
-      if (v !== undefined) setValueRaw(c, id, convertValue(p, to, v, options, option));
-    });
+    if (p.type === "relation" && p.twin && p.target) unpair(s, p.target, p.twin, false);
+    if (computed) {
+      for (const card of Object.values(computed)) {
+        const c = card.calc?.[id];
+        const text = c && calcText(c);
+        const m = s.cards.get(card.id);
+        if (m && text) setValueRaw(m, id, convertValue({ ...p, type: "text" }, to, text, options, option));
+      }
+    } else
+      s.cards.forEach((c) => {
+        const v = c.get(PROP_KEY + id) as PropValue | undefined;
+        if (v !== undefined) setValueRaw(c, id, convertValue(p, to, v, options, option));
+      });
     propsMap(s, boardId, dbId)!.set(id, { name: p.name, type: to, options: keep(to) ? options : [], order: p.order });
     forgetInViews(s, boardId, dbId, id, !canGroup({ ...p, type: to }));
   });
@@ -523,6 +641,8 @@ export function addView(s: Store, boardId: string, dbId: string, kind: ViewKind)
         pos: Math.max(-1, ...db.views.map((v) => v.pos)) + 1,
         group: kind === "board" ? need : null,
         ...(kind === "calendar" || kind === "timeline" ? { date: need } : {}),
+        // 時間軸：日期屬性已經有人填了結束，就用它當結束
+        ...(kind === "timeline" && need && Object.values(s.getSnapshot().cards).some((c) => splitDate(c.props?.[need])?.end) ? { end: SAME_END } : {}),
       }),
     );
   });
@@ -560,7 +680,7 @@ export function setValues(s: Store, cardId: string, values: Record<string, PropV
   const c = s.cards.get(cardId);
   if (!c) return;
   s.undo.stopCapturing();
-  s.transact(() => Object.entries(values).forEach(([p, v]) => setValueRaw(c, p, v)));
+  s.transact(() => Object.entries(values).forEach(([p, v]) => writeValue(s, cardId, p, v)));
 }
 
 /** 時間軸拖右邊：改結束；還沒有結束的屬性就加一個 */
@@ -576,7 +696,9 @@ export function setEnd(s: Store, boardId: string, dbId: string, viewId: string, 
       end = addProp(s, boardId, dbId, "結束", "date");
       viewsMap(s, boardId, dbId)!.get(viewId)!.set("end", end);
     }
-    setValueRaw(c, end, day);
+    // 原本有時間的話時間不變
+    const cur = cardProps(c)[end];
+    setValueRaw(c, end, splitDate(cur) ? withDays(cur as string, day) : day);
   });
 }
 
@@ -629,4 +751,21 @@ export function databasesOf(s: Store, cardId: string): { boardId: string; db: Da
       if (db?.type === "database") out.push({ boardId, db, itemId: it.id });
     }
   return out;
+}
+
+/** 算出來的值的文字（換類型時用） */
+function calcText(c: NonNullable<Card["calc"]>[string]): string {
+  switch (c.t) {
+    case "num":
+      return String(c.pct ? Math.round(c.v * 1000) / 10 : c.v);
+    case "text":
+    case "date":
+      return c.v;
+    case "bool":
+      return c.v ? "是" : "";
+    case "range":
+      return `${c.a}～${c.b}`;
+    default:
+      return "";
+  }
 }

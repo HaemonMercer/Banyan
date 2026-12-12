@@ -1,0 +1,24 @@
+/* 日期的時間與結束日期（spec「日期屬性的時間與結束日期」，設計圖 73） */
+.dp-line { display: flex; align-items: center; gap: 6px; margin: 4px 4px 6px; }
+.dp-line .db-field { margin: 0; }
+.dp-line .dp-input { flex: 1; width: auto; min-width: 0; }
+.dp-label { flex: none; width: 28px; font-size: 12px; color: var(--muted); }
+.dp-line .dp-time { flex: none; width: 84px; }
+.dp-time.bad, .dp-time.bad:focus { box-shadow: 0 0 0 2px var(--danger); }
+.dp-toggle { justify-content: space-between; }
+.dp-toggle .db-row-label { flex: 1; }
+.dp-pop:has(.dp-time) { width: 300px; }
+
+/* 日曆：時間、跨好幾天的長條 */
+.db-chip-time { flex: none; margin-right: 5px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.db-chip.span { background: var(--accent-soft); color: var(--accent-ink, var(--ink)); font-weight: 500; }
+.db-chip.span.mid, .db-chip.span.tail { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -5px; padding-left: 14px; }
+.db-chip.span.mid, .db-chip.span.head { border-top-right-radius: 0; border-bottom-right-radius: 0; margin-right: -5px; }
+.db-chip.span.hide .db-chip-name, .db-chip.span.hide .db-chip-time, .db-chip.span.hide > i { visibility: hidden; }
+.dp-input.active:not(:focus) { box-shadow: 0 0 0 1px var(--accent); }
+
+/* 日期格式選單的「時間格式」（設計圖 73c） */
+.fmt-hour:hover { background: none; }
+.fmt-seg { display: inline-flex; flex: none; padding: 2px; border-radius: var(--radius-sm); background: var(--hover); }
+.fmt-seg button { height: 24px; padding: 0 10px; border-radius: var(--radius-xs); font-size: 12px; color: var(--text-2); }
+.fmt-seg button.on { background: #fff; color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--line); }

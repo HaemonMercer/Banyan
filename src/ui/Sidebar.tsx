@@ -1,10 +1,11 @@
-// 左側欄（設計圖 09、39b）：搜尋、「白板」「卡片庫」「資料庫」三頁的入口、「最近」打開的白板、卡片和文件。
+// 左側欄（設計圖 09、39b、75）：搜尋、「白板」「卡片庫」「資料庫」「行事曆」四頁的入口、「最近」打開的白板、卡片和文件。
 import { useMemo, useState } from "react";
 import { allDatabases } from "../store/dbActions";
 import { findDoc } from "../store/docs";
 import { useApp, useSnapshot, type RecentItem } from "./app-state";
 import { BOARD_DRAG, CARD_DRAG } from "./Canvas";
 import { Icon } from "./Icon";
+import { useTodayCount } from "./CalendarPage";
 import { MoreMenu } from "./Menu";
 import { WorkspaceMenu } from "../sync/WorkspaceMenu";
 
@@ -17,6 +18,7 @@ export function Sidebar({ onCollapse, className }: { onCollapse(): void; classNa
   const snap = useSnapshot(store);
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
+  const todayCount = useTodayCount();
 
   const results = useMemo<SideItem[]>(() => {
     if (!q) return [];
@@ -72,6 +74,11 @@ export function Sidebar({ onCollapse, className }: { onCollapse(): void; classNa
         <span>資料庫</span>
         <span className="count">{allDatabases(store).length}</span>
       </button>
+      <button className={`side-nav${page.kind === "calendar" ? " on" : ""}`} onClick={() => openPage("calendar")}>
+        <Icon name="calendar" />
+        <span>行事曆</span>
+        <span className="count">{todayCount}</span>
+      </button>
       <div className="side-divider" />
       <div className="side-group">
         <span>{q ? "搜尋結果" : "最近"}</span>
@@ -110,6 +117,7 @@ function RecentRow({ item, removable }: { item: RecentItem; removable: boolean }
     <li
       className={`side-row${on ? " on" : ""}`}
       draggable={!isDoc}
+      data-drop-board={isBoard ? item.id : undefined}
       onDragStart={(e) => {
         e.dataTransfer.setData(isBoard ? BOARD_DRAG : CARD_DRAG, item.id);
         e.dataTransfer.effectAllowed = isBoard ? "move" : "copy";

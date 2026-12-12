@@ -11,7 +11,14 @@ export const TYPE_NAMES: Record<PropType, string> = {
   url: "網址",
   created: "建立時間",
   updated: "最後修改",
+  relation: "關係",
+  rollup: "彙總",
+  formula: "公式",
 };
+
+/** 卡片名稱（關係的搜尋用） */
+let cardName: (id: string) => string = () => "";
+export const setCardNames = (f: (id: string) => string) => (cardName = f);
 
 export const isAuto = (t: PropType) => t === "created" || t === "updated";
 export const canGroup = (p: PropDef) => p.type === "select" || p.type === "check";
@@ -29,6 +36,7 @@ export const OP_NAMES: Record<FilterOp, string> = {
   yes: "是",
   no: "否",
   empty: "沒有填",
+  filled: "有填",
   today: "今天",
   "7d": "過去 7 天",
   "30d": "過去 30 天",
@@ -40,6 +48,8 @@ export const OP_NAMES: Record<FilterOp, string> = {
 /** 每種屬性可以用的篩選條件；name 是卡片的名稱 */
 export function opsOf(type: PropType | "name"): FilterOp[] {
   switch (type) {
+    case "relation":
+      return ["any", "empty", "filled"];
     case "name":
       return ["contains", "notContains"];
     case "text":
@@ -62,6 +72,7 @@ export function opsOf(type: PropType | "name"): FilterOp[] {
 /** 每種屬性可以用的計算；name 是名稱那一欄 */
 export function calcsOf(type: PropType | "name"): CalcKind[] {
   const base: CalcKind[] = ["count", "filled", "empty"];
+  if (type === "relation") return [...base, "links"];
   if (type === "name" || isAuto(type)) return isAuto(type as PropType) ? ["count", "earliest", "latest"] : ["count"];
   if (type === "number") return [...base, "sum", "avg", "min", "max"];
   if (type === "check") return ["count", "checked"];
@@ -80,6 +91,7 @@ export const CALC_NAMES: Record<CalcKind, string> = {
   checked: "勾選比例",
   earliest: "最早",
   latest: "最晚",
+  links: "總共連了幾張",
 };
 
 export const propOf = (db: DatabaseItem, id: string | null) => db.props.find((p) => p.id === id);
@@ -93,8 +105,8 @@ export const dayOf = (t: number) => {
 /** 卡片的這個屬性的值；沒有填是 undefined（核取方塊沒填就是 false） */
 export function valueOf(card: Card | undefined, p: PropDef): PropValue | undefined {
   if (!card) return undefined;
-  if (p.type === "created") return dayOf(card.createdAt);
-  if (p.type === "updated") return dayOf(card.updatedAt);
+  if (p.type === "created") return p.showTime ? minuteOf(card.createdAt) : dayOf(card.createdAt);
+  if (p.type === "updated") return p.showTime ? minuteOf(card.updatedAt) : dayOf(card.updatedAt);
   const v = card.props?.[p.id];
   if (p.type === "check") return v === true;
   if (p.type === "select") return p.options.some((o) => o.id === v) ? v : undefined;
@@ -102,6 +114,7 @@ export function valueOf(card: Card | undefined, p: PropDef): PropValue | undefin
     const ids = Array.isArray(v) ? v.filter((x) => p.options.some((o) => o.id === x)) : [];
     return ids.length ? ids : undefined;
   }
+  if (p.type === "relation") return Array.isArray(v) && v.length ? v : undefined;
   return v === "" ? undefined : v;
 }
 
@@ -112,6 +125,9 @@ export function textOf(v: PropValue | undefined, p: PropDef): string {
   if (p.type === "select") return name(v);
   if (p.type === "multi") return (v as string[]).map(name).join("、");
   if (p.type === "check") return v ? "是" : "";
+  if (p.type === "relation") return (v as string[]).map(cardName).join("、");
+  if (isDate(p)) return dateText(String(v));
+  if (Array.isArray(v)) return v.join("、");
   return String(v);
 }
 
@@ -120,6 +136,7 @@ export function textOf(v: PropValue | undefined, p: PropDef): string {
 /** 條件還沒填完整時不算數 */
 export function filterActive(f: DbFilter): boolean {
   if (f.op === "any") return Array.isArray(f.value) && f.value.length > 0;
+  if (f.op === "filled") return true;
   if (["contains", "notContains", "eq", "gt", "lt", "after", "before"].includes(f.op)) return typeof f.value === "string" && f.value.trim() !== "";
   return true;
 }
@@ -134,6 +151,8 @@ function matches(db: DatabaseItem, f: DbFilter, card: Card, now: number): boolea
   switch (f.op) {
     case "empty":
       return v === undefined;
+    case "filled":
+      return v !== undefined;
     case "contains":
       return String(v ?? "").toLowerCase().includes(q.toLowerCase());
     case "notContains":
@@ -152,21 +171,25 @@ function matches(db: DatabaseItem, f: DbFilter, card: Card, now: number): boolea
       return v !== true;
   }
   // 日期
-  if (typeof v !== "string") return false;
+  // 日期看開始
+  const start = startOf(v);
+  if (!start) return false;
+  const d = start.slice(0, 10);
   const today = dayOf(now);
   switch (f.op) {
     case "today":
-      return v === today;
+      return d === today;
     case "7d":
-      return v <= today && v >= dayOf(now - 6 * day);
+      return d <= today && d >= dayOf(now - 6 * day);
     case "30d":
-      return v <= today && v >= dayOf(now - 29 * day);
+      return d <= today && d >= dayOf(now - 29 * day);
     case "year":
-      return v.slice(0, 4) === today.slice(0, 4);
+      return d.slice(0, 4) === today.slice(0, 4);
+    // 篩選的值沒有時間時算整天；有時間時，沒有時間的開始算 0 點
     case "after":
-      return v > q;
+      return q.length > 10 ? withMidnight(start) > q : d > q.slice(0, 10);
     case "before":
-      return v < q;
+      return q.length > 10 ? withMidnight(start) < q : d < q.slice(0, 10);
   }
   return true;
 }
@@ -183,6 +206,11 @@ function compare(db: DatabaseItem, sort: DbSort, a: Card, b: Card): number {
   const vb = valueOf(b, p);
   // 沒有填的永遠在最後
   if (va === undefined || vb === undefined) return va === vb ? 0 : va === undefined ? 1 : -1;
+  if (p.type === "relation") return sign * ((va as string[]).length - (vb as string[]).length);
+  // 日期看開始；同一天沒有時間的排在有時間的前面
+  if (p.type === "date") return sign * (startOf(va) ?? "").localeCompare(startOf(vb) ?? "");
+  if (typeof va === "boolean" || typeof vb === "boolean") return sign * (Number(va) - Number(vb));
+  if (Array.isArray(va)) return sign * va.join("、").localeCompare(String(vb), "zh-Hant");
   if (p.type === "select") {
     const at = (v: PropValue) => p.options.findIndex((o) => o.id === v);
     return sign * (at(va) - at(vb));
@@ -302,15 +330,25 @@ export function dateProp(db: DatabaseItem, view: DbView): PropDef | undefined {
   return db.props.find((x) => x.type === "date");
 }
 
+/** 時間軸的「結束」選了「同一個屬性的結束」 */
+export const SAME_END = "same";
+export const sameEnd = (db: DatabaseItem, view: DbView) => view.kind === "timeline" && view.end === SAME_END && dateProp(db, view)?.type === "date";
+
 /** 時間軸的結束 */
 export function endProp(db: DatabaseItem, view: DbView): PropDef | undefined {
   const p = propOf(db, view.end ?? null);
   return p?.type === "date" && p.id !== dateProp(db, view)?.id ? p : undefined;
 }
 
+/** 開始那一天（YYYY-MM-DD） */
 export function dayValue(card: Card | undefined, p: PropDef | undefined): string | undefined {
+  return startOf(p && valueOf(card, p))?.slice(0, 10);
+}
+
+/** 完整的日期值（可能有時間、結束）；不是日期是 undefined */
+export function dateValue(card: Card | undefined, p: PropDef | undefined): string | undefined {
   const v = p && valueOf(card, p);
-  return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : undefined;
+  return splitDate(v) ? (v as string) : undefined;
 }
 
 /** 這個檢視一定要有的屬性（不能刪、不能換類型） */
@@ -421,6 +459,8 @@ export function calc(kind: CalcKind, p: PropDef | undefined, cards: Card[]): str
   if (kind === "count" || !p) return String(cards.length);
   const vals = cards.map((c) => valueOf(c, p)).filter((v) => v !== undefined);
   switch (kind) {
+    case "links":
+      return String(vals.reduce((n: number, v) => n + (Array.isArray(v) ? v.length : 0), 0));
     case "filled":
       return String(vals.length);
     case "empty":
@@ -429,7 +469,7 @@ export function calc(kind: CalcKind, p: PropDef | undefined, cards: Card[]): str
       return cards.length ? `${Math.round((vals.filter((v) => v === true).length / cards.length) * 100)}%` : "—";
     case "earliest":
     case "latest": {
-      const days = (vals as string[]).slice().sort();
+      const days = vals.map(startOf).filter((x): x is string => !!x).sort();
       return days.length ? formatDay(kind === "earliest" ? days[0] : days[days.length - 1], p) : "—";
     }
   }
@@ -452,8 +492,36 @@ export const FORMAT_NAMES: Record<DateFormat, string> = { short: "簡短", ymd: 
 const WEEK = "日一二三四五六";
 export const weekdayOf = (day: string) => WEEK[new Date(utc(day)).getUTCDay()];
 
-/** 照屬性的格式顯示日期（值是 YYYY-MM-DD） */
-export function formatDay(v: string, p?: Pick<PropDef, "dateFormat" | "weekday">, today = dayOf(Date.now())): string {
+type DateFmt = Pick<PropDef, "dateFormat" | "weekday" | "hour12">;
+
+/** 照屬性的格式顯示日期的值：可能有時間（12/20 14:00）、結束（12/20 → 12/23）；和開始相同的部分不重複寫 */
+export function formatDay(v: string, p?: DateFmt, today = dayOf(Date.now())): string {
+  const parts = splitDate(v);
+  if (!parts) return v;
+  const one = (x: string) => {
+    const t = timeOf(x);
+    return t ? `${formatOnlyDay(x.slice(0, 10), p, today)} ${formatTime(t, p?.hour12)}` : formatOnlyDay(x, p, today);
+  };
+  const a = one(parts.start);
+  const end = parts.end;
+  if (!end) return a;
+  const [sd, ed, et] = [parts.start.slice(0, 10), end.slice(0, 10), timeOf(end)];
+  if (sd === ed && et) {
+    const st = timeOf(parts.start);
+    const tt = formatTime(et, p?.hour12);
+    // 12 小時制同樣是上午或下午時，結束不再寫一次
+    return st && p?.hour12 && formatTime(st, true).slice(0, 2) === tt.slice(0, 2) ? `${a} → ${tt.slice(3)}` : `${a} → ${tt}`;
+  }
+  // 完整格式、同一年：結束不寫年
+  if ((p?.dateFormat ?? "short") === "full" && sd.slice(0, 4) === ed.slice(0, 4)) {
+    const md = `${Number(ed.slice(5, 7))}月${Number(ed.slice(8))}日${p?.weekday ? `（${weekdayOf(ed)}）` : ""}`;
+    return `${a} → ${et ? `${md} ${formatTime(et, p?.hour12)}` : md}`;
+  }
+  return `${a} → ${one(end)}`;
+}
+
+/** 只有一天的日期（YYYY-MM-DD） */
+function formatOnlyDay(v: string, p?: DateFmt, today = dayOf(Date.now())): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
   const [y, m, d] = v.split("-");
   const text = (() => {
@@ -530,11 +598,129 @@ export function parseDay(text: string, p?: Pick<PropDef, "dateFormat">, today = 
   return null;
 }
 
+// ---------- 日期的值：YYYY-MM-DD，有時間加 THH:MM，有結束用「/」接 ----------
+
+const PART = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/;
+
+/** 拆成開始與結束；不是日期的值是 null */
+export function splitDate(v: unknown): { start: string; end?: string } | null {
+  if (typeof v !== "string") return null;
+  const [start, end, ...more] = v.split("/");
+  if (more.length || !PART.test(start) || (end !== undefined && !PART.test(end))) return null;
+  return end === undefined ? { start } : { start, end };
+}
+
+/** 開始（可能有時間） */
+export const startOf = (v: unknown): string | undefined => splitDate(v)?.start;
+/** 時間（HH:MM）；沒有是 undefined */
+export const timeOf = (x: string): string | undefined => (x.length > 10 ? x.slice(11, 16) : undefined);
+const withMidnight = (x: string) => (x.length > 10 ? x : `${x}T00:00`);
+const minuteOf = (t: number) => {
+  const d = new Date(t);
+  return `${dayOf(t)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+
+/** 接起來：結束早於開始就對調，和開始一樣就不要結束 */
+export function joinDate(start: string, end?: string): string {
+  if (!end || end === start) return start;
+  return end < start ? `${end}/${start}` : `${start}/${end}`;
+}
+
+/** 開始、結束各自換成別的一天，時間不變；b 沒給就只有開始 */
+export function withDays(v: string | undefined, a: string, b?: string): string {
+  const parts = splitDate(v);
+  const t0 = parts ? timeOf(parts.start) : undefined;
+  const t1 = parts?.end ? timeOf(parts.end) : t0;
+  const at = (day: string, t?: string) => (t ? `${day}T${t}` : day);
+  return joinDate(at(a, t0), b === undefined ? undefined : at(b, t1));
+}
+
+/** 整個往後移 n 天 */
+export function shiftDate(v: string, n: number): string {
+  const parts = splitDate(v);
+  if (!parts) return v;
+  return withDays(v, addDays(parts.start.slice(0, 10), n), parts.end && addDays(parts.end.slice(0, 10), n));
+}
+
+/** 時間的寫法：24 小時 14:00；12 小時 下午 2:00 */
+export function formatTime(t: string, hour12?: boolean): string {
+  if (!hour12) return t;
+  const h = Number(t.slice(0, 2));
+  return `${h < 12 ? "上午" : "下午"} ${h % 12 || 12}:${t.slice(3, 5)}`;
+}
+
+/** 把打的字變成時間（HH:MM）：14:00、1400、14、2pm、下午2點、下午2點半；看不懂是 null */
+export function parseTime(text: string): string | null {
+  let t = text
+    .trim()
+    .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/[：．]/g, ":")
+    .replace(/\s+/g, "")
+    .toLowerCase();
+  if (!t) return null;
+  let pm: boolean | null = null;
+  const pre = /^(上午|早上|凌晨|中午|下午|晚上)/.exec(t);
+  if (pre) {
+    pm = !["上午", "早上", "凌晨"].includes(pre[1]);
+    t = t.slice(pre[1].length);
+  }
+  const suf = /(am|pm|a|p)$/.exec(t);
+  if (suf) {
+    pm = suf[1][0] === "p";
+    t = t.slice(0, -suf[1].length);
+  }
+  let h: number;
+  let m: number;
+  let r: RegExpExecArray | null;
+  if ((r = /^(\d{1,2})(?:[:.](\d{2}))?$/.exec(t))) [h, m] = [Number(r[1]), r[2] ? Number(r[2]) : 0];
+  else if (/^\d{3,4}$/.test(t)) [h, m] = [Number(t.slice(0, -2)), Number(t.slice(-2))];
+  else if ((r = /^(\d{1,2})[點点時时](?:(半)|(\d{1,2})分?)?$/.exec(t))) [h, m] = [Number(r[1]), r[2] ? 30 : r[3] ? Number(r[3]) : 0];
+  else return null;
+  if (pm !== null) {
+    if (h < 1 || h > 12) return null;
+    h = (h % 12) + (pm ? 12 : 0);
+  }
+  if (h > 23 || m > 59) return null;
+  return `${pad(h)}:${pad(m)}`;
+}
+
+/** 轉成文字、複製時的寫法：2026/12/20 14:00 → 2026/12/20 16:00 */
+export function dateText(v: string): string {
+  const parts = splitDate(v);
+  if (!parts) return v;
+  const one = (x: string) => x.replace(/-/g, "/").replace("T", " ");
+  return parts.end ? `${one(parts.start)} → ${one(parts.end)}` : one(parts.start);
+}
+
+/** 看得懂上面那種文字（也接受 ~、～、-> 隔開）；看不懂是 null */
+export function parseDateText(text: string, p?: Pick<PropDef, "dateFormat">, today = dayOf(Date.now())): string | null {
+  const one = (x: string): string | null => {
+    const s = x.trim();
+    const day = parseDay(s, p, today);
+    if (day) return day;
+    const m = /^(.*\S)\s+(\S+)$/.exec(s);
+    const d = m && parseDay(m[1], p, today);
+    const t = m && parseTime(m[2]);
+    return d && t ? `${d}T${t}` : null;
+  };
+  const parts = text.split(/\s*(?:→|->|~|～)\s*/);
+  if (parts.length > 2) return null;
+  const a = one(parts[0]);
+  if (!a) return null;
+  if (parts.length === 1) return a;
+  const b = one(parts[1]);
+  if (!b) return null;
+  // 只有一邊有時間：另一邊用同樣的時間
+  const fix = (x: string, y: string) => (timeOf(y) && !timeOf(x) ? `${x}T${timeOf(y)}` : x);
+  return joinDate(fix(a, b), fix(b, a));
+}
+
 // ---------- 換類型 ----------
 
 /** 把值轉成另一種類型；轉不了是 undefined。轉成單選、多選時可能會加新的選項（直接加進 options） */
 export function convertValue(from: PropDef, to: PropType, v: PropValue, options: PropOption[], newOption: (name: string) => PropOption): PropValue | undefined {
   if (from.type === to) return v;
+  if (from.type === "relation" || to === "relation" || to === "rollup" || to === "formula") return undefined;
   if (from.type === "select" && to === "multi") return [v as string];
   if (from.type === "multi" && to === "select") return (v as string[])[0];
   if (isAuto(to)) return undefined;
@@ -543,7 +729,7 @@ export function convertValue(from: PropDef, to: PropType, v: PropValue, options:
   if (to === "text") return text;
   if (to === "url") return from.type === "text" ? text : undefined;
   if (to === "number") return text !== "" && Number.isFinite(Number(text)) ? Number(text) : undefined;
-  if (to === "date") return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : undefined;
+  if (to === "date") return splitDate(text) ? text : (parseDateText(text) ?? undefined);
   if (to === "check") return undefined;
   const name = (n: string) => {
     let o = options.find((x) => x.name === n);

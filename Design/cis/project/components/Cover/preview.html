@@ -1,0 +1,35 @@
+<!-- @dsCard height=288 -->
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+html,body{margin:0}
+body{background:var(--canvas);width:960px;height:288px;position:relative;overflow:hidden;font-family:var(--font-sans)}
+svg{position:absolute;left:480px;top:0}
+.brand{fill:var(--brand)}.deep{fill:var(--brand-deep)}.tint{fill:var(--obj-green-tint)}.root{fill:var(--brand-root)}.soft{fill:var(--brand-root-soft)}.bark{fill:var(--canvas)}
+.r{rx:var(--radius-md)}
+.txt{position:absolute;left:40px;bottom:36px;max-width:440px}
+h1{margin:0;font-size:120px;line-height:.92;font-weight:700;color:var(--text);letter-spacing:-2px}
+p{margin:12px 0 0;font-size:14px;color:var(--text-2)}
+</style></head><body>
+<svg width="480" height="288" viewBox="0 0 480 288" aria-hidden="true">
+<!--
+blocks: brand-deep 160×208 (space-16 × 13), brand 304×288 slab bleeding top/bottom/right, obj-green-tint 160×64, brand-root as discs only.
+arrangement: one tall slab at the right edge with a deep satellite hanging from the top and a pale tint below it.
+pattern: literal motif — aerial roots: pills hanging from the top edge of the slab, each ending in a disc, because the name and logo come from the banyan's aerial roots.
+steps/radii: root pitch 40 (space-40), root width 8 (space-8), disc r 8; corners radius-md.
+-->
+<rect class="deep r" x="0" y="-8" width="160" height="216"/>
+<rect class="tint r" x="0" y="224" width="160" height="64"/>
+<rect class="brand" x="176" y="0" width="304" height="288"/>
+<g class="bark">
+<rect x="212" y="0" width="8" height="96" rx="4"/>
+<rect x="252" y="0" width="8" height="168" rx="4"/>
+<rect x="292" y="0" width="8" height="128" rx="4"/>
+<rect x="332" y="0" width="8" height="216" rx="4"/>
+<rect x="372" y="0" width="8" height="144" rx="4"/>
+<rect x="412" y="0" width="8" height="192" rx="4"/>
+<rect x="452" y="0" width="8" height="112" rx="4"/>
+</g>
+<circle class="root" cx="216" cy="104" r="8"/><circle class="soft" cx="256" cy="176" r="8"/><circle class="root" cx="296" cy="136" r="8"/><circle class="soft" cx="336" cy="224" r="8"/><circle class="root" cx="376" cy="152" r="8"/><circle class="soft" cx="416" cy="200" r="8"/><circle class="root" cx="456" cy="120" r="8"/>
+</svg>
+<div class="txt"><h1>Banyan</h1><p>從發想到發表，都在 Banyan。</p></div>
+</body></html>

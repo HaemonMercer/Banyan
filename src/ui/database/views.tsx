@@ -1,7 +1,7 @@
 // 資料庫的清單、圖庫、日曆、時間軸（spec「更多檢視」，設計圖 37–37c）。
 import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import * as D from "../../store/dbActions";
-import { addDays, addMonths, dateProp, dayOf, dayValue, diffDays, endProp, isAuto, monthDays, monthTitle, propOf, sundayOf, valueOf, visibleProps, type Lane } from "../../store/database";
+import { addDays, addMonths, dateProp, dateValue, dayOf, dayValue, diffDays, endProp, formatTime, isAuto, monthDays, monthTitle, propOf, sameEnd, shiftDate, splitDate, sundayOf, timeOf, valueOf, visibleProps, withDays, type Lane } from "../../store/database";
 import type { CardItem, DbView, PropDef } from "../../store/model";
 import { useApp } from "../app-state";
 import { Icon } from "../Icon";
@@ -98,7 +98,7 @@ export function ListView({ p }: { p: BodyProps }) {
                 <Icon name="card" size={16} />
                 <Name p={p} row={r} className="db-list-name" />
                 {shownProps(p, props, r).map((x) => (
-                  <ValueView key={x.id} p={x} card={p.cards[r.cardId]} />
+                  <ValueView key={x.id} p={x} card={p.cards[r.cardId]} max={3} />
                 ))}
               </div>
             ))}
@@ -130,7 +130,7 @@ export function GalleryView({ p }: { p: BodyProps }) {
                   {shown.length > 0 && (
                     <div className="db-card-props">
                       {shown.map((x) => (
-                        <ValueView key={x.id} p={x} card={p.cards[r.cardId]} />
+                        <ValueView key={x.id} p={x} card={p.cards[r.cardId]} max={3} />
                       ))}
                     </div>
                   )}
@@ -182,18 +182,39 @@ export function CalendarView({ p }: { p: BodyProps }) {
   const fixed = !prop || isAuto(prop.type);
   const color = propOf(p.db, p.view.colorBy ?? null);
   const lane = p.lanes[0];
+  // 每一天有哪些卡片；跨好幾天的每一天都放，畫成長條。長條先，其他照開始（同一天照時間）排
   const byDay = new Map<string, CardItem[]>();
+  const info = new Map<string, { start: string; first: string; last: string; time?: string }>();
   for (const r of lane?.rows ?? []) {
-    const d = dayValue(p.cards[r.cardId], prop) ?? "";
-    byDay.set(d, [...(byDay.get(d) ?? []), r]);
+    const parts = splitDate(dateValue(p.cards[r.cardId], prop));
+    if (!parts) {
+      byDay.set("", [...(byDay.get("") ?? []), r]);
+      continue;
+    }
+    const first = parts.start.slice(0, 10);
+    const last = parts.end && parts.end.slice(0, 10) > first ? parts.end.slice(0, 10) : first;
+    info.set(r.id, { start: parts.start, first, last, time: timeOf(parts.start) });
+    const n = Math.min(diffDays(first, last), 62);
+    for (let i = 0; i <= n; i++) {
+      const d = addDays(first, i);
+      byDay.set(d, [...(byDay.get(d) ?? []), r]);
+    }
   }
+  const spans = (r: CardItem) => info.get(r.id)!.first !== info.get(r.id)!.last;
+  for (const [d, list] of byDay)
+    if (d) list.sort((a, b) => Number(spans(b)) - Number(spans(a)) || info.get(a.id)!.start.localeCompare(info.get(b.id)!.start) || a.id.localeCompare(b.id));
   const drop = host.drop?.dbId === p.db.id ? host.drop.day : undefined;
-  const chip = (r: CardItem) => {
+  const chip = (r: CardItem, day = "") => {
     const o = color?.type === "select" ? color.options.find((x) => x.id === valueOf(p.cards[r.cardId], color)) : undefined;
-    const a = item(r, "db-card db-chip");
+    const f = info.get(r.id);
+    const span = !!day && !!f && f.first !== f.last;
+    // 長條：每週第一格和開始那天寫名字，其他格只畫底色
+    const cls = span ? ` span${day === f.first ? " head" : day === f.last ? " tail" : " mid"}${day !== f.first && day !== sundayOf(day) ? " hide" : ""}` : "";
+    const a = item(r, `db-card db-chip${cls}`);
     return (
       <div key={r.id} {...a}>
         {o && <i className={`c-${o.color}`} />}
+        {f?.time && (!span || day === f.first) && <span className="db-chip-time">{formatTime(f.time, prop?.hour12)}</span>}
         <Name p={p} row={r} className="db-chip-name" />
       </div>
     );
@@ -231,7 +252,7 @@ export function CalendarView({ p }: { p: BodyProps }) {
                 <span className="grow" />
                 <span className="db-day-num">{Number(day.slice(8))}</span>
               </div>
-              {list.map(chip)}
+              {list.map((r) => chip(r, day))}
               {left > 0 && (
                 <button
                   className="db-day-more"
@@ -259,7 +280,7 @@ export function CalendarView({ p }: { p: BodyProps }) {
             沒有日期 <span className="db-count">{none.rows.length}</span>
           </div>
           <div className="db-undated-list">
-            {none.rows.slice(0, p.more[""] ?? PAGE.calendar).map(chip)}
+            {none.rows.slice(0, p.more[""] ?? PAGE.calendar).map((r) => chip(r))}
             {!fixed && <AddButton onClick={() => addOn("")} />}
           </div>
           <MoreRows p={p} lane={none} />
@@ -345,9 +366,13 @@ function Track({ p, row, from, days, color }: { p: BodyProps; row: CardItem; fro
   const [drag, setDrag] = useState<{ grab: Grab; x: number; by: number } | null>(null);
   const card = p.cards[row.cardId];
   const sp = dateProp(p.db, p.view);
-  const ep = endProp(p.db, p.view);
+  const same = sameEnd(p.db, p.view);
+  const ep = same ? undefined : endProp(p.db, p.view);
+  const full = dateValue(card, sp);
   const start = dayValue(card, sp);
-  const endVal = dayValue(card, ep);
+  // 結束：同一個屬性的結束，或另一個日期屬性的開始
+  const endFull = same ? undefined : dateValue(card, ep);
+  const endVal = same ? splitDate(full)?.end?.slice(0, 10) : dayValue(card, ep);
   const dayW = () => (ref.current?.getBoundingClientRect().width ?? days) / days;
 
   if (!start)
@@ -386,8 +411,14 @@ function Track({ p, row, from, days, color }: { p: BodyProps; row: CardItem; fro
     if (!d.by) return host.select([row.id]);
     const [s, e] = moved(d);
     p.freeze();
+    // 時間不變，只換天
+    if (same) return D.setValues(store, row.cardId, { [sp.id]: d.grab === "move" ? shiftDate(full!, d.by) : withDays(full, s, e) });
     if (d.grab === "right") D.setEnd(store, p.boardId, p.db.id, p.view.id, row.cardId, e);
-    else D.setValues(store, row.cardId, { [sp.id]: s, ...(d.grab === "move" && ep && endVal ? { [ep.id]: addDays(endVal, d.by) } : {}) });
+    else
+      D.setValues(store, row.cardId, {
+        [sp.id]: d.grab === "move" ? shiftDate(full!, d.by) : withDays(full, s, splitDate(full)?.end?.slice(0, 10)),
+        ...(d.grab === "move" && ep && endFull ? { [ep.id]: shiftDate(endFull, d.by) } : {}),
+      });
   };
 
   return (

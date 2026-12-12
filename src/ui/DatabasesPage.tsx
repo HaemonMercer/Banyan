@@ -10,7 +10,10 @@ import { DatabaseView } from "./database/DatabaseView";
 import { DbHostCtx, dropAt, nextRow, type DbDrop, type DbHost } from "./database/host";
 import { currentView } from "./database/local";
 import { KindPick } from "./database/menus";
-import { Pop, Row } from "./database/Pop";
+import { Pop, Row, Sep } from "./database/Pop";
+import { LineInput } from "./database/props";
+import * as P from "../store/projects";
+import { groupByProject, projectOf, type DbGroup } from "../store/projects";
 import { Icon } from "./Icon";
 import { Tip } from "./Menu";
 
@@ -25,9 +28,15 @@ export function DatabasesPage() {
   const snap = useSnapshot(store);
   const [query, setQuery] = useState("");
   const [naming, setNaming] = useState<string | null>(null);
-  const [menu, setMenu] = useState<{ at: DOMRect; ref: DbRef } | null>(null);
+  const [menu, setMenu] = useState<{ at: DOMRect; ref: DbRef; page?: "move" } | null>(null);
+  const [pmenu, setPmenu] = useState<{ at: DOMRect; id: string } | null>(null);
+  const [addMenu, setAddMenu] = useState<DOMRect | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [folds, setFolds] = useState<Record<string, boolean>>(() => loadLocal(FOLDS, {}));
+  const [over, setOver] = useState<string | null>(null);
   const narrow = layout === "narrow";
   const openId = page.kind === "databases" ? page.db : undefined;
+  const ro = store.readOnly;
 
   const all = useMemo(
     () =>
@@ -39,6 +48,9 @@ export function DatabasesPage() {
   const q = query.trim().toLowerCase();
   const rows = all.filter((x) => `${x.name} ${x.board}`.toLowerCase().includes(q));
   const current = all.find((x) => x.db.id === openId);
+  const groups = groupByProject(snap, rows, !q);
+  const hasProjects = Object.keys(snap.projects).length > 0;
+  const currentProject = current ? projectOf(snap, current.db) : null;
 
   // 沒有指定、或正在看的被刪掉了：換一個
   const before = useRef<string[]>([]);
@@ -53,14 +65,35 @@ export function DatabasesPage() {
     showDatabase(near.find((id) => ids.includes(id)) ?? ids[0]);
   }, [all, current, openId, narrow, showDatabase]);
 
-  const [kinds, setKinds] = useState<DOMRect | null>(null);
+  /** 收合：專案預設展開，「已歸檔」和歸檔的專案預設收合；正在看的那一個所在的一定展開 */
+  const isOpen = (key: string, archived = false) => {
+    if (q) return true;
+    if (currentProject && (key === currentProject.id || (key === ARCHIVED && currentProject.archived))) return true;
+    return folds[key] ?? !archived;
+  };
+  const toggle = (key: string, archived = false) => {
+    const next = { ...folds, [key]: !isOpen(key, archived) };
+    setFolds(next);
+    saveLocal(FOLDS, next);
+  };
+
+  const [kinds, setKinds] = useState<{ at: DOMRect; project?: string } | null>(null);
   const create = (kind: ViewKind) => {
+    const project = kinds?.project;
     setKinds(null);
     const id = D.createLooseDatabase(store, kind);
     if (!id) return;
+    const made = project && D.allDatabases(store).find((x) => x.db.id === id);
+    if (made) P.setDbProject(store, { boardId: made.boardId, dbId: id }, project!);
     setQuery("");
     showDatabase(id);
     setNaming(id);
+  };
+  const newProject = () => {
+    setAddMenu(null);
+    const id = P.createProject(store);
+    setQuery("");
+    setRenaming(id);
   };
   const remove = async (ref: DbRef) => {
     const db = D.getDb(store, ref.boardId, ref.dbId);
@@ -74,13 +107,161 @@ export function DatabasesPage() {
     });
     if (ok) D.deleteDatabase(store, ref);
   };
+  const removeProject = async (id: string) => {
+    const p = snap.projects[id];
+    if (!p) return;
+    const n = all.filter((x) => projectOf(snap, x.db)?.id === id).length;
+    const ok = await app.confirm({
+      title: `刪除專案「${p.name || "未命名專案"}」？`,
+      body: n ? `裡面的 ${n} 個資料庫會移到「沒有專案」，不會刪除。` : "這個專案沒有資料庫。",
+      confirmLabel: "刪除",
+      danger: true,
+    });
+    if (ok) P.deleteProject(store, id);
+  };
+  const archive = (id: string, on: boolean) => {
+    P.archiveProject(store, id, on);
+    const name = snap.projects[id]?.name || "未命名專案";
+    if (on) app.toast(`已歸檔「${name}」`, { label: "復原", run: () => P.archiveProject(store, id, false) });
+  };
+
+  // 拖曳：資料庫拖到別段、專案標題拖到別的標題前面
+  const dragDb = (ref: DbRef) => ({
+    draggable: !ro,
+    onDragStart: (e: React.DragEvent) => {
+      e.dataTransfer.setData(DB_DRAG, JSON.stringify(ref));
+      e.dataTransfer.effectAllowed = "move";
+    },
+  });
+  const dropZone = (key: string, onDrop: (e: React.DragEvent) => void, accept = [DB_DRAG]) => ({
+    "data-over": over === key || undefined,
+    onDragOver: (e: React.DragEvent) => {
+      if (!accept.some((k) => e.dataTransfer.types.includes(k))) return;
+      e.preventDefault();
+      setOver(key);
+    },
+    onDragLeave: (e: React.DragEvent) => {
+      if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setOver((o) => (o === key ? null : o));
+    },
+    onDrop: (e: React.DragEvent) => {
+      e.preventDefault();
+      setOver(null);
+      onDrop(e);
+    },
+  });
+  const dropInto = (project: string | null) => (e: React.DragEvent) => {
+    const raw = e.dataTransfer.getData(DB_DRAG);
+    if (raw) P.setDbProject(store, JSON.parse(raw) as DbRef, project);
+    const pid = e.dataTransfer.getData(PROJECT_DRAG);
+    if (pid && project && pid !== project) P.moveProject(store, pid, P.projectList(snap).findIndex((x) => x.id === project));
+  };
+
+  const dbRow = ({ db, boardId, name, board }: (typeof all)[number]) => (
+    <li key={db.id} className={`dbs-row${db.id === openId ? " on" : ""}${menu?.ref.dbId === db.id ? " menu" : ""}`} onClick={() => showDatabase(db.id)} {...dragDb({ boardId, dbId: db.id })}>
+      <Icon name="database" size={16} />
+      <span className="dbs-text">
+        <span>{name}</span>
+        {(board || hasProjects) && <small>{board || "不在白板上"}</small>}
+      </span>
+      {!(ro && isLoose(boardId)) && (
+        <button
+          className="icon-btn"
+          aria-label="選項"
+          onClick={(e) => {
+            e.stopPropagation();
+            setMenu({ at: e.currentTarget.getBoundingClientRect(), ref: { boardId, dbId: db.id } });
+          }}
+        >
+          <Icon name="more" size={16} />
+        </button>
+      )}
+    </li>
+  );
+
+  const section = (g: DbGroup<(typeof all)[number]>, archived = false) => {
+    const key = g.project?.id ?? NO_PROJECT;
+    const open = isOpen(key, archived);
+    const p = g.project;
+    return (
+      <li key={key} className={`dbs-sec${archived ? " archived" : ""}`} {...(ro ? {} : dropZone(key, dropInto(p?.id ?? null), p && !archived ? [DB_DRAG, PROJECT_DRAG] : [DB_DRAG]))}>
+        <div
+          className={`dbs-sec-head${pmenu?.id === key ? " menu" : ""}`}
+          onClick={() => renaming !== key && toggle(key, archived)}
+          draggable={!!p && !archived && !ro && renaming !== key}
+          onDragStart={(e) => {
+            if (!p) return;
+            e.dataTransfer.setData(PROJECT_DRAG, p.id);
+            e.dataTransfer.effectAllowed = "move";
+          }}
+        >
+          <Icon name={open ? "chevD" : "chevR"} size={14} />
+          {p && renaming === p.id ? (
+            <LineInput
+              className="dbs-sec-input"
+              value={p.name}
+              placeholder="未命名專案"
+              onDone={(v) => {
+                if (v !== null && v.trim() !== p.name) P.renameProject(store, p.id, v.trim());
+                setRenaming(null);
+              }}
+            />
+          ) : (
+            <span className={`dbs-sec-name${p ? "" : " none"}`}>{p ? p.name || "未命名專案" : "沒有專案"}</span>
+          )}
+          <span className="dbs-sec-count">{g.items.length}</span>
+          {p && !ro && renaming !== p.id && (
+            <span className="dbs-sec-tools">
+              {!archived && (
+                <Tip label="在這個專案新增資料庫">
+                  <button
+                    className="icon-btn"
+                    aria-label="在這個專案新增資料庫"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setKinds({ at: e.currentTarget.getBoundingClientRect(), project: p.id });
+                    }}
+                  >
+                    <Icon name="plus" size={14} />
+                  </button>
+                </Tip>
+              )}
+              <button
+                className="icon-btn"
+                aria-label="專案選項"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setPmenu({ at: e.currentTarget.getBoundingClientRect(), id: p.id });
+                }}
+              >
+                <Icon name="more" size={14} />
+              </button>
+            </span>
+          )}
+        </div>
+        {open && (
+          <ul className="dbs-sec-rows">
+            {g.items.map(dbRow)}
+            {!g.items.length && <li className="dbs-sec-empty">沒有資料庫</li>}
+          </ul>
+        )}
+      </li>
+    );
+  };
+
+  const archivedCount = groups.archived.length;
+  const archivedOpen = isOpen(ARCHIVED, true);
+  const addProjectMenu = (at: DOMRect) => setAddMenu(at);
   const add = (
-    <Tip label="新增資料庫">
-      <button className={`icon-btn${kinds ? " on" : ""}`} aria-label="新增資料庫" onClick={(e) => setKinds(e.currentTarget.getBoundingClientRect())}>
+    <Tip label="新增">
+      <button className={`icon-btn${kinds || addMenu ? " on" : ""}`} aria-label="新增" onClick={(e) => addProjectMenu(e.currentTarget.getBoundingClientRect())}>
         <Icon name="plus" size={18} />
       </button>
     </Tip>
   );
+  const moveRef = menu?.ref;
+  const moveDb = moveRef && D.getDb(store, moveRef.boardId, moveRef.dbId);
+  const moveCur = moveDb ? projectOf(snap, moveDb)?.id ?? null : null;
+  const plist = P.projectList(snap);
 
   return (
     <div className={`dbs${narrow ? " narrow" : ""}`}>
@@ -88,36 +269,26 @@ export function DatabasesPage() {
         <div className="dbs-list">
           <div className="dbs-head">
             資料庫
-            {!store.readOnly && add}
+            {!ro && add}
           </div>
           <label className="dbs-search">
             <Icon name="search" size={16} />
             <input placeholder="搜尋" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setQuery("")} />
           </label>
           <ul className="dbs-rows">
-            {rows.map(({ db, boardId, name, board }) => (
-              <li key={db.id} className={`dbs-row${db.id === openId ? " on" : ""}${menu?.ref.dbId === db.id ? " menu" : ""}`} onClick={() => showDatabase(db.id)}>
-                <Icon name="database" size={16} />
-                <span className="dbs-text">
-                  <span>{name}</span>
-                  {board && <small>{board}</small>}
-                </span>
-                {!(store.readOnly && isLoose(boardId)) && (
-                  <button
-                    className="icon-btn"
-                    aria-label="選項"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setMenu({ at: e.currentTarget.getBoundingClientRect(), ref: { boardId, dbId: db.id } });
-                    }}
-                  >
-                    <Icon name="more" size={16} />
-                  </button>
-                )}
+            {hasProjects ? groups.live.map((g) => section(g)) : rows.map(dbRow)}
+            {archivedCount > 0 && (
+              <li className="dbs-arch">
+                <div className="dbs-sec-head dbs-arch-head" onClick={() => toggle(ARCHIVED, true)}>
+                  <Icon name={archivedOpen ? "chevD" : "chevR"} size={14} />
+                  <Icon name="archive" size={14} />
+                  <span className="dbs-sec-name">已歸檔（{archivedCount}）</span>
+                </div>
+                {archivedOpen && <ul className="dbs-sec-rows">{groups.archived.map((g) => section(g, true))}</ul>}
               </li>
-            ))}
+            )}
             {all.length > 0 && !rows.length && <li className="dbs-none">沒有符合的資料庫</li>}
-            {narrow && !all.length && <li className="dbs-none">沒有資料庫</li>}
+            {narrow && !all.length && !hasProjects && <li className="dbs-none">沒有資料庫</li>}
           </ul>
         </div>
       )}
@@ -126,6 +297,7 @@ export function DatabasesPage() {
           <DatabasePane
             key={current.db.id}
             db={current.db}
+            tag={currentProject?.archived ? "已歸檔" : undefined}
             naming={naming === current.db.id}
             setNaming={(v) => setNaming(v ? current.db.id : null)}
             onRemove={() => void remove({ boardId: current.boardId, dbId: current.db.id })}
@@ -137,9 +309,9 @@ export function DatabasesPage() {
           <div className="dbs-body">
             <div className="page-empty">
               <div>沒有資料庫</div>
-              {!store.readOnly && (
+              {!ro && (
                 <Tip label="新增資料庫">
-                  <button className="btn primary icon-only" aria-label="新增資料庫" onClick={(e) => setKinds(e.currentTarget.getBoundingClientRect())}>
+                  <button className="btn primary icon-only" aria-label="新增資料庫" onClick={(e) => setKinds({ at: e.currentTarget.getBoundingClientRect() })}>
                     <Icon name="plus" />
                   </button>
                 </Tip>
@@ -148,14 +320,56 @@ export function DatabasesPage() {
           </div>
         )
       )}
+      {addMenu && (
+        <Pop at={addMenu} onClose={() => setAddMenu(null)}>
+          <Row
+            icon="database"
+            label="新增資料庫"
+            onClick={() => {
+              setKinds({ at: addMenu });
+              setAddMenu(null);
+            }}
+          />
+          <Row icon="folder" label="新增專案" onClick={newProject} />
+        </Pop>
+      )}
       {kinds && (
-        <Pop at={kinds} onClose={() => setKinds(null)}>
+        <Pop at={kinds.at} onClose={() => setKinds(null)}>
           <KindPick onPick={create} />
         </Pop>
       )}
-      {menu && (
+      {pmenu && snap.projects[pmenu.id] && (
+        <Pop at={pmenu.at} onClose={() => setPmenu(null)}>
+          {snap.projects[pmenu.id].archived ? (
+            <Row icon="archive" label="取消歸檔" onClick={() => (archive(pmenu.id, false), setPmenu(null))} />
+          ) : (
+            <>
+              <Row icon="pencil" label="改名" onClick={() => (setRenaming(pmenu.id), setPmenu(null))} />
+              <Row icon="archive" label="歸檔" onClick={() => (archive(pmenu.id, true), setPmenu(null))} />
+            </>
+          )}
+          <Row icon="trash" label="刪除專案" danger onClick={() => (void removeProject(pmenu.id), setPmenu(null))} />
+        </Pop>
+      )}
+      {menu && menu.page === "move" && moveRef && (
         <Pop at={menu.at} onClose={() => setMenu(null)}>
-          {!store.readOnly && (
+          {plist
+            .filter((x) => !x.archived)
+            .map((x) => (
+              <Row key={x.id} icon="folder" label={x.name || "未命名專案"} on={moveCur === x.id} onClick={() => (P.setDbProject(store, moveRef, x.id), setMenu(null))} />
+            ))}
+          <Row label="沒有專案" on={moveCur === null} onClick={() => (P.setDbProject(store, moveRef, null), setMenu(null))} />
+          {plist.some((x) => x.archived) && <Sep />}
+          {plist
+            .filter((x) => x.archived)
+            .map((x) => (
+              <Row key={x.id} icon="archive" label={<span className="muted">{x.name || "未命名專案"}</span>} on={moveCur === x.id} onClick={() => (P.setDbProject(store, moveRef, x.id), setMenu(null))} />
+            ))}
+        </Pop>
+      )}
+      {menu && !menu.page && (
+        <Pop at={menu.at} onClose={() => setMenu(null)}>
+          {!ro && (
             <Row
               icon="pencil"
               label="改名"
@@ -167,7 +381,8 @@ export function DatabasesPage() {
             />
           )}
           {!isLoose(menu.ref.boardId) && <Row icon="jump" label="在白板上打開" onClick={() => app.openDatabase(menu.ref)} />}
-          {!store.readOnly && (
+          {!ro && <Row icon="folder" label="移到專案" note={moveCur ? snap.projects[moveCur]?.name || "未命名專案" : undefined} onClick={() => setMenu({ ...menu, page: "move" })} />}
+          {!ro && (
             <Row
               icon="trash"
               label="刪除資料庫"
@@ -184,10 +399,16 @@ export function DatabasesPage() {
   );
 }
 
+const FOLDS = "banyan.databases.folds";
+const NO_PROJECT = "none";
+const ARCHIVED = "archived";
+const DB_DRAG = "application/x-banyan-db";
+const PROJECT_DRAG = "application/x-banyan-project";
+
 type Drag = { ids: string[]; x: number; y: number; drop: DbDrop | null };
 
 /** 右邊：一個資料庫。選取和拖曳在這裡處理，和畫布上一樣 */
-function DatabasePane({ db, naming, setNaming, onRemove }: { db: DatabaseItem; naming: boolean; setNaming(v: boolean): void; onRemove(): void }) {
+function DatabasePane({ db, tag, naming, setNaming, onRemove }: { db: DatabaseItem; tag?: string; naming: boolean; setNaming(v: boolean): void; onRemove(): void }) {
   const app = useApp();
   const { store, boardId, selection, setSelection } = app;
   const snap = useSnapshot(store);
@@ -279,6 +500,7 @@ function DatabasePane({ db, naming, setNaming, onRemove }: { db: DatabaseItem; n
 
   const host: DbHost = {
     page: true,
+    tag,
     selection,
     dragging: new Set(drag?.ids ?? []),
     drop: drag?.drop ?? null,

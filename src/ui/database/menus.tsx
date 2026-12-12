@@ -1,10 +1,12 @@
 // 資料庫的選單：⋯、檢視分頁、篩選、排序、裡面的卡片。
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import * as A from "../../store/actions";
 import * as D from "../../store/dbActions";
-import { canChart, canGroup, chartBy, chartMeasure, dateProp, endProp, filterActive, groupProp, isAuto, isDate, formatDay, OP_NAMES, opsOf, propOf, valueOf, visibleProps } from "../../store/database";
+import { canChart, canGroup, chartBy, chartMeasure, dateProp, endProp, SAME_END, sameEnd, filterActive, groupProp, isAuto, isDate, formatDay, OP_NAMES, opsOf, propOf, rowsOf, valueOf, visibleProps } from "../../store/database";
 import type { CardItem, DatabaseItem, DbFilter, DbRef, DbSort, DbView, FilterOp, PropDef, PropValue, ViewKind } from "../../store/model";
 import { isLoose } from "../../store/doc";
+import { groupByProject, projectList, projectOf, setDbProject } from "../../store/projects";
+import { effType } from "../../store/compute";
 import { uid } from "../../store/actions";
 import { useApp, useSnapshot } from "../app-state";
 import { Icon, type IconName } from "../Icon";
@@ -62,7 +64,8 @@ export function DbMenu(p: Ctx) {
   const host = useHost();
   const update = useView(p);
   const app = useApp();
-  const [page, setPage] = useState<"main" | "group" | "shown" | "links" | "date" | "end" | "color" | "chart" | "by" | "measure">("main");
+  const [page, setPage] = useState<"main" | "group" | "shown" | "links" | "date" | "end" | "color" | "chart" | "by" | "measure" | "project">("main");
+  const snap = useSnapshot(app.store);
   const g = groupProp(db, view);
   if (db.lost) return <Row icon="out" label="移除連結" onClick={() => (p.onDone(), host.removeDb(db.id, false))} />;
   const links = db.source ? [] : D.linksTo(app.store, db.id);
@@ -84,6 +87,24 @@ export function DbMenu(p: Ctx) {
       </>
     );
   if (page === "shown") return <ShownProps {...p} />;
+  const cur = projectOf(snap, db)?.id ?? null;
+  if (page === "project") {
+    const ref = { boardId: p.boardId, dbId: db.id };
+    const set = (id: string | null) => (setDbProject(app.store, ref, id), p.onDone());
+    const list = projectList(snap);
+    return (
+      <>
+        {list.filter((x) => !x.archived).map((x) => (
+          <Row key={x.id} icon="folder" label={x.name || "未命名專案"} on={cur === x.id} onClick={() => set(x.id)} />
+        ))}
+        <Row label="沒有專案" on={cur === null} onClick={() => set(null)} />
+        {list.some((x) => x.archived) && <Sep />}
+        {list.filter((x) => x.archived).map((x) => (
+          <Row key={x.id} icon="archive" label={<span className="muted">{x.name || "未命名專案"}</span>} on={cur === x.id} onClick={() => set(x.id)} />
+        ))}
+      </>
+    );
+  }
   const pick = (patch: Parameters<typeof update>[0]) => (update(patch), p.onDone());
   const choose = (list: PropDef[], on: string | undefined, key: "date" | "end" | "colorBy" | "by", none?: string) => (
     <>
@@ -96,12 +117,24 @@ export function DbMenu(p: Ctx) {
   const { kind } = view;
   const date = dateProp(db, view);
   const end = endProp(db, view);
+  const same = sameEnd(db, view);
   const color = db.props.find((x) => x.id === view.colorBy && x.type === "select");
   const by = chartBy(db, view);
   const measure = chartMeasure(db, view);
   const style = view.chart ?? "bar";
   if (page === "date") return choose(db.props.filter((x) => (kind === "calendar" ? isDate(x) : x.type === "date")), date?.id, "date");
-  if (page === "end") return choose(db.props.filter((x) => x.type === "date" && x.id !== date?.id), end?.id, "end", "沒有");
+  if (page === "end")
+    return (
+      <>
+        <Row label="沒有" on={!end && !same} onClick={() => pick({ end: null })} />
+        {date?.type === "date" && <Row label="同一個屬性的結束" on={same} onClick={() => pick({ end: SAME_END })} />}
+        {db.props
+          .filter((x) => x.type === "date" && x.id !== date?.id)
+          .map((x) => (
+            <Row key={x.id} icon={TYPE_ICONS[x.type]} label={x.name} on={end?.id === x.id} onClick={() => pick({ end: x.id })} />
+          ))}
+      </>
+    );
   if (page === "color") return choose(db.props.filter((x) => x.type === "select"), color?.id, "colorBy", "不上色");
   if (page === "by") return choose(db.props.filter(canChart), by?.id, "by");
   if (page === "chart")
@@ -136,7 +169,7 @@ export function DbMenu(p: Ctx) {
       {kind === "timeline" && (
         <>
           <Row icon="calendar" label="開始" note={date?.name} onClick={() => setPage("date")} />
-          <Row icon="calendar" label="結束" note={end?.name} onClick={() => setPage("end")} />
+          <Row icon="calendar" label="結束" note={same ? "同一個屬性" : end?.name} onClick={() => setPage("end")} />
         </>
       )}
       {kind === "chart" ? (
@@ -150,6 +183,7 @@ export function DbMenu(p: Ctx) {
       )}
       {["board", "table", "list", "gallery"].includes(kind) && <Row icon="list" label="顯示的屬性" note={`${visibleProps(db, view).length} 個`} onClick={() => setPage("shown")} />}
       {links.length > 0 && <Row icon="link" label="連結" note={String(links.length)} onClick={() => setPage("links")} />}
+      {!db.source && !app.store.readOnly && <Row icon="folder" label="移到專案" note={cur ? snap.projects[cur]?.name || "未命名專案" : undefined} onClick={() => setPage("project")} />}
       <Sep />
       {host.page ? (
         <Row icon="trash" label="刪除資料庫" danger onClick={() => (p.onDone(), host.removeDb(db.id, true))} />
@@ -194,13 +228,20 @@ function ShownProps(p: Ctx) {
 }
 
 const fieldName = (db: DatabaseItem, id: string) => (id === "name" ? "名稱" : (propOf(db, id)?.name ?? ""));
-const typeOf = (db: DatabaseItem, id: string) => (id === "name" ? ("name" as const) : (propOf(db, id)?.type ?? "name"));
+const typeOf = (db: DatabaseItem, id: string) => {
+  const p = propOf(db, id);
+  return id === "name" || !p ? ("name" as const) : effType(p);
+};
 
 /** 條件標籤的文字 */
-export function filterText(db: DatabaseItem, f: DbFilter): string {
+export function filterText(db: DatabaseItem, f: DbFilter, cardNames: Record<string, { name: string }> = {}): string {
   const name = fieldName(db, f.prop);
   if (!filterActive(f)) return name;
-  if (f.op === "any") return `${name}：${(f.value as string[]).map((v) => propOf(db, f.prop)?.options.find((o) => o.id === v)?.name ?? "").join("、")}`;
+  if (f.op === "any") {
+    const p = propOf(db, f.prop);
+    const label = (v: string) => (p?.type === "relation" ? (cardNames[v]?.name || "未命名卡片") : (p?.options.find((o) => o.id === v)?.name ?? ""));
+    return `${name}：${(f.value as string[]).map(label).join("、")}`;
+  }
   const v = f.value as string;
   if (f.op === "after" || f.op === "before") return `${name}：${formatDay(v, propOf(db, f.prop))} ${f.op === "after" ? "之後" : "之前"}`;
   return `${name}：${OP_NAMES[f.op]}${["contains", "notContains", "eq", "gt", "lt"].includes(f.op) ? ` ${v}` : ""}`;
@@ -253,10 +294,11 @@ export function FilterMenu(p: Ctx) {
               ))}
             </select>
             {opKind(f.op) === "text" && <FilterInput key={f.prop + f.op} number={type === "number"} value={(f.value as string) ?? ""} onSet={(value) => set(f.id, { value })} />}
-            {opKind(f.op) === "date" && <DateField value={(f.value as string) || undefined} fmt={prop} onSet={(value) => set(f.id, { value })} />}
+            {opKind(f.op) === "date" && <DateField value={(f.value as string) || undefined} fmt={prop} time onSet={(value) => set(f.id, { value })} />}
             <span className="grow" />
             <Remove onClick={() => update({ filters: view.filters.filter((x) => x.id !== f.id) })} />
-            {f.op === "any" && prop && (
+            {f.op === "any" && prop?.type === "relation" && <RelationFilter prop={prop} picked={picked} onSet={(value) => set(f.id, { value })} />}
+            {f.op === "any" && prop && prop.type !== "relation" && (
               <div className="db-filter-opts">
                 {prop.options.map((o) => (
                   <button key={o.id} className={picked.includes(o.id) ? "on" : ""} onClick={() => set(f.id, { value: picked.includes(o.id) ? picked.filter((x) => x !== o.id) : [...picked, o.id] })}>
@@ -269,6 +311,31 @@ export function FilterMenu(p: Ctx) {
         );
       })}
       <Row icon="plus" label="新增條件" onClick={() => update({ filters: [...view.filters, newFilter(db)] })} />
+    </div>
+  );
+}
+
+/** 關係的「包含任一」：選對面資料庫的卡片 */
+function RelationFilter({ prop, picked, onSet }: { prop: PropDef; picked: string[]; onSet(v: string[]): void }) {
+  const { store } = useApp();
+  const snap = useSnapshot(store);
+  const [q, setQ] = useState("");
+  const rows = prop.target ? rowsOf(snap.items[prop.target.boardId] ?? {}, prop.target.dbId).filter((r) => snap.cards[r.cardId]) : [];
+  const list = rows.filter((r) => (snap.cards[r.cardId].name || "未命名卡片").toLowerCase().includes(q.trim().toLowerCase())).slice(0, 30);
+  return (
+    <div className="db-filter-opts rel-filter">
+      <input className="db-field" value={q} placeholder="搜尋卡片" onChange={(e) => setQ(e.target.value)} />
+      {list.map((r) => {
+        const on = picked.includes(r.cardId);
+        return (
+          <button key={r.id} className={on ? "on" : ""} onClick={() => onSet(on ? picked.filter((x) => x !== r.cardId) : [...picked, r.cardId])}>
+            <span className="db-rel">
+              <Icon name="card" size={12} />
+              <span>{snap.cards[r.cardId].name || "未命名卡片"}</span>
+            </span>
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -374,13 +441,21 @@ export function KindPick({ onPick }: { onPick(k: ViewKind): void }) {
 /** 放資料庫：新的（選一種檢視），或連結現有的 */
 export function DbPick({ onNew, onLink }: { onNew(k: ViewKind): void; onLink(ref: DbRef): void }) {
   const { store } = useApp();
-  const { boards } = useSnapshot(store);
+  const snap = useSnapshot(store);
   const [query, setQuery] = useState("");
   const [at, setAt] = useState(0);
   const q = query.trim().toLowerCase();
-  const list = D.allDatabases(store)
-    .map(({ boardId, db }) => ({ ref: { boardId, dbId: db.id }, name: db.title || "未命名資料庫", board: isLoose(boardId) ? "" : boards[boardId]?.title || "未命名白板" }))
-    .filter((x) => `${x.name} ${x.board}`.toLowerCase().includes(q));
+  // 照專案分段（spec「資料庫的專案」）；歸檔的只在搜尋時出現
+  const found = D.allDatabases(store)
+    .map(({ boardId, db }) => ({ db, ref: { boardId, dbId: db.id }, name: db.title || "未命名資料庫", board: isLoose(boardId) ? "" : snap.boards[boardId]?.title || "未命名白板" }))
+    .filter((x) => `${x.name} ${x.board}`.toLowerCase().includes(q))
+    .sort((a, b) => a.name.localeCompare(b.name, "zh-Hant"));
+  const grouped = groupByProject(snap, found, false);
+  const sections = q ? [...grouped.live, ...grouped.archived] : grouped.live;
+  const heads = Object.keys(snap.projects).length > 0 && !q;
+  const list = sections.flatMap((g) =>
+    g.items.map((x) => ({ ...x, head: heads && g.items[0] === x ? g.project?.name || (g.project ? "未命名專案" : "沒有專案") : null, note: q && g.project ? `${g.project.name || "未命名專案"}${g.project.archived ? "（已歸檔）" : ""}${x.board ? `・${x.board}` : ""}` : x.board })),
+  );
   const all = D.allDatabases(store).length > 0;
   const picks = [...(q ? [] : KINDS.map((k) => () => onNew(k))), ...list.map((x) => () => onLink(x.ref))];
   const base = q ? 0 : KINDS.length;
@@ -415,7 +490,10 @@ export function DbPick({ onNew, onLink }: { onNew(k: ViewKind): void; onLink(ref
           </label>
           <div className="db-pick-list">
             {list.map((x, i) => (
-              <Row key={x.ref.dbId} icon="database" label={x.name} note={x.board} active={at === i + base} onClick={() => onLink(x.ref)} />
+              <Fragment key={x.ref.dbId}>
+                {x.head && <div className="db-pick-sec">{x.head}</div>}
+                <Row icon="database" label={x.name} note={x.note} active={at === i + base} onClick={() => onLink(x.ref)} />
+              </Fragment>
             ))}
           </div>
         </>
@@ -488,7 +566,7 @@ export function CardMenu(p: Ctx & { rows: CardItem[] }) {
     return (
       <>
         {db.props
-          .filter((x) => !isAuto(x.type))
+          .filter((x) => !isAuto(x.type) && x.type !== "rollup" && x.type !== "formula")
           .map((x) => (
             <Row key={x.id} icon={TYPE_ICONS[x.type]} label={x.name} onClick={() => setPage(x.id)} />
           ))}
@@ -497,7 +575,7 @@ export function CardMenu(p: Ctx & { rows: CardItem[] }) {
   return (
     <>
       {rows.length === 1 && <Row icon="expand" label="打開" note="⌘↵" onClick={() => (p.onDone(), setOpenCard(cards[0]))} />}
-      {db.props.some((x) => !isAuto(x.type)) && <Row icon="pencil" label="改屬性" onClick={() => setPage("props")} />}
+      {db.props.some((x) => !isAuto(x.type) && x.type !== "rollup" && x.type !== "formula") && <Row icon="pencil" label="改屬性" onClick={() => setPage("props")} />}
       <Row icon="out" label="移出資料庫" note={kept || apart ? "⌫" : undefined} onClick={() => (p.onDone(), host.takeOut(db.id, ids))} />
       {!kept && !apart && (
         <>

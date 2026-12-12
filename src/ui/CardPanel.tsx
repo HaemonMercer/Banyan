@@ -5,6 +5,7 @@ import * as A from "../store/actions";
 import { useApp, useSnapshot, type AppState } from "./app-state";
 import { RichEditor } from "../editor/RichEditor";
 import { CardProps } from "./database/props";
+import { CalendarRow } from "./CalendarPage";
 import { Icon } from "./Icon";
 import { MoreMenu, Tip } from "./Menu";
 
@@ -171,6 +172,7 @@ export function CardPanel({ cardId, inColumn }: { cardId: string; inColumn?: boo
         </Tip>
       </div>
       <div className="panel-body" key={cardId}>
+        {app.page.kind === "calendar" && <CalendarRow cardId={cardId} />}
         <CardBody cardId={cardId} />
       </div>
     </aside>

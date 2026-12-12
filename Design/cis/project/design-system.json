@@ -1,0 +1,85 @@
+{
+  "v": 3,
+  "layout": "files",
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-12-12T14:02:46Z"
+  },
+  "title": "Banyan",
+  "namespace": "Banyan",
+  "libraries": [],
+  "sections": {},
+  "groups": [
+    "Logos"
+  ],
+  "assetGroups": {
+    "Logos": {
+      "name": "Logos",
+      "tile": "l",
+      "order": [
+        "c-leaf-network.svg",
+        "g-photo-silhouette.svg",
+        "d-whole-tree.svg",
+        "e-root-curtain.svg",
+        "f-many-trunks.svg",
+        "a-aerial-roots.svg",
+        "b-root-monogram.svg"
+      ],
+      "files": {
+        "a-aerial-roots.svg": {
+          "name": "a-aerial-roots.svg",
+          "blob": "7a8ea5997622f0c233b4678d28082d62",
+          "size": 667,
+          "type": "image/svg+xml"
+        },
+        "b-root-monogram.svg": {
+          "name": "b-root-monogram.svg",
+          "blob": "62d73ffe6884f4386a2c96a0c39752c8",
+          "size": 579,
+          "type": "image/svg+xml"
+        },
+        "c-leaf-network.svg": {
+          "name": "c-leaf-network.svg",
+          "blob": "3a617f4857bd156be75a1d53332ac21e",
+          "size": 702,
+          "type": "image/svg+xml"
+        },
+        "d-whole-tree.svg": {
+          "name": "d-whole-tree.svg",
+          "blob": "1f0a7947470347757f43eb1719ecfca5",
+          "size": 1451,
+          "type": "image/svg+xml"
+        },
+        "e-root-curtain.svg": {
+          "name": "e-root-curtain.svg",
+          "blob": "1d07a3ae1ee5ed6ec843ce1147713945",
+          "size": 1328,
+          "type": "image/svg+xml"
+        },
+        "f-many-trunks.svg": {
+          "name": "f-many-trunks.svg",
+          "blob": "563398ff48fb54399e83888b99eab253",
+          "size": 1511,
+          "type": "image/svg+xml"
+        },
+        "g-photo-silhouette.svg": {
+          "name": "g-photo-silhouette.svg",
+          "blob": "665ccdf9df18a63eff32048d68537291",
+          "size": 1058,
+          "type": "image/svg+xml"
+        }
+      }
+    }
+  },
+  "blobs": {},
+  "docs": {
+    "readme": "project/README.md",
+    "sections": []
+  },
+  "lastChange": {
+    "by": "Haemon Mercer",
+    "at": "2026-12-12T14:41:06Z",
+    "via": "Claude Code",
+    "note": "App 改成 UI 方案 A：互動色、圓角、陰影的 tokens 更新"
+  }
+}

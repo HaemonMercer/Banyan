@@ -3,6 +3,8 @@
 //   cards  : Y.Map<cardId, Y.Map{ body: Y.XmlFragment（編輯器的文件；第一個標題是名字）, createdAt, updatedAt }>
 //   boards : Y.Map<boardId, Y.Map{ title, parent, order, createdAt, updatedAt, items: Y.Map<itemId, Y.Map<欄位>> }>
 //
+//   projects: Y.Map<projectId, Y.Map{ name, order, archived, createdAt }>（資料庫的專案；資料庫物件的 project 是專案 id）
+//
 //   docs   : Y.Map<docId, Y.Map{ title, body: Y.XmlFragment, page, createdAt, updatedAt }>（文件組件的內容，見 docs.ts）
 //
 // 白板組成一棵樹：parent 是上層白板的 id（最上層是 null），order 是同一層裡的順序。
@@ -20,7 +22,7 @@ import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
 import { cardOutline, fragmentText, linkIds } from "../editor/markdown";
 import { toPage } from "./paper";
-import type { Board, Card, DbView, Doc, Item, PropDef, PropValue } from "./model";
+import type { Board, Card, DbView, Doc, Item, Project, PropDef, PropValue } from "./model";
 
 export const LOCAL = "local";
 /** 不進復原紀錄的修改（資料搬移、更新修改時間） */
@@ -33,6 +35,7 @@ export interface Snapshot {
   cards: Record<string, Card>;
   boards: Record<string, Board>;
   docs: Record<string, Doc>;
+  projects: Record<string, Project>;
   /** boardId → itemId → 物件 */
   items: Record<string, Record<string, Item>>;
 }
@@ -46,6 +49,7 @@ export class Store {
   readonly cards: Y.Map<Y.Map<unknown>>;
   readonly boards: Y.Map<Y.Map<unknown>>;
   readonly docs: Y.Map<Y.Map<unknown>>;
+  readonly projects: Y.Map<Y.Map<unknown>>;
   readonly undo: Y.UndoManager;
   private snap: Snapshot | null = null;
   /** 上次算完快照之後變動的地方 */
@@ -62,7 +66,8 @@ export class Store {
     this.cards = doc.getMap("cards");
     this.boards = doc.getMap("boards");
     this.docs = doc.getMap("docs");
-    this.undo = new Y.UndoManager([this.cards, this.boards, this.docs], {
+    this.projects = doc.getMap("projects");
+    this.undo = new Y.UndoManager([this.cards, this.boards, this.docs, this.projects], {
       // 編輯器打的字由編輯器自己復原；只有表格的格子也記在這裡，因為換一格編輯器就換一個
       trackedOrigins: new Set<unknown>([LOCAL, ySyncPluginKey]),
       captureTransaction: (tx) => tx.origin !== ySyncPluginKey || [...tx.changed.keys()].some((t) => inTable(t as Y.AbstractType<unknown>)),
@@ -82,14 +87,15 @@ export class Store {
 
   getSnapshot = (): Snapshot => {
     if (!this.snap) {
-      this.snap = { cards: {}, boards: {}, docs: {}, items: {} };
+      this.snap = { cards: {}, boards: {}, docs: {}, projects: {}, items: {} };
       this.dirty = newDirty();
       this.cards.forEach((_, id) => this.dirty.cards.add(id));
       this.boards.forEach((_, id) => this.dirty.boards.add(id));
       this.docs.forEach((_, id) => this.dirty.docs.add(id));
+      this.projects.forEach((_, id) => this.dirty.projects.add(id));
     }
     const d = this.dirty;
-    if (d.cards.size || d.docs.size || d.boards.size || d.meta.size || d.items.size) {
+    if (d.cards.size || d.docs.size || d.projects.size || d.boards.size || d.meta.size || d.items.size) {
       this.dirty = newDirty();
       this.snap = this.update(this.snap, d);
     }
@@ -118,6 +124,9 @@ export class Store {
     if ((t as unknown) === this.cards) {
       if (changed) changed.forEach((k) => k && d.cards.add(k));
       else d.cards.add(path[0]!);
+    } else if ((t as unknown) === this.projects) {
+      if (changed) changed.forEach((k) => k && d.projects.add(k));
+      else d.projects.add(path[0]!);
     } else if ((t as unknown) === this.docs) {
       if (changed) changed.forEach((k) => k && d.docs.add(k));
       else d.docs.add(path[0]!);
@@ -135,7 +144,7 @@ export class Store {
 
   /** 只重算變動的部分；沒變的物件沿用原本的，畫面才不會跟著重畫 */
   private update(prev: Snapshot, d: Dirty): Snapshot {
-    let { cards, boards, docs, items } = prev;
+    let { cards, boards, docs, projects, items } = prev;
     if (d.cards.size) {
       cards = { ...cards };
       let renamed = false;
@@ -163,6 +172,14 @@ export class Store {
         const m = this.docs.get(id);
         if (m) docs[id] = { id, name: (m.get("title") as string | undefined) ?? "", updatedAt: (m.get("updatedAt") as number) ?? 0, page: toPage(m.get("page")), folds: (m.get("folds") as string[] | undefined) ?? [] };
         else delete docs[id];
+      }
+    }
+    if (d.projects.size) {
+      projects = { ...projects };
+      for (const id of d.projects) {
+        const m = this.projects.get(id);
+        if (m) projects[id] = { id, name: (m.get("name") as string) ?? "", order: (m.get("order") as number) ?? 0, archived: m.get("archived") === true, createdAt: (m.get("createdAt") as number) ?? 0 };
+        else delete projects[id];
       }
     }
     if (d.boards.size || d.meta.size) {
@@ -212,7 +229,7 @@ export class Store {
       const next = (ok ? { ...own, title: src.title, props: src.props } : { ...own, lost: true }) as Item;
       items = { ...items, [board]: { ...items[board], [item]: next } };
     }
-    return { cards, boards, docs, items };
+    return { cards, boards, docs, projects, items };
   }
 
   /** 記住哪些物件的內容會跟著別的東西變 */
@@ -230,6 +247,7 @@ export class Store {
 interface Dirty {
   cards: Set<string>;
   docs: Set<string>;
+  projects: Set<string>;
   /** 整個白板（含物件）要重算 */
   boards: Set<string>;
   /** 只有白板自己的欄位變了 */
@@ -238,7 +256,7 @@ interface Dirty {
   items: Map<string, Set<string>>;
 }
 
-const newDirty = (): Dirty => ({ cards: new Set(), docs: new Set(), boards: new Set(), meta: new Set(), items: new Map() });
+const newDirty = (): Dirty => ({ cards: new Set(), docs: new Set(), projects: new Set(), boards: new Set(), meta: new Set(), items: new Map() });
 
 function addTo(map: Map<string, Set<string>>, key: string, value: string) {
   const set = map.get(key);
