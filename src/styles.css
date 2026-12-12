@@ -1021,8 +1021,8 @@ body.block-dragging, body.block-dragging * { cursor: grabbing !important; -webki
 .db-list { max-height: 280px; overflow: auto; }
 .db-opt { display: flex; align-items: center; gap: 2px; padding: 0 4px; border-radius: 6px; }
 .db-opt:hover { background: var(--hover); }
-.db-opt .db-mini { opacity: 0; }
-.db-opt:hover .db-mini { opacity: 1; }
+.db-opt .db-mini { color: #c7c6c3; }
+.db-opt:hover .db-mini { color: var(--text-2); }
 .db-grip { color: var(--muted); cursor: grab; }
 .db-opt-pick { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 34px; padding: 0 4px; text-align: left; }
 .db-opt-pick .icon { color: var(--text-2); }
@@ -1444,3 +1444,17 @@ button.dp-title:hover { background: var(--hover); }
 .fmt-row:hover { background: var(--hover); }
 .fmt-row.on .db-row-label { color: var(--accent); font-weight: 600; }
 .fmt-check { display: flex; width: 16px; color: var(--accent); }
+
+/* 屬性選單的「編輯選項」（設計圖 66） */
+.opt-page { width: 280px; }
+.opt-list { max-height: 312px; overflow: auto; }
+.opt-item { display: flex; align-items: center; gap: 4px; min-height: 36px; padding: 0 4px; border-radius: 6px; }
+.opt-item:hover, .opt-item.on { background: var(--hover); }
+.opt-name { flex: 1; min-width: 0; display: flex; align-items: center; min-height: 32px; padding: 0 4px; text-align: left; }
+.opt-name:disabled { cursor: default; }
+.opt-name-input { flex: 1; min-width: 0; height: 28px; margin: 0 2px; padding: 0 8px; border-radius: 6px; background: var(--panel); box-shadow: 0 0 0 2px var(--accent); }
+.opt-count { min-width: 20px; text-align: right; font-size: 12px; color: var(--muted); }
+.opt-more { opacity: 0; }
+.opt-item:hover .opt-more, .opt-item.on .opt-more { opacity: 1; }
+.opt-pop { width: 232px; }
+.opt-pop-head { padding: 6px 10px 2px; font-size: 12px; font-weight: 600; color: var(--muted); }

@@ -303,6 +303,110 @@ export function OptionEditor({ boardId, db, prop, option, onBack }: { boardId: s
   );
 }
 
+/** 屬性選單裡的「編輯選項」（設計圖 66）：改名、拖曳排序、⋯ 換色與刪除、新增，右邊是幾張卡片用了它 */
+function OptionsPage({ boardId, db, prop, onBack }: { boardId: string; db: DatabaseItem; prop: PropDef; onBack(): void }) {
+  const app = useApp();
+  const { store } = app;
+  const ro = store.readOnly;
+  const [rename, setRename] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [more, setMore] = useState<{ id: string; at: DOMRect } | null>(null);
+  const drag = useReorder("option", (from, to) => D.updateProp(store, boardId, db.id, prop.id, { options: move(prop.options, from, to) }));
+  const patch = (id: string, v: Partial<PropOption>) => D.updateProp(store, boardId, db.id, prop.id, { options: prop.options.map((o) => (o.id === id ? { ...o, ...v } : o)) });
+  const target = prop.options.find((o) => o.id === more?.id);
+  return (
+    <div className="opt-page">
+      <Row icon="chevL" label="編輯選項" onClick={onBack} />
+      <div className="opt-list">
+        {prop.options.map((o, i) => (
+          <div key={o.id} className={`opt-item${more?.id === o.id ? " on" : ""}`} {...(ro || rename ? {} : drag(i))}>
+            {!ro && <Icon name="grip" size={14} className="db-grip" />}
+            {rename === o.id ? (
+              <LineInput
+                className="opt-name-input"
+                value={o.name}
+                onDone={(v) => {
+                  if (v !== null && v.trim() && v.trim() !== o.name) patch(o.id, { name: v.trim() });
+                  setRename(null);
+                }}
+              />
+            ) : (
+              <button className="opt-name" disabled={ro} onClick={() => setRename(o.id)}>
+                <Tag option={o} />
+              </button>
+            )}
+            <span className="opt-count">{D.usageOf(store, prop.id, o.id)}</span>
+            {!ro && (
+              <button className="db-mini opt-more" aria-label="顏色與刪除" onClick={(e) => setMore({ id: o.id, at: e.currentTarget.getBoundingClientRect() })}>
+                <Icon name="more" size={16} />
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+      {!ro && (
+        <>
+          <Sep />
+          {adding ? (
+            <NewOption
+              onAdd={(name) => D.addOption(store, boardId, db.id, prop.id, name)}
+              onDone={() => setAdding(false)}
+            />
+          ) : (
+            <Row icon="plus" label="新增選項" onClick={() => setAdding(true)} />
+          )}
+        </>
+      )}
+      {more && target && (
+        <Pop at={more.at} onClose={() => setMore(null)} className="opt-pop">
+          <div className="opt-pop-head">顏色</div>
+          <ColorGrid value={target.color} onPick={(color) => patch(target.id, { color })} />
+          <Sep />
+          <Row
+            icon="trash"
+            label="刪除選項"
+            danger
+            onClick={() => {
+              setMore(null);
+              void confirmRemoveOption(app, boardId, db, prop, target);
+            }}
+          />
+        </Pop>
+      )}
+    </div>
+  );
+}
+
+/** 新增選項的輸入框：Enter 新增後清空可以繼續打；Esc 或點外面結束（打了字的先加進去） */
+function NewOption({ onAdd, onDone }: { onAdd(name: string): void; onDone(): void }) {
+  const [v, setV] = useState("");
+  return (
+    <input
+      className="db-field"
+      autoFocus
+      value={v}
+      placeholder="選項名稱"
+      onChange={(e) => setV(e.target.value)}
+      onBlur={() => {
+        if (v.trim()) onAdd(v.trim());
+        onDone();
+      }}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+        if (e.key === "Enter") {
+          e.preventDefault();
+          if (v.trim()) onAdd(v.trim());
+          setV("");
+        } else if (e.key === "Escape") {
+          e.stopPropagation();
+          setV("");
+          onDone();
+        }
+      }}
+    />
+  );
+}
+
 /** 新增屬性：打名稱、選類型 */
 export function AddProp({ boardId, db, onDone }: { boardId: string; db: DatabaseItem; onDone(): void }) {
   const { store } = useApp();
@@ -337,6 +441,7 @@ export function PropMenu({ boardId, db: opened, prop: openedProp, onSort, onDone
   const prop = db.props.find((x) => x.id === openedProp.id) ?? openedProp;
   const [types, setTypes] = useState(false);
   const [formats, setFormats] = useState(false);
+  const [options, setOptions] = useState(false);
   const locked = D.usedByView(app.store, boardId, db.id, prop.id);
   const dated = prop.type === "date" || isAuto(prop.type);
   const change = async (t: PropType) => {
@@ -360,6 +465,8 @@ export function PropMenu({ boardId, db: opened, prop: openedProp, onSort, onDone
         ))}
       </>
     );
+  const choice = prop.type === "select" || prop.type === "multi";
+  if (options && choice) return <OptionsPage boardId={boardId} db={db} prop={prop} onBack={() => setOptions(false)} />;
   if (formats && dated) {
     // 預覽與例子用這一欄真的值（沒有就今天）；日小於等於 12 時改用 25 日，月/日/年和日/月/年才看得出差別
     const today = dayOf(Date.now());
@@ -403,6 +510,7 @@ export function PropMenu({ boardId, db: opened, prop: openedProp, onSort, onDone
         }}
       />
       <Row icon={TYPE_ICONS[prop.type]} label="換類型" note={TYPE_NAMES[prop.type]} disabled={locked} onClick={() => setTypes(true)} />
+      {choice && <Row icon="list" label="編輯選項" note={`${prop.options.length} 個`} onClick={() => setOptions(true)} />}
       {dated && <Row icon="calendar" label="日期格式" note={FORMAT_NAMES[prop.dateFormat ?? "short"]} onClick={() => setFormats(true)} />}
       {onSort && prop.type !== "multi" && (
         <>
