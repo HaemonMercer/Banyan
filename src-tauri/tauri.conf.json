@@ -17,7 +17,7 @@
         "height": 800,
         "minWidth": 480,
         "minHeight": 480,
-        "fullscreen": true,
+        "center": true,
         "dragDropEnabled": false
       }
     ],
