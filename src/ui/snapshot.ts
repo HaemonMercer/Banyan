@@ -151,6 +151,18 @@ function cleanClone(el: HTMLElement): HTMLElement {
       for (const k of c.children) (k as HTMLElement).style.translate = `${-o.scrollLeft}px ${-o.scrollTop}px`;
     }
     if (o instanceof HTMLInputElement || o instanceof HTMLTextAreaElement) c.setAttribute("value", o.value);
+    // 媒體庫的圖片是 blob: 網址，包進 SVG 之後讀不到：換成 data: 網址（縮圖就夠清楚的用縮圖）
+    if (o instanceof HTMLImageElement && o.src.startsWith("blob:") && o.complete && o.naturalWidth) {
+      try {
+        const k = document.createElement("canvas");
+        k.width = o.naturalWidth;
+        k.height = o.naturalHeight;
+        k.getContext("2d")!.drawImage(o, 0, 0);
+        (c as HTMLImageElement).src = k.toDataURL(o.naturalWidth * o.naturalHeight > 4_000_000 ? "image/jpeg" : "image/png", 0.92);
+      } catch {
+        // 讀不到就照灰框畫
+      }
+    }
     if (o instanceof HTMLCanvasElement) {
       const img = document.createElement("img");
       img.src = o.toDataURL();

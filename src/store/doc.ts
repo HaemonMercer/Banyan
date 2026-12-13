@@ -5,6 +5,8 @@
 //
 //   projects: Y.Map<projectId, Y.Map{ name, order, archived, createdAt }>（資料庫的專案；資料庫物件的 project 是專案 id）
 //
+//   media  : Y.Map<mediaId, Y.Map{ name, mime, size, w, h, createdAt, createdBy }>（媒體庫；id 是內容的 SHA-256，檔案另外存）
+//
 //   docs   : Y.Map<docId, Y.Map{ title, body: Y.XmlFragment, page, createdAt, updatedAt }>（文件組件的內容，見 docs.ts）
 //
 // 白板組成一棵樹：parent 是上層白板的 id（最上層是 null），order 是同一層裡的順序。
@@ -20,9 +22,9 @@
 // 同一個欄位同時被改，以最後寫入的為準。
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
-import { cardOutline, fragmentText, linkIds } from "../editor/markdown";
+import { cardOutline, fragmentText, linkIds, mediaIds } from "../editor/markdown";
 import { toPage } from "./paper";
-import type { Board, Card, DbView, Doc, Item, Project, PropDef, PropValue } from "./model";
+import type { Board, Card, DbView, Doc, Item, Media, Project, PropDef, PropValue } from "./model";
 
 export const LOCAL = "local";
 /** 不進復原紀錄的修改（資料搬移、更新修改時間） */
@@ -36,6 +38,7 @@ export interface Snapshot {
   boards: Record<string, Board>;
   docs: Record<string, Doc>;
   projects: Record<string, Project>;
+  media: Record<string, Media>;
   /** boardId → itemId → 物件 */
   items: Record<string, Record<string, Item>>;
 }
@@ -50,12 +53,15 @@ export class Store {
   readonly boards: Y.Map<Y.Map<unknown>>;
   readonly docs: Y.Map<Y.Map<unknown>>;
   readonly projects: Y.Map<Y.Map<unknown>>;
+  readonly media: Y.Map<Y.Map<unknown>>;
   readonly undo: Y.UndoManager;
   private snap: Snapshot | null = null;
   /** 上次算完快照之後變動的地方 */
   private dirty = newDirty();
   /** 內容裡有 @ 連結的卡片與文字物件：別張卡片改名時要跟著重算 */
   private linkedCards = new Set<string>();
+  /** 內文有圖片的卡片：圖片改名或刪除時要重算摘要 */
+  private imageCards = new Set<string>();
   private linkedTexts = new Map<string, { board: string; item: string }>();
   /** 連結的資料庫：名稱和屬性跟著來源 */
   private linkedDbs = new Map<string, { board: string; item: string }>();
@@ -67,7 +73,8 @@ export class Store {
     this.boards = doc.getMap("boards");
     this.docs = doc.getMap("docs");
     this.projects = doc.getMap("projects");
-    this.undo = new Y.UndoManager([this.cards, this.boards, this.docs, this.projects], {
+    this.media = doc.getMap("media");
+    this.undo = new Y.UndoManager([this.cards, this.boards, this.docs, this.projects, this.media], {
       // 編輯器打的字由編輯器自己復原；只有表格的格子也記在這裡，因為換一格編輯器就換一個
       trackedOrigins: new Set<unknown>([LOCAL, ySyncPluginKey]),
       captureTransaction: (tx) => tx.origin !== ySyncPluginKey || [...tx.changed.keys()].some((t) => inTable(t as Y.AbstractType<unknown>)),
@@ -87,15 +94,16 @@ export class Store {
 
   getSnapshot = (): Snapshot => {
     if (!this.snap) {
-      this.snap = { cards: {}, boards: {}, docs: {}, projects: {}, items: {} };
+      this.snap = { cards: {}, boards: {}, docs: {}, projects: {}, media: {}, items: {} };
       this.dirty = newDirty();
       this.cards.forEach((_, id) => this.dirty.cards.add(id));
       this.boards.forEach((_, id) => this.dirty.boards.add(id));
       this.docs.forEach((_, id) => this.dirty.docs.add(id));
       this.projects.forEach((_, id) => this.dirty.projects.add(id));
+      this.media.forEach((_, id) => this.dirty.media.add(id));
     }
     const d = this.dirty;
-    if (d.cards.size || d.docs.size || d.projects.size || d.boards.size || d.meta.size || d.items.size) {
+    if (d.cards.size || d.docs.size || d.projects.size || d.media.size || d.boards.size || d.meta.size || d.items.size) {
       this.dirty = newDirty();
       this.snap = this.update(this.snap, d);
     }
@@ -127,6 +135,9 @@ export class Store {
     } else if ((t as unknown) === this.projects) {
       if (changed) changed.forEach((k) => k && d.projects.add(k));
       else d.projects.add(path[0]!);
+    } else if ((t as unknown) === this.media) {
+      if (changed) changed.forEach((k) => k && d.media.add(k));
+      else d.media.add(path[0]!);
     } else if ((t as unknown) === this.docs) {
       if (changed) changed.forEach((k) => k && d.docs.add(k));
       else d.docs.add(path[0]!);
@@ -144,7 +155,17 @@ export class Store {
 
   /** 只重算變動的部分；沒變的物件沿用原本的，畫面才不會跟著重畫 */
   private update(prev: Snapshot, d: Dirty): Snapshot {
-    let { cards, boards, docs, projects, items } = prev;
+    let { cards, boards, docs, projects, media, items } = prev;
+    if (d.media.size) {
+      media = { ...media };
+      for (const id of d.media) {
+        const m = this.media.get(id);
+        if (m) media[id] = mediaOf(m, id);
+        else delete media[id];
+      }
+      // 卡片摘要裡的圖片名字跟著改：只重算內文有圖片的卡片
+      for (const id of this.imageCards) d.cards.add(id);
+    }
     if (d.cards.size) {
       cards = { ...cards };
       let renamed = false;
@@ -156,6 +177,8 @@ export class Store {
         const body = m?.get("body");
         if (body instanceof Y.XmlFragment && linkIds(body).length) this.linkedCards.add(id);
         else this.linkedCards.delete(id);
+        if (body instanceof Y.XmlFragment && mediaIds(body).length) this.imageCards.add(id);
+        else this.imageCards.delete(id);
         renamed ||= !was || !m || was.name !== cards[id].name;
       }
       if (renamed) {
@@ -229,7 +252,7 @@ export class Store {
       const next = (ok ? { ...own, title: src.title, props: src.props } : { ...own, lost: true }) as Item;
       items = { ...items, [board]: { ...items[board], [item]: next } };
     }
-    return { cards, boards, docs, projects, items };
+    return { cards, boards, docs, projects, media, items };
   }
 
   /** 記住哪些物件的內容會跟著別的東西變 */
@@ -248,6 +271,7 @@ interface Dirty {
   cards: Set<string>;
   docs: Set<string>;
   projects: Set<string>;
+  media: Set<string>;
   /** 整個白板（含物件）要重算 */
   boards: Set<string>;
   /** 只有白板自己的欄位變了 */
@@ -256,7 +280,7 @@ interface Dirty {
   items: Map<string, Set<string>>;
 }
 
-const newDirty = (): Dirty => ({ cards: new Set(), docs: new Set(), projects: new Set(), boards: new Set(), meta: new Set(), items: new Map() });
+const newDirty = (): Dirty => ({ cards: new Set(), docs: new Set(), projects: new Set(), media: new Set(), boards: new Set(), meta: new Set(), items: new Map() });
 
 function addTo(map: Map<string, Set<string>>, key: string, value: string) {
   const set = map.get(key);
@@ -273,6 +297,11 @@ function cardOf(m: Y.Map<unknown>, id: string): Card {
     updatedAt: (m.get("updatedAt") as number) ?? 0,
     props: propsOf(m),
   };
+}
+
+function mediaOf(m: Y.Map<unknown>, id: string): Media {
+  const num = (k: string) => (m.get(k) as number | undefined) ?? 0;
+  return { id, name: (m.get("name") as string) ?? "", mime: (m.get("mime") as string) ?? "", size: num("size"), w: num("w"), h: num("h"), createdAt: num("createdAt"), createdBy: (m.get("createdBy") as string) ?? "" };
 }
 
 function boardOf(m: Y.Map<unknown>, id: string): Board {

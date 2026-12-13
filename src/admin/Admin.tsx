@@ -158,6 +158,19 @@ function MonitorPage({ offline, setOffline, failed }: { offline: boolean; setOff
     }
   };
 
+  /** 改工作區的圖片空間；成功就更新表格和紀錄 */
+  const quota = async (ws: string, gb: number | null) => {
+    try {
+      const r = await adminCall<{ mediaQuota: number; mediaDefault: boolean }>("PUT", `workspaces/${ws}/media-quota`, { gb });
+      setData((d) => d && { ...d, overview: { ...d.overview, workspaces: d.overview.workspaces.map((w) => (w.id === ws ? { ...w, ...r } : w)) } });
+      setEvents(await adminCall<EventPage>("GET", `events?limit=${limit}${problems ? "&problems=1" : ""}`));
+      return true;
+    } catch (e) {
+      failed(e);
+      return false;
+    }
+  };
+
   if (!data) return offline ? <div className="admin-page"><h1>連不上伺服器</h1></div> : null;
   return (
     <Monitor
@@ -172,6 +185,7 @@ function MonitorPage({ offline, setOffline, failed }: { offline: boolean; setOff
       onProblemsOnly={(v) => (setProblems(v), setLimit(20))}
       onMore={() => setLimit(limit + 20)}
       onBackup={backup}
+      onQuota={quota}
     />
   );
 }

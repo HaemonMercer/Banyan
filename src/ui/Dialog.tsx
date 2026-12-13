@@ -1,8 +1,15 @@
 // 確認對話框（設計圖 13）。
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ConfirmOpts } from "./app-state";
 
-export function ConfirmDialog({ opts, onClose }: { opts: ConfirmOpts; onClose(ok: boolean): void }) {
+export function ConfirmDialog({ opts, onClose: close }: { opts: ConfirmOpts; onClose(ok: boolean): void }) {
+  const [quiet, setQuiet] = useState(false);
+  const quietRef = useRef(quiet);
+  quietRef.current = quiet;
+  const onClose = (ok: boolean) => {
+    if (ok && quietRef.current) opts.dontAsk?.();
+    close(ok);
+  };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (opts.must) return;
@@ -20,6 +27,12 @@ export function ConfirmDialog({ opts, onClose }: { opts: ConfirmOpts; onClose(ok
         {opts.detail && <div className="dialog-detail">{opts.detail}</div>}
         {opts.note && <div className="dialog-note">{opts.note}</div>}
         <div className="dialog-actions">
+          {opts.dontAsk && (
+            <label className="dialog-quiet">
+              <input type="checkbox" checked={quiet} onChange={(e) => setQuiet(e.target.checked)} />
+              不再詢問
+            </label>
+          )}
           <button className="btn" onClick={() => onClose(false)}>
             {opts.cancelLabel ?? "取消"}
           </button>

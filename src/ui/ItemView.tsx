@@ -10,6 +10,7 @@ import { DatabaseView } from "./database/DatabaseView";
 import { Icon, type IconName } from "./Icon";
 import { Tip } from "./Menu";
 import { TableView } from "./TableView";
+import { MediaImage, openLightbox } from "../media/MediaImage";
 
 export type Corner = "nw" | "ne" | "sw" | "se";
 
@@ -138,6 +139,8 @@ export const ItemView = memo(function ItemView(p: Props) {
       onDoubleClick={(e) => {
         e.stopPropagation();
         if (p.editing) return;
+        // 圖片：全螢幕看大圖
+        if (item.type === "image") return openLightbox(item.media);
         if (item.type === "doc" && p.onDocDouble(e, item.id)) return;
         // 檢視者：雙擊卡片打開來看
         if (store.readOnly) return item.type === "card" ? openFocus(item.cardId) : undefined;
@@ -282,6 +285,9 @@ function Body(p: Props & { caretAt: CaretAt | null }) {
   }
 
   if (item.type === "database") return <DatabaseView item={item} lod={p.lod} editing={p.editing} onEdit={(v) => p.setEditing(v ? item.id : null)} />;
+
+  // 縮小時用縮圖
+  if (item.type === "image") return <MediaImage id={item.media} thumb={p.lod || p.rect.w * p.rect.h < 200 * 200} badge fit="fill" className="image-body" />;
 
   return <BoardEntry boardId={item.boardId} lod={p.lod} onOpen={() => openBoard(item.boardId)} />;
 }

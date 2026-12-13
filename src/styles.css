@@ -412,6 +412,8 @@ input, textarea { font: inherit; color: inherit; }
 .dialog-note { margin-top: 12px; color: var(--muted); font-size: 13px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; }
 .dialog-actions .btn { min-width: 0; height: 34px; }
+.dialog-quiet { display: flex; align-items: center; gap: 8px; margin-right: auto; font-size: 14px; color: var(--text); cursor: pointer; }
+.dialog-quiet input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
 .btn.danger { background: var(--danger); color: #fff; box-shadow: none; }
 .btn.danger:hover { background: #bf3f3a; }
 .btn.small { height: 30px; padding: 0 12px; min-width: 0; font-size: 14px; }
@@ -1322,6 +1324,10 @@ button.member-role:hover { background: var(--hover); }
 .set-field input:read-only { color: var(--text-2); background: var(--sidebar); }
 .set-card > .field:first-of-type { margin-top: 0; }
 .set-actions { display: flex; gap: 8px; }
+.set-pref { display: flex; align-items: center; gap: 16px; }
+.set-pref > span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.set-pref b { font-weight: 500; }
+.set-pref small { color: var(--muted); font-size: 13px; }
 .set-ws { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: 24px; max-width: 1040px; align-items: start; }
 .set-ws > .set-panel { margin-top: 52px; min-width: 0; }
 .set-head { display: flex; align-items: center; justify-content: space-between; min-height: 36px; margin-bottom: 16px; }
@@ -1604,3 +1610,123 @@ button.db-rel:hover { background: rgba(55, 53, 47, 0.12); }
 .send-mark { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); }
 .send-mark .icon { color: #fff; }
 .send-count { position: absolute; top: -10px; right: -10px; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: #37352f; color: #fff; font-size: 12px; font-weight: 700; display: grid; place-items: center; }
+
+/* ---------- 媒體庫與圖片（設計圖 78–78e） ---------- */
+.media-img { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; overflow: hidden; background: var(--sidebar); }
+.media-img > img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.media-empty { flex-direction: column; gap: 6px; color: var(--muted); font-size: 12px; text-align: center; padding: 8px; box-shadow: inset 0 0 0 1px var(--line); }
+.media-spin { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--line-strong); border-top-color: var(--accent); animation: toast-spin 0.8s linear infinite; }
+.media-spin.small { width: 12px; height: 12px; border-width: 1.6px; border-color: rgba(255, 255, 255, 0.4); border-top-color: #fff; }
+.media-badge { position: absolute; right: 6px; bottom: 6px; display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; background: rgba(15, 15, 15, 0.55); color: #fff; font-size: 12px; font-weight: 700; }
+.media-badge.failed { background: var(--danger); cursor: help; }
+.paste-catcher { position: absolute; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+
+/* 白板上的圖片物件 */
+.item-image { overflow: hidden; border-radius: var(--radius-xs); }
+.item-image .image-body { background: transparent; }
+.item-image .image-body.media-empty { background: var(--sidebar); }
+
+/* 全螢幕看大圖 */
+.lightbox { position: fixed; inset: 0; z-index: 400; background: rgba(15, 15, 15, 0.88); display: flex; align-items: center; justify-content: center; padding: 56px 56px 64px; }
+.lightbox .lightbox-img { background: transparent; width: 100%; height: 100%; pointer-events: none; }
+.lightbox .lightbox-img.media-empty { color: rgba(255, 255, 255, 0.6); box-shadow: none; }
+.lightbox-close { position: absolute; top: 14px; right: 14px; color: #fff; }
+.lightbox-close:hover { background: rgba(255, 255, 255, 0.12); }
+.lightbox-info { position: absolute; left: 20px; bottom: 18px; color: #fff; font-size: 14px; display: flex; gap: 10px; }
+.lightbox-info span { color: rgba(255, 255, 255, 0.6); }
+
+/* 媒體庫頁 */
+.media-page { display: flex; padding: 0; }
+.media-main { flex: 1; min-width: 0; overflow: auto; }
+.media-page.drop-over .media-main { box-shadow: inset 0 0 0 2px var(--accent); background: var(--accent-soft); }
+.media-count { color: var(--muted); font-size: 13px; margin: 6px 0 10px; }
+.mgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 18px 16px; padding-bottom: 40px; }
+.mgrid-cell { min-width: 0; cursor: pointer; }
+.mgrid-pic { position: relative; aspect-ratio: 4 / 3; border-radius: var(--radius-sm); overflow: hidden; }
+.mgrid-pic .media-img > img { object-fit: cover; }
+.mgrid-cell:hover .mgrid-pic { box-shadow: 0 0 0 1px var(--line-strong); }
+.mgrid-cell.on .mgrid-pic { box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px var(--accent-soft); }
+.mgrid-name { margin-top: 8px; font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mgrid-meta { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gif-tag { position: absolute; left: 6px; bottom: 6px; padding: 0 5px; border-radius: var(--radius-xs); background: rgba(15, 15, 15, 0.55); color: #fff; font-size: 11px; font-weight: 600; line-height: 18px; }
+.cell-more { position: absolute; top: 6px; right: 6px; opacity: 0; background: rgba(255, 255, 255, 0.92); border-radius: var(--radius-xs); }
+.mgrid-cell:hover .cell-more, .cell-more[aria-expanded="true"] { opacity: 1; }
+.mtable .ctable-head, .mtable .ctable-row { grid-template-columns: 40px minmax(0, 2fr) 90px 100px 72px minmax(0, 1.4fr) 110px 28px; }
+.media-page.with-panel .mtable .ctable-head, .media-page.with-panel .mtable .ctable-row { grid-template-columns: 40px minmax(0, 1fr) 72px 110px 28px; }
+.mtable-pic { width: 32px; height: 32px; border-radius: var(--radius-xs); overflow: hidden; }
+.mtable-pic .media-img > img { object-fit: cover; }
+.mtable-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-count { font-weight: 600; }
+.pick-delete { color: var(--danger); }
+.media-filter button { display: flex; align-items: center; gap: 8px; }
+.media-filter button .icon:last-child { margin-left: auto; }
+
+/* 媒體面板（設計圖 78b） */
+.media-panel { position: relative; width: 340px; flex: none; border-left: 1px solid var(--line); background: var(--panel); overflow: auto; padding: 48px 20px 24px; }
+.media-panel-tools { position: absolute; top: 8px; right: 8px; display: flex; gap: 2px; }
+.media-panel-pic { height: 220px; border-radius: var(--radius-sm); overflow: hidden; cursor: zoom-in; }
+.media-panel-name { margin: 14px 0 10px; font-size: 17px; font-weight: 600; line-height: 1.4; word-break: break-word; cursor: text; border-radius: var(--radius-xs); }
+.media-panel-name:hover { background: var(--hover); }
+input.media-panel-name { width: 100%; border: 0; outline: none; padding: 0 4px; margin-left: -4px; box-shadow: 0 0 0 1px var(--accent); background: transparent; font: inherit; font-size: 17px; font-weight: 600; }
+.media-panel-info { display: grid; grid-template-columns: 56px 1fr; gap: 8px 12px; margin: 0; font-size: 13px; }
+.media-panel-info dt { color: var(--muted); }
+.media-panel-info dd { margin: 0; color: var(--text-2); }
+.media-panel-sep { height: 1px; background: var(--line); margin: 16px 0; }
+.media-panel-label { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+.media-panel-label span { margin-left: 4px; }
+.media-uses { list-style: none; margin: 0; padding: 0; }
+.media-uses li { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px; border-radius: var(--radius-sm); cursor: pointer; font-size: 14px; }
+.media-uses li:hover { background: var(--hover); }
+.media-uses li .icon { color: var(--muted); flex: none; }
+.media-uses .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.media-uses .kind { font-size: 12px; color: var(--muted); }
+.media-unused { margin: 4px 0; }
+.media-panel-actions { display: flex; align-items: center; gap: 8px; }
+.btn-link { font-size: 14px; color: var(--text-2); }
+.btn-link.danger { color: var(--danger); }
+.btn-link:hover { text-decoration: underline; }
+
+/* 白板右欄的分頁與「媒體」 */
+.lib-tabs { display: flex; gap: 2px; }
+.lib-tab { height: 28px; padding: 0 10px; border-radius: var(--radius-sm); color: var(--muted); font-weight: 600; }
+.lib-tab:hover { color: var(--text); background: var(--hover); }
+.lib-tab.on { color: var(--text); background: var(--active); }
+.media-col { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.lib-search { flex: none; display: flex; align-items: center; gap: 6px; height: 30px; margin: 10px 12px 0; padding: 0 8px; color: var(--muted); border-radius: var(--radius-sm); box-shadow: 0 0 0 1px var(--line-strong); }
+.lib-search input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font-size: 14px; }
+.media-col-grid { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: max-content; gap: 10px; padding: 12px 12px 24px; }
+.media-col-cell { position: relative; aspect-ratio: 4 / 3; border-radius: var(--radius-sm); overflow: hidden; cursor: grab; }
+.media-col-cell .media-img > img { object-fit: cover; }
+.media-col-cell:hover { box-shadow: 0 0 0 1px var(--line-strong); }
+.media-col-cell .on-board { position: absolute; top: 6px; right: 6px; display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: #fff; }
+.lib-empty { padding: 40px 12px; text-align: center; color: var(--muted); font-size: 14px; }
+
+/* 卡片內文的圖片區塊（設計圖 78d） */
+.md figure.image-block, .md figure[data-media] { position: relative; display: flex; justify-content: center; margin: 8px 0; }
+/* 預設寬度：原本的寬度，但不超過內文寬度 */
+.image-frame { position: relative; max-width: 100%; width: min(100%, var(--nat, 100%)); height: auto; border-radius: var(--radius-xs); }
+.image-frame > img { height: auto; }
+.image-inner { position: absolute; inset: 0; border-radius: inherit; }
+.image-frame.media-empty, .image-frame:has(> .image-inner.media-empty) { min-height: 120px; }
+.image-frame.media-empty { aspect-ratio: auto !important; }
+.image-block.selected .image-frame { outline: 2px solid var(--accent); box-shadow: 0 0 0 6px var(--accent-soft); }
+.image-handle { position: absolute; top: 50%; width: 6px; height: 40px; margin-top: -20px; border-radius: 3px; background: #fff; box-shadow: 0 0 0 1px var(--line-strong), 0 1px 3px rgba(15, 15, 15, 0.15); cursor: ew-resize; opacity: 0; z-index: 1; }
+.image-handle-left { left: 6px; }
+.image-handle-right { right: 6px; }
+.image-block:hover .image-handle, .image-block.selected .image-handle { opacity: 1; }
+.image-tools { position: absolute; top: 6px; right: 6px; display: none; gap: 2px; padding: 2px; border-radius: var(--radius-sm); background: rgba(255, 255, 255, 0.95); box-shadow: var(--shadow-float); }
+.image-block:hover .image-tools, .image-block.selected .image-tools { display: flex; }
+.image-tools button { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: var(--radius-xs); color: var(--text-2); }
+.image-tools button:hover { background: var(--hover); color: var(--text); }
+.md.view figure[data-media] .image-tools { display: none; }
+
+/* 斜線命令「圖片」的選圖片視窗 */
+.media-picker { position: fixed; z-index: 300; width: 380px; padding: 10px; background: var(--panel); border-radius: var(--radius-md); box-shadow: var(--shadow-float); }
+.media-picker-head { display: flex; align-items: center; gap: 8px; }
+.media-picker-head .view-search { width: auto; }
+.media-picker-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; max-height: 260px; overflow: auto; margin-top: 10px; padding: 2px; }
+.picker-cell { aspect-ratio: 1; border-radius: var(--radius-xs); overflow: hidden; padding: 0; }
+.picker-cell .media-img > img { object-fit: cover; }
+.picker-cell.on { box-shadow: 0 0 0 2px var(--accent); }
+/* 小圖不放大 */
+.lightbox .lightbox-img > img { width: auto; height: auto; max-width: 100%; max-height: 100%; }

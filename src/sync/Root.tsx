@@ -13,6 +13,7 @@ import {
   anyLocal, ApiError, archiveLocal, call, createRemote, currentWs, DEFAULT_LOCAL, DELETED_LOCALS, deletedLocals, deleteLocal, forget, hasUnsynced, hostedStatus, isDesktop, lastLogin, lastWs, LOCAL_KEYS, locals, nextWs, otherWs, purgeLocals, refresh, rememberWs, remotes, servers, setCurrent, setUnsynced, signedIn, signOut, undeleteLocal,
   type Account, type LocalWs, type RemoteWs, type ServerInfo, type Ws, type WsInfo,
 } from "./server";
+import { MediaHub, mediaHub, setMediaHub } from "../media/hub";
 import { emptyState, openWorkspace, saveAsLocal, viewOnly, type Opened, type Sync, type SyncEvent } from "./session";
 import { Settings, type SettingsTab } from "./Settings";
 import { WorkspaceMenu } from "./WorkspaceMenu";
@@ -63,11 +64,14 @@ export function Root() {
   const open = useCallback((ws: Ws): Promise<unknown> => {
     const run = async () => {
       await cur.current?.close();
+      mediaHub()?.close();
+      setMediaHub(null);
       cur.current = null;
       setOpened(null);
       setReady(false);
       const o = await openWorkspace(ws);
       cur.current = o;
+      setMediaHub(new MediaHub(o.store, o.ws, o.sync));
       setCurrent(ws);
       if (o.sync) o.sync.onEvent = (e) => void onEventRef.current(e, o);
       if (o.noCopy) say("這台裝置沒有離線副本");

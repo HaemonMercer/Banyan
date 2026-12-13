@@ -6,12 +6,15 @@ import { CardPanel } from "./CardPanel";
 import { CardLibrary } from "./CardsPage";
 import { Icon } from "./Icon";
 import { Tip } from "./Menu";
+import { MediaColumn } from "../media/MediaColumn";
 
 export function LibraryColumn({ away }: { away: boolean }) {
   const { store, openCard, libOpen, setLibOpen, layout } = useApp();
   const snap = useSnapshot(store);
   // 放在這裡，打開卡片再回來時搜尋字還在
   const [query, setQuery] = useState("");
+  // 右欄的分頁：卡片｜媒體（設計圖 78b）
+  const [tab, setTab] = useState<"cards" | "media">("cards");
   const card = openCard && snap.cards[openCard] ? openCard : null;
   const open = !!card || libOpen;
   const over = layout === "narrow";
@@ -43,10 +46,16 @@ export function LibraryColumn({ away }: { away: boolean }) {
                     <Icon name="dblR" size={16} />
                   </button>
                 </Tip>
-                <Icon name="cards" />
-                <span className="lib-title">卡片庫</span>
+                <span className="lib-tabs">
+                  <button className={`lib-tab${tab === "cards" ? " on" : ""}`} onClick={() => setTab("cards")}>
+                    卡片
+                  </button>
+                  <button className={`lib-tab${tab === "media" ? " on" : ""}`} onClick={() => setTab("media")}>
+                    媒體
+                  </button>
+                </span>
               </div>
-              <CardLibrary column query={query} setQuery={setQuery} />
+              {tab === "cards" ? <CardLibrary column query={query} setQuery={setQuery} /> : <MediaColumn />}
             </>
           )}
         </div>

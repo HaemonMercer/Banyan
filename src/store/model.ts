@@ -318,7 +318,28 @@ export interface EdgeItem {
   color: Color;
 }
 
-export type BoxItem = CardItem | TextItem | SectionItem | NodeItem | BoardItem | DatabaseItem | TableItem | DocItem;
+/** 白板上的圖片：引用媒體庫的一份媒體（spec「媒體庫（Drawer）與貼上圖片」） */
+export interface ImageItem extends Box {
+  type: "image";
+  /** 媒體 id（內容的 SHA-256） */
+  media: string;
+}
+
+/** 媒體庫裡的一份媒體；檔案本身另外存（media/files.ts） */
+export interface Media {
+  id: string;
+  name: string;
+  mime: string;
+  /** 位元組 */
+  size: number;
+  w: number;
+  h: number;
+  createdAt: number;
+  /** 加入的人（伺服器的使用者 id）；本機工作區是空字串 */
+  createdBy: string;
+}
+
+export type BoxItem = ImageItem | CardItem | TextItem | SectionItem | NodeItem | BoardItem | DatabaseItem | TableItem | DocItem;
 export type Item = BoxItem | EdgeItem;
 
 export const isBox = (i: Item): i is BoxItem => i.type !== "edge";

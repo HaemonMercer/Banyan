@@ -5,12 +5,13 @@ import type { Store, Snapshot } from "../store/doc";
 import type { DatabaseItem, DbRef, Rect } from "../store/model";
 import { filledCount, linksTo } from "../store/dbActions";
 import { wordCount } from "../store/docs";
+import { descendantsOf } from "../store/actions";
 import type { Layout } from "./layout";
 
 export type Tool = "select" | "card" | "text" | "section" | "node" | "table" | "database" | "doc" | "board";
 
 /** 主區域的頁面：白板頁、卡片庫頁、資料庫頁、行事曆頁、或某個白板 */
-export type Page = { kind: "boards" } | { kind: "cards" } | { kind: "databases"; db?: string } | { kind: "calendar" } | { kind: "board"; id: string };
+export type Page = { kind: "boards" } | { kind: "cards" } | { kind: "media"; media?: string } | { kind: "databases"; db?: string } | { kind: "calendar" } | { kind: "board"; id: string };
 
 export type PageKind = Exclude<Page["kind"], "board">;
 
@@ -31,6 +32,8 @@ export interface ConfirmOpts {
   /** 一定要選一個，不能按 Esc 或點外面關掉 */
   must?: boolean;
   danger?: boolean;
+  /** 有給就在左下角顯示「不再詢問」；勾了再按確認時呼叫 */
+  dontAsk?: () => void;
 }
 
 export interface CanvasApi {
@@ -82,6 +85,8 @@ export interface AppState {
   openPage(kind: PageKind): void;
   /** 在資料庫頁看這個資料庫；null 是回到清單 */
   showDatabase(dbId: string | null): void;
+  /** 在媒體庫頁看這份媒體（打開媒體面板）；null 是只打開媒體庫 */
+  showMedia(id: string | null): void;
   /** 跳到別人所在的頁面與位置 */
   jumpTo(to: { kind: "board"; id: string; at?: { x: number; y: number } } | { kind: PageKind }): void;
   selection: Set<string>;
@@ -127,6 +132,9 @@ export function useSnapshot(store: Store): Snapshot {
   return useSyncExternalStore(store.subscribe, store.getSnapshot);
 }
 
+/** 永久刪除卡片前先詢問（spec「不再詢問」）；存在這台裝置 */
+export const ASK_DELETE_CARD = "banyan.askDeleteCard";
+
 /** 存在這台裝置的設定（不同步） */
 export function loadLocal<T>(key: string, fallback: T): T {
   try {
@@ -152,6 +160,23 @@ export function formatTime(t: number): string {
   if (t >= today.getTime() - day) return "昨天";
   if (d.getFullYear() !== today.getFullYear()) return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
   return `${d.getMonth() + 1}月${d.getDate()}日`;
+}
+
+/** 在畫布上一次刪除好幾個子白板前的確認（spec「刪除子白板」） */
+export async function confirmDeleteBoards(app: Pick<AppState, "store" | "confirm">, ids: string[]) {
+  const { store } = app;
+  const under = (id: string) => descendantsOf(store, id).filter((d) => !ids.includes(d));
+  if (ids.length === 1) return confirmDeleteBoard(app, ids[0], under(ids[0]));
+  const name = (b: string) => (store.boards.get(b)?.get("title") as string) || "未命名白板";
+  const below = [...new Set(ids.flatMap(under))];
+  return app.confirm({
+    title: `刪除 ${ids.length} 個白板？`,
+    body: below.length ? `${ids.map(name).join("、")}，以及 ${below.length} 個下層白板：` : ids.map(name).join("、"),
+    detail: below.length ? below.map(name).join("、") : undefined,
+    note: "白板上的卡片會留在卡片庫，其他東西一起刪除。刪除後可以用 ⌘Z 復原。",
+    confirmLabel: "刪除全部",
+    danger: true,
+  });
 }
 
 /** 刪除白板前的確認：列出會一起刪除的下層白板 */

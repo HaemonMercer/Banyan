@@ -5,6 +5,7 @@ import { hashToken, newToken } from "./auth.ts";
 import type { Backups } from "./backup.ts";
 import { ROLES, tx, type Role, type User } from "./db.ts";
 import type { Docs } from "./docs.ts";
+import type { MediaFiles } from "./media.ts";
 import { memoryLimit, type Monitor } from "./monitor.ts";
 import type { Sync } from "./sync.ts";
 
@@ -18,6 +19,7 @@ export interface AdminOpts {
   sync: Sync;
   backups: Backups;
   monitor: Monitor;
+  media: MediaFiles;
   roleOf(ws: string, user: string): Role | undefined;
   keepOwner(ws: string, user: string): void;
   addMember(ws: string, user: string, role: Role): void;
@@ -30,7 +32,7 @@ export interface AdminOpts {
 /** 新用戶設定密碼的連結多久有效 */
 const LINK_MS = 7 * 86400_000;
 
-export function adminRoutes({ on, Fail, db, docs, sync, backups, monitor, roleOf, keepOwner, addMember, addUser, person, publicUrl }: AdminOpts) {
+export function adminRoutes({ on, Fail, db, docs, sync, backups, monitor, media, roleOf, keepOwner, addMember, addUser, person, publicUrl }: AdminOpts) {
   on("GET /api/admin/overview", () => {
     const online = sync.online();
     const rows = db
@@ -47,6 +49,10 @@ export function adminRoutes({ on, Fail, db, docs, sync, backups, monitor, roleOf
         online: new Set(online.filter((c) => c.ws === w.id).map((c) => c.user)).size,
         size: docs.size(w.id),
         edited: monitor.editedAt(w.id) || Math.max(w.saved ?? 0, w.created),
+        mediaUsed: media.used(w.id),
+        mediaQuota: media.quotaOf(w.id),
+        /** 用的是伺服器的預設上限 */
+        mediaDefault: !hasOwnQuota(w.id),
       }))
       .sort((a, b) => b.size - a.size);
     const last = monitor.latest();
@@ -65,6 +71,7 @@ export function adminRoutes({ on, Fail, db, docs, sync, backups, monitor, roleOf
       memory: process.memoryUsage.rss(),
       memoryLimit: memoryLimit(),
       workspaces,
+      mediaQuota: media.quota,
       problems: monitor.problems({ lastBackup, since: rows.length ? Math.min(...rows.map((w) => w.created)) : 0, workspaces, disk }),
     };
   });
@@ -73,6 +80,19 @@ export function adminRoutes({ on, Fail, db, docs, sync, backups, monitor, roleOf
   on("POST /api/admin/backup", () => {
     if (!backups.tryRun(true)) throw new Fail(500, "backup", "備份失敗");
     return { last: backups.last() };
+  });
+
+  // ---------- 工作區的圖片空間（spec「控制臺：工作區的圖片空間」） ----------
+  const hasOwnQuota = (ws: string) => (db.prepare("SELECT media_quota q FROM workspaces WHERE id = ?").get(ws) as { q: number | null } | undefined)?.q != null;
+  on("PUT /api/admin/workspaces/:id/media-quota", (r) => {
+    const ws = db.prepare("SELECT id, name FROM workspaces WHERE id = ? AND deleted_at IS NULL").get(r.params[0]) as { id: string; name: string } | undefined;
+    if (!ws) throw new Fail(404, "not_found", "找不到這個工作區");
+    const gb = r.body.gb;
+    if (gb !== null && (typeof gb !== "number" || !Number.isFinite(gb) || gb < 0.1 || gb > 10000)) throw new Fail(400, "invalid", "上限要在 0.1 到 10000 GB 之間");
+    const bytes = gb === null ? null : Math.round(gb * 1024 ** 3);
+    media.setQuota(ws.id, bytes);
+    note(gb === null ? `${ws.name}的圖片空間改回預設（${gbText(media.quota)}）` : `${ws.name}的圖片空間改成 ${gbText(bytes!)}`);
+    return { mediaQuota: media.quotaOf(ws.id), mediaDefault: gb === null };
   });
 
   // ---------- 用戶 ----------
@@ -191,3 +211,6 @@ export function adminRoutes({ on, Fail, db, docs, sync, backups, monitor, roleOf
     return {};
   });
 }
+
+/** 給紀錄看的 GB 數字：最多兩位小數 */
+const gbText = (bytes: number) => `${+(bytes / 1024 ** 3).toFixed(2)} GB`;

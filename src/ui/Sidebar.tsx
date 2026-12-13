@@ -69,6 +69,11 @@ export function Sidebar({ onCollapse, className }: { onCollapse(): void; classNa
         <span>卡片庫</span>
         <span className="count">{Object.keys(snap.cards).length}</span>
       </button>
+      <button className={`side-nav${page.kind === "media" ? " on" : ""}`} onClick={() => openPage("media")}>
+        <Icon name="image" />
+        <span>媒體庫</span>
+        <span className="count">{Object.keys(snap.media).length}</span>
+      </button>
       <button className={`side-nav${page.kind === "databases" ? " on" : ""}`} onClick={() => openPage("databases")}>
         <Icon name="database" />
         <span>資料庫</span>

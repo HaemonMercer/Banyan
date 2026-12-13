@@ -74,6 +74,8 @@ export function itemMenu(opts: {
   enter(boardId: string): void;
   rename(id: string): void;
   remove(): void;
+  /** 永久刪除選取裡的卡片 */
+  deleteCards(): void;
   /** 選的東西可以寫成文件時才有 */
   writeUp?(): void;
   /** 用區塊包住選取的物件 */
@@ -92,10 +94,17 @@ export function itemMenu(opts: {
   chapters?: { fold?(): void; unfold?(): void };
   /** 文件：全螢幕打開 */
   openDoc?(itemId: string): void;
+  /** 圖片：在媒體庫中顯示、下載 */
+  showInMedia?(mediaId: string): void;
+  downloadMedia?(mediaId: string): void;
 }): CtxItem[] {
   const { store, boardId, picked } = opts;
   const single = picked.length === 1 ? picked[0] : null;
   const out: CtxItem[] = [];
+  if (single?.type === "image") {
+    if (opts.showInMedia) out.push({ label: "在媒體庫中顯示", icon: "image", onSelect: () => opts.showInMedia!(single.media) });
+    if (opts.downloadMedia) out.push({ label: "下載", icon: "download", onSelect: () => opts.downloadMedia!(single.media) });
+  }
   if (single?.type === "card") out.push({ label: "打開", icon: "expand", shortcut: "⌘↵", onSelect: () => opts.open(single.cardId) });
   if (single?.type === "doc" && opts.openDoc) out.push({ label: "全螢幕", icon: "expand", shortcut: "⌘↵", onSelect: () => opts.openDoc!(single.id) });
   if (single?.type === "board") out.push({ label: "進入", icon: "enter", onSelect: () => opts.enter(single.boardId) });
@@ -104,7 +113,7 @@ export function itemMenu(opts: {
   if (opts.chapters?.fold) out.push({ label: "摺疊全部章節", icon: "chevD", onSelect: opts.chapters.fold });
   if (opts.chapters?.unfold) out.push({ label: "展開全部章節", icon: "chevR", onSelect: opts.chapters.unfold });
   if (opts.writeUp) out.push({ label: "寫成文件", icon: "doc", onSelect: opts.writeUp });
-  if (picked.some(isBox)) out.push({ label: "建立區塊", icon: "section", onSelect: opts.wrap });
+  if (picked.some(isBox) && single?.type !== "image") out.push({ label: "建立區塊", icon: "section", onSelect: opts.wrap });
   const cards = picked.filter((i) => i.type === "card" || i.type === "doc");
   if (cards.length) {
     const allCollapsed = cards.every((c) => (c.type === "card" || c.type === "doc") && c.collapsed);
@@ -129,7 +138,12 @@ export function itemMenu(opts: {
       out.push({ label: "垂直平均分布", icon: "distV", onSelect: () => distributeItems(store, boardId, placed(), "y") });
     }
   }
-  out.push({ label: single?.type === "section" ? "移除區塊" : single?.type === "doc" ? "移除文件" : "從白板移除", icon: "trash", shortcut: "⌫", danger: true, sep: out.length > 0, onSelect: opts.remove });
+  // 子白板沒有「只拿掉入口」：刪除就是刪除白板（spec「刪除子白板」）
+  const removeLabel =
+    single?.type === "section" ? "移除區塊" : single?.type === "doc" ? "移除文件" : single?.type === "board" ? "刪除白板" : picked.some((i) => i.type === "board") ? "刪除" : "從白板移除";
+  out.push({ label: removeLabel, icon: "trash", shortcut: "⌫", danger: true, sep: out.length > 0, onSelect: opts.remove });
+  const forever = new Set(picked.flatMap((i) => (i.type === "card" ? [i.cardId] : []))).size;
+  if (forever) out.push({ label: forever === 1 ? "永久刪除卡片" : `永久刪除 ${forever} 張卡片`, icon: "trash", shortcut: "⌘⌫", danger: true, onSelect: opts.deleteCards });
   if (opts.removeWithContents) out.push({ label: "移除區塊與內容", icon: "trash", danger: true, onSelect: opts.removeWithContents });
   return out;
 }

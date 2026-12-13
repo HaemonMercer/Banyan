@@ -8,6 +8,7 @@ import { adminRoutes } from "./admin.ts";
 import type { Backups } from "./backup.ts";
 import { ROLES, tx, type Role, type User } from "./db.ts";
 import { MAX_WORKSPACE, type Docs } from "./docs.ts";
+import { MAX_MEDIA, type MediaFiles } from "./media.ts";
 import type { Monitor } from "./monitor.ts";
 import { desktopOrigin, sameOrigin, SCHEMA, type Sync } from "./sync.ts";
 
@@ -25,12 +26,16 @@ export class Fail extends Error {
   }
 }
 
+/** 處理函式自己寫好回應了（例如下載圖片），不要再回 JSON */
+export const RAW = Symbol("raw");
+
 export interface ApiOpts {
   db: DatabaseSync;
   docs: Docs;
   sync: Sync;
   backups: Backups;
   monitor: Monitor;
+  media: MediaFiles;
   publicUrl: string;
   trustProxy: boolean;
   setupCode: string;
@@ -50,7 +55,7 @@ export interface Req {
 }
 
 export function createApi(o: ApiOpts) {
-  const { db, docs, sync, backups, monitor } = o;
+  const { db, docs, sync, backups, monitor, media } = o;
   const loginByIp = new RateLimit(30);
   const loginByMail = new RateLimit(10);
   const inviteByIp = new RateLimit(60);
@@ -375,10 +380,36 @@ export function createApi(o: ApiOpts) {
     const state = backups.read(ws.id, date);
     if (!state) throw new Fail(404, "not_found", "找不到這份備份");
     const [, m, d] = date.split("-").map(Number);
-    return createWorkspace(`${ws.name}（${m}月${d}日）`, r.user.id, state);
+    const made = createWorkspace(`${ws.name}（${m}月${d}日）`, r.user.id, state);
+    media.copyWorkspace(ws.id, made.id);
+    return made;
   });
 
-  adminRoutes({ on: (spec, fn) => on(spec, fn, "admin"), Fail, db, docs, sync, backups, monitor, roleOf, keepOwner, addMember, addUser, person, publicUrl: o.publicUrl });
+  // ---------- 媒體庫的圖片檔（spec「媒體庫（Drawer）與貼上圖片」） ----------
+  /** 能加圖片的：編輯者以上，工作區沒有歸檔 */
+  const editable = (r: Req) => {
+    need(r, false);
+    const ws = one<{ archived_at: number | null }>("SELECT archived_at FROM workspaces WHERE id = ?", r.params[0])!;
+    if (roleOf(r.params[0], r.user.id) === "viewer" || ws.archived_at) throw new Fail(403, "forbidden", "檢視者不能加圖片");
+  };
+  on("POST /api/media/:ws/missing", (r) => {
+    need(r, false);
+    const ids = Array.isArray(r.body.ids) ? r.body.ids.filter((x): x is string => typeof x === "string").slice(0, 1000) : [];
+    return { missing: media.missing(r.params[0], ids) };
+  });
+  on("PUT /api/media/:ws/:id", (r) => {
+    editable(r);
+    const err = r.query.get("thumb") ? media.putThumb(r.params[0], r.params[1], r.raw) : media.put(r.params[0], r.params[1], r.query.get("type") ?? "", r.raw);
+    if (err) throw new Fail(err === "伺服器空間不夠" ? 507 : 400, "media", err);
+    return {};
+  });
+  on("GET /api/media/:ws/:id", (r) => {
+    need(r, false);
+    if (!media.send(r.res, r.params[0], r.params[1], r.query.has("thumb"))) throw new Fail(404, "not_found", "伺服器上沒有這張圖片");
+    return RAW;
+  });
+
+  adminRoutes({ on: (spec, fn) => on(spec, fn, "admin"), Fail, db, docs, sync, backups, monitor, media, roleOf, keepOwner, addMember, addUser, person, publicUrl: o.publicUrl });
 
   const ipOf = (req: IncomingMessage) => {
     const fwd = o.trustProxy ? String(req.headers["x-forwarded-for"] ?? "").split(",").pop()?.trim() : "";
@@ -427,7 +458,7 @@ export function createApi(o: ApiOpts) {
 
       const binary = req.headers["content-type"] === "application/octet-stream";
       if (binary && !user) throw new Fail(401, "unauthorized", "請先登入");
-      const data = await read(req, binary ? MAX_WORKSPACE : 64 * 1024);
+      const data = await read(req, binary ? (url.pathname.startsWith("/api/media/") ? MAX_MEDIA + 1024 : MAX_WORKSPACE) : 64 * 1024);
       let body: Record<string, unknown> = {};
       if (data.length && !binary) {
         if (!req.headers["content-type"]?.startsWith("application/json")) throw new Fail(415, "invalid", "格式不對");
@@ -441,7 +472,7 @@ export function createApi(o: ApiOpts) {
       const out = await route.fn({
         req, res, params, query: url.searchParams, user: user as User, token: token ?? "", body, raw: binary ? data : Buffer.alloc(0), ip: ipOf(req), desktop,
       });
-      json(200, out);
+      if (out !== RAW) json(200, out);
     } catch (e) {
       if (e instanceof Fail) return json(e.status, { error: e.code, message: e.message });
       console.error(req.method, url.pathname, e);

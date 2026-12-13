@@ -583,6 +583,12 @@ export function CardMenu(p: Ctx & { rows: CardItem[] }) {
           <Row icon="trash" label="從白板移除" note="⌫" danger onClick={() => (p.onDone(), host.removeCards(ids))} />
         </>
       )}
+      {host.deleteCards && !store.readOnly && (
+        <>
+          {(kept || apart) && <Sep />}
+          <Row icon="trash" label={rows.length === 1 ? "永久刪除卡片" : `永久刪除 ${rows.length} 張卡片`} note="⌘⌫" danger onClick={() => (p.onDone(), host.deleteCards!(ids))} />
+        </>
+      )}
     </>
   );
 }

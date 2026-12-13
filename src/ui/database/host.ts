@@ -28,6 +28,8 @@ export interface DbHost {
   select(ids: string[]): void;
   takeOut(dbId: string, ids: string[]): void;
   removeCards(ids: string[]): void;
+  /** 永久刪除卡片（不只從白板移除）；只有白板上有 */
+  deleteCards?(ids: string[]): void;
   removeDb(dbId: string, withCards: boolean): void;
 }
 

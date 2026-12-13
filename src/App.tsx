@@ -1,3 +1,6 @@
+import { Lightbox } from "./media/MediaImage";
+import { MediaPage } from "./ui/MediaPage";
+import { mediaNav } from "./media/hub";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as A from "./store/actions";
 import { allDatabases } from "./store/dbActions";
@@ -130,6 +133,13 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
     },
     [openBoard],
   );
+
+  const showMedia = useCallback<AppState["showMedia"]>((id) => {
+    setFocus(null);
+    setPage({ kind: "media", media: id ?? undefined });
+    setSelection(new Set());
+    setOpenCardRaw(null);
+  }, []);
 
   const openPage = useCallback((kind: PageKind) => {
     setFocus(null);
@@ -288,6 +298,12 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
     if (!opts?.stay) toastTimer.current = setTimeout(() => setToastMsg(null), action ? 5000 : 2400);
   }, []);
 
+  // 編輯器的圖片區塊不在 React 裡，透過 mediaNav 打開媒體庫、顯示提示
+  useEffect(() => {
+    mediaNav.show = (id) => showMedia(id);
+    mediaNav.toast = (msg) => toast(msg, undefined, { icon: "error" });
+  }, [showMedia, toast]);
+
   // 專注編輯的卡片被刪除（例如在別的裝置）
   useEffect(() => {
     if (focus && !snap.cards[focus.cardId]) {
@@ -367,11 +383,11 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
 
   const state = useMemo<AppState>(
     () => ({
-      store, page, boardId, openBoard, openDatabase, openPage, showDatabase, jumpTo, selection, setSelection, openCard, setOpenCard, tool, setTool,
+      store, page, boardId, openBoard, openDatabase, openPage, showDatabase, showMedia, jumpTo, selection, setSelection, openCard, setOpenCard, tool, setTool,
       focusCard: focus?.cardId ?? null, openFocus, closeFocus, openLink, focusDoc: docFocus, openDocFocus, closeDocFocus,
       layout, libOpen, setLibOpen, recent: recentAlive, touchRecent, forgetRecent, confirm, toast, canvas,
     }),
-    [store, page, boardId, openBoard, openDatabase, openPage, showDatabase, jumpTo, selection, openCard, setOpenCard, tool, focus, openFocus, closeFocus, openLink, docFocus, openDocFocus, closeDocFocus, layout, libOpen, setLibOpen, recentAlive, touchRecent, forgetRecent, confirm, toast],
+    [store, page, boardId, openBoard, openDatabase, openPage, showDatabase, showMedia, jumpTo, selection, openCard, setOpenCard, tool, focus, openFocus, closeFocus, openLink, docFocus, openDocFocus, closeDocFocus, layout, libOpen, setLibOpen, recentAlive, touchRecent, forgetRecent, confirm, toast],
   );
 
   if (page.kind === "board" && !snap.boards[page.id]) return null;
@@ -380,6 +396,8 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
   const crumbs: { label: string; icon?: IconName; go?: () => void; board?: string }[] =
     page.kind === "cards"
       ? [{ label: "卡片庫", icon: "cards" }]
+      : page.kind === "media"
+      ? [{ label: "媒體庫", icon: "image", go: page.media ? () => showMedia(null) : undefined }, ...(page.media && snap.media[page.media] ? [{ label: snap.media[page.media].name }] : [])]
       : page.kind === "databases"
       ? [
           { label: "資料庫", icon: "database", go: layout === "narrow" ? () => showDatabase(null) : undefined },
@@ -485,7 +503,7 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
               )}
             </div>
           )}
-          {page.kind === "board" ? <Canvas /> : page.kind === "boards" ? <BoardsPage /> : page.kind === "databases" ? <DatabasesPage /> : page.kind === "calendar" ? <CalendarPage /> : <CardsPage />}
+          {page.kind === "board" ? <Canvas /> : page.kind === "boards" ? <BoardsPage /> : page.kind === "databases" ? <DatabasesPage /> : page.kind === "calendar" ? <CalendarPage /> : page.kind === "media" ? <MediaPage /> : <CardsPage />}
           {/* 專注畫面只佔滿導航列下面的區域，蓋住畫布或卡片庫頁；右欄收起（方案 A，設計圖 16a） */}
           {focused && (
             <CardFocus
@@ -502,6 +520,8 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
                       ? "資料庫"
                       : focused.from.kind === "calendar"
                         ? "行事曆"
+                      : focused.from.kind === "media"
+                        ? "媒體庫"
                       : "白板"
               }
             />
@@ -535,6 +555,7 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
         ) : (
           openCard && snap.cards[openCard] && <CardPanel cardId={openCard} />
         )}
+        <Lightbox />
         {dialog && (
           <ConfirmDialog
             opts={dialog.opts}

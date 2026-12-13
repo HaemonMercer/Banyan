@@ -52,7 +52,7 @@ export interface Invite {
   expiresAt: number;
 }
 
-export const isDesktop = "__TAURI_INTERNALS__" in window;
+export const isDesktop = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 // ---------- 登入權杖：桌面版存在系統的鑰匙圈，網頁版是 cookie ----------
 
@@ -261,6 +261,8 @@ export async function forget(ws: Ws) {
     const r = indexedDB.deleteDatabase(ws.db);
     r.onsuccess = r.onerror = r.onblocked = () => done();
   });
+  // 媒體庫的圖片檔
+  indexedDB.deleteDatabase(`${ws.db}:media`);
 }
 
 /** 向伺服器問最新的工作區清單。不在清單上的回傳在 gone（還沒刪掉副本） */

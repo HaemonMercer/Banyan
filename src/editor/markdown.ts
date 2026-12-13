@@ -4,6 +4,7 @@ import { MarkdownManager } from "@tiptap/markdown";
 import { prosemirrorJSONToYXmlFragment, yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
 import { CARD_LINK } from "./cardLink";
+import { IMAGE } from "./image";
 import { Chapter, ChapterDoc, flatten, toChapters } from "./chapters";
 import { syntaxExtensions } from "./extensions";
 import { PAGE_BREAK, PageBreak } from "./pages";
@@ -49,6 +50,7 @@ export function markdownToJSON(text: string): JSONContent {
 export function jsonToMarkdown(json: JSONContent, doc: Y.Doc | null = null): string {
   const plain = (n: JSONContent): JSONContent => {
     if (n.type === CARD_LINK) return { type: "text", text: `@${linkName(linkTarget(doc, n.attrs?.id))}`, marks: n.marks };
+    if (n.type === IMAGE) return { ...n, attrs: { ...n.attrs, name: mediaName(doc, n.attrs?.media).replace(/[[\]\n]/g, " ") } };
     return n.content ? { ...n, content: n.content.filter((c) => c.type !== PAGE_BREAK).map(plain) } : n;
   };
   return md().serialize(plain({ ...json, content: flatten(json.content) }));
@@ -97,6 +99,8 @@ interface Para {
   text: string;
   /** 這一段連到的卡片 */
   links: string[];
+  /** 圖片區塊：媒體 id（文字是「🖼 名字」，不能當卡片名字） */
+  media?: string;
 }
 
 /** 把內文拆成一段一段；depth 是第幾層（名字裡的連結只展開一層，互相連到也不會無限循環） */
@@ -119,6 +123,9 @@ function paragraphs(frag: Y.XmlFragment, depth: number): Para[] {
           const id = child.getAttribute("id") ?? "";
           links.push(id);
           if (depth < 1) text += linkName(linkTarget(frag.doc, id));
+        } else if (child.nodeName === IMAGE) {
+          const id = child.getAttribute("media") ?? "";
+          out.push({ heading: false, text: `🖼 ${mediaName(frag.doc, id)}`, links: [], media: id });
         } else walk(child, heading || (el === frag && child.nodeName === "heading"));
       }
     }
@@ -153,8 +160,28 @@ export function linkTarget(doc: Y.Doc | null, id: string): string | null {
 /** 連結顯示的文字 */
 export const linkName = (target: string | null) => (target === null ? "已刪除的卡片" : target || "未命名卡片");
 
-/** 內容裡面有連結的，文字會跟著別張卡片變，不能記住 */
-const hasLinks = (ps: Para[]) => ps.some((p) => p.links.length > 0);
+/** 圖片區塊顯示的名字 */
+export function mediaName(doc: Y.Doc | null, id: string): string {
+  const m = doc?.getMap("media").get(id);
+  return m instanceof Y.Map ? (m.get("name") as string) || "圖片" : "圖片已刪除";
+}
+
+/** 內容裡面有連結或圖片的，文字會跟著別張卡片、媒體庫變，不能記住 */
+const hasLinks = (ps: Para[]) => ps.some((p) => p.links.length > 0 || p.media !== undefined);
+
+/** 內文用到哪些媒體（照出現順序） */
+export function mediaIds(frag: Y.XmlFragment): string[] {
+  const out: string[] = [];
+  const walk = (el: Y.XmlFragment | Y.XmlElement) => {
+    for (const c of el.toArray())
+      if (c instanceof Y.XmlElement) {
+        if (c.nodeName === IMAGE) out.push(c.getAttribute("media") ?? "");
+        else walk(c);
+      }
+  };
+  walk(frag);
+  return out;
+}
 
 /** 記住算好的結果，內容改了就忘掉 */
 function remember<T>(cache: WeakMap<Y.XmlFragment, T>, frag: Y.XmlFragment, value: T) {
@@ -195,8 +222,8 @@ export function cardOutline(frag: Y.XmlFragment, depth = 0): { name: string; res
   const hit = outlineCache.get(frag);
   if (hit) return hit;
   const ps = paragraphs(frag, depth);
-  const all = ps.flatMap((p) => p.text.split("\n").map((text) => ({ text, heading: p.heading })));
-  const pick = all.find((l) => l.heading && l.text.trim()) ?? all.find((l) => l.text.trim());
+  const all = ps.flatMap((p) => p.text.split("\n").map((text) => ({ text, heading: p.heading, image: p.media !== undefined })));
+  const pick = all.find((l) => l.heading && l.text.trim()) ?? all.find((l) => !l.image && l.text.trim());
   const out = {
     name: pick?.text.trim() ?? "",
     rest: all

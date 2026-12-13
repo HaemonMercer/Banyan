@@ -61,6 +61,8 @@ export function openDb(dataDir: string): DatabaseSync {
   if (!cols.some((c) => c.name === "disabled")) db.exec("ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0");
   const wsCols = db.prepare("PRAGMA table_info(workspaces)").all() as { name: string }[];
   if (!wsCols.some((c) => c.name === "archived_at")) db.exec("ALTER TABLE workspaces ADD COLUMN archived_at INTEGER");
+  // 媒體庫的空間上限（位元組）；空的代表用伺服器的預設值
+  if (!wsCols.some((c) => c.name === "media_quota")) db.exec("ALTER TABLE workspaces ADD COLUMN media_quota INTEGER");
   return db;
 }
 

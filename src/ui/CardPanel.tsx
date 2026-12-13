@@ -2,51 +2,50 @@
 // 在卡片庫頁是右側面板（可以關閉、放寬）；在白板上放在卡片庫右欄裡，上方是「← 卡片庫」。
 import { useEffect, useMemo, useState } from "react";
 import * as A from "../store/actions";
-import { useApp, useSnapshot, type AppState } from "./app-state";
+import { ASK_DELETE_CARD, loadLocal, saveLocal, useApp, useSnapshot, type AppState } from "./app-state";
 import { RichEditor } from "../editor/RichEditor";
 import { CardProps } from "./database/props";
 import { CalendarRow } from "./CalendarPage";
 import { Icon } from "./Icon";
 import { MoreMenu, Tip } from "./Menu";
 
-/** 刪除卡片前提示它出現在幾個白板上 */
-export async function confirmDeleteCard(app: Pick<AppState, "store" | "confirm">, cardId: string): Promise<boolean> {
-  const { store } = app;
-  const title = store.getSnapshot().cards[cardId]?.name || "未命名卡片";
-  const n = A.boardsWithCard(store, cardId).length;
-  const links = A.backlinksOf(store, cardId).length;
-  const ok = await app.confirm({
-    title: `永久刪除卡片「${title}」？`,
-    body: n ? `它出現在 ${n} 個白板上，會從這些白板一起移除。` : "它不在任何白板上。",
-    detail: links ? `有 ${links} 個地方連到它。` : undefined,
-    note: "刪除後可以用 ⌘Z 復原。",
-    confirmLabel: "刪除",
-    danger: true,
-  });
-  if (!ok) return false;
-  store.undo.stopCapturing();
-  A.deleteCard(store, cardId);
-  return true;
+type DeleteApp = Pick<AppState, "store" | "confirm" | "toast">;
+
+/** 永久刪除卡片：先提示它出現在幾個白板上；勾過「不再詢問」就直接刪，通知上可以復原 */
+export async function confirmDeleteCard(app: DeleteApp, cardId: string): Promise<boolean> {
+  return confirmDeleteCards(app, [cardId]);
 }
 
-/** 一次刪除好幾張卡片前的提示 */
-export async function confirmDeleteCards(app: Pick<AppState, "store" | "confirm">, ids: string[]): Promise<boolean> {
-  if (ids.length === 1) return confirmDeleteCard(app, ids[0]);
+export async function confirmDeleteCards(app: DeleteApp, ids: string[]): Promise<boolean> {
   const { store } = app;
-  const n = new Set(ids.flatMap((id) => A.boardsWithCard(store, id))).size;
-  // 一起刪掉的卡片之間的連結不算
-  const links = new Set(ids.flatMap((id) => A.backlinksOf(store, id).filter((l) => l.boardId || !ids.includes(l.id)).map((l) => l.id))).size;
-  const ok = await app.confirm({
-    title: `永久刪除 ${ids.length} 張卡片？`,
-    body: n ? `它們出現在 ${n} 個白板上，會從這些白板一起移除。` : "它們不在任何白板上。",
-    detail: links ? `有 ${links} 個地方連到它們。` : undefined,
-    note: "刪除後可以用 ⌘Z 復原。",
-    confirmLabel: "刪除",
-    danger: true,
-  });
-  if (!ok) return false;
+  if (!ids.length) return false;
+  const one = ids.length === 1;
+  const title = store.getSnapshot().cards[ids[0]]?.name || "未命名卡片";
+  if (loadLocal(ASK_DELETE_CARD, true)) {
+    const n = new Set(ids.flatMap((id) => A.boardsWithCard(store, id))).size;
+    // 一起刪掉的卡片之間的連結不算
+    const links = new Set(ids.flatMap((id) => A.backlinksOf(store, id).filter((l) => l.boardId || !ids.includes(l.id)).map((l) => l.id))).size;
+    const ok = await app.confirm({
+      title: one ? `永久刪除卡片「${title}」？` : `永久刪除 ${ids.length} 張卡片？`,
+      body: one
+        ? n ? `它出現在 ${n} 個白板上，會從這些白板一起移除。` : "它不在任何白板上。"
+        : n ? `它們出現在 ${n} 個白板上，會從這些白板一起移除。` : "它們不在任何白板上。",
+      detail: links ? `有 ${links} 個地方連到${one ? "它" : "它們"}。` : undefined,
+      note: "刪除後可以用 ⌘Z 復原。",
+      confirmLabel: "刪除",
+      danger: true,
+      dontAsk: () => saveLocal(ASK_DELETE_CARD, false),
+    });
+    if (!ok) return false;
+    store.undo.stopCapturing();
+    A.deleteCards(store, ids);
+    store.undo.stopCapturing();
+    return true;
+  }
   store.undo.stopCapturing();
   A.deleteCards(store, ids);
+  store.undo.stopCapturing();
+  app.toast(one ? `已永久刪除「${title}」` : `已永久刪除 ${ids.length} 張卡片`, { label: "復原", run: () => store.undo.undo() });
   return true;
 }
 

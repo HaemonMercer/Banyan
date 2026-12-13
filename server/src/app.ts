@@ -7,6 +7,7 @@ import { createApi } from "./api.ts";
 import { Backups } from "./backup.ts";
 import { openDb } from "./db.ts";
 import { Docs } from "./docs.ts";
+import { MediaFiles } from "./media.ts";
 import { Monitor } from "./monitor.ts";
 import { createSync, desktopOrigin, sameOrigin } from "./sync.ts";
 
@@ -27,8 +28,9 @@ export function createBanyan(o: AppOpts) {
   const monitor: Monitor = new Monitor(o.dataDir, () => new Set(sync.online().map((c) => c.user)).size);
   const sync = createSync(db, docs, { edited: (ws) => monitor.edit(ws), writeFailed: () => monitor.log("bad", "write", "有資料寫不進去") });
   const backups = new Backups(o.dataDir, db, docs, (ok) => monitor.log(ok ? "ok" : "bad", "backup", ok ? "備份成功" : "備份失敗"));
+  const media = new MediaFiles(o.dataDir, db, docs);
   const setupCode = code();
-  const api = createApi({ db, docs, sync, backups, monitor, setupCode, publicUrl: o.publicUrl, trustProxy: !!o.trustProxy });
+  const api = createApi({ db, docs, sync, backups, monitor, media, setupCode, publicUrl: o.publicUrl, trustProxy: !!o.trustProxy });
 
   const http = sync.server.httpServer;
   http.removeAllListeners("request");
@@ -63,6 +65,7 @@ export function createBanyan(o: AppOpts) {
     sync,
     backups,
     monitor,
+    media,
     setupCode,
     needsSetup: () => !db.prepare("SELECT 1 FROM users LIMIT 1").get(),
     async listen(port: number): Promise<number> {
@@ -71,6 +74,7 @@ export function createBanyan(o: AppOpts) {
     },
     async close() {
       backups.stop();
+      media.stop();
       await sync.server.destroy();
       http.closeAllConnections();
       monitor.stop();

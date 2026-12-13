@@ -15,7 +15,9 @@ export interface Overview {
   cpu: number | null;
   edits: number | null;
   memory: number;
-  workspaces: { id: string; name: string; members: number; online: number; size: number; edited: number }[];
+  workspaces: { id: string; name: string; members: number; online: number; size: number; edited: number; mediaUsed: number; mediaQuota: number; mediaDefault: boolean }[];
+  /** 伺服器預設的圖片空間上限 */
+  mediaQuota: number;
   problems: { level: "warn" | "bad"; text: string; note?: string; at?: number }[];
 }
 export interface History {

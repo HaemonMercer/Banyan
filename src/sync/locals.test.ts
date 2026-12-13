@@ -60,7 +60,8 @@ test("過了 30 天永久刪除，沒過的留著", async () => {
   expect(dropped).toEqual([]);
   vi.setSystemTime(31 * 86400_000);
   await s.purgeLocals();
-  expect(dropped).toEqual([s.DEFAULT_LOCAL.db]);
+  // 圖片檔另外存在 <db>:media，一起刪
+  expect(dropped).toEqual([s.DEFAULT_LOCAL.db, `${s.DEFAULT_LOCAL.db}:media`]);
   expect(s.deletedLocals().map((w) => w.db)).toEqual([b.db]);
   expect(s.locals()).toEqual([]);
 });

@@ -1,6 +1,6 @@
 // 設定頁：帳號、工作區（設計圖 44、44b、44c、44d）。
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import type { ConfirmOpts } from "../ui/app-state";
+import { ASK_DELETE_CARD, loadLocal, saveLocal, type ConfirmOpts } from "../ui/app-state";
 import { Icon } from "../ui/Icon";
 import { useLayout } from "../ui/layout";
 import { MoreMenu, type MenuItem } from "../ui/Menu";
@@ -67,6 +67,29 @@ export function Settings(p: Props) {
 
 // ---------- 帳號 ----------
 
+/** 偏好（設計圖 80b）：存在這台裝置 */
+function Prefs() {
+  const [ask, setAsk] = useState(() => loadLocal(ASK_DELETE_CARD, true));
+  const flip = () => {
+    saveLocal(ASK_DELETE_CARD, !ask);
+    setAsk(!ask);
+  };
+  return (
+    <>
+      <h2>偏好</h2>
+      <div className="set-card">
+        <div className="set-pref">
+          <span>
+            <b>永久刪除卡片前先詢問</b>
+            <small>關掉時直接刪除，可以用 ⌘Z 或通知上的「復原」還原。只影響這台裝置。</small>
+          </span>
+          <button type="button" role="switch" aria-checked={ask} aria-label="永久刪除卡片前先詢問" className={`db-switch${ask ? " on" : ""}`} onClick={flip} />
+        </div>
+      </div>
+    </>
+  );
+}
+
 function AccountTab({ now, say, onLogin, onLogout }: Props) {
   const list = servers();
   const [url, setUrl] = useState(now?.ws.kind === "remote" ? now.ws.server : list[0]?.url);
@@ -81,6 +104,7 @@ function AccountTab({ now, say, onLogin, onLogout }: Props) {
             登入
           </button>
         </div>
+        <Prefs />
       </div>
     );
   return (
@@ -106,6 +130,7 @@ function AccountTab({ now, say, onLogin, onLogout }: Props) {
           </button>
         )}
       </div>
+      <Prefs />
     </div>
   );
 }

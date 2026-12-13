@@ -2,11 +2,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import * as A from "../store/actions";
-import type { BoxItem, EdgeItem, Item, Rect, Side, CardItem, DatabaseItem, DbRef, DocItem, ViewKind } from "../store/model";
+import type { BoardItem, BoxItem, EdgeItem, Item, Rect, Side, CardItem, DatabaseItem, DbRef, DocItem, ViewKind } from "../store/model";
 import { EDGE_WIDTH, edgeDashArray, isBox } from "../store/model";
 import { buildMind, inMind, kidsOf, layoutMind, mindRoot, mindTarget, mindTree, type MindPlace, type MindTarget } from "../store/mind";
 import { linkAt } from "../editor/cardLinkUi";
-import { useApp, useSnapshot } from "./app-state";
+import { confirmDeleteBoards, useApp, useSnapshot } from "./app-state";
+import { confirmDeleteCards } from "./CardPanel";
 import {
   bounds,
   clampZoom,
@@ -52,9 +53,14 @@ import { FindBar } from "./FindBar";
 import { viewIn, type Hit } from "../editor/find";
 import type { EditorView } from "@tiptap/pm/view";
 import { SnapGuides } from "./SnapGuides";
+import { addFiles, draggingFiles, filesOf } from "../media/add";
+import { mediaHub } from "../media/hub";
+import { boardSize } from "../store/media";
 
 /** 拖卡片：內容是卡片 id，好幾張用逗號隔開 */
 export const CARD_DRAG = "application/x-banyan-card";
+/** 從媒體庫拖出來的媒體 id（逗號分開） */
+export const MEDIA_DRAG = "application/x-banyan-media";
 /** 一起拖好幾張卡片時多帶這個（拖曳途中只讀得到種類，讀不到內容） */
 export const CARDS_DRAG = "application/x-banyan-cards";
 export const BOARD_DRAG = "application/x-banyan-board";
@@ -101,6 +107,17 @@ function resized(r: Rect, corner: Corner, dx: number, dy: number, minW = MIN_W):
   return { x, y, w, h };
 }
 
+/** 圖片固定比例：照拖得比較多的那一邊放大縮小，對角固定不動 */
+function keepRatio(raw: Rect, r: Rect, corner: Corner): Rect {
+  const s = Math.max(raw.w / r.w, raw.h / r.h, MIN_IMAGE / Math.min(r.w, r.h));
+  const w = Math.round(r.w * s);
+  const h = Math.round(r.h * s);
+  const left = corner === "nw" || corner === "sw";
+  const top = corner === "nw" || corner === "ne";
+  return { x: left ? r.x + r.w - w : r.x, y: top ? r.y + r.h - h : r.y, w, h };
+}
+const MIN_IMAGE = 24;
+
 /** 用區塊工具拖出來的範圍，太小時撐到最小 */
 function drawnRect(start: Point, now: Point): Rect {
   const w = Math.max(120, Math.abs(now.x - start.x));
@@ -117,6 +134,7 @@ const DEFAULT_SIZE: Record<BoxItem["type"], { w: number; h: number | null }> = {
   database: { w: 848, h: null },
   table: { w: T.COL_W * 3, h: null },
   doc: { w: Docs.DOC_W, h: null },
+  image: { w: 240, h: 160 },
 };
 
 type Drag =
@@ -184,6 +202,12 @@ interface PageAt {
 }
 
 let clipboard: A.Clip | null = null;
+/** 複製白板物件時放進系統剪貼簿的記號：貼上時還在，就是貼 Banyan 自己複製的，不是別的 App 的圖片 */
+let clipMark = "";
+function markClipboard() {
+  clipMark = `banyan:clip:${crypto.randomUUID()}`;
+  navigator.clipboard?.writeText(clipMark).catch(() => {});
+}
 
 function loadCam(boardId: string): Camera {
   try {
@@ -969,16 +993,30 @@ export function Canvas() {
   };
 
   const removeIds = async (ids: string[], withCards = false) => {
-    if (!ids.length || !(await confirmDbs(ids, withCards)) || !(await confirmDocs(ids))) return;
+    // 子白板入口：刪除整個白板（spec「刪除子白板」）
+    const boards = [...new Set(ids.flatMap((id) => (items[id]?.type === "board" ? [(items[id] as BoardItem).boardId] : [])))];
+    if (!ids.length || (boards.length && !(await confirmDeleteBoards(app, boards))) || !(await confirmDbs(ids, withCards)) || !(await confirmDocs(ids))) return;
     store.undo.stopCapturing();
     store.transact(() => {
       ids.filter((id) => items[id]?.type === "database").forEach((id) => D.removeDatabase(store, boardId, id, orderIn(id), withCards));
       D.removeRows(store, ids.filter((id) => foreign.has(id)));
-      A.removeItems(store, boardId, ids.filter((id) => items[id] && items[id].type !== "database"));
+      A.removeItems(store, boardId, ids.filter((id) => items[id] && items[id].type !== "database" && items[id].type !== "board"));
+      boards.forEach((b) => A.deleteBoard(store, b));
     });
     store.undo.stopCapturing();
     setSelection(new Set());
   };
+  /** 永久刪除選取裡的卡片（spec「白板上的卡片：兩種刪除」）；其他東西不動 */
+  const deleteForever = async (ids: string[]) => {
+    const cards = [...new Set(ids.flatMap((id) => { const it = items[id] ?? foreign.get(id); return it?.type === "card" ? [it.cardId] : []; }))];
+    if (!cards.length || store.readOnly) return;
+    if (await confirmDeleteCards(app, cards)) {
+      const now = store.getSnapshot().items[boardId] ?? {};
+      setSelection(new Set([...selection].filter((id) => !!now[id])));
+    }
+  };
+  const deleteRef = useRef(deleteForever);
+  deleteRef.current = deleteForever;
   const removeRef = useRef(removeIds);
   removeRef.current = removeIds;
 
@@ -1003,6 +1041,7 @@ export function Canvas() {
       setSelection(new Set(out));
     },
     removeCards: (ids) => void removeIds(ids),
+    deleteCards: (ids) => void deleteForever(ids),
     removeDb: (dbId, withCards) => void removeIds([dbId], withCards),
   };
 
@@ -1374,7 +1413,9 @@ export function Canvas() {
       const flat = it && isBox(it) && fixedHeight(it);
       const minW = it?.type === "table" ? it.cols.length * T.MIN_COL : MIN_W;
       const raw = resized(d.rect, d.corner, p.x - d.start.x, flat ? 0 : p.y - d.start.y, minW);
-      if (e.metaKey || e.ctrlKey) setDrag({ ...d, cur: raw, guides: [] });
+      // 圖片固定比例；按住 ⇧ 才可以變形
+      if (it?.type === "image" && !e.shiftKey) setDrag({ ...d, cur: keepRatio(raw, d.rect, d.corner), guides: [] });
+      else if (e.metaKey || e.ctrlKey) setDrag({ ...d, cur: raw, guides: [] });
       else {
         const s = snapResize(raw, d.corner, d.others, { zoom: cam.z, minW, minH: MIN_H });
         const cur = flat ? { ...s.rect, y: d.rect.y, h: d.rect.h } : s.rect;
@@ -1642,6 +1683,11 @@ export function Canvas() {
 
   const onDragOver = (e: React.DragEvent) => {
     if (store.readOnly) return;
+    if (draggingFiles(e.dataTransfer) || e.dataTransfer.types.includes(MEDIA_DRAG)) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+      return;
+    }
     const card = e.dataTransfer.types.includes(CARD_DRAG);
     if (card || e.dataTransfer.types.includes(BOARD_DRAG)) {
       e.preventDefault();
@@ -1662,6 +1708,18 @@ export function Canvas() {
     clearDwell();
     if (store.readOnly) return;
     const p = worldPoint(e);
+    const media = e.dataTransfer.getData(MEDIA_DRAG);
+    if (media) {
+      e.preventDefault();
+      store.undo.stopCapturing();
+      const snapMedia = store.getSnapshot().media;
+      return placeMedia(media.split(",").flatMap((id) => (snapMedia[id] ? [snapMedia[id]] : [])), p);
+    }
+    const files = filesOf(e.dataTransfer);
+    if (files.length) {
+      e.preventDefault();
+      return void placeImages(files, p);
+    }
     const cardId = e.dataTransfer.getData(CARD_DRAG);
     const sub = e.dataTransfer.getData(BOARD_DRAG);
     store.undo.stopCapturing();
@@ -1694,6 +1752,95 @@ export function Canvas() {
       else if (r.entryId) setSelection(new Set([r.entryId]));
     }
   };
+
+  // ---------- 貼上（spec「怎麼把圖片放進來」） ----------
+  /** 貼上 Banyan 自己複製的物件 */
+  const pasteClip = () => {
+    clearTimeout(pasteTimer.current);
+    if (!clipboard) return;
+    store.undo.stopCapturing();
+    let dx = 24;
+    let dy = 24;
+    if (clipboard.sourceBoard !== boardId) {
+      const b = bounds(clipboard.items.filter(isBox).map((i) => ({ x: i.x, y: i.y, w: i.w, h: i.h ?? 80 })));
+      const { w, h } = viewSize();
+      const c = toWorld(camRef.current, { x: w / 2, y: h / 2 });
+      if (b) {
+        dx = c.x - (b.x + b.w / 2);
+        dy = c.y - (b.y + b.h / 2);
+      }
+    }
+    // 選著資料庫（或裡面的卡片）就貼進去；貼的東西裡有資料庫時不行
+    const ids = [...selection];
+    const first = items[ids[0]];
+    const inside = innerPicked ? boxOf(ids[0]) : ids.length === 1 && first?.type === "database" ? first.id : undefined;
+    const copied = clipboard.items.some((i) => i.type === "database");
+    const box = inside && !copied ? items[inside] : undefined;
+    const link = box?.type === "database" && box.source ? box : undefined;
+    // 貼進連結：卡片放進來源，其他東西貼在這個白板
+    const linked = link ? D.pasteIntoLink(store, boardId, link.id, currentView(link.id, link.views).id, clipboard) : [];
+    const clip = link ? { ...clipboard, items: clipboard.items.filter((i) => i.type !== "card") } : clipboard;
+    const made = [...linked, ...A.paste(store, boardId, clip, dx, dy, copied ? undefined : inside)];
+    const after = store.getSnapshot().items[boardId];
+    const inDb = made.filter((id) => linked.includes(id) || dbOf(after, after[id]));
+    const created = inDb.length ? inDb : made;
+    if (clipboard.sourceBoard === boardId) {
+      // 再貼一次時接著往下排
+      clipboard = {
+        ...clipboard,
+        items: clipboard.items.map((i) => (isBox(i) ? { ...i, x: i.x + 24, y: i.y + 24 } : i)),
+      };
+    }
+    setSelection(new Set(created));
+  };
+  const pasteClipRef = useRef(pasteClip);
+  pasteClipRef.current = pasteClip;
+  /** ⌘V 時收貼上事件的輸入框（看不見） */
+  const pasteCatcher = useRef<HTMLTextAreaElement>(null);
+  const pasteTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /** 滑鼠在畫布上的位置；不在畫布上是 null */
+  const lastPtr = useRef<{ clientX: number; clientY: number } | null>(null);
+
+  /** 系統剪貼簿裡有圖片、而且不是 Banyan 自己複製的時候貼圖片，否則貼 Banyan 複製的物件 */
+  const onPaste = (e: React.ClipboardEvent) => {
+    clearTimeout(pasteTimer.current);
+    e.preventDefault();
+    // 焦點還回去，不然之後的快捷鍵都會被當成在打字
+    (e.currentTarget as HTMLElement).blur();
+    if (store.readOnly) return;
+    const files = filesOf(e.clipboardData);
+    const mine = e.clipboardData.getData("text/plain") === clipMark;
+    if (files.length && !(clipboard && mine)) void placeImages(files);
+    else pasteClip();
+  };
+
+  /** 把圖片檔加進媒體庫並放上白板：第一張的中心在 at（沒有就是滑鼠位置或畫面中央），其他的往右排 */
+  const placeImages = async (files: File[], at?: Point) => {
+    store.undo.stopCapturing();
+    // 成功不用提示，圖片就出現在白板上了
+    const r = await addFiles(files, (msg, _, opts) => void (opts?.icon && showToast(msg, undefined, opts)));
+    if (!r?.media.length) return;
+    placeMedia(r.media, at);
+  };
+
+  /** 把媒體庫的媒體放上白板（同一次的修改，復原時一起拿掉） */
+  const placeMedia = (list: { id: string; w: number; h: number }[], at?: Point) => {
+    if (store.readOnly || !list.length) return;
+    const { w, h } = viewSize();
+    const p = at ?? (lastPtr.current ? worldPoint(lastPtr.current) : toWorld(camRef.current, { x: w / 2, y: h / 2 }));
+    const sizes = list.map((m) => boardSize(m));
+    let x = p.x - sizes[0].w / 2;
+    const ids: string[] = [];
+    list.forEach((m, i) => {
+      const size = sizes[i];
+      ids.push(A.addItem(store, boardId, { type: "image", media: m.id, x, y: p.y - size.h / 2, ...size }).id);
+      x += size.w + 24;
+    });
+    store.undo.stopCapturing();
+    setSelection(new Set(ids));
+  };
+  const placeMediaRef = useRef(placeMedia);
+  placeMediaRef.current = placeMedia;
 
   // ---------- 鍵盤 ----------
   useEffect(() => {
@@ -1742,6 +1889,9 @@ export function Canvas() {
         setSelection(new Set());
         setEditing(null);
         setTool("select");
+      } else if (mod && (e.key === "Delete" || e.key === "Backspace")) {
+        e.preventDefault();
+        void deleteRef.current([...selection]);
       } else if (e.key === "Delete" || e.key === "Backspace") {
         if (page) pageActions(page.id, page)?.remove?.run();
         else if (selection.size && !store.readOnly) removeSelected();
@@ -1781,54 +1931,30 @@ export function Canvas() {
           .map((i) => (isBox(i) && isMindChild(i.id) && spots.has(i.id) ? { ...i, x: spots.get(i.id)!.rect.x, y: spots.get(i.id)!.rect.y } : isBox(i) && isInner(i.id) && !sel.has(dbOf(items, i)!.id) ? { ...i, x: rectOf(i).x, y: rectOf(i).y } : i));
         const box = items[innerBox.current ?? ""];
         if (box && isBox(box)) picked.push(...[...foreign.values()].filter((r) => sel.has(r.id)).map((r) => ({ ...r, x: rectOf(box).x, y: rectOf(box).y })));
-        if (picked.length) clipboard = { sourceBoard: boardId, items: picked };
+        if (picked.length) {
+          clipboard = { sourceBoard: boardId, items: picked };
+          markClipboard();
+        }
       } else if (mod && e.key.toLowerCase() === "x") {
         // 只有文件可以剪下：貼到別的白板還是同一份
         const picked = [...selection].map((id) => items[id]);
         if (page || store.readOnly || !picked.length || picked.some((i) => i?.type !== "doc")) return;
         e.preventDefault();
         clipboard = { sourceBoard: boardId, items: picked };
+        markClipboard();
         store.undo.stopCapturing();
         A.removeItems(store, boardId, picked.map((i) => i.id), true);
         store.undo.stopCapturing();
         setSelection(new Set());
       } else if (mod && e.key.toLowerCase() === "v") {
-        if (!clipboard || store.readOnly) return;
-        e.preventDefault();
-        store.undo.stopCapturing();
-        let dx = 24;
-        let dy = 24;
-        if (clipboard.sourceBoard !== boardId) {
-          const b = bounds(clipboard.items.filter(isBox).map((i) => ({ x: i.x, y: i.y, w: i.w, h: i.h ?? 80 })));
-          const { w, h } = viewSize();
-          const c = toWorld(camRef.current, { x: w / 2, y: h / 2 });
-          if (b) {
-            dx = c.x - (b.x + b.w / 2);
-            dy = c.y - (b.y + b.h / 2);
-          }
-        }
-        // 選著資料庫（或裡面的卡片）就貼進去；貼的東西裡有資料庫時不行
-        const ids = [...selection];
-        const first = items[ids[0]];
-        const inside = innerPicked ? boxOf(ids[0]) : ids.length === 1 && first?.type === "database" ? first.id : undefined;
-        const copied = clipboard.items.some((i) => i.type === "database");
-        const box = inside && !copied ? items[inside] : undefined;
-        const link = box?.type === "database" && box.source ? box : undefined;
-        // 貼進連結：卡片放進來源，其他東西貼在這個白板
-        const linked = link ? D.pasteIntoLink(store, boardId, link.id, currentView(link.id, link.views).id, clipboard) : [];
-        const clip = link ? { ...clipboard, items: clipboard.items.filter((i) => i.type !== "card") } : clipboard;
-        const made = [...linked, ...A.paste(store, boardId, clip, dx, dy, copied ? undefined : inside)];
-        const after = store.getSnapshot().items[boardId];
-        const inDb = made.filter((id) => linked.includes(id) || dbOf(after, after[id]));
-        const created = inDb.length ? inDb : made;
-        if (clipboard.sourceBoard === boardId) {
-          // 再貼一次時接著往下排
-          clipboard = {
-            ...clipboard,
-            items: clipboard.items.map((i) => (isBox(i) ? { ...i, x: i.x + 24, y: i.y + 24 } : i)),
-          };
-        }
-        setSelection(new Set(created));
+        if (store.readOnly) return;
+        // 系統剪貼簿裡可能是圖片：讓藏起來的輸入框收到貼上事件，在 onPaste 決定貼什麼（spec「怎麼把圖片放進來」）
+        pasteCatcher.current?.focus({ preventScroll: true });
+        clearTimeout(pasteTimer.current);
+        pasteTimer.current = setTimeout(() => {
+          pasteCatcher.current?.blur();
+          pasteClipRef.current();
+        }, 120);
       } else if (mod && e.key === "0") {
         e.preventDefault();
         resetZoom();
@@ -2076,11 +2202,15 @@ export function Canvas() {
         placed.current = false;
       }}
       onPointerMoveCapture={(e) => {
+        lastPtr.current = { clientX: e.clientX, clientY: e.clientY };
         if (!sync) return;
         const p = worldPoint(e);
         sync.setPresence({ ptr: { x: Math.round(p.x), y: Math.round(p.y) } });
       }}
-      onPointerLeave={() => sync?.setPresence({ ptr: null })}
+      onPointerLeave={() => {
+        lastPtr.current = null;
+        sync?.setPresence({ ptr: null });
+      }}
       onPointerMove={onMove}
       onPointerUp={onUp}
       onPointerCancel={() => setDrag(null)}
@@ -2262,6 +2392,7 @@ export function Canvas() {
           )
         );
       })}
+      <textarea ref={pasteCatcher} className="paste-catcher" aria-hidden="true" tabIndex={-1} onPaste={onPaste} />
       <div className="canvas-ui" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
         {store.readOnly ? null : selection.size > 0 && !innerPicked ? <FloatingBar /> : <Toolbar />}
         <div className="zoom float">
@@ -2314,6 +2445,7 @@ export function Canvas() {
             enter: (id) => app.openBoard(id),
             rename: (id) => setEditing(id),
             remove: removeSelected,
+            deleteCards: () => void deleteForever([...selection]),
             wrap: wrapSelected,
             writeUp: Docs.canWriteUp([...selection].map((id) => items[id]).filter((i): i is BoxItem => !!i && isBox(i))) ? writeUp : undefined,
             isFixed: isMindChild,
@@ -2328,6 +2460,8 @@ export function Canvas() {
               A.updateItems(store, boardId, Object.fromEntries(ids.map((id) => [id, { h: null }])));
             },
             copyImage: canShoot(selection) ? copyImage : undefined,
+            showInMedia: (id) => app.showMedia(id),
+            downloadMedia: (id) => void mediaHub()?.download(id),
             chapters: single ? chapterFolds(single) : undefined,
             openDoc: (id) => app.openDocFocus(id),
           }))}

@@ -27,6 +27,7 @@ import { ChapterKeys, chapterPos, toChapters, type ChapterAt } from "./chapters"
 import { dropLastDoc, keepLastDoc } from "./lastDoc";
 import { createBlockUi, type SlashKeys } from "./blockUi";
 import { FindExtension } from "./find";
+import { hydrateImages, ImageEditing } from "./imageUi";
 
 const MARKDOWN_HINT =
   /(^|\n)\s{0,3}(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s?|```|~~~|\[[ xX]?\]\s)|\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|`[^`]+`|\[[^\]]+\]\([^)]+\)|(^|\n)(-{3,}|\*{3,}|_{3,})\s*(\n|$)/;
@@ -226,6 +227,7 @@ export function RichEditor({ fragment, docId, watch, className, placeholder, aut
         }),
         editorOnly(store.doc, inline),
         createBlockUi(slashKeys, mentionKeys, inline),
+        ...(inline ? [] : [ImageEditing(!readOnly)]),
         ...(inline ? [cellExtension(cellKeys)] : []),
         ...(hasBelow ? [afterTitle] : []),
         ...(doc ? [sourceDecorations(store), ChapterKeys, FindExtension] : []),
@@ -338,19 +340,25 @@ export function CellText({ fragment, className, doc }: { fragment: Y.XmlFragment
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
+    let stopImages = () => {};
     const render = () => {
+      stopImages();
       try {
         const json = fragmentToJSON(fragment);
         const node = as.nodeFromJSON(doc ? { type: "doc", content: toChapters(json.content) } : json);
         el.replaceChildren(serializer.serializeFragment(node.content));
         if (doc) markSources(el, store);
+        stopImages = hydrateImages(el);
       } catch {
         el.textContent = "";
       }
     };
     render();
     fragment.observeDeep(render);
-    return () => fragment.unobserveDeep(render);
+    return () => {
+      fragment.unobserveDeep(render);
+      stopImages();
+    };
   }, [fragment, names, serializer, as, doc, store]);
   return <div ref={ref} className={`md view ${className ?? ""}`} />;
 }

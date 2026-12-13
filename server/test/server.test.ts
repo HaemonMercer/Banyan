@@ -303,7 +303,7 @@ const people = async () => {
 
 it("控制臺只有管理員能用", async () => {
   const { owner, token, id, ws } = await people();
-  const all: [string, string, unknown?][] = [["GET", "/api/admin/overview"], ["GET", "/api/admin/history?range=1h"], ["GET", "/api/admin/events"], ["POST", "/api/admin/backup", {}], ["GET", "/api/admin/users"], ["POST", "/api/admin/users", { name: "x", email: "x@x.tw" }], ["POST", `/api/admin/users/${id}/link`, {}], ["PATCH", `/api/admin/users/${id}`, { admin: true }], ["PUT", `/api/admin/users/${id}/workspaces/${ws}`, { role: "owner" }], ["DELETE", `/api/admin/users/${id}/workspaces/${ws}`]];
+  const all: [string, string, unknown?][] = [["GET", "/api/admin/overview"], ["GET", "/api/admin/history?range=1h"], ["GET", "/api/admin/events"], ["POST", "/api/admin/backup", {}], ["GET", "/api/admin/users"], ["POST", "/api/admin/users", { name: "x", email: "x@x.tw" }], ["POST", `/api/admin/users/${id}/link`, {}], ["PATCH", `/api/admin/users/${id}`, { admin: true }], ["PUT", `/api/admin/users/${id}/workspaces/${ws}`, { role: "owner" }], ["DELETE", `/api/admin/users/${id}/workspaces/${ws}`], ["PUT", `/api/admin/workspaces/${ws}/media-quota`, { gb: 1 }]];
   for (const [m, p, b] of all) {
     expect((await call(m, p, b)).status).toBe(401);
     expect((await call(m, p, b, token)).status).toBe(403);
@@ -540,4 +540,94 @@ it("歸檔：所有人馬上只能檢視；取消後恢復；只有擁有者可�
   expect((await call("GET", "/api/workspaces", undefined, t)).deleted[0].deletedAt).toBeGreaterThan(0);
   await call("POST", `/api/workspaces/${id}/undelete`, {}, t);
   expect((await call("GET", "/api/workspaces", undefined, t)).workspaces[0].archived).toBeGreaterThan(0);
+});
+
+it("媒體庫的圖片：上傳、下載、檢視者不能傳、檢查內容、沒用到的過一段時間清掉", async () => {
+  const { createHash } = await import("node:crypto");
+  const t = await setup();
+  const ws = (await call("POST", "/api/workspaces?name=img", Y.encodeStateAsUpdate(new Y.Doc()), t)).id as string;
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4, 5]);
+  const id = createHash("sha256").update(png).digest("hex");
+  const raw = (method: string, path: string, body?: Uint8Array, token = t) =>
+    fetch(base + path, { method, headers: { Origin: "tauri://localhost", Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/octet-stream" } : {}) }, body: body ? Buffer.from(body) : undefined });
+
+  expect((await call("POST", `/api/media/${ws}/missing`, { ids: [id] }, t)).missing).toEqual([id]);
+  // 內容和 id 不合、格式不支援
+  expect((await raw("PUT", `/api/media/${ws}/${"0".repeat(64)}?type=image/png`, png)).status).toBe(400);
+  expect((await raw("PUT", `/api/media/${ws}/${id}?type=image/svg%2Bxml`, png)).status).toBe(400);
+  // 縮圖要原圖先在
+  expect((await raw("PUT", `/api/media/${ws}/${id}?thumb=1`, new Uint8Array([7]))).status).toBe(400);
+  expect((await raw("PUT", `/api/media/${ws}/${id}?type=image/png`, png)).status).toBe(200);
+  expect((await raw("PUT", `/api/media/${ws}/${id}?thumb=1`, new Uint8Array([7, 7]))).status).toBe(200);
+  expect((await call("POST", `/api/media/${ws}/missing`, { ids: [id] }, t)).missing).toEqual([]);
+
+  const got = await raw("GET", `/api/media/${ws}/${id}`);
+  expect(got.headers.get("content-type")).toBe("image/png");
+  expect(got.headers.get("cache-control")).toContain("immutable");
+  expect(new Uint8Array(await got.arrayBuffer())).toEqual(png);
+  expect(new Uint8Array(await (await raw("GET", `/api/media/${ws}/${id}?thumb=1`)).arrayBuffer())).toEqual(new Uint8Array([7, 7]));
+  expect((await raw("GET", `/api/media/${ws}/${"a".repeat(64)}`)).status).toBe(404);
+
+  // 檢視者看得到、不能傳；不是成員看不到
+  const viewer = (await join2(t, ws, "viewer", "v@x.tw")).token as string;
+  expect((await raw("GET", `/api/media/${ws}/${id}`, undefined, viewer)).status).toBe(200);
+  const png2 = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 9]);
+  const id2 = createHash("sha256").update(png2).digest("hex");
+  expect((await raw("PUT", `/api/media/${ws}/${id2}?type=image/png`, png2, viewer)).status).toBe(403);
+  const other = await setupOther(t);
+  expect((await raw("GET", `/api/media/${ws}/${id}`, undefined, other)).status).toBe(404); // 不是成員：當作沒有這個工作區
+
+  // 文件的媒體庫裡沒有這張：第一次整理記下時間，超過 31 天才刪
+  const now = Date.now();
+  app.media.sweep(now);
+  expect((await raw("GET", `/api/media/${ws}/${id}`)).status).toBe(200);
+  app.media.sweep(now + 32 * 86400_000);
+  expect((await raw("GET", `/api/media/${ws}/${id}`)).status).toBe(404);
+
+  // 文件的媒體庫裡有的不會刪
+  expect((await raw("PUT", `/api/media/${ws}/${id2}?type=image/png`, png2)).status).toBe(200);
+  const a = connect(ws, t);
+  await until(() => a.p.isSynced);
+  a.doc.getMap("media").set(id2, new Y.Map());
+  await until(() => !a.p.hasUnsyncedChanges);
+  app.media.sweep(now);
+  app.media.sweep(now + 40 * 86400_000);
+  expect((await raw("GET", `/api/media/${ws}/${id2}`)).status).toBe(200);
+
+  // 備份還原成新的工作區：圖片也跟著過去
+  app.backups.run("2026-12-12");
+  const restored = (await call("POST", `/api/workspaces/${ws}/backups/2026-12-12/restore`, {}, t)).id as string;
+  expect((await raw("GET", `/api/media/${restored}/${id2}`)).status).toBe(200);
+});
+
+/** 另一個帳號（不是這個工作區的成員）：在別的工作區當成員 */
+async function setupOther(owner: string) {
+  const ws = (await call("POST", "/api/workspaces?name=other", Y.encodeStateAsUpdate(new Y.Doc()), owner)).id as string;
+  return (await join2(owner, ws, "editor", "o@x.tw")).token as string;
+}
+
+it("控制臺改工作區的圖片空間：比已用的小也可以存，之後不能再加；可以改回預設", async () => {
+  const { createHash } = await import("node:crypto");
+  const t = await setup();
+  const ws = (await call("POST", "/api/workspaces?name=img", Y.encodeStateAsUpdate(new Y.Doc()), t)).id as string;
+  const put = (data: Uint8Array) =>
+    fetch(`${base}/api/media/${ws}/${createHash("sha256").update(data).digest("hex")}?type=image/png`, { method: "PUT", headers: { Origin: "tauri://localhost", Authorization: `Bearer ${t}`, "Content-Type": "application/octet-stream" }, body: Buffer.from(data) });
+  expect((await put(new Uint8Array(1000).fill(1))).status).toBe(200);
+  const row = async () => (await call("GET", "/api/admin/overview", undefined, t)).workspaces.find((w: { id: string }) => w.id === ws);
+  expect(await row()).toMatchObject({ mediaUsed: 1000, mediaQuota: 5 * 1024 ** 3, mediaDefault: true });
+
+  for (const gb of [0, 0.05, 20000, "1"]) expect((await call("PUT", `/api/admin/workspaces/${ws}/media-quota`, { gb }, t)).status).toBe(400);
+  expect((await call("PUT", `/api/admin/workspaces/${"x".repeat(10)}/media-quota`, { gb: 1 }, t)).status).toBe(404);
+  expect((await call("PUT", `/api/admin/workspaces/${ws}/media-quota`, { gb: 0.1 }, t)).status).toBe(200);
+  expect(await row()).toMatchObject({ mediaQuota: Math.round(0.1 * 1024 ** 3), mediaDefault: false });
+  // 比已用的小（API 最小 0.1 GB，比測試的檔案大，所以直接改）
+  app.media.setQuota(ws, 500);
+  expect((await put(new Uint8Array(10).fill(2))).status).toBe(507);
+  expect((await row()).mediaUsed).toBe(1000); // 已經有的不動
+  const events = (await call("GET", "/api/admin/events?limit=5", undefined, t)).events.map((e: { text: string }) => e.text);
+  expect(events).toContain("img的圖片空間改成 0.1 GB");
+
+  expect((await call("PUT", `/api/admin/workspaces/${ws}/media-quota`, { gb: null }, t)).status).toBe(200);
+  expect(await row()).toMatchObject({ mediaQuota: 5 * 1024 ** 3, mediaDefault: true });
+  expect((await put(new Uint8Array(10).fill(2))).status).toBe(200);
 });

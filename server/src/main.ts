@@ -34,6 +34,7 @@ const app = createBanyan({ dataDir, publicUrl, webDir: resolve(env.WEB_DIR ?? ".
 await app.listen(port);
 app.monitor.start();
 app.backups.start();
+app.media.start();
 console.log(`Banyan 伺服器：${publicUrl}（port ${port}，資料在 ${dataDir}）`);
 if (app.needsSetup()) console.log(`第一次使用，請打開 ${publicUrl} 並輸入設定碼：${app.setupCode}`);
 

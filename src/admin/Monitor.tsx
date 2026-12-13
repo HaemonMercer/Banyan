@@ -1,5 +1,6 @@
 // 監控頁（設計圖 42、42b）。
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Chart } from "./Chart";
 import { ago, bytes, clock, uptime, when, type EventPage, type History, type Overview, type Range } from "./types";
 
@@ -29,7 +30,7 @@ export function Segments<T extends string>({ value, options, onChange, label }: 
   );
 }
 
-export function Monitor({ o, at, offline, history, range, onRange, events, problemsOnly, onProblemsOnly, onMore, onBackup }: {
+export function Monitor({ o, at, offline, history, range, onRange, events, problemsOnly, onProblemsOnly, onMore, onBackup, onQuota }: {
   o: Overview;
   at: number;
   offline: boolean;
@@ -41,6 +42,7 @@ export function Monitor({ o, at, offline, history, range, onRange, events, probl
   onProblemsOnly(v: boolean): void;
   onMore(): void;
   onBackup(): Promise<void>;
+  onQuota(ws: string, gb: number | null): Promise<boolean>;
 }) {
   const [busy, setBusy] = useState(false);
   const bad = o.problems.some((p) => p.level === "bad");
@@ -107,11 +109,11 @@ export function Monitor({ o, at, offline, history, range, onRange, events, probl
         <div className="admin-card admin-scroll">
           <table>
             <thead>
-              <tr><th>名稱</th><th>成員</th><th>在線</th><th>大小</th><th>最後修改</th></tr>
+              <tr><th>名稱</th><th>成員</th><th>在線</th><th>大小</th><th>圖片</th><th>最後修改</th></tr>
             </thead>
             <tbody>
               {o.workspaces.map((w) => (
-                <tr key={w.id}><td>{w.name}</td><td>{w.members}</td><td>{w.online}</td><td>{bytes(w.size)}</td><td>{ago(w.edited)}</td></tr>
+                <tr key={w.id}><td>{w.name}</td><td>{w.members}</td><td>{w.online}</td><td>{bytes(w.size)}</td><td><QuotaCell w={w} fallback={o.mediaQuota} disabled={offline} onSave={(gb) => onQuota(w.id, gb)} /></td><td>{ago(w.edited)}</td></tr>
               ))}
             </tbody>
           </table>
@@ -150,5 +152,90 @@ function Stat({ label, value, note, level = "" }: { label: string; value: string
       <b className={level}>{value}</b>
       <small>{note}</small>
     </div>
+  );
+}
+
+const GB = 1024 ** 3;
+/** 上限的數字：最多兩位小數 */
+const gbOf = (n: number) => String(+(n / GB).toFixed(2));
+
+/** 工作區的圖片空間（設計圖 42f）：已用 / 上限，點了打開小視窗改上限 */
+function QuotaCell({ w, fallback, disabled, onSave }: { w: Overview["workspaces"][number]; fallback: number; disabled: boolean; onSave(gb: number | null): Promise<boolean> }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLButtonElement>(null);
+  const full = w.mediaUsed >= w.mediaQuota * 0.9;
+  return (
+    <>
+      <button ref={ref} className={`quota-cell${full ? " bad" : ""}${open ? " on" : ""}`} disabled={disabled} onClick={() => setOpen(!open)}>
+        {bytes(w.mediaUsed)} / {bytes(w.mediaQuota)}
+      </button>
+      {open && ref.current && <QuotaPop anchor={ref.current} w={w} fallback={fallback} onClose={() => setOpen(false)} onSave={onSave} />}
+    </>
+  );
+}
+
+function QuotaPop({ anchor, w, fallback, onClose, onSave }: { anchor: HTMLElement; w: Overview["workspaces"][number]; fallback: number; onClose(): void; onSave(gb: number | null): Promise<boolean> }) {
+  const [value, setValue] = useState(gbOf(w.mediaQuota));
+  const [busy, setBusy] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const gb = Number(value);
+  const valid = value.trim() !== "" && Number.isFinite(gb) && gb >= 0.1 && gb <= 10000;
+
+  useLayoutEffect(() => {
+    const r = anchor.getBoundingClientRect();
+    const width = box.current?.offsetWidth ?? 300;
+    setPos({ left: Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8)), top: r.bottom + 4 });
+  }, [anchor]);
+  useEffect(() => {
+    const down = (e: PointerEvent) => !box.current?.contains(e.target as Node) && !anchor.contains(e.target as Node) && onClose();
+    const scroll = () => onClose();
+    window.addEventListener("pointerdown", down, true);
+    window.addEventListener("scroll", scroll, true);
+    return () => {
+      window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("scroll", scroll, true);
+    };
+  }, [anchor, onClose]);
+
+  const save = async (v: number | null) => {
+    if (busy || (v !== null && !valid)) return;
+    setBusy(true);
+    const ok = await onSave(v);
+    setBusy(false);
+    if (ok) onClose();
+  };
+
+  return createPortal(
+    <div ref={box} className="quota-pop" style={pos ?? { visibility: "hidden" }} role="dialog" aria-label={`${w.name}的圖片空間`}>
+      <b>{w.name}的圖片空間</b>
+      <small>已用 {bytes(w.mediaUsed)}</small>
+      <div className="quota-input">
+        <input
+          autoFocus
+          inputMode="decimal"
+          value={value}
+          aria-invalid={!valid}
+          onChange={(e) => setValue(e.target.value)}
+          onFocus={(e) => e.target.select()}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === "Enter") void save(gb);
+            if (e.key === "Escape") onClose();
+          }}
+        />
+        <span>GB</span>
+      </div>
+      {!w.mediaDefault && (
+        <button className="quota-default" disabled={busy} onClick={() => void save(null)}>
+          用預設（{gbOf(fallback)} GB）
+        </button>
+      )}
+      <div className="quota-foot">
+        <button className="btn small" onClick={onClose}>取消</button>
+        <button className="btn small primary" disabled={!valid || busy} onClick={() => void save(gb)}>儲存</button>
+      </div>
+    </div>,
+    document.body,
   );
 }

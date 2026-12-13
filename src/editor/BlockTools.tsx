@@ -26,6 +26,9 @@ import {
 } from "./blocks";
 import { blockUiKey, slashKey, type SlashKeys, type TriggerState } from "./blockUi";
 import { canBreakAt, PAGE_BREAK, pageBreakAt } from "./pages";
+import { IMAGE } from "./image";
+import { insertImages } from "./imageUi";
+import { MediaPicker } from "../media/MediaPicker";
 
 // ── 區塊類型（斜線選單與「轉換成」共用） ──
 
@@ -50,12 +53,14 @@ export const KINDS: Kind[] = [
 const DIVIDER: Kind = { kind: "hr", label: "分隔線", glyph: "—", md: "---", alias: ["hr", "divider", "line", "---"] };
 const SLASH_KINDS = [...KINDS, DIVIDER];
 /** 文件才有（spec「換頁」） */
-type SlashItem = Omit<Kind, "kind"> & { kind: BlockKind | "pageBreak" };
+type SlashItem = Omit<Kind, "kind"> & { kind: BlockKind | "pageBreak" | "image" };
 const PAGE: SlashItem = { kind: "pageBreak", label: "換頁", glyph: "⤓", md: "⌘↵", alias: ["page", "break", "pagebreak", "huanye"] };
+/** 從媒體庫選圖片（spec「卡片內文的圖片區塊」） */
+const IMAGE_ITEM: SlashItem = { kind: "image", label: "圖片", glyph: "🖼", md: "", alias: ["image", "img", "picture", "photo", "tupian"] };
 
-export function filterKinds(query: string, page = false): SlashItem[] {
+export function filterKinds(query: string, page = false, image = false): SlashItem[] {
   const q = query.trim().toLowerCase().replace(/\s+/g, "");
-  const all: SlashItem[] = page ? [...SLASH_KINDS, PAGE] : SLASH_KINDS;
+  const all: SlashItem[] = [...SLASH_KINDS, ...(image ? [IMAGE_ITEM] : []), ...(page ? [PAGE] : [])];
   if (!q) return all;
   return all.filter((k) => k.label.replace(/\s+/g, "").toLowerCase().includes(q) || k.alias.some((a) => a.startsWith(q)));
 }
@@ -663,6 +668,11 @@ export function SlashMenu({ editor, keys }: { editor: Editor; keys: SlashKeys })
   const apply = (k: SlashItem, s: TriggerState) => {
     const tr = view.state.tr.delete(s.from, view.state.selection.head).setMeta(slashKey, { close: true });
     view.dispatch(tr);
+    if (k.kind === "image") {
+      const at = view.state.selection.from;
+      const c = view.coordsAtPos(at);
+      return setPicker({ at, left: c.left, top: c.top, bottom: c.bottom });
+    }
     const state = view.state;
     const b = blockAt(state.selection.$from);
     if (!b) return;
@@ -703,7 +713,28 @@ export function SlashMenu({ editor, keys }: { editor: Editor; keys: SlashKeys })
     if (nb) convertBlock(editor, nb, k.kind);
   };
 
-  const { state, items, active, setActive, pick, box } = useTriggerMenu(editor, slashKey, keys, (q) => filterKinds(q, !!editor.schema.nodes[PAGE_BREAK] && canBreakAt(editor.state)), apply);
+  const [picker, setPicker] = useState<{ at: number; left: number; bottom: number; top: number } | null>(null);
+  const { state, items, active, setActive, pick, box } = useTriggerMenu(
+    editor,
+    slashKey,
+    keys,
+    (q) => filterKinds(q, !!editor.schema.nodes[PAGE_BREAK] && canBreakAt(editor.state), !!editor.schema.nodes[IMAGE]),
+    apply,
+  );
+  if (picker)
+    return (
+      <MediaPicker
+        place={picker}
+        onPick={(ids) => {
+          setPicker(null);
+          insertImages(editor, ids, picker.at);
+        }}
+        onClose={() => {
+          setPicker(null);
+          editor.view.focus();
+        }}
+      />
+    );
   if (!state) return null;
   return createPortal(
     <div {...box}>
