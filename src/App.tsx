@@ -1,6 +1,8 @@
 import { Lightbox } from "./media/MediaImage";
 import { MediaPage } from "./ui/MediaPage";
 import { mediaNav } from "./media/hub";
+import { openWebPane, WebPane } from "./media/WebPane";
+import { PdfReader } from "./media/PdfReader";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as A from "./store/actions";
 import { allDatabases } from "./store/dbActions";
@@ -302,7 +304,9 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
   useEffect(() => {
     mediaNav.show = (id) => showMedia(id);
     mediaNav.toast = (msg) => toast(msg, undefined, { icon: "error" });
-  }, [showMedia, toast]);
+    mediaNav.browse = (id) => openWebPane(id);
+    mediaNav.confirm = (title, body) => confirm({ title, body, confirmLabel: "打開", danger: true });
+  }, [showMedia, toast, confirm]);
 
   // 專注編輯的卡片被刪除（例如在別的裝置）
   useEffect(() => {
@@ -556,6 +560,8 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
           openCard && snap.cards[openCard] && <CardPanel cardId={openCard} />
         )}
         <Lightbox />
+        <PdfReader />
+        <WebPane />
         {dialog && (
           <ConfirmDialog
             opts={dialog.opts}

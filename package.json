@@ -13,6 +13,7 @@
   "dependencies": {
     "@hocuspocus/provider": "^4.10.0",
     "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-http": "^2.10.0",
     "@tauri-apps/plugin-opener": "^2.7.3",
     "@tiptap/core": "^3.35.2",
     "@tiptap/extension-collaboration": "^3.35.2",
@@ -24,6 +25,7 @@
     "@tiptap/react": "^3.35.2",
     "@tiptap/starter-kit": "^3.35.2",
     "@tiptap/y-tiptap": "^3.3.2",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "y-indexeddb": "^9.0.12",

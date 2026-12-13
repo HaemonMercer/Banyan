@@ -552,9 +552,8 @@ it("媒體庫的圖片：上傳、下載、檢視者不能傳、檢查內容、�
     fetch(base + path, { method, headers: { Origin: "tauri://localhost", Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/octet-stream" } : {}) }, body: body ? Buffer.from(body) : undefined });
 
   expect((await call("POST", `/api/media/${ws}/missing`, { ids: [id] }, t)).missing).toEqual([id]);
-  // 內容和 id 不合、格式不支援
+  // 內容和 id 不合
   expect((await raw("PUT", `/api/media/${ws}/${"0".repeat(64)}?type=image/png`, png)).status).toBe(400);
-  expect((await raw("PUT", `/api/media/${ws}/${id}?type=image/svg%2Bxml`, png)).status).toBe(400);
   // 縮圖要原圖先在
   expect((await raw("PUT", `/api/media/${ws}/${id}?thumb=1`, new Uint8Array([7]))).status).toBe(400);
   expect((await raw("PUT", `/api/media/${ws}/${id}?type=image/png`, png)).status).toBe(200);
@@ -600,6 +599,67 @@ it("媒體庫的圖片：上傳、下載、檢視者不能傳、檢查內容、�
   expect((await raw("GET", `/api/media/${restored}/${id2}`)).status).toBe(200);
 });
 
+it("媒體庫的其他檔案：分段上傳、續傳、Range、危險的類型當下載、網頁書籤的封面", async () => {
+  const { createHash } = await import("node:crypto");
+  const t = await setup();
+  const ws = (await call("POST", "/api/workspaces?name=files", Y.encodeStateAsUpdate(new Y.Doc()), t)).id as string;
+  const raw = (method: string, path: string, body?: Uint8Array, headers: Record<string, string> = {}) =>
+    fetch(base + path, { method, headers: { Origin: "tauri://localhost", Authorization: `Bearer ${t}`, ...(body ? { "Content-Type": "application/octet-stream" } : {}), ...headers }, body: body ? Buffer.from(body) : undefined });
+  const hash = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+
+  // 分段上傳：一段一段接，最後一段核對雜湊
+  const video = new Uint8Array(1000).map((_, i) => i % 251);
+  const vid = hash(video);
+  const part = (from: number, to: number) => raw("PUT", `/api/media/${ws}/${vid}?type=video/mp4`, video.slice(from, to), { "Content-Range": `bytes ${from}-${to - 1}/1000` });
+  expect(await (await part(0, 400)).json()).toEqual({ received: 400 });
+  // 斷線後從錯的地方接：伺服器說收到多少
+  const off = await part(600, 1000);
+  expect(off.status).toBe(409);
+  expect((await off.json()).message).toBe("400");
+  expect(await (await part(400, 1000)).json()).toEqual({ received: 1000 });
+  const all = await raw("GET", `/api/media/${ws}/${vid}`);
+  expect(all.headers.get("content-type")).toBe("video/mp4");
+  expect(new Uint8Array(await all.arrayBuffer())).toEqual(video);
+  // Range：影片拖進度
+  const r = await raw("GET", `/api/media/${ws}/${vid}`, undefined, { Range: "bytes=10-19" });
+  expect(r.status).toBe(206);
+  expect(r.headers.get("content-range")).toBe("bytes 10-19/1000");
+  expect(new Uint8Array(await r.arrayBuffer())).toEqual(video.slice(10, 20));
+  expect((await raw("GET", `/api/media/${ws}/${vid}`, undefined, { Range: "bytes=5000-" })).status).toBe(416);
+  // 分段的內容和 id 不合
+  const bad = hash(new Uint8Array([1]));
+  expect((await raw("PUT", `/api/media/${ws}/${bad}?type=video/mp4`, video.slice(0, 10), { "Content-Range": "bytes 0-9/10" })).status).toBe(400);
+  // 太大
+  expect((await raw("PUT", `/api/media/${ws}/${bad}?type=application/zip`, video.slice(0, 10), { "Content-Range": `bytes 0-9/${300 * 1024 * 1024}` })).status).toBe(400);
+
+  // HTML、SVG 收得下，但一律當下載，不在伺服器的網址下顯示
+  const html = new TextEncoder().encode("<script>alert(1)</script>");
+  const hid = hash(html);
+  expect((await raw("PUT", `/api/media/${ws}/${hid}?type=text/html`, html)).status).toBe(200);
+  const h = await raw("GET", `/api/media/${ws}/${hid}`);
+  expect(h.headers.get("content-type")).toBe("application/octet-stream");
+  expect(h.headers.get("content-disposition")).toBe("attachment");
+  expect(h.headers.get("x-content-type-options")).toBe("nosniff");
+
+  // 網頁書籤：沒有原檔，只有封面
+  const link = hash(new TextEncoder().encode("https://example.com/"));
+  expect((await raw("PUT", `/api/media/${ws}/${link}?thumb=1`, new Uint8Array([3]))).status).toBe(400);
+  expect((await raw("PUT", `/api/media/${ws}/${link}?thumb=1&link=1`, new Uint8Array([3, 3]))).status).toBe(200);
+  expect(new Uint8Array(await (await raw("GET", `/api/media/${ws}/${link}?thumb=1`)).arrayBuffer())).toEqual(new Uint8Array([3, 3]));
+  expect((await raw("GET", `/api/media/${ws}/${link}`)).status).toBe(404);
+
+  // 抓網址：不抓內網
+  expect((await call("POST", "/api/unfurl", { url: "http://127.0.0.1:8787/" }, t)).status).toBe(422);
+  expect((await call("POST", "/api/unfurl", { url: "file:///etc/passwd" }, t)).status).toBe(422);
+  expect((await call("POST", "/api/unfurl", { url: "https://example.com" })).status).toBe(401);
+});
+
+it("內網位址", async () => {
+  const { isPrivate } = await import("../src/unfurl.ts");
+  for (const ip of ["127.0.0.1", "10.1.2.3", "192.168.0.1", "172.20.0.1", "169.254.169.254", "::1", "fd00::1", "::ffff:127.0.0.1", "0.0.0.0"]) expect(isPrivate(ip)).toBe(true);
+  for (const ip of ["8.8.8.8", "172.32.0.1", "2001:4860:4860::8888"]) expect(isPrivate(ip)).toBe(false);
+});
+
 /** 另一個帳號（不是這個工作區的成員）：在別的工作區當成員 */
 async function setupOther(owner: string) {
   const ws = (await call("POST", "/api/workspaces?name=other", Y.encodeStateAsUpdate(new Y.Doc()), owner)).id as string;
@@ -625,7 +685,7 @@ it("控制臺改工作區的圖片空間：比已用的小也可以存，之後�
   expect((await put(new Uint8Array(10).fill(2))).status).toBe(507);
   expect((await row()).mediaUsed).toBe(1000); // 已經有的不動
   const events = (await call("GET", "/api/admin/events?limit=5", undefined, t)).events.map((e: { text: string }) => e.text);
-  expect(events).toContain("img的圖片空間改成 0.1 GB");
+  expect(events).toContain("img的媒體空間改成 0.1 GB");
 
   expect((await call("PUT", `/api/admin/workspaces/${ws}/media-quota`, { gb: null }, t)).status).toBe(200);
   expect(await row()).toMatchObject({ mediaQuota: 5 * 1024 ** 3, mediaDefault: true });

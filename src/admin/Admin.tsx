@@ -158,7 +158,7 @@ function MonitorPage({ offline, setOffline, failed }: { offline: boolean; setOff
     }
   };
 
-  /** 改工作區的圖片空間；成功就更新表格和紀錄 */
+  /** 改工作區的媒體空間；成功就更新表格和紀錄 */
   const quota = async (ws: string, gb: number | null) => {
     try {
       const r = await adminCall<{ mediaQuota: number; mediaDefault: boolean }>("PUT", `workspaces/${ws}/media-quota`, { gb });

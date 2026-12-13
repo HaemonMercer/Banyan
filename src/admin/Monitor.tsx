@@ -109,7 +109,7 @@ export function Monitor({ o, at, offline, history, range, onRange, events, probl
         <div className="admin-card admin-scroll">
           <table>
             <thead>
-              <tr><th>名稱</th><th>成員</th><th>在線</th><th>大小</th><th>圖片</th><th>最後修改</th></tr>
+              <tr><th>名稱</th><th>成員</th><th>在線</th><th>大小</th><th>媒體</th><th>最後修改</th></tr>
             </thead>
             <tbody>
               {o.workspaces.map((w) => (
@@ -159,7 +159,7 @@ const GB = 1024 ** 3;
 /** 上限的數字：最多兩位小數 */
 const gbOf = (n: number) => String(+(n / GB).toFixed(2));
 
-/** 工作區的圖片空間（設計圖 42f）：已用 / 上限，點了打開小視窗改上限 */
+/** 工作區的媒體空間（設計圖 42f）：已用 / 上限，點了打開小視窗改上限 */
 function QuotaCell({ w, fallback, disabled, onSave }: { w: Overview["workspaces"][number]; fallback: number; disabled: boolean; onSave(gb: number | null): Promise<boolean> }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLButtonElement>(null);
@@ -207,8 +207,8 @@ function QuotaPop({ anchor, w, fallback, onClose, onSave }: { anchor: HTMLElemen
   };
 
   return createPortal(
-    <div ref={box} className="quota-pop" style={pos ?? { visibility: "hidden" }} role="dialog" aria-label={`${w.name}的圖片空間`}>
-      <b>{w.name}的圖片空間</b>
+    <div ref={box} className="quota-pop" style={pos ?? { visibility: "hidden" }} role="dialog" aria-label={`${w.name}的媒體空間`}>
+      <b>{w.name}的媒體空間</b>
       <small>已用 {bytes(w.mediaUsed)}</small>
       <div className="quota-input">
         <input

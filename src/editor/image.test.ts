@@ -46,7 +46,7 @@ describe("編輯器裡復原貼上", () => {
     const { rememberFresh, settleFresh, usedFresh } = await import("./imageUi");
     const s = new Store();
     const id = "c".repeat(64);
-    const m = { id, name: "截圖", mime: "image/png", size: 1, w: 10, h: 10, createdAt: 1, createdBy: "" };
+    const m = { id, kind: "image" as const, name: "截圖", mime: "image/png", size: 1, w: 10, h: 10, createdAt: 1, createdBy: "" };
     addMedia(s, m);
     rememberFresh([m], [id]);
     const c = A.createCard(s, `# 卡片\n\n![截圖](banyan:media/${id})`);

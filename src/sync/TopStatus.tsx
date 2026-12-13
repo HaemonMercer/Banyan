@@ -1,5 +1,5 @@
 // 導航列右邊：僅供檢視、在線成員的頭像、同步狀態（設計圖 40、40b、40e）。
-import { useUploadCount } from "../media/hub";
+import { useUploadCount, useUploadProgress } from "../media/hub";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useApp, useSnapshot } from "../ui/app-state";
 import { Icon } from "../ui/Icon";
@@ -109,9 +109,10 @@ function Cloud({ sync }: { sync: Sync }) {
     return () => clearTimeout(t);
   }, [status]);
   const uploads = useUploadCount();
+  const progress = useUploadProgress();
   const base = CLOUD[status === "syncing" && !slow ? "synced" : status];
   // 圖片還在上傳：在同步狀態上顯示（spec「圖片檔存在哪裡、怎麼同步」）
-  const c = uploads && (status === "synced" || status === "syncing") ? { icon: "cloudUp" as const, label: `正在上傳 ${uploads} 張圖片` } : base;
+  const c = uploads && (status === "synced" || status === "syncing") ? { icon: "cloudUp" as const, label: `正在上傳 ${uploads} 個檔案${progress !== null ? `・${Math.round(progress * 100)}%` : ""}` } : base;
   return (
     <Tip label={c.label}>
       {status === "auth" ? (

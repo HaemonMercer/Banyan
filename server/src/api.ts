@@ -9,6 +9,7 @@ import type { Backups } from "./backup.ts";
 import { ROLES, tx, type Role, type User } from "./db.ts";
 import { MAX_WORKSPACE, type Docs } from "./docs.ts";
 import { MAX_MEDIA, type MediaFiles } from "./media.ts";
+import { unfurl, UnfurlError } from "./unfurl.ts";
 import type { Monitor } from "./monitor.ts";
 import { desktopOrigin, sameOrigin, SCHEMA, type Sync } from "./sync.ts";
 
@@ -61,6 +62,7 @@ export function createApi(o: ApiOpts) {
   const inviteByIp = new RateLimit(60);
   const pwByUser = new RateLimit(10);
   const setupByIp = new RateLimit(10);
+  const unfurlByUser = new RateLimit(120);
   const limited = (r: RateLimit, key: string) => {
     if (!r.take(key)) throw new Fail(429, "too_many", "試太多次了，請 15 分鐘後再試");
   };
@@ -397,16 +399,43 @@ export function createApi(o: ApiOpts) {
     const ids = Array.isArray(r.body.ids) ? r.body.ids.filter((x): x is string => typeof x === "string").slice(0, 1000) : [];
     return { missing: media.missing(r.params[0], ids) };
   });
+  const mediaFail = (err: string) => new Fail(err === "伺服器空間不夠" ? 507 : 400, "media", err);
   on("PUT /api/media/:ws/:id", (r) => {
     editable(r);
-    const err = r.query.get("thumb") ? media.putThumb(r.params[0], r.params[1], r.raw) : media.put(r.params[0], r.params[1], r.query.get("type") ?? "", r.raw);
-    if (err) throw new Fail(err === "伺服器空間不夠" ? 507 : 400, "media", err);
+    const [ws, id] = r.params;
+    if (r.query.get("thumb")) {
+      const err = media.putThumb(ws, id, r.raw, r.query.has("link"));
+      if (err) throw mediaFail(err);
+      return {};
+    }
+    const type = r.query.get("type") ?? "";
+    // 大檔案分段送：Content-Range: bytes 開始-結束/總長
+    const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(String(r.req.headers["content-range"] ?? ""));
+    if (range) {
+      const out = media.putPart(ws, id, type, r.raw, Number(range[1]), Number(range[3]));
+      if (out.err === "offset") throw new Fail(409, "offset", String(out.received));
+      if (out.err) throw mediaFail(out.err);
+      return { received: out.received };
+    }
+    const err = media.put(ws, id, type, r.raw);
+    if (err) throw mediaFail(err);
     return {};
   });
   on("GET /api/media/:ws/:id", (r) => {
     need(r, false);
-    if (!media.send(r.res, r.params[0], r.params[1], r.query.has("thumb"))) throw new Fail(404, "not_found", "伺服器上沒有這張圖片");
+    if (!media.send(r.res, r.params[0], r.params[1], r.query.has("thumb"), r.req.headers.range)) throw new Fail(404, "not_found", "伺服器上沒有這個檔案");
     return RAW;
+  });
+  // 抓網址的標題、封面（網頁版的瀏覽器不能跨網站讀）
+  on("POST /api/unfurl", async (r) => {
+    if (!unfurlByUser.take(r.user.id)) throw new Fail(429, "too_many", "抓太多次了，請等一下再試");
+    const url = typeof r.body.url === "string" ? r.body.url.trim() : "";
+    if (!url || url.length > 2000) throw new Fail(400, "invalid", "網址不對");
+    try {
+      return await unfurl(url);
+    } catch (e) {
+      throw new Fail(422, "unfurl", e instanceof UnfurlError ? e.message : "抓不到這個網址");
+    }
   });
 
   adminRoutes({ on: (spec, fn) => on(spec, fn, "admin"), Fail, db, docs, sync, backups, monitor, media, roleOf, keepOwner, addMember, addUser, person, publicUrl: o.publicUrl });
@@ -435,7 +464,7 @@ export function createApi(o: ApiOpts) {
       if (req.method === "OPTIONS") {
         if (cross) {
           res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE");
-          res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Banyan-Client");
+          res.setHeader("Access-Control-Allow-Headers", "Content-Type, Content-Range, Authorization, X-Banyan-Client");
           res.setHeader("Access-Control-Max-Age", "600");
         }
         return void res.writeHead(204).end();

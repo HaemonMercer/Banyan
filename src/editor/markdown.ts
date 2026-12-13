@@ -50,7 +50,11 @@ export function markdownToJSON(text: string): JSONContent {
 export function jsonToMarkdown(json: JSONContent, doc: Y.Doc | null = null): string {
   const plain = (n: JSONContent): JSONContent => {
     if (n.type === CARD_LINK) return { type: "text", text: `@${linkName(linkTarget(doc, n.attrs?.id))}`, marks: n.marks };
-    if (n.type === IMAGE) return { ...n, attrs: { ...n.attrs, name: mediaName(doc, n.attrs?.media).replace(/[[\]\n]/g, " ") } };
+    if (n.type === IMAGE) {
+      const m = doc?.getMap("media").get(n.attrs?.media);
+      const info = m instanceof Y.Map ? { kind: m.get("kind") ?? "image", url: m.get("url") } : {};
+      return { ...n, attrs: { ...n.attrs, ...info, name: mediaName(doc, n.attrs?.media).replace(/[[\]\n]/g, " ") } };
+    }
     return n.content ? { ...n, content: n.content.filter((c) => c.type !== PAGE_BREAK).map(plain) } : n;
   };
   return md().serialize(plain({ ...json, content: flatten(json.content) }));
@@ -125,7 +129,7 @@ function paragraphs(frag: Y.XmlFragment, depth: number): Para[] {
           if (depth < 1) text += linkName(linkTarget(frag.doc, id));
         } else if (child.nodeName === IMAGE) {
           const id = child.getAttribute("media") ?? "";
-          out.push({ heading: false, text: `🖼 ${mediaName(frag.doc, id)}`, links: [], media: id });
+          out.push({ heading: false, text: `${mediaGlyph(frag.doc, id)} ${mediaName(frag.doc, id)}`, links: [], media: id });
         } else walk(child, heading || (el === frag && child.nodeName === "heading"));
       }
     }
@@ -160,10 +164,19 @@ export function linkTarget(doc: Y.Doc | null, id: string): string | null {
 /** 連結顯示的文字 */
 export const linkName = (target: string | null) => (target === null ? "已刪除的卡片" : target || "未命名卡片");
 
-/** 圖片區塊顯示的名字 */
+const KIND_NAME: Record<string, string> = { image: "圖片", video: "影片", embed: "影片", pdf: "PDF", web: "網頁", audio: "音訊", file: "檔案" };
+const KIND_GLYPH: Record<string, string> = { image: "🖼", video: "▶", embed: "▶", pdf: "📄", web: "🔗", audio: "♪", file: "📎" };
+
+/** 媒體區塊顯示的名字 */
 export function mediaName(doc: Y.Doc | null, id: string): string {
   const m = doc?.getMap("media").get(id);
-  return m instanceof Y.Map ? (m.get("name") as string) || "圖片" : "圖片已刪除";
+  return m instanceof Y.Map ? (m.get("name") as string) || KIND_NAME[(m.get("kind") as string) ?? "image"] || "圖片" : "已從媒體庫刪除";
+}
+
+/** 摘要裡媒體前面的小圖示 */
+function mediaGlyph(doc: Y.Doc | null, id: string): string {
+  const m = doc?.getMap("media").get(id);
+  return KIND_GLYPH[(m instanceof Y.Map ? (m.get("kind") as string) : null) ?? "image"] ?? "🖼";
 }
 
 /** 內容裡面有連結或圖片的，文字會跟著別張卡片、媒體庫變，不能記住 */

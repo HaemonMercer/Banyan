@@ -1,14 +1,19 @@
-// 白板右欄的「媒體」分頁（設計圖 78b）：搜尋、兩欄縮圖；已經在這個白板上的打勾；拖到畫布上放圖片。
+// 白板右欄的「媒體」分頁（設計圖 78b、81e）：搜尋、類型、兩欄縮圖；已經在這個白板上的打勾；拖到畫布上放上去。
 import { useMemo, useState } from "react";
 import { useApp, useSnapshot } from "../ui/app-state";
 import { MEDIA_DRAG } from "../ui/Canvas";
 import { Icon } from "../ui/Icon";
-import { MediaImage, openLightbox } from "./MediaImage";
+import { openLightbox } from "./MediaImage";
+import { MediaTileThumb, openBoardMedia, tileTag } from "./MediaBody";
+import { KIND_LABEL, KINDS } from "./kinds";
+import type { MediaKind } from "../store/model";
 
 export function MediaColumn() {
   const { store, boardId } = useApp();
   const snap = useSnapshot(store);
   const [q, setQ] = useState("");
+  const [kind, setKind] = useState<MediaKind | "all">("all");
+  const kinds = KINDS.filter((k) => Object.values(snap.media).some((m) => m.kind === k));
   const onBoard = useMemo(() => {
     const ids = new Set<string>();
     for (const it of Object.values(snap.items[boardId] ?? {})) if (it.type === "image") ids.add(it.media);
@@ -17,9 +22,10 @@ export function MediaColumn() {
   const list = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return Object.values(snap.media)
-      .filter((m) => !needle || m.name.toLowerCase().includes(needle))
+      .filter((m) => kind === "all" || m.kind === kind)
+      .filter((m) => !needle || m.name.toLowerCase().includes(needle) || !!m.url?.toLowerCase().includes(needle))
       .sort((a, b) => b.createdAt - a.createdAt);
-  }, [snap.media, q]);
+  }, [snap.media, q, kind]);
 
   return (
     <div className="media-col">
@@ -27,21 +33,32 @@ export function MediaColumn() {
         <Icon name="search" size={16} />
         <input placeholder="搜尋媒體" value={q} onChange={(e) => setQ(e.target.value)} />
       </label>
+      {kinds.length > 1 && (
+        <div className="media-col-kinds">
+          {(["all", ...kinds] as const).map((k) => (
+            <button key={k} className={`chip-btn${kind === k ? " on" : ""}`} onClick={() => setKind(k)}>
+              {k === "all" ? "全部" : KIND_LABEL[k]}
+            </button>
+          ))}
+        </div>
+      )}
       {list.length ? (
         <div className="media-col-grid">
           {list.map((m) => (
             <div
               key={m.id}
-              className="media-col-cell"
+              className={`media-col-cell k-${m.kind}`}
               title={m.name}
               draggable={!store.readOnly}
               onDragStart={(e) => {
                 e.dataTransfer.setData(MEDIA_DRAG, m.id);
                 e.dataTransfer.effectAllowed = "copy";
               }}
-              onDoubleClick={() => openLightbox(m.id)}
+              onDoubleClick={() => openBoardMedia(m, openLightbox)}
             >
-              <MediaImage id={m.id} thumb />
+              <MediaTileThumb m={m} />
+              {m.kind !== "image" && <span className="gif-tag">{tileTag(m)}</span>}
+              {m.kind !== "image" && <span className="media-col-name">{m.name}</span>}
               {onBoard.has(m.id) && (
                 <span className="on-board" aria-label="已經在這個白板上">
                   <Icon name="check" size={12} />
@@ -51,7 +68,7 @@ export function MediaColumn() {
           ))}
         </div>
       ) : (
-        <div className="lib-empty">{Object.keys(snap.media).length ? "沒有符合的圖片" : "媒體庫還沒有圖片"}</div>
+        <div className="lib-empty">{Object.keys(snap.media).length ? "沒有符合的項目" : "媒體庫還是空的"}</div>
       )}
     </div>
   );

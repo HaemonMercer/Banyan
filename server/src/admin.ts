@@ -82,7 +82,7 @@ export function adminRoutes({ on, Fail, db, docs, sync, backups, monitor, media,
     return { last: backups.last() };
   });
 
-  // ---------- 工作區的圖片空間（spec「控制臺：工作區的圖片空間」） ----------
+  // ---------- 工作區的媒體空間（spec「控制臺：工作區的媒體空間」） ----------
   const hasOwnQuota = (ws: string) => (db.prepare("SELECT media_quota q FROM workspaces WHERE id = ?").get(ws) as { q: number | null } | undefined)?.q != null;
   on("PUT /api/admin/workspaces/:id/media-quota", (r) => {
     const ws = db.prepare("SELECT id, name FROM workspaces WHERE id = ? AND deleted_at IS NULL").get(r.params[0]) as { id: string; name: string } | undefined;
@@ -91,7 +91,7 @@ export function adminRoutes({ on, Fail, db, docs, sync, backups, monitor, media,
     if (gb !== null && (typeof gb !== "number" || !Number.isFinite(gb) || gb < 0.1 || gb > 10000)) throw new Fail(400, "invalid", "上限要在 0.1 到 10000 GB 之間");
     const bytes = gb === null ? null : Math.round(gb * 1024 ** 3);
     media.setQuota(ws.id, bytes);
-    note(gb === null ? `${ws.name}的圖片空間改回預設（${gbText(media.quota)}）` : `${ws.name}的圖片空間改成 ${gbText(bytes!)}`);
+    note(gb === null ? `${ws.name}的媒體空間改回預設（${gbText(media.quota)}）` : `${ws.name}的媒體空間改成 ${gbText(bytes!)}`);
     return { mediaQuota: media.quotaOf(ws.id), mediaDefault: gb === null };
   });
 

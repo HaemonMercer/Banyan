@@ -1,4 +1,4 @@
-// 媒體庫的資料（spec「媒體庫（Drawer）與貼上圖片」）：加入、改名、永久刪除、用在哪裡。
+// 媒體庫的資料（spec「媒體庫（Drawer）與貼上圖片」「媒體庫：影片、嵌入影片、PDF、網頁與其他檔案」）：加入、改名、永久刪除、用在哪裡、放上白板的大小。
 // 檔案本身不在這裡（media/files.ts、media/hub.ts）；這裡只動 Yjs 裡的資料，可以復原。
 import * as Y from "yjs";
 import { mediaIds } from "../editor/markdown";
@@ -68,8 +68,40 @@ export function mediaUses(s: Store): Map<string, MediaUse[]> {
   return out;
 }
 
-/** 放上白板時的大小：原本的像素大小，但最長邊最多 480 */
-export function boardSize(m: { w: number; h: number }, max = 480): { w: number; h: number } {
+/** 圖片放上白板時的大小：原本的像素大小，但最長邊最多 480 */
+export function imageSize(m: { w: number; h: number }, max = 480): { w: number; h: number } {
   const s = Math.min(1, max / Math.max(m.w, m.h, 1));
   return { w: Math.max(24, Math.round(m.w * s)), h: Math.max(24, Math.round(m.h * s)) };
 }
+
+/** 嵌入影片的標題列、PDF 的名字列高度 */
+export const EMBED_FOOT = 48;
+export const PDF_FOOT = 52;
+
+/**
+ * 放上白板時的大小（設計圖 81）。h 是 null 的高度跟著內容（網頁書籤、音訊、附件，只能調寬度）。
+ * 影片 400 寬照比例；嵌入影片 360 寬 16:9 加標題列；PDF 200 寬照第一頁比例加名字列；網頁書籤 320；音訊、附件 280。
+ */
+export function boardSize(m: Pick<Media, "kind" | "w" | "h">): { w: number; h: number | null } {
+  switch (m.kind ?? "image") {
+    case "video": {
+      const r = m.w && m.h ? m.h / m.w : 9 / 16;
+      return r > 1 ? { w: Math.round(320 / r), h: 320 } : { w: 400, h: Math.round(400 * r) };
+    }
+    case "embed":
+      return { w: 360, h: Math.round((360 * 9) / 16) + EMBED_FOOT };
+    case "pdf":
+      return { w: 200, h: Math.round(200 * (m.w && m.h ? m.h / m.w : 1.414)) + PDF_FOOT };
+    case "web":
+      return { w: 320, h: null };
+    case "audio":
+    case "file":
+      return { w: 280, h: null };
+    default:
+      return imageSize(m);
+  }
+}
+
+/** 白板上固定比例調整大小的（按住 ⇧ 才可以變形）；網頁書籤、音訊、附件只能調寬度 */
+export const keepsRatio = (kind: Media["kind"] | undefined) => !kind || kind === "image" || kind === "video" || kind === "embed" || kind === "pdf";
+export const widthOnly = (kind: Media["kind"] | undefined) => kind === "web" || kind === "audio" || kind === "file";

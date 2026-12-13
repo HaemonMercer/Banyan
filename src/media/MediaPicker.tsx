@@ -1,16 +1,28 @@
-// 斜線命令「圖片」打開的選圖片視窗（設計圖 78d）：搜尋媒體庫、上傳、方向鍵選、↵ 放進去、Esc 關掉。
+// 斜線命令「圖片」「影片」「PDF」「網頁書籤」「檔案」打開的選媒體視窗（設計圖 78d、81c）：
+// 只列那種類型；搜尋媒體庫、上傳（或貼網址）、方向鍵選、↵ 放進去、Esc 關掉。
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useApp, useSnapshot } from "../ui/app-state";
 import { Icon } from "../ui/Icon";
-import { addFiles } from "./add";
-import { MediaImage } from "./MediaImage";
+import { addFiles, addUrl } from "./add";
+import { asUrl } from "./links";
+import { MediaTileThumb } from "./MediaBody";
+import type { MediaKind } from "../store/model";
 import { rememberFresh } from "../editor/imageUi";
 
 const COLS = 4;
-const ACCEPT = "image/png,image/jpeg,image/gif,image/webp,image/heic,image/heif,.heic,.heif";
+const ACCEPT: Partial<Record<MediaKind, string>> = {
+  image: "image/png,image/jpeg,image/gif,image/webp,image/heic,image/heif,.heic,.heif",
+  video: "video/*,.mkv",
+  pdf: "application/pdf,.pdf",
+};
+const NAME: Partial<Record<MediaKind, string>> = { image: "圖片", video: "影片", pdf: "PDF", web: "網頁", file: "檔案" };
 
-export function MediaPicker({ place, onPick, onClose }: { place: { left: number; top: number; bottom: number }; onPick(ids: string[]): void; onClose(): void }) {
+export function MediaPicker({ place, kinds = ["image"], onPick, onClose }: { place: { left: number; top: number; bottom: number }; kinds?: MediaKind[]; onPick(ids: string[]): void; onClose(): void }) {
+  const name = NAME[kinds[0]] ?? "媒體";
+  // 可以貼網址的：網頁書籤、影片（嵌入）
+  const linkable = kinds.includes("web") || kinds.includes("embed");
+  const uploadable = !kinds.includes("web");
   const { store, toast } = useApp();
   const snap = useSnapshot(store);
   const [q, setQ] = useState("");
@@ -28,7 +40,8 @@ export function MediaPicker({ place, onPick, onClose }: { place: { left: number;
   const list = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return Object.values(snap.media)
-      .filter((m) => !needle || m.name.toLowerCase().includes(needle))
+      .filter((m) => kinds.includes(m.kind))
+      .filter((m) => !needle || m.name.toLowerCase().includes(needle) || !!m.url?.toLowerCase().includes(needle))
       .sort((a, b) => b.createdAt - a.createdAt);
   }, [snap.media, q]);
   useEffect(() => setActive(0), [q]);
@@ -54,6 +67,13 @@ export function MediaPicker({ place, onPick, onClose }: { place: { left: number;
     ref.current?.querySelector(".picker-cell.on")?.scrollIntoView({ block: "nearest" });
   }, [active]);
 
+  const typedUrl = linkable ? asUrl(q.trim()) : null;
+  const addLink = async (url: string) => {
+    const r = await addUrl(url, toast);
+    if (r) rememberFresh(r.media, r.fresh);
+    if (r?.ids.length) onPick(r.ids);
+  };
+
   const upload = async (files: File[]) => {
     const r = await addFiles(files, toast);
     if (r) rememberFresh(r.media, r.fresh);
@@ -75,7 +95,10 @@ export function MediaPicker({ place, onPick, onClose }: { place: { left: number;
     else if (e.key === "ArrowLeft") move(-1);
     else if (e.key === "ArrowDown") move(COLS);
     else if (e.key === "ArrowUp") move(-COLS);
-    else if (e.key === "Enter" && list[active]) {
+    else if (e.key === "Enter" && typedUrl) {
+      e.preventDefault();
+      void addLink(typedUrl);
+    } else if (e.key === "Enter" && list[active]) {
       e.preventDefault();
       onPick([list[active].id]);
     }
@@ -86,16 +109,23 @@ export function MediaPicker({ place, onPick, onClose }: { place: { left: number;
       <div className="media-picker-head">
         <label className="view-search grow">
           <Icon name="search" size={16} />
-          <input ref={inputRef} placeholder="搜尋媒體庫" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input ref={inputRef} placeholder={linkable ? "搜尋，或貼上網址" : "搜尋媒體庫"} value={q} onChange={(e) => setQ(e.target.value)} />
         </label>
-        <button className="btn small" onClick={() => fileRef.current?.click()}>
-          <Icon name="upload" size={16} />
-          上傳…
-        </button>
+        {typedUrl ? (
+          <button className="btn small primary" onClick={() => void addLink(typedUrl)}>
+            <Icon name="plus" size={16} />
+            加入
+          </button>
+        ) : uploadable ? (
+          <button className="btn small" onClick={() => fileRef.current?.click()}>
+            <Icon name="upload" size={16} />
+            上傳…
+          </button>
+        ) : null}
         <input
           ref={fileRef}
           type="file"
-          accept={ACCEPT}
+          accept={kinds.map((k) => ACCEPT[k]).filter(Boolean).join(",") || undefined}
           multiple
           hidden
           onChange={(e) => {
@@ -109,12 +139,13 @@ export function MediaPicker({ place, onPick, onClose }: { place: { left: number;
         <div className="media-picker-grid">
           {list.map((m, i) => (
             <button key={m.id} className={`picker-cell${i === active ? " on" : ""}`} title={m.name} onMouseEnter={() => setActive(i)} onClick={() => onPick([m.id])}>
-              <MediaImage id={m.id} thumb />
+              <MediaTileThumb m={m} />
+              {m.kind !== "image" && <span className="picker-name">{m.name}</span>}
             </button>
           ))}
         </div>
       ) : (
-        <div className="slash-none">{Object.keys(snap.media).length ? "沒有符合的圖片" : "媒體庫還沒有圖片"}</div>
+        <div className="slash-none">{typedUrl ? "按 ↵ 加入這個網址" : Object.values(snap.media).some((m) => kinds.includes(m.kind)) ? `沒有符合的${name}` : linkable ? `媒體庫還沒有${name}，可以貼上網址` : `媒體庫還沒有${name}`}</div>
       )}
     </div>,
     document.body,

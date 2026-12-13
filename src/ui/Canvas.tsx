@@ -53,9 +53,10 @@ import { FindBar } from "./FindBar";
 import { viewIn, type Hit } from "../editor/find";
 import type { EditorView } from "@tiptap/pm/view";
 import { SnapGuides } from "./SnapGuides";
-import { addFiles, draggingFiles, filesOf } from "../media/add";
-import { mediaHub } from "../media/hub";
-import { boardSize } from "../store/media";
+import { addFiles, addUrl, draggingFiles, draggingUrl, filesOf, urlOf } from "../media/add";
+import { mediaHub, openExternal } from "../media/hub";
+import { boardSize, keepsRatio, widthOnly } from "../store/media";
+import type { Media } from "../store/model";
 
 /** 拖卡片：內容是卡片 id，好幾張用逗號隔開 */
 export const CARD_DRAG = "application/x-banyan-card";
@@ -1409,12 +1410,13 @@ export function Canvas() {
       setDrag({ ...d, dx, dy, moved, guides, home, into: target || drop || doc || d.detach || at === home ? null : at, target, drop, doc, send: null, copy: e.altKey, pt });
     } else if (d.kind === "resize") {
       const it = items[d.id];
-      // 摺疊的卡片、子白板只能改寬度
-      const flat = it && isBox(it) && fixedHeight(it);
+      // 摺疊的卡片、子白板、網頁書籤、附件只能改寬度
+      const kind = it?.type === "image" ? store.getSnapshot().media[it.media]?.kind : undefined;
+      const flat = it && isBox(it) && (fixedHeight(it) || widthOnly(kind));
       const minW = it?.type === "table" ? it.cols.length * T.MIN_COL : MIN_W;
       const raw = resized(d.rect, d.corner, p.x - d.start.x, flat ? 0 : p.y - d.start.y, minW);
-      // 圖片固定比例；按住 ⇧ 才可以變形
-      if (it?.type === "image" && !e.shiftKey) setDrag({ ...d, cur: keepRatio(raw, d.rect, d.corner), guides: [] });
+      // 圖片、影片、PDF 固定比例；按住 ⇧ 才可以變形
+      if (it?.type === "image" && keepsRatio(kind) && !e.shiftKey) setDrag({ ...d, cur: keepRatio(raw, d.rect, d.corner), guides: [] });
       else if (e.metaKey || e.ctrlKey) setDrag({ ...d, cur: raw, guides: [] });
       else {
         const s = snapResize(raw, d.corner, d.others, { zoom: cam.z, minW, minH: MIN_H });
@@ -1489,7 +1491,8 @@ export function Canvas() {
         T.setColWidths(store, boardId, it.id, Object.fromEntries(it.cols.map((c, i) => [c.id, ws[i]])), left ? rect.x + rect.w - ws.reduce((a, b) => a + b, 0) : undefined);
         store.undo.stopCapturing();
       } else if (it && isBox(it) && (cur.x !== rect.x || cur.y !== rect.y || cur.w !== rect.w || cur.h !== rect.h)) {
-        A.updateItem(store, boardId, d.id, fixedHeight(it) ? { x: cur.x, w: cur.w } : cur);
+        const flatMedia = it.type === "image" && widthOnly(store.getSnapshot().media[it.media]?.kind);
+        A.updateItem(store, boardId, d.id, fixedHeight(it) || flatMedia ? { x: cur.x, w: cur.w } : cur);
         store.undo.stopCapturing();
       }
     } else if (d.kind === "connect") {
@@ -1683,7 +1686,7 @@ export function Canvas() {
 
   const onDragOver = (e: React.DragEvent) => {
     if (store.readOnly) return;
-    if (draggingFiles(e.dataTransfer) || e.dataTransfer.types.includes(MEDIA_DRAG)) {
+    if (draggingFiles(e.dataTransfer) || draggingUrl(e.dataTransfer) || e.dataTransfer.types.includes(MEDIA_DRAG)) {
       e.preventDefault();
       e.dataTransfer.dropEffect = "copy";
       return;
@@ -1719,6 +1722,12 @@ export function Canvas() {
     if (files.length) {
       e.preventDefault();
       return void placeImages(files, p);
+    }
+    // 從瀏覽器拖網址、分頁進來
+    const dropped = draggingUrl(e.dataTransfer) ? urlOf(e.dataTransfer) : null;
+    if (dropped) {
+      e.preventDefault();
+      return void placeUrl(dropped, p);
     }
     const cardId = e.dataTransfer.getData(CARD_DRAG);
     const sub = e.dataTransfer.getData(BOARD_DRAG);
@@ -1810,7 +1819,10 @@ export function Canvas() {
     if (store.readOnly) return;
     const files = filesOf(e.clipboardData);
     const mine = e.clipboardData.getData("text/plain") === clipMark;
+    // 剪貼簿是一個網址：影片平台變成嵌入影片，其他變成網頁書籤
+    const url = mine || files.length ? null : urlOf(e.clipboardData);
     if (files.length && !(clipboard && mine)) void placeImages(files);
+    else if (url) void placeUrl(url);
     else pasteClip();
   };
 
@@ -1823,8 +1835,15 @@ export function Canvas() {
     placeMedia(r.media, at);
   };
 
+  /** 把網址加進媒體庫並放上白板 */
+  const placeUrl = async (url: string, at?: Point) => {
+    store.undo.stopCapturing();
+    const r = await addUrl(url, (msg, _, opts) => void showToast(msg, undefined, opts));
+    if (r?.media.length) placeMedia(r.media, at);
+  };
+
   /** 把媒體庫的媒體放上白板（同一次的修改，復原時一起拿掉） */
-  const placeMedia = (list: { id: string; w: number; h: number }[], at?: Point) => {
+  const placeMedia = (list: Media[], at?: Point) => {
     if (store.readOnly || !list.length) return;
     const { w, h } = viewSize();
     const p = at ?? (lastPtr.current ? worldPoint(lastPtr.current) : toWorld(camRef.current, { x: w / 2, y: h / 2 }));
@@ -1833,7 +1852,8 @@ export function Canvas() {
     const ids: string[] = [];
     list.forEach((m, i) => {
       const size = sizes[i];
-      ids.push(A.addItem(store, boardId, { type: "image", media: m.id, x, y: p.y - size.h / 2, ...size }).id);
+      // 高度跟著內容的（網頁書籤、附件）先用大概的高度置中
+      ids.push(A.addItem(store, boardId, { type: "image", media: m.id, x, y: p.y - (size.h ?? 120) / 2, ...size }).id);
       x += size.w + 24;
     });
     store.undo.stopCapturing();
@@ -2462,6 +2482,8 @@ export function Canvas() {
             copyImage: canShoot(selection) ? copyImage : undefined,
             showInMedia: (id) => app.showMedia(id),
             downloadMedia: (id) => void mediaHub()?.download(id),
+            mediaUrl: (id) => store.getSnapshot().media[id]?.url,
+            openUrl: (url) => void openExternal(url),
             chapters: single ? chapterFolds(single) : undefined,
             openDoc: (id) => app.openDocFocus(id),
           }))}

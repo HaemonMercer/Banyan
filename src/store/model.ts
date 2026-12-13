@@ -325,18 +325,47 @@ export interface ImageItem extends Box {
   media: string;
 }
 
+/** 媒體的類型（spec「媒體庫：影片、嵌入影片、PDF、網頁與其他檔案」）；舊資料沒有記的是 image */
+export type MediaKind = "image" | "video" | "embed" | "pdf" | "web" | "audio" | "file";
+
 /** 媒體庫裡的一份媒體；檔案本身另外存（media/files.ts） */
 export interface Media {
+  /** 檔案：內容的 SHA-256；網頁書籤、嵌入影片：正規化網址的 SHA-256 */
   id: string;
+  kind: MediaKind;
+  /** 名字；網頁書籤、嵌入影片是標題 */
   name: string;
   mime: string;
-  /** 位元組 */
+  /** 位元組（網頁書籤、嵌入影片是 0） */
   size: number;
+  /** 圖片、影片、PDF 第一頁、封面的寬高；沒有是 0 */
   w: number;
   h: number;
   createdAt: number;
   /** 加入的人（伺服器的使用者 id）；本機工作區是空字串 */
   createdBy: string;
+  /** 影片、音訊的長度（秒） */
+  duration?: number;
+  /** PDF 的頁數 */
+  pages?: number;
+  /** 網頁書籤、嵌入影片的網址 */
+  url?: string;
+  /** 摘要（嵌入影片是頻道） */
+  desc?: string;
+  /** 網站名稱或平台 */
+  site?: string;
+  /** 網站圖示（小的 data URL） */
+  icon?: string;
+  /** 有封面（存成檔案的縮圖） */
+  cover?: boolean;
+  /** 網頁能不能放進 iframe；不知道是 undefined */
+  frame?: boolean;
+  /** 抓過標題、封面的時間；0 是還沒抓到 */
+  fetchedAt?: number;
+  /** 抓不到的原因 */
+  fetchError?: string;
+  /** 附件、音訊、影片的副檔名（名字裡已經去掉了） */
+  ext?: string;
 }
 
 export type BoxItem = ImageItem | CardItem | TextItem | SectionItem | NodeItem | BoardItem | DatabaseItem | TableItem | DocItem;

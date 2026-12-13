@@ -160,7 +160,7 @@
   :is(.user-th, .user-row) > span:last-child { width: 44px; }
 }
 
-/* 工作區的圖片空間（設計圖 42f） */
+/* 工作區的媒體空間（設計圖 42f） */
 .quota-cell { margin: 0 -8px; padding: 4px 8px; border-radius: var(--radius-xs); font: inherit; color: inherit; }
 .quota-cell:hover:not(:disabled), .quota-cell.on { background: var(--hover); }
 .quota-cell.bad { color: var(--danger); }

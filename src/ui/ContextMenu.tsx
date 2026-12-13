@@ -97,13 +97,20 @@ export function itemMenu(opts: {
   /** 圖片：在媒體庫中顯示、下載 */
   showInMedia?(mediaId: string): void;
   downloadMedia?(mediaId: string): void;
+  /** 網頁書籤、嵌入影片：網址（有才顯示「用瀏覽器開啟」「複製網址」） */
+  mediaUrl?(mediaId: string): string | undefined;
+  openUrl?(url: string): void;
 }): CtxItem[] {
   const { store, boardId, picked } = opts;
   const single = picked.length === 1 ? picked[0] : null;
   const out: CtxItem[] = [];
   if (single?.type === "image") {
     if (opts.showInMedia) out.push({ label: "在媒體庫中顯示", icon: "image", onSelect: () => opts.showInMedia!(single.media) });
-    if (opts.downloadMedia) out.push({ label: "下載", icon: "download", onSelect: () => opts.downloadMedia!(single.media) });
+    const url = opts.mediaUrl?.(single.media);
+    if (url) {
+      if (opts.openUrl) out.push({ label: "用瀏覽器開啟", icon: "external", onSelect: () => opts.openUrl!(url) });
+      out.push({ label: "複製網址", icon: "link", onSelect: () => void navigator.clipboard.writeText(url) });
+    } else if (opts.downloadMedia) out.push({ label: "下載", icon: "download", onSelect: () => opts.downloadMedia!(single.media) });
   }
   if (single?.type === "card") out.push({ label: "打開", icon: "expand", shortcut: "⌘↵", onSelect: () => opts.open(single.cardId) });
   if (single?.type === "doc" && opts.openDoc) out.push({ label: "全螢幕", icon: "expand", shortcut: "⌘↵", onSelect: () => opts.openDoc!(single.id) });

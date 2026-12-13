@@ -23,7 +23,7 @@ export function MediaImage({ id, thumb = false, badge = false, className = "", a
     return (
       <div className={`${cls} media-empty`}>
         <Icon name="imageOff" size={20} />
-        <span>圖片已刪除</span>
+        <span>已從媒體庫刪除</span>
       </div>
     );
   if (!v.url)

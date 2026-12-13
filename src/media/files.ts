@@ -1,9 +1,12 @@
-// 媒體庫的圖片檔存在這台裝置的 IndexedDB（spec「圖片檔存在哪裡、怎麼同步」）。
+// 媒體庫的檔案存在這台裝置的 IndexedDB（spec「圖片檔存在哪裡、怎麼同步」）。
 // 每個工作區一個資料庫 `<工作區的 db>:media`，key 是媒體 id。
 export interface StoredFile {
-  blob: Blob;
-  /** 長邊 512 的縮圖；圖片本身就很小時沒有 */
+  /** 原檔；網頁書籤、嵌入影片沒有；從伺服器只下載了封面時也還沒有 */
+  blob: Blob | null;
+  /** 長邊 512 的縮圖（圖片）或封面（影片、PDF、網頁）；圖片本身就很小時沒有 */
   thumb: Blob | null;
+  /** 網頁書籤、嵌入影片：只有封面 */
+  link?: boolean;
   mime: string;
   /** 已經傳到伺服器（本機工作區一直是 false，用不到） */
   uploaded: boolean;

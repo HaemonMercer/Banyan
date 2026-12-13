@@ -5,7 +5,8 @@
 //
 //   projects: Y.Map<projectId, Y.Map{ name, order, archived, createdAt }>（資料庫的專案；資料庫物件的 project 是專案 id）
 //
-//   media  : Y.Map<mediaId, Y.Map{ name, mime, size, w, h, createdAt, createdBy }>（媒體庫；id 是內容的 SHA-256，檔案另外存）
+//   media  : Y.Map<mediaId, Y.Map{ kind, name, mime, size, w, h, createdAt, createdBy, duration?, pages?, url?, desc?, site?, icon?, cover?, frame?, fetchedAt? }>
+//            （媒體庫；id 是內容或網址的 SHA-256，檔案另外存）
 //
 //   docs   : Y.Map<docId, Y.Map{ title, body: Y.XmlFragment, page, createdAt, updatedAt }>（文件組件的內容，見 docs.ts）
 //
@@ -299,9 +300,26 @@ function cardOf(m: Y.Map<unknown>, id: string): Card {
   };
 }
 
+const MEDIA_OPTIONAL = ["duration", "pages", "url", "desc", "site", "icon", "cover", "frame", "fetchedAt", "fetchError", "ext"] as const;
+
 function mediaOf(m: Y.Map<unknown>, id: string): Media {
   const num = (k: string) => (m.get(k) as number | undefined) ?? 0;
-  return { id, name: (m.get("name") as string) ?? "", mime: (m.get("mime") as string) ?? "", size: num("size"), w: num("w"), h: num("h"), createdAt: num("createdAt"), createdBy: (m.get("createdBy") as string) ?? "" };
+  const out: Media = {
+    id,
+    kind: (m.get("kind") as Media["kind"]) ?? "image",
+    name: (m.get("name") as string) ?? "",
+    mime: (m.get("mime") as string) ?? "",
+    size: num("size"),
+    w: num("w"),
+    h: num("h"),
+    createdAt: num("createdAt"),
+    createdBy: (m.get("createdBy") as string) ?? "",
+  };
+  for (const k of MEDIA_OPTIONAL) {
+    const v = m.get(k);
+    if (v !== undefined) (out as unknown as Record<string, unknown>)[k] = v;
+  }
+  return out;
 }
 
 function boardOf(m: Y.Map<unknown>, id: string): Board {

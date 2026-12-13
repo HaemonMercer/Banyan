@@ -29,6 +29,7 @@ import { canBreakAt, PAGE_BREAK, pageBreakAt } from "./pages";
 import { IMAGE } from "./image";
 import { insertImages } from "./imageUi";
 import { MediaPicker } from "../media/MediaPicker";
+import type { MediaKind } from "../store/model";
 
 // ── 區塊類型（斜線選單與「轉換成」共用） ──
 
@@ -53,14 +54,20 @@ export const KINDS: Kind[] = [
 const DIVIDER: Kind = { kind: "hr", label: "分隔線", glyph: "—", md: "---", alias: ["hr", "divider", "line", "---"] };
 const SLASH_KINDS = [...KINDS, DIVIDER];
 /** 文件才有（spec「換頁」） */
-type SlashItem = Omit<Kind, "kind"> & { kind: BlockKind | "pageBreak" | "image" };
+type SlashItem = Omit<Kind, "kind"> & { kind: BlockKind | "pageBreak" | "image"; media?: MediaKind[] };
 const PAGE: SlashItem = { kind: "pageBreak", label: "換頁", glyph: "⤓", md: "⌘↵", alias: ["page", "break", "pagebreak", "huanye"] };
 /** 從媒體庫選圖片（spec「卡片內文的圖片區塊」） */
-const IMAGE_ITEM: SlashItem = { kind: "image", label: "圖片", glyph: "🖼", md: "", alias: ["image", "img", "picture", "photo", "tupian"] };
+const IMAGE_ITEMS: SlashItem[] = [
+  { kind: "image", media: ["image"], label: "圖片", glyph: "🖼", md: "", alias: ["image", "img", "picture", "photo", "tupian"] },
+  { kind: "image", media: ["video", "embed"], label: "影片", glyph: "▶", md: "", alias: ["video", "movie", "youtube", "yingpian"] },
+  { kind: "image", media: ["pdf"], label: "PDF", glyph: "📄", md: "", alias: ["pdf"] },
+  { kind: "image", media: ["web"], label: "網頁書籤", glyph: "🔗", md: "", alias: ["web", "bookmark", "url", "link", "wangye", "shuqian"] },
+  { kind: "image", media: ["file", "audio"], label: "檔案", glyph: "📎", md: "", alias: ["file", "attachment", "audio", "dangan", "fujian"] },
+];
 
 export function filterKinds(query: string, page = false, image = false): SlashItem[] {
   const q = query.trim().toLowerCase().replace(/\s+/g, "");
-  const all: SlashItem[] = [...SLASH_KINDS, ...(image ? [IMAGE_ITEM] : []), ...(page ? [PAGE] : [])];
+  const all: SlashItem[] = [...SLASH_KINDS, ...(image ? IMAGE_ITEMS : []), ...(page ? [PAGE] : [])];
   if (!q) return all;
   return all.filter((k) => k.label.replace(/\s+/g, "").toLowerCase().includes(q) || k.alias.some((a) => a.startsWith(q)));
 }
@@ -671,7 +678,7 @@ export function SlashMenu({ editor, keys }: { editor: Editor; keys: SlashKeys })
     if (k.kind === "image") {
       const at = view.state.selection.from;
       const c = view.coordsAtPos(at);
-      return setPicker({ at, left: c.left, top: c.top, bottom: c.bottom });
+      return setPicker({ at, left: c.left, top: c.top, bottom: c.bottom, kinds: k.media ?? ["image"] });
     }
     const state = view.state;
     const b = blockAt(state.selection.$from);
@@ -713,7 +720,7 @@ export function SlashMenu({ editor, keys }: { editor: Editor; keys: SlashKeys })
     if (nb) convertBlock(editor, nb, k.kind);
   };
 
-  const [picker, setPicker] = useState<{ at: number; left: number; bottom: number; top: number } | null>(null);
+  const [picker, setPicker] = useState<{ at: number; left: number; bottom: number; top: number; kinds: MediaKind[] } | null>(null);
   const { state, items, active, setActive, pick, box } = useTriggerMenu(
     editor,
     slashKey,
@@ -725,6 +732,7 @@ export function SlashMenu({ editor, keys }: { editor: Editor; keys: SlashKeys })
     return (
       <MediaPicker
         place={picker}
+        kinds={picker.kinds}
         onPick={(ids) => {
           setPicker(null);
           insertImages(editor, ids, picker.at);
@@ -742,7 +750,7 @@ export function SlashMenu({ editor, keys }: { editor: Editor; keys: SlashKeys })
         <>
           <div className="menu-label">基本區塊</div>
           {items.map((k, i) => (
-            <button key={k.kind} className={i === active ? "on" : ""} onMouseEnter={() => setActive(i)} onClick={() => pick(k)}>
+            <button key={k.label} className={i === active ? "on" : ""} onMouseEnter={() => setActive(i)} onClick={() => pick(k)}>
               <Glyph k={k} />
               <span className="grow">{k.label}</span>
               {k.md && <span className="md-hint">{k.md}</span>}
