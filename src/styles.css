@@ -651,6 +651,8 @@ button.twisty:hover { background: var(--active); color: var(--text); }
 /* 想法標籤（spec「文獻庫與想法」）：名字前面的綠色 ✦ */
 .idea-mark { display: inline-flex; flex: none; color: var(--accent); vertical-align: -2px; }
 .cgrid-meta .idea-mark { margin-right: 4px; }
+.ref-mark { display: inline-flex; flex: none; color: var(--muted); vertical-align: -2px; }
+.cgrid-meta .ref-mark { margin-right: 4px; }
 .chip.idea-chip { background: var(--accent-soft); color: var(--accent); font-weight: 600; cursor: default; }
 .lib-col .panel.in-column { width: 100%; flex: 1; border-left: 0; min-height: 0; }
 .panel.in-column .panel-body { padding: 8px 24px 32px; }
@@ -887,6 +889,23 @@ body.block-dragging, body.block-dragging * { cursor: grabbing !important; -webki
 .backlinks .icon { margin-top: 2px; color: var(--muted); }
 .bl-name { font-size: 14px; font-weight: 500; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bl-text { grid-column: 2; font-size: 13px; line-height: 20px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 連線（spec「卡片面板列出白板連線」，設計圖 25e）：方向、對方圖示、名字；滑過出現「在白板上看」 */
+.backlinks + .edge-links { margin-top: 24px; }
+.edge-links .el-row { position: relative; }
+.edge-links .el-main { grid-template-columns: 14px 16px minmax(0, 1fr); }
+.edge-links .el-main .bl-text { grid-column: 3; }
+.edge-links .el-dir { display: flex; align-items: center; height: 20px; color: var(--muted); }
+.edge-links .el-dir .icon { margin-top: 0; }
+.edge-links .el-empty { color: var(--muted); font-weight: 400; }
+.edge-links .el-row:hover .el-main { background: var(--hover); }
+.edge-links .el-row:hover .el-main :is(.bl-name, .bl-text) { padding-right: 112px; }
+.edge-links .el-jump {
+  position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+  display: none; align-items: center; gap: 6px; width: auto; margin: 0; padding: 3px 8px;
+  font-size: 12px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-sm);
+}
+.edge-links .el-row:hover .el-jump, .edge-links .el-jump:focus-visible { display: flex; }
+.edge-links .el-jump:hover { background: var(--hover); }
 
 .md .block-dim { opacity: 0.3; }
 .md .block-selected { background: var(--accent-soft); border-radius: var(--radius-xs); }
@@ -1964,3 +1983,154 @@ input.media-panel-name { width: 100%; border: 0; outline: none; padding: 0 4px; 
 .capture-foot { display: flex; align-items: center; gap: 8px; padding: 10px 12px 10px 20px; border-top: 1px solid var(--line); }
 .capture-hint { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
 .capture-foot kbd { font: inherit; font-size: 12px; color: var(--muted); margin-left: 4px; }
+
+/* ---------- 文獻庫（spec「文獻庫與想法」，設計圖 76–76e） ---------- */
+.refs-main { flex: 1; min-width: 0; display: flex; }
+.refs-main > .dbs-body { flex: 1; }
+.refs-list { width: 240px; }
+.refs-head-tools { display: flex; align-items: center; gap: 2px; font-weight: 400; }
+.refs-head-tools .icon-btn { width: 26px; height: 26px; }
+.refs-rows { flex: 1; min-height: 0; overflow: auto; padding: 0 8px 16px; }
+.refs-row { display: flex; align-items: center; gap: 6px; height: 30px; margin-bottom: 1px; padding: 0 6px; border-radius: var(--radius-sm); font-size: 14px; cursor: pointer; }
+.refs-row:hover, .refs-row.menu { background: var(--hover); }
+.refs-row.on { background: var(--active); font-weight: 600; }
+.refs-row.target, .refs-row.drop-in { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.refs-row.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+.refs-row.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+.refs-row > .icon { flex: none; color: var(--muted); }
+.refs-fold { flex: none; display: flex; align-items: center; justify-content: center; width: 14px; height: 14px; color: var(--muted); }
+.refs-fold.none { pointer-events: none; }
+.refs-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.refs-name.empty { color: var(--muted); }
+.refs-count { flex: none; font-size: 12px; font-weight: 400; color: var(--muted); }
+.refs-count.warn { color: #d9730d; font-weight: 600; }
+.refs-more { width: 22px; height: 22px; display: none; }
+.refs-row:hover .refs-more, .refs-row.menu .refs-more { display: flex; }
+.refs-row:hover .refs-count:has(+ .refs-more) { display: none; }
+.refs-sec { margin: 16px 0 4px; padding: 4px 8px; border-radius: var(--radius-sm); font-size: 12px; color: var(--muted); }
+.refs-sec.drop-in { background: var(--accent-soft); }
+.refs-tree, .refs-tree ul { margin: 0; padding: 0; list-style: none; }
+.refs-empty { width: 100%; padding: 6px 10px; border-radius: var(--radius-sm); text-align: left; color: var(--muted); font-size: 13px; }
+.refs-empty:not(:disabled):hover { background: var(--hover); color: var(--text); }
+.refs-tags { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 8px; }
+.refs-tags button { padding: 0; }
+.refs-add { margin-left: 8px; gap: 4px; }
+.refs-add-pop { width: 360px; }
+.refs-add-menu { padding: 4px; }
+.refs-add-label { padding: 6px 8px 6px; font-size: 12px; color: var(--muted); }
+.refs-ident { display: flex; align-items: center; gap: 6px; height: 34px; margin: 0 4px 6px; padding: 0 10px; border-radius: var(--radius-sm); box-shadow: 0 0 0 1px var(--line-strong); }
+.refs-ident:focus-within { box-shadow: 0 0 0 1.5px var(--accent), 0 0 0 4px var(--accent-soft); }
+.refs-ident input { flex: 1; min-width: 0; border: 0; outline: none; background: none; font: inherit; font-size: 14px; color: var(--text); }
+.refs-ident-hint { flex: none; font-size: 12px; color: var(--muted); }
+.refs-found { margin: 0 4px 6px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--accent-soft); display: flex; flex-direction: column; gap: 4px; }
+.refs-found small { font-size: 11px; font-weight: 600; color: var(--accent); }
+.refs-found b { font-size: 14px; line-height: 1.4; }
+.refs-found-foot { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2); }
+.refs-found-foot span { flex: 1; min-width: 0; }
+.refs-found.busy { background: var(--hover); color: var(--muted); font-size: 13px; }
+.refs-found.error { flex-direction: row; align-items: center; justify-content: space-between; background: var(--hover); color: var(--text-2); font-size: 13px; }
+.refs-types { min-width: 180px; }
+.refs-import { width: min(480px, calc(100vw - 32px)); }
+.refs-file { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--sidebar); }
+.refs-file > div { display: flex; flex-direction: column; }
+.refs-file small { font-size: 12px; color: var(--muted); }
+.refs-import-sum { margin-top: 18px; font-weight: 700; }
+.refs-import-warn { margin-top: 2px; font-size: 13px; color: #d9730d; }
+.refs-import-dups { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; max-height: 240px; overflow: auto; }
+.refs-import-dup { display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 12px; border-radius: var(--radius-sm); box-shadow: 0 0 0 1px var(--line); font-size: 14px; }
+.refs-import-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.refs-import-why { flex: none; font-size: 11px; color: var(--muted); }
+.seg { flex: none; display: inline-flex; padding: 2px; border-radius: var(--radius-sm); background: var(--hover); }
+.seg button { height: 24px; padding: 0 10px; border-radius: var(--radius-xs); font-size: 12px; color: var(--muted); }
+.seg button.on { background: var(--panel); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(15, 15, 15, 0.1); }
+.refs-import-coll { display: flex; align-items: center; gap: 12px; margin-top: 14px; font-size: 14px; color: var(--text-2); }
+.refs-import-coll select { flex: 1; height: 32px; padding: 0 8px; border: 0; border-radius: var(--radius-sm); box-shadow: 0 0 0 1px var(--line-strong); background: var(--panel); font: inherit; color: var(--text); }
+.refs-dups { max-width: 960px; padding: 30px var(--gap) 40px; }
+.refs-dups-title { margin: 0; font-size: 24px; }
+.refs-dups-sub { margin: 4px 0 18px; font-size: 13px; color: var(--muted); }
+.refs-pair { margin-bottom: 16px; border-radius: var(--radius-md); box-shadow: 0 0 0 1px var(--line); background: var(--panel); }
+.refs-pair-head { display: flex; align-items: center; gap: 12px; padding: 14px 18px; cursor: pointer; }
+.refs-pair-head > div { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.refs-pair-head b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.refs-pair-head small { font-size: 12px; color: #d9730d; }
+.refs-pair-tools { display: flex; gap: 8px; }
+.refs-grid { display: grid; grid-template-columns: 120px minmax(0, 1fr) minmax(0, 1fr); gap: 8px 16px; align-items: center; padding: 0 18px 18px; }
+.refs-grid > small { font-size: 12px; color: var(--muted); padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.refs-grid > small:first-of-type { grid-column: 2; }
+.refs-grid-name { font-size: 13px; color: var(--muted); }
+.refs-pick { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 10px; border-radius: var(--radius-sm); box-shadow: 0 0 0 1px var(--line); text-align: left; font-size: 14px; }
+.refs-pick > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.refs-pick .empty { color: var(--muted); }
+.refs-pick.on { background: var(--accent-soft); box-shadow: 0 0 0 1.5px var(--accent); }
+.refs-radio { flex: none; width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--line-strong); }
+.refs-pick.on .refs-radio { box-shadow: inset 0 0 0 3.5px var(--accent); }
+.refs-plain { padding: 0 10px; font-size: 14px; }
+.refs-plain.empty { color: var(--muted); }
+.refs-plain .link { padding: 0; color: var(--text); text-decoration: underline; text-decoration-color: var(--line-strong); }
+.db-locked-note { padding: 6px 10px; font-size: 12px; color: var(--muted); }
+
+/* 文獻面板 */
+.ref-head { margin-bottom: 8px; }
+.ref-type { display: inline-flex; align-items: center; gap: 3px; margin-bottom: 2px; padding: 0; font-size: 12px; color: var(--muted); }
+.ref-type:not(:disabled):hover { color: var(--text); }
+.ref-title { display: block; width: 100%; border: 0; outline: none; resize: none; overflow: hidden; padding: 0; background: none; font: inherit; font-size: 24px; font-weight: 700; line-height: 1.35; color: var(--text); }
+.ref-title::placeholder { color: #c7c6c3; }
+.ref-byline { margin-top: 6px; font-size: 14px; color: var(--text-2); }
+.ref-fields { margin-top: 16px; }
+.ref-sec { display: flex; align-items: center; gap: 4px; margin: 0 0 6px -2px; padding: 0; font-size: 12px; font-weight: 600; color: var(--muted); }
+.ref-field { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; align-items: start; min-height: 30px; }
+.ref-field-name { padding-top: 5px; font-size: 13px; color: var(--muted); }
+.ref-field-value { min-height: 28px; padding: 4px 6px; margin-left: -6px; border-radius: var(--radius-xs); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; cursor: text; }
+.read-only .ref-field-value { cursor: default; }
+.ref-field-value:hover { background: var(--hover); }
+.read-only .ref-field-value:hover { background: none; }
+.ref-field-value.empty, .ref-field-value .empty { color: #c7c6c3; }
+.ref-field-value.long { white-space: pre-wrap; max-height: 140px; overflow: auto; }
+.ref-field-value a { color: #2e7bc4; text-decoration: none; }
+.ref-field-value a:hover { text-decoration: underline; }
+.ref-field-input { width: calc(100% + 6px); margin-left: -6px; padding: 4px 6px; border: 0; border-radius: var(--radius-xs); outline: none; resize: none; box-shadow: 0 0 0 1.5px var(--accent); background: var(--panel); font: inherit; font-size: 14px; line-height: 20px; color: var(--text); }
+.ref-more { margin: 2px 0 0; padding: 2px 0; font-size: 12px; color: var(--muted); }
+.ref-more:hover { color: var(--text); }
+.ref-fill { display: inline-flex; align-items: center; gap: 4px; margin: 0 0 6px; padding: 0; font-size: 12px; color: var(--muted); }
+.ref-fill:hover { color: var(--accent); }
+.ref-fill-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.ref-fill-row input { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 0; border-radius: var(--radius-xs); outline: none; box-shadow: 0 0 0 1.5px var(--accent); font: inherit; font-size: 13px; }
+.ref-fill-msg { flex: none; font-size: 12px; color: var(--muted); }
+.ref-fill-msg.err { color: var(--danger); }
+.ref-meta { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.ref-colls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; cursor: default; }
+.ref-colls:hover { background: none; }
+.ref-coll { display: inline-flex; align-items: center; height: 22px; padding: 0 2px 0 8px; border-radius: var(--radius-xs); background: var(--hover); font-size: 12px; }
+.ref-coll > button:first-child { padding: 0; color: var(--text-2); }
+.ref-coll-x { display: flex; align-items: center; justify-content: center; width: 18px; height: 18px; color: var(--muted); }
+.ref-coll-x:hover { color: var(--text); }
+.ref-coll-add { width: 22px; height: 22px; }
+.ref-coll-pick { min-width: 200px; max-height: 320px; overflow: auto; }
+.ref-notes-head { margin: 20px 0 6px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 12px; font-weight: 600; color: var(--muted); }
+.card-doc.ref-notes .panel-text { min-height: 120px; }
+
+/* 文獻的類型選單：兩欄六組（spec「更多類型」，設計圖 76g） */
+.db-pop.ref-type-pop { min-width: 0; padding: 6px; }
+.ref-type-menu { display: flex; gap: 6px; align-items: flex-start; }
+.ref-type-col { width: 196px; }
+.ref-type-col section + section { margin-top: 6px; }
+.ref-type-group { padding: 4px 10px 6px; font-size: 12px; color: var(--muted); }
+.ref-type-col .db-row { height: 28px; }
+
+/* 網頁試用版（spec「網頁試用版」，設計圖 90） */
+.demo-tag { flex: none; height: 18px; padding: 0 6px; border-radius: 4px; background: #ebe9e4; color: var(--muted); font-size: 11px; font-weight: 500; line-height: 18px; cursor: pointer; }
+.demo-tag:hover, .demo-tag.on { background: #e3e1da; color: var(--text); }
+.ws-menu .demo-info { top: calc(100% + 4px); left: -6px; width: 320px; padding: 4px; cursor: default; }
+.demo-info-head { display: flex; align-items: center; gap: 8px; padding: 10px 10px 0; color: var(--text-2); }
+.demo-info-head b { color: var(--text); font-weight: 600; }
+.demo-info p { margin: 8px 10px 10px; font-size: 13px; line-height: 1.6; color: var(--muted); }
+.demo-info .menu-list button > span { display: flex; align-items: center; gap: 10px; }
+.demo-info .menu-list button .icon { color: var(--text-2); }
+
+/* 白板上的文獻卡片：只有書目（spec「白板上的文獻卡片」，設計圖 76i） */
+.ref-card { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ref-card-by { display: flex; align-items: center; gap: 4px; font-size: 11px; line-height: 1.5; color: var(--muted); min-width: 0; }
+.ref-card-by svg { flex: none; }
+.ref-card-by span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ref-card-title { font-size: 14px; font-weight: 600; line-height: 1.4; color: var(--text); word-break: break-word; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.ref-card-title.empty { color: #c7c6c3; font-weight: 500; }

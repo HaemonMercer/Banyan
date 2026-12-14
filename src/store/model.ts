@@ -1,5 +1,6 @@
 // 白板的資料型別。這些是從 Yjs 讀出來的快照，畫面只讀這些，修改一律走 actions.ts。
 import type { PageSetup } from "./paper";
+import type { Csl } from "../refs/csl";
 
 export type Color = "default" | "gray" | "brown" | "orange" | "yellow" | "green" | "blue" | "purple" | "pink" | "red";
 
@@ -21,6 +22,10 @@ export interface Card {
   updatedAt: number;
   /** 有「想法」標籤（spec「文獻庫與想法」的「想法」）；沒有標籤時不放這個欄位 */
   idea?: true;
+  /** 書目資料（CSL-JSON）：有這個欄位的是文獻（spec「文獻庫與想法」的「文獻庫」） */
+  ref?: Csl;
+  /** 文獻：按過「不是重複」的另一篇文獻（卡片 id） */
+  notDup?: string[];
   /** 在資料庫裡填的屬性的值：屬性 id → 值。彙總、公式算出來的值也放在這裡（只在算過的快照副本裡） */
   props?: Record<string, PropValue>;
   /** 彙總、公式算出來的結果（compute.ts） */
@@ -123,6 +128,23 @@ export interface PropDef {
   formula?: string;
   /** 數字的顯示格式（公式、彙總） */
   numFormat?: NumFormat;
+  /** 文獻庫的內建屬性：不能刪、不能換類型 */
+  locked?: true;
+  /** 文獻庫讀書目資料的欄（和建立時間一樣是算出來的，不另外存） */
+  ref?: RefField;
+}
+
+/** 文獻庫的內建欄：類型、作者、年份、出處、識別碼 */
+export type RefField = "type" | "author" | "year" | "source" | "ident";
+
+/** 文獻庫的收藏集（spec「文獻庫頁的版面」）：樹狀，一篇文獻可以在好幾個 */
+export interface Collection {
+  id: string;
+  name: string;
+  /** 上層；null 是最上層 */
+  parentId: string | null;
+  order: number;
+  createdAt: number;
 }
 
 export type RollupFn =

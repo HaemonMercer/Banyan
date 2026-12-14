@@ -6,7 +6,8 @@ import { Icon, type IconName } from "../Icon";
 export type At = { x: number; y: number } | DOMRect;
 
 /** 點外面、Esc、在外面捲動都會關掉 */
-export function Pop({ at, onClose, children, className, alignRight }: { at: At; onClose(): void; children: ReactNode; className?: string; alignRight?: boolean }) {
+/** side：放在 at 的旁邊（子選單），左邊放不下時放右邊，反過來也一樣 */
+export function Pop({ at, onClose, children, className, alignRight, side }: { at: At; onClose(): void; children: ReactNode; className?: string; alignRight?: boolean; side?: "left" | "right" }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ x: at.x, y: at.y });
   useLayoutEffect(() => {
@@ -14,6 +15,14 @@ export function Pop({ at, onClose, children, className, alignRight }: { at: At; 
     const place = () => {
       const { offsetWidth: w, offsetHeight: h } = el;
       const box = "width" in at ? at : null;
+      if (box && side) {
+        const left = box.left - w - 4;
+        const right = box.right + 4;
+        const sx = side === "left" ? (left >= 8 ? left : right) : right + w <= innerWidth - 8 ? right : left;
+        const next = { x: Math.max(8, Math.min(sx, innerWidth - w - 8)), y: Math.max(8, Math.min(box.top, innerHeight - h - 8)) };
+        setPos((p) => (p.x === next.x && p.y === next.y ? p : next));
+        return;
+      }
       const x = box ? (alignRight ? box.right - w : box.left) : at.x;
       const below = box ? box.bottom + 4 : at.y;
       const y = below + h > innerHeight - 8 && box && box.top - h - 4 > 8 ? box.top - h - 4 : below;
@@ -24,7 +33,7 @@ export function Pop({ at, onClose, children, className, alignRight }: { at: At; 
     const ro = new ResizeObserver(place);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [at, alignRight]);
+  }, [at, alignRight, side]);
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {

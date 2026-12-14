@@ -31,3 +31,6 @@ src-tauri/gen
 server/data
 server/.env
 server/docker-compose.override.yml
+
+# 網頁試用版的建置結果
+dist-demo

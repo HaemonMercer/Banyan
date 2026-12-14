@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { arrange, rowsOf } from "../store/database";
 import * as D from "../store/dbActions";
 import { isLoose } from "../store/doc";
+import { REFS_BOARD } from "../refs/ids";
 import type { DatabaseItem, DbRef, ViewKind } from "../store/model";
 import { AppCtx, loadLocal, saveLocal, useApp, useSnapshot } from "./app-state";
 import { DatabaseView } from "./database/DatabaseView";
@@ -41,6 +42,8 @@ export function DatabasesPage() {
   const all = useMemo(
     () =>
       D.allDatabases(store)
+        // 文獻庫有自己的頁面（spec「文獻庫與想法」的「左側欄」）
+        .filter(({ boardId }) => boardId !== REFS_BOARD)
         .map(({ boardId, db }) => ({ boardId, db, name: nameOf(db), board: isLoose(boardId) ? "" : snap.boards[boardId]?.title || "未命名白板" }))
         .sort((a, b) => a.name.localeCompare(b.name, "zh-Hant")),
     [store, snap],
@@ -407,8 +410,15 @@ const PROJECT_DRAG = "application/x-banyan-project";
 
 type Drag = { ids: string[]; x: number; y: number; drop: DbDrop | null };
 
-/** 右邊：一個資料庫。選取和拖曳在這裡處理，和畫布上一樣 */
-function DatabasePane({ db, tag, naming, setNaming, onRemove }: { db: DatabaseItem; tag?: string; naming: boolean; setNaming(v: boolean): void; onRemove(): void }) {
+/** 拖到資料庫外面放開（文獻庫頁：拖到收藏集上） */
+export interface Outside {
+  /** 拖到這裡：回傳要不要接（畫面自己標出目標） */
+  over(x: number, y: number): boolean;
+  drop(cardIds: string[], x: number, y: number): void;
+}
+
+/** 右邊：一個資料庫。選取和拖曳在這裡處理，和畫布上一樣。extra 是文獻庫頁多的設定 */
+export function DatabasePane({ db, tag, naming, setNaming, onRemove, extra, outside }: { db: DatabaseItem; tag?: string; naming: boolean; setNaming(v: boolean): void; onRemove(): void; extra?: Partial<DbHost>; outside?: Outside }) {
   const app = useApp();
   const { store, boardId, selection, setSelection } = app;
   const snap = useSnapshot(store);
@@ -462,13 +472,16 @@ function DatabasePane({ db, tag, naming, setNaming, onRemove }: { db: DatabaseIt
     const onMove = (p: PointerEvent) => {
       if (store.readOnly) return;
       moved ||= Math.hypot(p.clientX - start.x, p.clientY - start.y) > 4;
-      if (moved) setDrag({ ids, x: p.clientX, y: p.clientY, drop: dropFor(p) });
+      if (!moved) return;
+      const out = !!outside?.over(p.clientX, p.clientY);
+      setDrag({ ids, x: p.clientX, y: p.clientY, drop: out ? null : dropFor(p) });
     };
     const stop = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", stop);
       cancel.current = null;
+      outside?.over(-1, -1);
       setDrag(null);
     };
     const onUp = (p: PointerEvent) => {
@@ -476,6 +489,10 @@ function DatabasePane({ db, tag, naming, setNaming, onRemove }: { db: DatabaseIt
       if (!moved) {
         if (!extend) (click ?? (() => setSelection(new Set([id]))))();
         return;
+      }
+      if (outside?.over(p.clientX, p.clientY)) {
+        outside.over(-1, -1);
+        return outside.drop(ids.map(cardIdOf), p.clientX, p.clientY);
       }
       const drop = dropFor(p);
       if (!drop) return;
@@ -519,6 +536,7 @@ function DatabasePane({ db, tag, naming, setNaming, onRemove }: { db: DatabaseIt
     },
     removeCards: removeRows,
     removeDb: onRemove,
+    ...extra,
   };
 
   useEffect(() => {
@@ -531,8 +549,9 @@ function DatabasePane({ db, tag, naming, setNaming, onRemove }: { db: DatabaseIt
       if (app.focusCard || document.querySelector(".dialog-mask") || !picked.length) return;
       const mod = e.metaKey || e.ctrlKey;
       if (e.key === "Escape") setSelection(new Set());
-      else if ((e.key === "Delete" || e.key === "Backspace") && !store.readOnly) removeRows(picked);
+      else if ((e.key === "Delete" || e.key === "Backspace") && !store.readOnly) (extra?.removeCards ?? removeRows)(picked);
       else if (mod && e.key === "Enter" && picked.length === 1) app.setOpenCard(cardIdOf(picked[0]));
+      else if (!mod && e.key === "Enter" && picked.length === 1 && extra?.openRow) extra.openRow(cardIdOf(picked[0]));
       else if (!mod && e.key.startsWith("Arrow")) {
         e.preventDefault();
         const el = dbEl();

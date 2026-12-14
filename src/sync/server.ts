@@ -1,4 +1,5 @@
 // 跟 Banyan 伺服器說話（帳號、工作區、成員），和這台裝置記得的伺服器與工作區清單。
+import { isDemo } from "../demo/mode";
 import { loadLocal, saveLocal } from "../ui/app-state";
 
 /** 這一版 Banyan 的資料格式；伺服器的比較新就只能檢視 */
@@ -158,7 +159,8 @@ export const lastLogin = () => loadLocal<{ url: string; email: string } | null>(
 /** 這個伺服器上次打開的工作區 */
 export const lastWs = (server: string) => loadLocal(lastWsKey(server), "");
 
-export const DEFAULT_LOCAL: LocalWs = { kind: "local", name: "本機工作區", db: "banyan" };
+/** 試用版叫「試用工作區」，放示範內容（spec「網頁試用版」） */
+export const DEFAULT_LOCAL: LocalWs = { kind: "local", name: isDemo ? "試用工作區" : "本機工作區", db: "banyan" };
 
 const defaultLocal = (): LocalWs => {
   const archived = loadLocal<number | null>(DEFAULT_ARCHIVED, null);

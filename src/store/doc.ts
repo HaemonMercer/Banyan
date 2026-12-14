@@ -1,12 +1,15 @@
 // Yjs 文件的結構與快照。
 //
-//   cards  : Y.Map<cardId, Y.Map{ body: Y.XmlFragment（編輯器的文件；第一個標題是名字）, createdAt, updatedAt, idea?: true（想法標籤） }>
+//   cards  : Y.Map<cardId, Y.Map{ body: Y.XmlFragment（編輯器的文件；第一個標題是名字）, createdAt, updatedAt, idea?: true（想法標籤）,
+//                                 ref?: Y.Map<CSL-JSON 欄位, 值>（文獻的書目資料；文獻的名字是書目的標題）, notDup?: 卡片 id 的陣列 }>
 //   boards : Y.Map<boardId, Y.Map{ title, parent, order, createdAt, updatedAt, items: Y.Map<itemId, Y.Map<欄位>> }>
 //
 //   projects: Y.Map<projectId, Y.Map{ name, order, archived, createdAt }>（資料庫的專案；資料庫物件的 project 是專案 id）
 //
 //   media  : Y.Map<mediaId, Y.Map{ kind, name, mime, size, w, h, createdAt, createdBy, duration?, pages?, url?, desc?, site?, icon?, cover?, frame?, fetchedAt? }>
 //            （媒體庫；id 是內容或網址的 SHA-256，檔案另外存）
+//
+//   collections: Y.Map<collectionId, Y.Map{ name, parent, order, createdAt }>（文獻庫的收藏集；文獻的收藏集存在卡片的值 p:ref-coll）
 //
 //   docs   : Y.Map<docId, Y.Map{ title, body: Y.XmlFragment, page, createdAt, updatedAt }>（文件組件的內容，見 docs.ts）
 //
@@ -25,7 +28,9 @@ import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
 import { cardOutline, fragmentText, linkIds, mediaIds } from "../editor/markdown";
 import { toPage } from "./paper";
-import type { Board, Card, DbView, Doc, Item, Media, Project, PropDef, PropValue } from "./model";
+import type { Board, Card, Collection, DbView, Doc, Item, Media, Project, PropDef, PropOption, PropValue } from "./model";
+import type { Csl } from "../refs/csl";
+import { P as REF_PROPS, REFS_BOARD, REFS_DB } from "../refs/ids";
 
 export const LOCAL = "local";
 /** 不進復原紀錄的修改（資料搬移、更新修改時間） */
@@ -40,6 +45,7 @@ export interface Snapshot {
   docs: Record<string, Doc>;
   projects: Record<string, Project>;
   media: Record<string, Media>;
+  collections: Record<string, Collection>;
   /** boardId → itemId → 物件 */
   items: Record<string, Record<string, Item>>;
 }
@@ -55,6 +61,7 @@ export class Store {
   readonly docs: Y.Map<Y.Map<unknown>>;
   readonly projects: Y.Map<Y.Map<unknown>>;
   readonly media: Y.Map<Y.Map<unknown>>;
+  readonly collections: Y.Map<Y.Map<unknown>>;
   readonly undo: Y.UndoManager;
   private snap: Snapshot | null = null;
   /** 上次算完快照之後變動的地方 */
@@ -75,7 +82,8 @@ export class Store {
     this.docs = doc.getMap("docs");
     this.projects = doc.getMap("projects");
     this.media = doc.getMap("media");
-    this.undo = new Y.UndoManager([this.cards, this.boards, this.docs, this.projects, this.media], {
+    this.collections = doc.getMap("collections");
+    this.undo = new Y.UndoManager([this.cards, this.boards, this.docs, this.projects, this.media, this.collections], {
       // 編輯器打的字由編輯器自己復原；只有表格的格子也記在這裡，因為換一格編輯器就換一個
       trackedOrigins: new Set<unknown>([LOCAL, ySyncPluginKey]),
       captureTransaction: (tx) => tx.origin !== ySyncPluginKey || [...tx.changed.keys()].some((t) => inTable(t as Y.AbstractType<unknown>)),
@@ -95,16 +103,17 @@ export class Store {
 
   getSnapshot = (): Snapshot => {
     if (!this.snap) {
-      this.snap = { cards: {}, boards: {}, docs: {}, projects: {}, media: {}, items: {} };
+      this.snap = { cards: {}, boards: {}, docs: {}, projects: {}, media: {}, collections: {}, items: {} };
       this.dirty = newDirty();
       this.cards.forEach((_, id) => this.dirty.cards.add(id));
       this.boards.forEach((_, id) => this.dirty.boards.add(id));
       this.docs.forEach((_, id) => this.dirty.docs.add(id));
       this.projects.forEach((_, id) => this.dirty.projects.add(id));
       this.media.forEach((_, id) => this.dirty.media.add(id));
+      this.collections.forEach((_, id) => this.dirty.collections.add(id));
     }
     const d = this.dirty;
-    if (d.cards.size || d.docs.size || d.projects.size || d.media.size || d.boards.size || d.meta.size || d.items.size) {
+    if (d.cards.size || d.docs.size || d.projects.size || d.media.size || d.collections.size || d.boards.size || d.meta.size || d.items.size) {
       this.dirty = newDirty();
       this.snap = this.update(this.snap, d);
     }
@@ -136,6 +145,9 @@ export class Store {
     } else if ((t as unknown) === this.projects) {
       if (changed) changed.forEach((k) => k && d.projects.add(k));
       else d.projects.add(path[0]!);
+    } else if ((t as unknown) === this.collections) {
+      if (changed) changed.forEach((k) => k && d.collections.add(k));
+      else d.collections.add(path[0]!);
     } else if ((t as unknown) === this.media) {
       if (changed) changed.forEach((k) => k && d.media.add(k));
       else d.media.add(path[0]!);
@@ -156,7 +168,16 @@ export class Store {
 
   /** 只重算變動的部分；沒變的物件沿用原本的，畫面才不會跟著重畫 */
   private update(prev: Snapshot, d: Dirty): Snapshot {
-    let { cards, boards, docs, projects, media, items } = prev;
+    let { cards, boards, docs, projects, media, collections, items } = prev;
+    if (d.collections.size) {
+      collections = { ...collections };
+      for (const id of d.collections) {
+        const m = this.collections.get(id);
+        if (m) collections[id] = { id, name: (m.get("name") as string) ?? "", parentId: (m.get("parent") as string | null) ?? null, order: (m.get("order") as number) ?? 0, createdAt: (m.get("createdAt") as number) ?? 0 };
+        else delete collections[id];
+      }
+      this.collOptions = collectionOptions(collections);
+    }
     if (d.media.size) {
       media = { ...media };
       for (const id of d.media) {
@@ -253,8 +274,20 @@ export class Store {
       const next = (ok ? { ...own, title: src.title, props: src.props } : { ...own, lost: true }) as Item;
       items = { ...items, [board]: { ...items[board], [item]: next } };
     }
-    return { cards, boards, docs, projects, media, items };
+    // 文獻庫的「收藏集」屬性：選項就是收藏集，照樹的順序
+    const refs = items[REFS_BOARD]?.[REFS_DB];
+    if (refs?.type === "database") {
+      const coll = refs.props.find((p) => p.id === REF_PROPS.coll);
+      if (coll && coll.options !== this.collOptions) {
+        const props = refs.props.map((p) => (p.id === REF_PROPS.coll ? { ...p, options: this.collOptions } : p));
+        items = { ...items, [REFS_BOARD]: { ...items[REFS_BOARD], [REFS_DB]: { ...refs, props } } };
+      }
+    }
+    return { cards, boards, docs, projects, media, collections, items };
   }
+
+  /** 收藏集當成「收藏集」屬性的選項 */
+  private collOptions: PropOption[] = [];
 
   /** 記住哪些物件的內容會跟著別的東西變 */
   private track(board: string, item: string, im: Y.Map<unknown> | undefined) {
@@ -270,6 +303,7 @@ export class Store {
 
 interface Dirty {
   cards: Set<string>;
+  collections: Set<string>;
   docs: Set<string>;
   projects: Set<string>;
   media: Set<string>;
@@ -281,7 +315,7 @@ interface Dirty {
   items: Map<string, Set<string>>;
 }
 
-const newDirty = (): Dirty => ({ cards: new Set(), docs: new Set(), projects: new Set(), media: new Set(), boards: new Set(), meta: new Set(), items: new Map() });
+const newDirty = (): Dirty => ({ cards: new Set(), collections: new Set(), docs: new Set(), projects: new Set(), media: new Set(), boards: new Set(), meta: new Set(), items: new Map() });
 
 function addTo(map: Map<string, Set<string>>, key: string, value: string) {
   const set = map.get(key);
@@ -290,15 +324,37 @@ function addTo(map: Map<string, Set<string>>, key: string, value: string) {
 }
 
 function cardOf(m: Y.Map<unknown>, id: string): Card {
+  const r = m.get("ref");
+  const ref = r instanceof Y.Map ? (r.toJSON() as Csl) : undefined;
+  const body = plain(m.get("body"));
+  const notDup = m.get("notDup");
   return {
     id,
-    ...outline(m.get("body")),
-    body: plain(m.get("body")),
+    // 文獻的名字是書目的標題，內容全部是筆記（spec 待確認 2）
+    ...(ref ? { name: ref.title?.trim() ?? "", rest: body } : outline(m.get("body"))),
+    body,
     createdAt: (m.get("createdAt") as number) ?? 0,
     updatedAt: (m.get("updatedAt") as number) ?? 0,
     ...(m.get("idea") === true && { idea: true as const }),
+    ...(ref && { ref }),
+    ...(Array.isArray(notDup) && notDup.length && { notDup: notDup as string[] }),
     props: propsOf(m),
   };
+}
+
+/** 收藏集照樹的順序排成一列（上層在前，下層緊接在後） */
+export function collectionOptions(all: Record<string, Collection>): PropOption[] {
+  const out: PropOption[] = [];
+  const kids = (parent: string | null) => Object.values(all).filter((c) => (c.parentId && all[c.parentId] ? c.parentId : null) === parent).sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
+  const walk = (parent: string | null, depth: number) => {
+    if (depth > 50) return;
+    for (const c of kids(parent)) {
+      out.push({ id: c.id, name: c.name || "未命名收藏集", color: "gray" });
+      walk(c.id, depth + 1);
+    }
+  };
+  walk(null, 0);
+  return out;
 }
 
 const MEDIA_OPTIONAL = ["duration", "pages", "url", "desc", "site", "icon", "cover", "frame", "fetchedAt", "fetchError", "ext"] as const;

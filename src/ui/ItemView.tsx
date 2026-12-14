@@ -5,6 +5,7 @@ import type { BoxItem, Color, NodeItem, Rect, Side } from "../store/model";
 import { useApp, useSnapshot } from "./app-state";
 import type { ChapterAt } from "../editor/chapters";
 import { RichEditor, RichView, type CaretAt } from "../editor/RichEditor";
+import { byline } from "../refs/csl";
 import { DocView } from "./DocView";
 import { DatabaseView } from "./database/DatabaseView";
 import { Icon, type IconName } from "./Icon";
@@ -80,7 +81,7 @@ interface Props {
 
 export const ItemView = memo(function ItemView(p: Props) {
   const { item, rect, lod } = p;
-  const { store, boardId, openFocus } = useApp();
+  const { store, boardId, openFocus, setOpenCard } = useApp();
   const collapsed = (item.type === "card" || item.type === "doc") && !!item.collapsed;
   const ref = useRef<HTMLDivElement>(null);
   // 文字節點的大小一律跟著文字（縮小時也要量，排列才不會跑掉）
@@ -143,6 +144,8 @@ export const ItemView = memo(function ItemView(p: Props) {
         // 媒體：圖片看大圖、PDF 打開閱讀器、網頁在右欄瀏覽、附件用系統的程式打開
         if (item.type === "image") return openBoardMedia(store.getSnapshot().media[item.media], openLightbox);
         if (item.type === "doc" && p.onDocDouble(e, item.id)) return;
+        // 文獻：白板上是書目卡，雙擊打開文獻面板（spec「白板上的文獻卡片」）
+        if (item.type === "card" && store.getSnapshot().cards[item.cardId]?.ref) return setOpenCard(item.cardId);
         // 檢視者：雙擊卡片打開來看
         if (store.readOnly) return item.type === "card" ? openFocus(item.cardId) : undefined;
         // 摺疊或縮小時看不到內文，游標放在最後
@@ -183,6 +186,35 @@ function Body(p: Props & { caretAt: CaretAt | null }) {
   if (item.type === "card") {
     const card = snap.cards[item.cardId];
     if (!card) return <div className="card-missing">卡片已刪除</div>;
+    if (card.ref) {
+      // 文獻：只有書目（一行灰字＋標題），筆記在文獻面板（spec「白板上的文獻卡片」，設計圖 76i）
+      const title = card.ref.title?.trim() ?? "";
+      if (p.lod) return <div className="lod-title">{title || "未命名文獻"}</div>;
+      const by = byline(card.ref);
+      return (
+        <>
+          <CardHead
+            collapsed={!!item.collapsed}
+            hidden={false}
+            title={title}
+            icon="ref"
+            empty="未命名文獻"
+            onToggle={() => A.setCollapsed(store, boardId, [item.id], !item.collapsed)}
+            onOpen={() => openFocus(item.cardId)}
+            onMore={(r) => p.onMore(item.id, r)}
+          />
+          {!item.collapsed && (
+            <div className="ref-card">
+              <div className="ref-card-by">
+                <Icon name="ref" size={12} />
+                <span>{by || "沒有作者"}</span>
+              </div>
+              <div className={`ref-card-title${title ? "" : " empty"}`}>{title || "未命名文獻"}</div>
+            </div>
+          )}
+        </>
+      );
+    }
     if (p.lod) return <div className="lod-title">{card.name || "未命名卡片"}</div>;
     const body = A.cardBody(store, item.cardId);
     return (

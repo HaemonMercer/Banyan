@@ -652,6 +652,11 @@ it("媒體庫的其他檔案：分段上傳、續傳、Range、危險的類型�
   expect((await call("POST", "/api/unfurl", { url: "http://127.0.0.1:8787/" }, t)).status).toBe(422);
   expect((await call("POST", "/api/unfurl", { url: "file:///etc/passwd" }, t)).status).toBe(422);
   expect((await call("POST", "/api/unfurl", { url: "https://example.com" })).status).toBe(401);
+
+  // 查書目資料：一樣不抓內網，要登入
+  expect((await call("POST", "/api/lookup", { url: "http://127.0.0.1:8787/", accept: "application/json" }, t)).status).toBe(422);
+  expect((await call("POST", "/api/lookup", { url: "" }, t)).status).toBe(400);
+  expect((await call("POST", "/api/lookup", { url: "https://api.crossref.org/works/10.1/x" })).status).toBe(401);
 });
 
 it("內網位址", async () => {

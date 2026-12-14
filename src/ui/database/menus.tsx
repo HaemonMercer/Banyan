@@ -2,7 +2,7 @@
 import { Fragment, useEffect, useState } from "react";
 import * as A from "../../store/actions";
 import * as D from "../../store/dbActions";
-import { canChart, canGroup, chartBy, chartMeasure, dateProp, endProp, SAME_END, sameEnd, filterActive, groupProp, isAuto, isDate, formatDay, OP_NAMES, opsOf, propOf, rowsOf, valueOf, visibleProps } from "../../store/database";
+import { canChart, canGroup, chartBy, chartMeasure, dateProp, endProp, SAME_END, sameEnd, filterActive, groupProp, isDate, formatDay, OP_NAMES, opsOf, propOf, readOnlyProp, rowsOf, valueOf, visibleProps } from "../../store/database";
 import type { CardItem, DatabaseItem, DbFilter, DbRef, DbSort, DbView, FilterOp, PropDef, PropValue, ViewKind } from "../../store/model";
 import { isLoose } from "../../store/doc";
 import { groupByProject, projectList, projectOf, setDbProject } from "../../store/projects";
@@ -183,14 +183,19 @@ export function DbMenu(p: Ctx) {
       )}
       {["board", "table", "list", "gallery"].includes(kind) && <Row icon="list" label="顯示的屬性" note={`${visibleProps(db, view).length} 個`} onClick={() => setPage("shown")} />}
       {links.length > 0 && <Row icon="link" label="連結" note={String(links.length)} onClick={() => setPage("links")} />}
-      {!db.source && !app.store.readOnly && <Row icon="folder" label="移到專案" note={cur ? snap.projects[cur]?.name || "未命名專案" : undefined} onClick={() => setPage("project")} />}
-      <Sep />
-      {host.page ? (
-        <Row icon="trash" label="刪除資料庫" danger onClick={() => (p.onDone(), host.removeDb(db.id, true))} />
+      {!db.source && !app.store.readOnly && !host.builtin && <Row icon="folder" label="移到專案" note={cur ? snap.projects[cur]?.name || "未命名專案" : undefined} onClick={() => setPage("project")} />}
+      {host.builtin ? null : host.page ? (
+        <>
+          <Sep />
+          <Row icon="trash" label="刪除資料庫" danger onClick={() => (p.onDone(), host.removeDb(db.id, true))} />
+        </>
       ) : (
+        <>
+      <Sep />
         <>
       <Row icon="out" label={db.source ? "移除連結" : "移除資料庫"} onClick={() => (p.onDone(), host.removeDb(db.id, false))} />
       {!db.source && <Row icon="trash" label="移除資料庫與卡片" danger onClick={() => (p.onDone(), host.removeDb(db.id, true))} />}
+        </>
         </>
       )}
     </>
@@ -566,7 +571,7 @@ export function CardMenu(p: Ctx & { rows: CardItem[] }) {
     return (
       <>
         {db.props
-          .filter((x) => !isAuto(x.type) && x.type !== "rollup" && x.type !== "formula")
+          .filter((x) => !readOnlyProp(x))
           .map((x) => (
             <Row key={x.id} icon={TYPE_ICONS[x.type]} label={x.name} onClick={() => setPage(x.id)} />
           ))}
@@ -575,7 +580,8 @@ export function CardMenu(p: Ctx & { rows: CardItem[] }) {
   return (
     <>
       {rows.length === 1 && <Row icon="expand" label="打開" note="⌘↵" onClick={() => (p.onDone(), setOpenCard(cards[0]))} />}
-      {db.props.some((x) => !isAuto(x.type) && x.type !== "rollup" && x.type !== "formula") && <Row icon="pencil" label="改屬性" onClick={() => setPage("props")} />}
+      {db.props.some((x) => !readOnlyProp(x)) && <Row icon="pencil" label="改屬性" onClick={() => setPage("props")} />}
+      {host.menuRows?.(cards, p.onDone)}
       <Row icon="out" label="移出資料庫" note={kept || apart ? "⌫" : undefined} onClick={() => (p.onDone(), host.takeOut(db.id, ids))} />
       {!kept && !apart && (
         <>

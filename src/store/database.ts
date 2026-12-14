@@ -1,4 +1,5 @@
 // 資料庫（spec「資料庫（看板與表格）」）的純計算：篩選、排序、分組、計算、屬性值的轉換。
+import { authorsText, identifierOf, kindOf, leadOf, sourceOf, yearOf } from "../refs/csl";
 import type { CalcKind, Card, CardItem, DatabaseItem, DateFormat, DbRef, DbFilter, DbSort, DbView, FilterOp, Item, PropDef, PropOption, PropType, PropValue } from "./model";
 
 export const TYPE_NAMES: Record<PropType, string> = {
@@ -105,6 +106,7 @@ export const dayOf = (t: number) => {
 /** 卡片的這個屬性的值；沒有填是 undefined（核取方塊沒填就是 false） */
 export function valueOf(card: Card | undefined, p: PropDef): PropValue | undefined {
   if (!card) return undefined;
+  if (p.ref) return refValue(card, p.ref);
   if (p.type === "created") return p.showTime ? minuteOf(card.createdAt) : dayOf(card.createdAt);
   if (p.type === "updated") return p.showTime ? minuteOf(card.updatedAt) : dayOf(card.updatedAt);
   const v = card.props?.[p.id];
@@ -117,6 +119,17 @@ export function valueOf(card: Card | undefined, p: PropDef): PropValue | undefin
   if (p.type === "relation") return Array.isArray(v) && v.length ? v : undefined;
   return v === "" ? undefined : v;
 }
+
+/** 文獻庫讀書目資料的內建欄（spec「文獻庫與想法」的「書目資料」） */
+function refValue(card: Card, field: NonNullable<PropDef["ref"]>): PropValue | undefined {
+  const c = card.ref;
+  if (!c) return undefined;
+  const v = field === "type" ? kindOf(c) : field === "author" ? authorsText(leadOf(c)) : field === "year" ? yearOf(c) : field === "source" ? sourceOf(c) : identifierOf(c);
+  return v === "" ? undefined : v;
+}
+
+/** 不能直接改的屬性：建立時間、最後修改、彙總、公式、文獻的書目資料、收藏集 */
+export const readOnlyProp = (p: PropDef) => isAuto(p.type) || p.type === "rollup" || p.type === "formula" || !!p.ref || p.id === "ref-coll";
 
 /** 值的文字（搜尋、轉成文字用） */
 export function textOf(v: PropValue | undefined, p: PropDef): string {
@@ -271,7 +284,9 @@ export function arrange(db: DatabaseItem, view: DbView, rows: CardItem[], cards:
   const list = manualOrder(view, rows.filter((r) => cards[r.cardId])).filter((r) => {
     const c = cards[r.cardId];
     if (!matchAll(db, view.filters, c, now)) return false;
-    return !q || c.name.toLowerCase().includes(q) || db.props.some((p) => textOf(valueOf(c, p), p).toLowerCase().includes(q));
+    if (!q || c.name.toLowerCase().includes(q) || db.props.some((p) => textOf(valueOf(c, p), p).toLowerCase().includes(q))) return true;
+    // 文獻也找摘要和筆記（spec「文獻庫頁的版面」）
+    return !!c.ref && `${c.ref.abstract ?? ""}\n${c.body}`.toLowerCase().includes(q);
   });
   if (view.sorts.length)
     list.sort((a, b) => {

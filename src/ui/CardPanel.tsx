@@ -5,8 +5,11 @@ import * as A from "../store/actions";
 import { ASK_DELETE_CARD, loadLocal, saveLocal, useApp, useSnapshot, type AppState } from "./app-state";
 import { RichEditor } from "../editor/RichEditor";
 import { CardProps } from "./database/props";
+import { BUILTIN_PROPS, RefHead, RelatedIdeas } from "./refs/RefPanel";
+import { unmakeRefs } from "../store/refs";
 import { CalendarRow } from "./CalendarPage";
 import { Icon } from "./Icon";
+import { EdgeLinks } from "./EdgeLinks";
 import { MoreMenu, Tip } from "./Menu";
 
 type DeleteApp = Pick<AppState, "store" | "confirm" | "toast">;
@@ -60,6 +63,21 @@ function CardBody({ cardId, autoFocus }: { cardId: string; autoFocus?: boolean }
   const boards = A.boardsWithCard(store, cardId).map((id) => snap.boards[id]).filter(Boolean);
   return (
     <>
+      {card.ref && (
+        <RefHead
+          cardId={cardId}
+          props={
+            <CardProps
+              cardId={cardId}
+              hide={BUILTIN_PROPS}
+              onJump={(boardId, itemId) => {
+                if (focusCard) closeFocus();
+                openBoard(boardId, { focusItem: itemId });
+              }}
+            />
+          }
+        />
+      )}
       {(boards.length > 0 || card.idea) && (
       <div className="appears">
         {card.idea && (
@@ -84,10 +102,14 @@ function CardBody({ cardId, autoFocus }: { cardId: string; autoFocus?: boolean }
       </div>
       )}
       {/* 沒有另外的標題欄：內容的第一個標題就是名字，用大字顯示（設計圖 22b） */}
+      {card.ref && <div className="ref-notes-head">筆記</div>}
       {body && (
-        <div className={`card-doc${links.length ? " linked" : ""}`}>
+        <div className={`card-doc${links.length ? " linked" : ""}${card.ref ? " ref-notes" : ""}`}>
           <RichEditor key={cardId} docId={cardId} fragment={body} className="panel-text" autoFocus={autoFocus} onChange={() => A.touchCard(store, cardId)}
+            placeholder={card.ref ? "寫下讀書筆記…" : undefined}
             below={
+              // 文獻的屬性放在書目資料下面（RefHead），內文全部是筆記
+              card.ref ? undefined : (
               <CardProps
                 cardId={cardId}
                 onJump={(boardId, itemId) => {
@@ -95,11 +117,14 @@ function CardBody({ cardId, autoFocus }: { cardId: string; autoFocus?: boolean }
                   openBoard(boardId, { focusItem: itemId });
                 }}
               />
+              )
             }
           />
         </div>
       )}
+      <RelatedIdeas cardId={cardId} links={links} />
       {links.length > 0 && <Backlinks links={links} />}
+      <EdgeLinks cardId={cardId} />
     </>
   );
 }
@@ -126,7 +151,27 @@ function Backlinks({ links }: { links: A.Backlink[] }) {
 
 function cardMenu(app: AppState, cardId: string, after: () => void) {
   const { store } = app;
-  const idea = !!store.getSnapshot().cards[cardId]?.idea;
+  const card = store.getSnapshot().cards[cardId];
+  const idea = !!card?.idea;
+  // 文獻不能同時是想法（spec 待確認 9）；可以移出文獻庫
+  if (card?.ref)
+    return [
+      {
+        label: "移出文獻庫",
+        icon: "out" as const,
+        onSelect: async () => {
+          const ok = await app.confirm({ title: `把「${card.name || "未命名文獻"}」移出文獻庫？`, body: "書目資料會刪除，卡片和筆記留在卡片庫。", note: "可以用 ⌘Z 復原。", confirmLabel: "移出", danger: true });
+          if (ok) unmakeRefs(store, [cardId]);
+        },
+      },
+      {
+        label: "永久刪除文獻",
+        danger: true,
+        onSelect: async () => {
+          if (await confirmDeleteCard(app, cardId)) after();
+        },
+      },
+    ];
   return [
     {
       label: idea ? "不是想法" : "標成想法",

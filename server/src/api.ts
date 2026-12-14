@@ -9,7 +9,7 @@ import type { Backups } from "./backup.ts";
 import { ROLES, tx, type Role, type User } from "./db.ts";
 import { MAX_WORKSPACE, type Docs } from "./docs.ts";
 import { MAX_MEDIA, type MediaFiles } from "./media.ts";
-import { unfurl, UnfurlError } from "./unfurl.ts";
+import { fetchForLookup, unfurl, UnfurlError } from "./unfurl.ts";
 import type { Monitor } from "./monitor.ts";
 import { desktopOrigin, sameOrigin, SCHEMA, type Sync } from "./sync.ts";
 
@@ -63,6 +63,7 @@ export function createApi(o: ApiOpts) {
   const pwByUser = new RateLimit(10);
   const setupByIp = new RateLimit(10);
   const unfurlByUser = new RateLimit(120);
+  const lookupByUser = new RateLimit(120);
   const limited = (r: RateLimit, key: string) => {
     if (!r.take(key)) throw new Fail(429, "too_many", "試太多次了，請 15 分鐘後再試");
   };
@@ -435,6 +436,18 @@ export function createApi(o: ApiOpts) {
       return await unfurl(url);
     } catch (e) {
       throw new Fail(422, "unfurl", e instanceof UnfurlError ? e.message : "抓不到這個網址");
+    }
+  });
+  // 查書目資料（Crossref、Open Library、arXiv、網頁上的書目標記）：網頁版的瀏覽器不能直接連，伺服器代抓原始回應
+  on("POST /api/lookup", async (r) => {
+    if (!lookupByUser.take(r.user.id)) throw new Fail(429, "too_many", "查太多次了，請等一下再試");
+    const url = typeof r.body.url === "string" ? r.body.url.trim() : "";
+    const accept = typeof r.body.accept === "string" ? r.body.accept.slice(0, 200) : "";
+    if (!url || url.length > 2000) throw new Fail(400, "invalid", "網址不對");
+    try {
+      return await fetchForLookup(url, accept);
+    } catch (e) {
+      throw new Fail(422, "lookup", e instanceof UnfurlError ? e.message : "連不上查詢服務");
     }
   });
 

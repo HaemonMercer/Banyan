@@ -1,6 +1,8 @@
-// 左側欄（設計圖 09、39b、75）：搜尋、「白板」「卡片庫」「資料庫」「行事曆」四頁的入口、「最近」打開的白板、卡片和文件。
+// 左側欄（設計圖 09、39b、75、76）：搜尋、「白板」「卡片庫」「文獻庫」「媒體庫」「資料庫」「行事曆」的入口、「最近」打開的白板、卡片和文件。
 import { useMemo, useState } from "react";
 import { allDatabases } from "../store/dbActions";
+import { refIds } from "../store/refs";
+import { REFS_BOARD } from "../refs/ids";
 import { findDoc } from "../store/docs";
 import { useApp, useSnapshot, type RecentItem } from "./app-state";
 import { BOARD_DRAG, CARD_DRAG } from "./Canvas";
@@ -14,8 +16,9 @@ const SEARCH_MAX = 20;
 type SideItem = RecentItem | { kind: "database"; id: string; boardId: string; name: string };
 
 export function Sidebar({ onCollapse, className }: { onCollapse(): void; className?: string }) {
-  const { store, page, openPage, showDatabase, recent } = useApp();
+  const { store, page, openPage, showDatabase, showRefs, recent } = useApp();
   const snap = useSnapshot(store);
+  const refCount = useMemo(() => refIds(snap).length, [snap]);
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
   const todayCount = useTodayCount();
@@ -36,6 +39,7 @@ export function Sidebar({ onCollapse, className }: { onCollapse(): void; classNa
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .map((d) => ({ kind: "doc" as const, id: d.id }));
     const dbs = allDatabases(store)
+      .filter(({ boardId }) => boardId !== REFS_BOARD)
       .map(({ boardId, db }) => ({ kind: "database" as const, id: db.id, boardId, name: db.title || "未命名資料庫" }))
       .filter((d) => hit(d.name))
       .sort((a, b) => a.name.localeCompare(b.name, "zh-Hant"));
@@ -69,6 +73,11 @@ export function Sidebar({ onCollapse, className }: { onCollapse(): void; classNa
         <span>卡片庫</span>
         <span className="count">{Object.keys(snap.cards).length}</span>
       </button>
+      <button className={`side-nav${page.kind === "refs" ? " on" : ""}`} onClick={() => showRefs()}>
+        <Icon name="ref" />
+        <span>文獻庫</span>
+        <span className="count">{refCount}</span>
+      </button>
       <button className={`side-nav${page.kind === "media" ? " on" : ""}`} onClick={() => openPage("media")}>
         <Icon name="image" />
         <span>媒體庫</span>
@@ -77,7 +86,7 @@ export function Sidebar({ onCollapse, className }: { onCollapse(): void; classNa
       <button className={`side-nav${page.kind === "databases" ? " on" : ""}`} onClick={() => openPage("databases")}>
         <Icon name="database" />
         <span>資料庫</span>
-        <span className="count">{allDatabases(store).length}</span>
+        <span className="count">{allDatabases(store).filter(({ boardId }) => boardId !== REFS_BOARD).length}</span>
       </button>
       <button className={`side-nav${page.kind === "calendar" ? " on" : ""}`} onClick={() => openPage("calendar")}>
         <Icon name="calendar" />
@@ -129,7 +138,7 @@ function RecentRow({ item, removable }: { item: RecentItem; removable: boolean }
       }}
       onClick={open}
     >
-      <Icon name={isDoc ? "doc" : isBoard ? "board" : "card"} size={16} />
+      <Icon name={isDoc ? "doc" : isBoard ? "board" : snap.cards[item.id]?.ref ? "ref" : snap.cards[item.id]?.idea ? "idea" : "card"} size={16} />
       <span className="name">{name}</span>
       {removable && (
         <MoreMenu className="row-more" title="選項" items={[{ label: "從最近移除", onSelect: () => forgetRecent(item) }]} />

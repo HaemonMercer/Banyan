@@ -3,8 +3,10 @@ import { HocuspocusProvider, HocuspocusProviderWebsocket } from "@hocuspocus/pro
 import { IndexeddbPersistence } from "y-indexeddb";
 import * as Y from "yjs";
 import { createBoard, migrateBoardTree, migrateCardTitles, migrateRichText } from "../store/actions";
+import { isDemo } from "../demo/mode";
+import { seedStore } from "../demo/seed";
 import { Store } from "../store/doc";
-import { addLocal, ApiError, hasCopy, refresh, SCHEMA, servers, setHasCopy, setUnsynced, tokenOf, type LocalWs, type RemoteWs, type Ws } from "./server";
+import { addLocal, ApiError, DEFAULT_LOCAL, hasCopy, refresh, SCHEMA, servers, setHasCopy, setUnsynced, tokenOf, type LocalWs, type RemoteWs, type Ws } from "./server";
 
 export type SyncStatus = "synced" | "syncing" | "offline" | "auth";
 
@@ -220,6 +222,8 @@ export interface Opened {
   noCopy: boolean;
   /** 還沒有副本，要等第一次同步 */
   ready: Promise<void>;
+  /** 試用版剛放好示範內容：放圖片、PDF 的白板 id（媒體要等 MediaHub 建好再放） */
+  seeded: string | null;
   close(): Promise<void>;
 }
 
@@ -238,7 +242,10 @@ export async function openWorkspace(ws: Ws): Promise<Opened> {
   }
   let sync: Sync | null = null;
   let ready = Promise.resolve();
+  let seeded: string | null = null;
   if (ws.kind === "local") {
+    // 試用版第一次打開（或重設後）：放示範內容
+    if (isDemo && ws.db === DEFAULT_LOCAL.db && store.boards.size === 0) seeded = seedStore(store);
     prepare(store);
     store.readOnly = !!ws.archived;
   } else {
@@ -252,6 +259,7 @@ export async function openWorkspace(ws: Ws): Promise<Opened> {
     sync,
     noCopy,
     ready,
+    seeded,
     close: async () => {
       sync?.close();
       await persistence.destroy().catch(() => {});

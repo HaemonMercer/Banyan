@@ -1,7 +1,7 @@
 // 屬性的顯示與編輯：表格、看板的卡片、卡片面板共用。
 import { useLayoutEffect, useRef, useState } from "react";
 import * as D from "../../store/dbActions";
-import { DATE_FORMATS, dateProp, dateValue, dayOf, dayValue, endProp, FORMAT_NAMES, formatDay, isAuto, splitDate, timeOf, TYPE_NAMES, valueOf } from "../../store/database";
+import { DATE_FORMATS, dateProp, dateValue, dayOf, dayValue, endProp, FORMAT_NAMES, formatDay, isAuto, readOnlyProp, splitDate, timeOf, TYPE_NAMES, valueOf } from "../../store/database";
 import { COLORS, type Card, type DatabaseItem, type PropDef, type PropOption, type PropType, type PropValue } from "../../store/model";
 import { openUrl } from "../../editor/openUrl";
 import { useApp, useSnapshot, type AppState } from "../app-state";
@@ -526,7 +526,8 @@ export function PropMenu({ boardId, db: opened, prop: openedProp, onSort, onDone
         ))}
       </>
     );
-  const choice = prop.type === "select" || prop.type === "multi";
+  // 文獻庫的類型、收藏集：選項是固定的（類型）或另外管理的（收藏集）
+  const choice = (prop.type === "select" || prop.type === "multi") && !prop.ref && prop.id !== "ref-coll";
   const target = prop.type === "relation" ? dbAt(snap, prop.target) : null;
   const self = prop.type === "relation" && prop.target?.dbId === (db.source?.dbId ?? db.id);
   const numeric = isComputed(prop) && effType(prop) === "number" && !(prop.rollup?.fn === "optPct" || prop.rollup?.fn === "checkedPct");
@@ -600,7 +601,7 @@ export function PropMenu({ boardId, db: opened, prop: openedProp, onSort, onDone
           if (dir) onDone();
         }}
       />
-      <Row icon={TYPE_ICONS[prop.type]} label="換類型" note={TYPE_NAMES[prop.type]} disabled={locked} onClick={() => setTypes(true)} />
+      <Row icon={TYPE_ICONS[prop.type]} label="換類型" note={TYPE_NAMES[prop.type]} disabled={locked || !!prop.locked} onClick={() => setTypes(true)} />
       {choice && <Row icon="list" label="編輯選項" note={`${prop.options.length} 個`} onClick={() => setOptions(true)} />}
       {dated && <Row icon="calendar" label="日期格式" note={FORMAT_NAMES[prop.dateFormat ?? "short"]} onClick={() => setFormats(true)} />}
       {prop.type === "relation" && (
@@ -639,13 +640,17 @@ export function PropMenu({ boardId, db: opened, prop: openedProp, onSort, onDone
         </>
       )}
       <Sep />
-      <Row icon="trash" label="刪除屬性" danger disabled={locked} onClick={() => void remove()} />
+      {prop.locked ? (
+        <div className="db-locked-note">文獻庫的內建屬性，不能刪除</div>
+      ) : (
+        <Row icon="trash" label="刪除屬性" danger disabled={locked} onClick={() => void remove()} />
+      )}
     </>
   );
 }
 
 /** 卡片面板裡的屬性（設計圖 35b）：一個資料庫一組 */
-export function CardProps({ cardId, onJump }: { cardId: string; onJump(boardId: string, itemId: string): void }) {
+export function CardProps({ cardId, onJump, hide }: { cardId: string; onJump(boardId: string, itemId: string): void; /** 不列的屬性（文獻面板自己畫的內建屬性） */ hide?: readonly string[] }) {
   const { store } = useApp();
   const snap = store.getSnapshot();
   const [edit, setEdit] = useState<string | null>(null);
@@ -662,7 +667,7 @@ export function CardProps({ cardId, onJump }: { cardId: string; onJump(boardId: 
             {db.title || "未命名資料庫"}
             <Icon name="chevR" size={14} />
           </button>
-          {db.props.map((p) => {
+          {db.props.filter((p) => !hide?.includes(p.id)).map((p) => {
             const set = (v: PropValue | undefined) => D.setValue(store, [cardId], p.id, v);
             return (
               <div key={p.id} className="card-prop">
@@ -671,9 +676,9 @@ export function CardProps({ cardId, onJump }: { cardId: string; onJump(boardId: 
                   <span>{p.name}</span>
                 </button>
                 <div
-                  className={`card-prop-value${readOnlyType(p.type) ? " auto" : ""}`}
+                  className={`card-prop-value${readOnlyProp(p) ? " auto" : ""}`}
                   title={isComputed(p) ? describeCalc(db, p, snap) : undefined}
-                  onClick={() => (p.type === "check" ? set(!valueOf(card, p)) : !readOnlyType(p.type) && setEdit(p.id))}
+                  onClick={() => (p.type === "check" ? set(!valueOf(card, p)) : !readOnlyProp(p) && setEdit(p.id))}
                 >
                   {edit === p.id ? <ValueEditor boardId={boardId} db={db} prop={p} card={card} onSet={set} onDone={() => setEdit(null)} /> : <ValueView p={p} card={card} />}
                 </div>

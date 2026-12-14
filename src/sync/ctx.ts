@@ -19,6 +19,8 @@ export interface SyncApi {
   remove(ws: Ws): void;
   /** 離開伺服器的工作區（先確認） */
   leave(ws: RemoteWs): void;
+  /** 試用版：試用工作區換回示範內容（先確認） */
+  resetDemo(): void;
 }
 
 export const SyncCtx = createContext<SyncApi | null>(null);

@@ -19,7 +19,9 @@ const exitWithTauri = {
 };
 
 // https://vite.dev/config/
-export default defineConfig(() => ({
+export default defineConfig(({ mode }) => ({
+  // 網頁試用版放在 GitHub Pages 的 /Banyan/ 底下（spec「網頁試用版」）
+  base: mode === "demo" ? "/Banyan/" : "/",
   plugins: [react(), exitWithTauri],
   test: { include: ["src/**/*.test.ts"] },
 

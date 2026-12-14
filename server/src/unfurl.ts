@@ -195,3 +195,22 @@ export async function unfurl(raw: string): Promise<Unfurled> {
     frameable: canFrame,
   };
 }
+
+const MAX_LOOKUP = 2 * 1024 * 1024;
+
+/**
+ * 查書目資料（spec「文獻庫與想法」的「新增文獻」）：網頁版的瀏覽器不能連 Crossref、arXiv 這些網站，由伺服器代抓原始的回應。
+ * 和抓網址一樣不連內網，大小有上限；怎麼讀回來的資料由前端決定。
+ */
+export async function fetchForLookup(raw: string, accept: string): Promise<{ ok: boolean; status: number; text: string }> {
+  let start: URL;
+  try {
+    start = new URL(raw);
+  } catch {
+    throw new UnfurlError("網址不對");
+  }
+  const res = await get(start.href, accept || "*/*");
+  const buf = await body(res, MAX_LOOKUP);
+  if (!buf) throw new UnfurlError("回應太大");
+  return { ok: res.ok, status: res.status, text: buf.toString("utf8") };
+}

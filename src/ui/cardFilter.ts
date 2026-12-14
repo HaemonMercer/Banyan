@@ -9,11 +9,11 @@ export type Filter =
   | { id: string; field: "board"; mode: "any" | "none"; boards: string[] }
   | { id: string; field: "updatedAt" | "createdAt"; op: DateOp; date: string }
   | { id: string; field: "title" | "body"; op: TextOp; text: string }
-  /** 種類：一般卡片或想法（文獻做好後加 "ref"） */
+  /** 種類：一般卡片、文獻或想法 */
   | { id: string; field: "kind"; is: Kind };
 
-export type Kind = "card" | "idea";
-export const KIND_NAMES: Record<Kind, string> = { card: "一般卡片", idea: "想法" };
+export type Kind = "card" | "ref" | "idea";
+export const KIND_NAMES: Record<Kind, string> = { card: "一般卡片", ref: "文獻", idea: "想法" };
 
 export type FilterField = Filter["field"];
 export type DateFilter = Extract<Filter, { field: "updatedAt" | "createdAt" }>;
@@ -68,7 +68,7 @@ function startOfDay(t: number) {
 function match(f: Filter, card: Card, boards: string[], now: number): boolean {
   if (!isActive(f)) return true;
   if (f.field === "board") return f.mode === "none" ? boards.length === 0 : f.boards.some((b) => boards.includes(b));
-  if (f.field === "kind") return f.is === "idea" ? !!card.idea : !card.idea;
+  if (f.field === "kind") return f.is === "idea" ? !!card.idea : f.is === "ref" ? !!card.ref : !card.idea && !card.ref;
   if (f.field === "title" || f.field === "body") {
     const has = card[f.field === "title" ? "name" : "body"].toLowerCase().includes(f.text.trim().toLowerCase());
     return f.op === "contains" ? has : !has;

@@ -2,7 +2,8 @@
 import { createContext, useContext } from "react";
 import type { DropAt } from "../../store/dbActions";
 import { addDays } from "../../store/database";
-import type { Rect } from "../../store/model";
+import type { Card, Rect } from "../../store/model";
+import type { ReactNode } from "react";
 
 export interface DbDrop extends DropAt {
   /** 藍線畫在視窗的哪裡；排序中沒有 */
@@ -31,6 +32,22 @@ export interface DbHost {
   /** 永久刪除卡片（不只從白板移除）；只有白板上有 */
   deleteCards?(ids: string[]): void;
   removeDb(dbId: string, withCards: boolean): void;
+  /** 只列這些卡片（文獻庫頁的收藏集、未分類） */
+  scope?: (card: Card) => boolean;
+  /** 表格第一欄叫什麼；沒有是「名稱」（文獻庫是「標題」） */
+  nameLabel?: string;
+  /** 名稱換成這個，不能就地改名（文獻庫頁顯示收藏集的名稱） */
+  title?: string;
+  /** 工具列最右邊多的按鈕（文獻庫的「新增文獻」） */
+  tools?: ReactNode;
+  /** 按「＋」新增一列時改做這件事 */
+  addRow?(): void;
+  /** 點名稱或不能改的欄：打開，不進入編輯（文獻庫的文獻面板） */
+  openRow?(cardId: string): void;
+  /** 右鍵選單多的項目；ids 是選到的卡片 id */
+  menuRows?(cardIds: string[], done: () => void): ReactNode;
+  /** 不能刪除、不能移到專案（內建的文獻庫） */
+  builtin?: boolean;
 }
 
 export const DbHostCtx = createContext<DbHost | null>(null);

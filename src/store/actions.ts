@@ -263,6 +263,8 @@ export function setIdea(s: Store, ids: string[], on: boolean) {
     ids.forEach((id) => {
       const m = s.cards.get(id);
       if (!m) return;
+      // 文獻不能同時是想法（spec「文獻庫與想法」待確認 9）
+      if (on && m.get("ref") instanceof Y.Map) return;
       if (on) m.set("idea", true);
       else m.delete("idea");
     }),
@@ -313,6 +315,76 @@ export function backlinksOf(s: Store, cardId: string): Backlink[] {
     }),
   );
   return out.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+/** 白板上用連線和某張卡片連在一起的東西（spec「卡片面板列出白板連線」） */
+export interface EdgeLink {
+  /** 合併用：卡片是 `card:卡片 id`；其他物件是 `白板 id:物件 id` */
+  key: string;
+  /** 對方的物件種類 */
+  kind: BoxItem["type"];
+  /** 對方是卡片時是卡片 id，否則是物件 id */
+  id: string;
+  /** 對方是卡片時是 null；否則是那個物件所在的白板 */
+  itemBoard: string | null;
+  /** 有這種連線的白板，最近改的在前 */
+  boards: string[];
+  /** 和 boards 對應：那個白板上的一條連線 */
+  edgeIds: string[];
+  /** out：這張連出去；in：連進來；none：兩邊都有箭頭、都沒有，或各條方向不同 */
+  dir: "out" | "in" | "none";
+  /** 最近改的白板上，有字的那條連線的字 */
+  label: string;
+  updatedAt: number;
+}
+
+/** 白板連線：走過所有白板的連線，兩個方向都算，同一個對象合併成一個 */
+export function edgeLinksOf(s: Store, cardId: string): EdgeLink[] {
+  const snap = s.getSnapshot();
+  const map = new Map<string, EdgeLink>();
+  const boards = Object.values(snap.boards).sort((a, b) => b.updatedAt - a.updatedAt);
+  for (const board of boards) {
+    const items = snap.items[board.id];
+    if (!items) continue;
+    for (const e of Object.values(items)) {
+      if (e.type !== "edge") continue;
+      const a = items[e.from];
+      const b = items[e.to];
+      if (!a || !b || a.type === "edge" || b.type === "edge") continue;
+      const fromMe = a.type === "card" && a.cardId === cardId;
+      const toMe = b.type === "card" && b.cardId === cardId;
+      // 自己連到自己（不該發生，以防萬一）
+      if (fromMe === toMe) continue;
+      const other = fromMe ? b : a;
+      const dir: EdgeLink["dir"] =
+        e.arrow === "end" ? (fromMe ? "out" : "in") : e.arrow === "start" ? (fromMe ? "in" : "out") : "none";
+      const isCard = other.type === "card";
+      const key = isCard ? `card:${other.cardId}` : `${board.id}:${other.id}`;
+      const label = (e.label ?? "").trim();
+      const got = map.get(key);
+      if (!got) {
+        map.set(key, {
+          key,
+          kind: other.type,
+          id: isCard ? other.cardId : other.id,
+          itemBoard: isCard ? null : board.id,
+          boards: [board.id],
+          edgeIds: [e.id],
+          dir,
+          label,
+          updatedAt: board.updatedAt,
+        });
+        continue;
+      }
+      if (!got.boards.includes(board.id)) {
+        got.boards.push(board.id);
+        got.edgeIds.push(e.id);
+      }
+      if (got.dir !== dir) got.dir = "none";
+      if (!got.label && label) got.label = label;
+    }
+  }
+  return [...map.values()].sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 /** 卡片的內文（給編輯器綁定）。舊資料還沒搬移時是 undefined。 */

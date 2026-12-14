@@ -421,6 +421,21 @@ export function Canvas() {
   const focusItem = useCallback(
     (id: string, at?: { ch: number; page: number }) => {
       const it = items[id];
+      // 連線（卡片面板的「在白板上看」）：移到兩端的中間並選取它
+      if (it?.type === "edge") {
+        const a = items[it.from];
+        const b = items[it.to];
+        if (!a || !b || !isBox(a) || !isBox(b)) return;
+        const ra = rectOf(a);
+        const rb = rectOf(b);
+        const cx = (Math.min(ra.x, rb.x) + Math.max(ra.x + ra.w, rb.x + rb.w)) / 2;
+        const cy = (Math.min(ra.y, rb.y) + Math.max(ra.y + ra.h, rb.y + rb.h)) / 2;
+        const { w, h } = viewSize();
+        const z = camRef.current.z;
+        setCam({ z, x: w / 2 - cx * z, y: h / 2 - cy * z });
+        setSelection(new Set([id]));
+        return;
+      }
       if (!it || !isBox(it)) return;
       // 文件的某一頁：移到那一頁並選取它（收起來的章、子章節就移到整份）
       const row = at && it.type === "doc" && !it.collapsed ? geoOf(id)?.rows[at.ch] : undefined;
@@ -728,6 +743,8 @@ export function Canvas() {
     const b = innerBox.current;
     return b && shownIn(b).includes(id) ? b : dbOf(items, items[id])?.id;
   };
+  /** 文獻放在白板上：書目卡（spec「白板上的文獻卡片」） */
+  const isRefCard = (it: Item | undefined) => it?.type === "card" && !!store.getSnapshot().cards[it.cardId]?.ref;
   const isInner = (id: string) => !!dbOf(items, items[id]) || foreign.has(id);
   /** 選的都是資料庫裡面的卡片 */
   const innerPicked = selection.size > 0 && [...selection].every(isInner);
@@ -1412,7 +1429,8 @@ export function Canvas() {
       const it = items[d.id];
       // 摺疊的卡片、子白板、網頁書籤、附件只能改寬度
       const kind = it?.type === "image" ? store.getSnapshot().media[it.media]?.kind : undefined;
-      const flat = it && isBox(it) && (fixedHeight(it) || widthOnly(kind));
+      // 文獻的書目卡：高度跟著內容，只能改寬度（spec「白板上的文獻卡片」）
+      const flat = it && isBox(it) && (fixedHeight(it) || widthOnly(kind) || isRefCard(it));
       const minW = it?.type === "table" ? it.cols.length * T.MIN_COL : MIN_W;
       const raw = resized(d.rect, d.corner, p.x - d.start.x, flat ? 0 : p.y - d.start.y, minW);
       // 圖片、影片、PDF 固定比例；按住 ⇧ 才可以變形
@@ -1492,7 +1510,7 @@ export function Canvas() {
         store.undo.stopCapturing();
       } else if (it && isBox(it) && (cur.x !== rect.x || cur.y !== rect.y || cur.w !== rect.w || cur.h !== rect.h)) {
         const flatMedia = it.type === "image" && widthOnly(store.getSnapshot().media[it.media]?.kind);
-        A.updateItem(store, boardId, d.id, fixedHeight(it) || flatMedia ? { x: cur.x, w: cur.w } : cur);
+        A.updateItem(store, boardId, d.id, isRefCard(it) && !isCollapsed(it) ? { x: cur.x, w: cur.w, h: null } : fixedHeight(it) || flatMedia ? { x: cur.x, w: cur.w } : cur);
         store.undo.stopCapturing();
       }
     } else if (d.kind === "connect") {
@@ -1921,6 +1939,10 @@ export function Canvas() {
       } else if (e.key === "Enter" && !mod && !e.shiftKey && single && (items[single]?.type === "table" || items[single]?.type === "doc") && !store.readOnly) {
         e.preventDefault();
         setEditing(single);
+      } else if (e.key === "Enter" && !mod && !e.shiftKey && single && isRefCard(items[single])) {
+        // 文獻的書目卡：↵ 和雙擊一樣打開文獻面板
+        e.preventDefault();
+        app.setOpenCard((items[single] as { cardId: string }).cardId);
       } else if (mod && e.key === "Enter") {
         const only = selection.size === 1 ? (items[[...selection][0]] ?? foreign.get([...selection][0])) : null;
         if (only?.type === "card") {
@@ -2462,6 +2484,10 @@ export function Canvas() {
             picked: [...selection].map((id) => items[id]).filter(Boolean),
             rectOf: (id) => rectOf(items[id] as BoxItem),
             open: app.openFocus,
+            showInRefs: (cardId) => {
+              app.showRefs();
+              app.setOpenCard(cardId);
+            },
             enter: (id) => app.openBoard(id),
             rename: (id) => setEditing(id),
             remove: removeSelected,

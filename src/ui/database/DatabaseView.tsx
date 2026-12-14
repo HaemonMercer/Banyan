@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import * as D from "../../store/dbActions";
 import { isLoose } from "../../store/doc";
-import { arrange, calc, CALC_NAMES, calcsOf, dayOf, filterActive, groupProp, homeOf, isAuto, monthTitle, NONE, rowsOf, valueOf, visibleProps, type Lane } from "../../store/database";
+import { arrange, calc, CALC_NAMES, calcsOf, dayOf, filterActive, groupProp, homeOf, monthTitle, NONE, readOnlyProp, rowsOf, valueOf, visibleProps, type Lane } from "../../store/database";
 import type { Calc, CalcKind, Card, CardItem, DatabaseItem, DbView, PropDef, Rect } from "../../store/model";
 import { computedCards, effType, isComputed } from "../../store/compute";
 import { describeCalc } from "./linked";
@@ -38,7 +38,11 @@ export function DatabaseView({ item: db, lod, editing, onEdit }: { item: Databas
   const root = useRef<HTMLDivElement>(null);
   const home = homeOf(boardId, db);
   const items = snap.items[home.boardId];
-  const rows = useMemo(() => rowsOf(items ?? {}, home.dbId), [items, home.dbId]);
+  const scope = host.scope;
+  const rows = useMemo(() => {
+    const all = rowsOf(items ?? {}, home.dbId);
+    return scope ? all.filter((r) => scope(snap.cards[r.cardId])) : all;
+  }, [items, home.dbId, scope, snap.cards]);
   // 彙總、公式算好的卡片（spec「彙總屬性」「公式屬性」）
   const cards = useMemo(() => computedCards(snap, home), [snap, home.boardId, home.dbId]); // eslint-disable-line react-hooks/exhaustive-deps
   const fresh = useMemo(() => arrange(db, view, rows, cards, query ?? ""), [db, view, rows, cards, query]);
@@ -167,6 +171,7 @@ export function DatabaseView({ item: db, lod, editing, onEdit }: { item: Databas
   /** 在這一段新增卡片，直接打名字 */
   const add = (lane: Lane, day?: string) => {
     if (store.readOnly) return;
+    if (host.addRow) return host.addRow();
     store.undo.stopCapturing();
     const last = lane.rows[lane.rows.length - 1];
     const r = D.addCardInDb(store, boardId, { dbId: db.id, viewId: view.id, lane: lane.key, day, after: last?.cardId });
@@ -208,7 +213,9 @@ export function DatabaseView({ item: db, lod, editing, onEdit }: { item: Databas
       }}
     >
       <div className="db-head">
-        {editing ? (
+        {host.title !== undefined ? (
+          <span className="db-title">{host.title}</span>
+        ) : editing ? (
           <LineInput
             className="db-title-input"
             value={db.title}
@@ -345,6 +352,7 @@ export function DatabaseView({ item: db, lod, editing, onEdit }: { item: Databas
         </Tip>
           </>
         )}
+        {host.tools}
       </div>
 
       {(view.filters.length > 0 || (view.sorts.length > 0 && !chart)) && (
@@ -567,7 +575,7 @@ function Table(p: BodyProps & { folded: string[] }) {
     const i = rows.findIndex((r) => r.id === from.item);
     if (dir === "down") p.setEdit(rows[i + 1] ? { item: rows[i + 1].id, col: from.col } : null);
     else if (dir === "right") {
-      const can = ["name", ...props.filter((x) => !isAuto(x.type) && x.type !== "rollup" && x.type !== "formula").map((x) => x.id)];
+      const can = ["name", ...props.filter((x) => !readOnlyProp(x)).map((x) => x.id)];
       const next = can[can.indexOf(from.col) + 1];
       p.setEdit(next ? { item: from.item, col: next } : rows[i + 1] ? { item: rows[i + 1].id, col: "name" } : null);
     } else p.setEdit(null);
@@ -609,7 +617,7 @@ function Table(p: BodyProps & { folded: string[] }) {
             }
           >
             <Icon name={TYPE_ICONS.name} size={14} />
-            <span>名稱</span>
+            <span>{host.nameLabel ?? "名稱"}</span>
           </button>
           <i className="db-resize" {...resize("name")} />
         </div>
@@ -723,7 +731,8 @@ function TableRow({ p, row, props, go }: { p: BodyProps; row: CardItem; props: P
     if (editing === col) return e.stopPropagation();
     host.innerDown(e, p.db.id, row.id, () => {
       host.select([]);
-      if (x && (isAuto(x.type) || x.type === "rollup")) return;
+      if (host.openRow && (!x || readOnlyProp(x))) return host.openRow(row.cardId);
+      if (x && readOnlyProp(x)) return;
       if (x?.type !== "check") return p.setEdit({ item: row.id, col });
       p.freeze();
       set(x)(!valueOf(card, x));

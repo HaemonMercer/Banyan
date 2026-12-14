@@ -4,6 +4,8 @@ import { addItem, cardBody, createCard, deleteBoard, findInDb, itemsOf, maxZ, pu
 import { autofill, canGroup, convertValue, dateProp, dateValue, dayValue, diffDays, endProp, groupProp, laneValue, manualOrder, matchAll, needs, propOf, rowsOf, SAME_END, shiftDate, splitDate, withDays } from "./database";
 import { computedCards, findProp, isComputed } from "./compute";
 import { isLoose, LOOSE, PROP_KEY, type Store } from "./doc";
+import { isRefsDb } from "../refs/ids";
+import { asRefs } from "./refs";
 import type { Card, CardItem, Color, DatabaseItem, DbRef, DbView, PropDef, PropOption, PropType, PropValue, ViewKind } from "./model";
 
 type YMap = Y.Map<unknown>;
@@ -207,6 +209,8 @@ export function putInDb(s: Store, boardId: string, cardIds: string[], at: DropAt
         for (const [p, v] of Object.entries(autofill(db, view.filters, snapCard))) setValueRaw(card, p, v);
       }
     }
+    // 放進文獻庫（包含嵌入白板的文獻庫）：補上書目資料，才算文獻
+    if (isRefsDb(h.boardId, h.dbId)) asRefs(s, cardIds);
     touchBoard(s, h.boardId);
   });
   if (at.before || at.after) reorder(s, boardId, at, cardIds);

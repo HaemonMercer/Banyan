@@ -11,7 +11,12 @@ import type { Layout } from "./layout";
 export type Tool = "select" | "card" | "text" | "section" | "node" | "table" | "database" | "doc" | "board";
 
 /** 主區域的頁面：白板頁、卡片庫頁、資料庫頁、行事曆頁、或某個白板 */
-export type Page = { kind: "boards" } | { kind: "cards" } | { kind: "media"; media?: string } | { kind: "databases"; db?: string } | { kind: "calendar" } | { kind: "board"; id: string };
+export type Page = { kind: "boards" } | { kind: "cards" } | { kind: "refs"; scope?: string } | { kind: "media"; media?: string } | { kind: "databases"; db?: string } | { kind: "calendar" } | { kind: "board"; id: string };
+
+/** 文獻庫頁看哪些：全部、未分類、重複的，或一個收藏集的 id */
+export const REFS_ALL = "all";
+export const REFS_UNFILED = "unfiled";
+export const REFS_DUPS = "dups";
 
 export type PageKind = Exclude<Page["kind"], "board">;
 
@@ -85,6 +90,8 @@ export interface AppState {
   openPage(kind: PageKind): void;
   /** 在資料庫頁看這個資料庫；null 是回到清單 */
   showDatabase(dbId: string | null): void;
+  /** 打開文獻庫頁，看全部、未分類、重複的或一個收藏集 */
+  showRefs(scope?: string): void;
   /** 在媒體庫頁看這份媒體（打開媒體面板）；null 是只打開媒體庫 */
   showMedia(id: string | null): void;
   /** 跳到別人所在的頁面與位置 */

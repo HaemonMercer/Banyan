@@ -1,4 +1,5 @@
 // 設定頁：帳號、工作區（設計圖 44、44b、44c、44d）。
+import { isDemo } from "../demo/mode";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { ASK_DELETE_CARD, loadLocal, saveLocal, type ConfirmOpts } from "../ui/app-state";
 import { Icon } from "../ui/Icon";
@@ -42,7 +43,7 @@ const host = (s: { url: string }) => new URL(s.url).host;
 
 export function Settings(p: Props) {
   const narrow = useLayout() === "narrow";
-  const nav = (t: SettingsTab, icon: "user" | "board", label: string) => (
+  const nav = (t: SettingsTab, icon: "user" | "board" | "settings", label: string) => (
     <button className={`side-nav${p.tab === t ? " on" : ""}`} aria-current={p.tab === t ? "page" : undefined} onClick={() => p.onTab(t)}>
       <Icon name={icon} />
       <span>{label}</span>
@@ -56,7 +57,7 @@ export function Settings(p: Props) {
           設定
         </button>
         <nav>
-          {nav("account", "user", "帳號")}
+          {isDemo ? nav("account", "settings", "偏好") : nav("account", "user", "帳號")}
           {nav("workspaces", "board", "工作區")}
         </nav>
       </aside>
@@ -68,7 +69,7 @@ export function Settings(p: Props) {
 // ---------- 帳號 ----------
 
 /** 偏好（設計圖 80b）：存在這台裝置 */
-function Prefs() {
+function Prefs({ head = true }: { head?: boolean }) {
   const [ask, setAsk] = useState(() => loadLocal(ASK_DELETE_CARD, true));
   const flip = () => {
     saveLocal(ASK_DELETE_CARD, !ask);
@@ -76,7 +77,7 @@ function Prefs() {
   };
   return (
     <>
-      <h2>偏好</h2>
+      {head && <h2>偏好</h2>}
       <div className="set-card">
         <div className="set-pref">
           <span>
@@ -91,6 +92,14 @@ function Prefs() {
 }
 
 function AccountTab({ now, say, onLogin, onLogout }: Props) {
+  // 試用版沒有帳號，這一頁只放偏好
+  if (isDemo)
+    return (
+      <div className="set-page">
+        <h1>偏好</h1>
+        <Prefs head={false} />
+      </div>
+    );
   const list = servers();
   const [url, setUrl] = useState(now?.ws.kind === "remote" ? now.ws.server : list[0]?.url);
   const server = list.find((s) => s.url === url) ?? list[0];
@@ -372,7 +381,7 @@ function WorkspacesTab(p: Props & { narrow: boolean }) {
         <div className="set-ws-list">
           <div className="set-head">
             <h1>工作區</h1>
-            {list.length > 0 && (
+            {(list.length > 0 || isDemo) && (
               <button className="btn primary" onClick={p.onNew}>
                 新增
               </button>
@@ -425,7 +434,7 @@ function WsPanel(p: Props & { ws: Ws; onBack?(): void }) {
     ? { label: "取消歸檔", icon: "archive", onSelect: () => p.onArchive(ws, false) }
     : { label: "歸檔工作區", icon: "archive", onSelect: () => p.onArchive(ws, true) };
   const items: MenuItem[] = [
-    ...(ws.kind === "local" ? [{ label: "上傳到伺服器", icon: "cloudUp" as const, onSelect: () => p.onUpload(ws) }] : []),
+    ...(ws.kind === "local" && !isDemo ? [{ label: "上傳到伺服器", icon: "cloudUp" as const, onSelect: () => p.onUpload(ws) }] : []),
     ...(ws.kind === "remote" && owner ? [{ label: "還原備份", icon: "undo" as const, onSelect: () => setDialog("backups") }] : []),
     ...(ws.kind === "remote" ? [{ label: "離開工作區", icon: "out" as const, onSelect: () => p.onLeave(ws) }] : []),
     ...(owner ? [archive, { label: "刪除工作區", icon: "trash" as const, danger: true, onSelect: () => p.onRemove(ws) }] : []),
@@ -467,10 +476,12 @@ function WsPanel(p: Props & { ws: Ws; onBack?(): void }) {
       )}
       {ws.kind === "local" && (
         <>
-          <p>只存在這台裝置。</p>
-          <button className="btn" onClick={() => p.onUpload(ws)}>
-            上傳到伺服器
-          </button>
+          <p>{isDemo ? "只存在這個瀏覽器，清除瀏覽器資料就會不見。" : "只存在這台裝置。"}</p>
+          {!isDemo && (
+            <button className="btn" onClick={() => p.onUpload(ws)}>
+              上傳到伺服器
+            </button>
+          )}
         </>
       )}
       {ws.kind === "remote" && server && (

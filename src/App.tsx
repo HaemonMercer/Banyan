@@ -12,6 +12,7 @@ import {
   AppCtx,
   confirmDeleteBoard,
   loadLocal,
+  REFS_ALL,
   saveLocal,
   useSnapshot,
   type AppState,
@@ -28,6 +29,8 @@ import {
 import { BoardsPage } from "./ui/BoardsPage";
 import { Canvas } from "./ui/Canvas";
 import { CardFocus, CardPanel } from "./ui/CardPanel";
+import { RefsPage, refsScopeName } from "./ui/refs/RefsPage";
+import { REFS_BOARD, REFS_DB } from "./refs/ids";
 import { DocFocus } from "./ui/DocFocus";
 import { CardsPage } from "./ui/CardsPage";
 import { DatabasesPage } from "./ui/DatabasesPage";
@@ -107,15 +110,24 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
     setRecent((r) => r.filter((x) => !(x.kind === item.kind && x.id === item.id)));
   }, []);
 
+  const showRefs = useCallback<AppState["showRefs"]>((scope) => {
+    setFocus(null);
+    setPage({ kind: "refs", scope });
+    setSelection(new Set());
+  }, []);
+
   const showDatabase = useCallback<AppState["showDatabase"]>((db) => {
+    // 內建的文獻庫有自己的頁面
+    if (db === REFS_DB) return showRefs();
     setFocus(null);
     setPage({ kind: "databases", db: db ?? undefined });
     setSelection(new Set());
-  }, []);
+  }, [showRefs]);
 
   const openBoard = useCallback<AppState["openBoard"]>(
     (id, opts) => {
       // 不屬於白板的資料庫：沒有白板可以打開，改看資料庫頁
+      if (id === REFS_BOARD) return showRefs();
       if (isLoose(id)) return showDatabase(Object.keys(store.getSnapshot().items[id] ?? {}).find((k) => store.getSnapshot().items[id][k].type === "database") ?? null);
       setFocus(null);
       if (id !== boardId) {
@@ -126,7 +138,7 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
       touchRecent({ kind: "board", id });
       pendingFocus.current = opts ? { card: opts.focusCard, item: opts.focusItem } : null;
     },
-    [store, boardId, touchRecent, showDatabase],
+    [store, boardId, touchRecent, showDatabase, showRefs],
   );
 
   const openDatabase = useCallback<AppState["openDatabase"]>(
@@ -397,11 +409,11 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
 
   const state = useMemo<AppState>(
     () => ({
-      store, page, boardId, openBoard, openDatabase, openPage, showDatabase, showMedia, jumpTo, selection, setSelection, openCard, setOpenCard, tool, setTool,
+      store, page, boardId, openBoard, openDatabase, openPage, showDatabase, showRefs, showMedia, jumpTo, selection, setSelection, openCard, setOpenCard, tool, setTool,
       focusCard: focus?.cardId ?? null, openFocus, closeFocus, openLink, focusDoc: docFocus, openDocFocus, closeDocFocus,
       layout, libOpen, setLibOpen, recent: recentAlive, touchRecent, forgetRecent, confirm, toast, canvas,
     }),
-    [store, page, boardId, openBoard, openDatabase, openPage, showDatabase, showMedia, jumpTo, selection, openCard, setOpenCard, tool, focus, openFocus, closeFocus, openLink, docFocus, openDocFocus, closeDocFocus, layout, libOpen, setLibOpen, recentAlive, touchRecent, forgetRecent, confirm, toast],
+    [store, page, boardId, openBoard, openDatabase, openPage, showDatabase, showRefs, showMedia, jumpTo, selection, openCard, setOpenCard, tool, focus, openFocus, closeFocus, openLink, docFocus, openDocFocus, closeDocFocus, layout, libOpen, setLibOpen, recentAlive, touchRecent, forgetRecent, confirm, toast],
   );
 
   if (page.kind === "board" && !snap.boards[page.id]) return null;
@@ -410,6 +422,8 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
   const crumbs: { label: string; icon?: IconName; go?: () => void; board?: string }[] =
     page.kind === "cards"
       ? [{ label: "卡片庫", icon: "cards" }]
+      : page.kind === "refs"
+      ? [{ label: "文獻庫", icon: "ref", go: page.scope && page.scope !== REFS_ALL ? () => showRefs() : undefined }, ...(refsScopeName(snap, page.scope) ? [{ label: refsScopeName(snap, page.scope)! }] : [])]
       : page.kind === "media"
       ? [{ label: "媒體庫", icon: "image", go: page.media ? () => showMedia(null) : undefined }, ...(page.media && snap.media[page.media] ? [{ label: snap.media[page.media].name }] : [])]
       : page.kind === "databases"
@@ -517,7 +531,7 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
               )}
             </div>
           )}
-          {page.kind === "board" ? <Canvas /> : page.kind === "boards" ? <BoardsPage /> : page.kind === "databases" ? <DatabasesPage /> : page.kind === "calendar" ? <CalendarPage /> : page.kind === "media" ? <MediaPage /> : <CardsPage />}
+          {page.kind === "board" ? <Canvas /> : page.kind === "boards" ? <BoardsPage /> : page.kind === "databases" ? <DatabasesPage /> : page.kind === "refs" ? <RefsPage /> : page.kind === "calendar" ? <CalendarPage /> : page.kind === "media" ? <MediaPage /> : <CardsPage />}
           {/* 專注畫面只佔滿導航列下面的區域，蓋住畫布或卡片庫頁；右欄收起（方案 A，設計圖 16a） */}
           {focused && (
             <CardFocus
@@ -530,6 +544,8 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
                   ? snap.boards[focused.from.id]?.title || "未命名白板"
                   : focused.from.kind === "cards"
                     ? "卡片庫"
+                  : focused.from.kind === "refs"
+                    ? "文獻庫"
                     : focused.from.kind === "databases"
                       ? "資料庫"
                       : focused.from.kind === "calendar"

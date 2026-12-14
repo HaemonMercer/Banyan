@@ -13,6 +13,8 @@ import {
   anyLocal, ApiError, archiveLocal, call, createRemote, currentWs, DEFAULT_LOCAL, DELETED_LOCALS, deletedLocals, deleteLocal, forget, hasUnsynced, hostedStatus, isDesktop, lastLogin, lastWs, LOCAL_KEYS, locals, nextWs, otherWs, purgeLocals, refresh, rememberWs, remotes, servers, setCurrent, setUnsynced, signedIn, signOut, undeleteLocal,
   type Account, type LocalWs, type RemoteWs, type ServerInfo, type Ws, type WsInfo,
 } from "./server";
+import { isDemo } from "../demo/mode";
+import { seedMedia, seedView } from "../demo/seed";
 import { MediaHub, mediaHub, setMediaHub } from "../media/hub";
 import { emptyState, openWorkspace, saveAsLocal, viewOnly, type Opened, type Sync, type SyncEvent } from "./session";
 import { Settings, type SettingsTab } from "./Settings";
@@ -71,12 +73,15 @@ export function Root() {
       setReady(false);
       const o = await openWorkspace(ws);
       cur.current = o;
-      setMediaHub(new MediaHub(o.store, o.ws, o.sync));
+      const hub = new MediaHub(o.store, o.ws, o.sync);
+      setMediaHub(hub);
       setCurrent(ws);
       if (o.sync) o.sync.onEvent = (e) => void onEventRef.current(e, o);
       if (o.noCopy) say("這台裝置沒有離線副本");
+      if (o.seeded) seedView(o.store, o.seeded);
       setOpened(o);
       redraw();
+      if (o.seeded) void seedMedia(o.store, hub, o.seeded);
       void o.ready.then(() => cur.current === o && setReady(true));
     };
     return (queue.current = queue.current.then(run).catch((e) => setFatal(messageOf(e))));
@@ -151,6 +156,8 @@ export function Root() {
     if (booted.current) return;
     booted.current = true;
     void (async () => {
+      // 試用版沒有伺服器：直接打開工作區
+      if (isDemo) return void open(currentWs());
       const link = isDesktop ? null : /^\/(i|reset)\/([\w-]+)$/.exec(location.pathname);
       if (link) return setScreen({ kind: link[1] === "i" ? "join" : "reset", server: location.origin, code: link[2] });
       if (servers().length || localStorage.getItem(LOCAL_ONLY)) return void open(currentWs());
@@ -276,6 +283,31 @@ export function Root() {
       say(messageOf(e));
     }
   };
+  /** 試用版：清掉試用工作區，重新放示範內容；刪掉或歸檔過的也救回來 */
+  const resetDemo = async () => {
+    const ok = await ask({
+      title: "重設示範內容？",
+      body: `「${DEFAULT_LOCAL.name}」會換回一開始的示範內容，你在裡面做的修改都會不見。其他工作區不受影響。`,
+      confirmLabel: "重設",
+      danger: true,
+    });
+    if (!ok) return;
+    const run = async () => {
+      if (cur.current?.ws.db === DEFAULT_LOCAL.db) {
+        await cur.current.close();
+        mediaHub()?.close();
+        setMediaHub(null);
+        cur.current = null;
+        setOpened(null);
+      }
+      await forget(DEFAULT_LOCAL);
+      undeleteLocal(DEFAULT_LOCAL);
+      archiveLocal(DEFAULT_LOCAL, false);
+    };
+    await (queue.current = queue.current.then(run).catch((e) => say(messageOf(e))));
+    await open(DEFAULT_LOCAL);
+    say("已重設示範內容");
+  };
   /** 工作區改了名字之類的：正在打開的也要跟著更新 */
   const changed = async (ws: RemoteWs) => {
     if (cur.current?.ws.db === ws.db) await cur.current.sync!.check();
@@ -291,11 +323,12 @@ export function Root() {
       noCopy: opened.noCopy,
       switchTo: (w) => void open(w),
       newWorkspace: () => setDialog({ kind: "new" }),
-      settings: () => setSettings("account"),
+      settings: () => setSettings(isDemo ? "workspaces" : "account"),
       login: () => ws.kind === "remote" && setAuth({ kind: "login", server: ws.server, fixed: true }),
       archive: (w, on) => void archive(w, on),
       remove: setRemoving,
       leave: (w) => void leave(w),
+      resetDemo: () => void resetDemo(),
     };
     // opened.ws 會在改名時換掉
   }, [opened, opened?.ws, open, ask, say, servers().length]);
@@ -305,6 +338,15 @@ export function Root() {
   const close = () => setDialog(null);
   const counts = () => `${Object.keys(opened!.store.getSnapshot().boards).filter((id) => !id.startsWith("loose:")).length} 個白板、${opened!.store.cards.size} 張卡片`;
   const create = async (name: string, state: Uint8Array) => {
+    // 試用版：新增的是本機工作區
+    if (isDemo) {
+      const doc = new Y.Doc();
+      Y.applyUpdate(doc, state);
+      const ws = await saveAsLocal(name, doc);
+      close();
+      await open(ws);
+      return;
+    }
     const server = target ?? servers()[0];
     const ws = await createRemote(server, name, state);
     close();

@@ -71,6 +71,8 @@ export function itemMenu(opts: {
   picked: Item[];
   rectOf(id: string): Rect;
   open(cardId: string): void;
+  /** 文獻：打開文獻庫並打開這一篇 */
+  showInRefs?(cardId: string): void;
   enter(boardId: string): void;
   rename(id: string): void;
   remove(): void;
@@ -113,6 +115,8 @@ export function itemMenu(opts: {
     } else if (opts.downloadMedia) out.push({ label: "下載", icon: "download", onSelect: () => opts.downloadMedia!(single.media) });
   }
   if (single?.type === "card") out.push({ label: "打開", icon: "expand", shortcut: "⌘↵", onSelect: () => opts.open(single.cardId) });
+  if (single?.type === "card" && opts.showInRefs && store.getSnapshot().cards[single.cardId]?.ref)
+    out.push({ label: "在文獻庫顯示", icon: "ref", onSelect: () => opts.showInRefs!(single.cardId) });
   if (single?.type === "doc" && opts.openDoc) out.push({ label: "全螢幕", icon: "expand", shortcut: "⌘↵", onSelect: () => opts.openDoc!(single.id) });
   if (single?.type === "board") out.push({ label: "進入", icon: "enter", onSelect: () => opts.enter(single.boardId) });
   if (single?.type === "section") out.push({ label: "改名", icon: "pencil", onSelect: () => opts.rename(single.id) });
@@ -132,7 +136,8 @@ export function itemMenu(opts: {
     );
   }
   // 想法標籤（spec「文獻庫與想法」）：卡片全部是想法時是「不是想法」
-  const cardIds = [...new Set(picked.flatMap((i) => (i.type === "card" ? [i.cardId] : [])))];
+  // 文獻不能是想法（spec 待確認 9）
+  const cardIds = [...new Set(picked.flatMap((i) => (i.type === "card" ? [i.cardId] : [])))].filter((id) => !store.getSnapshot().cards[id]?.ref);
   if (cardIds.length && !store.readOnly) {
     const all = cardIds.every((id) => store.getSnapshot().cards[id]?.idea);
     out.push({

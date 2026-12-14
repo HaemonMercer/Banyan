@@ -255,7 +255,8 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
     // 只看想法時新增的也是想法，不然會馬上被篩掉
     setOpenCard(A.createCard(store, undefined, { idea: onlyIdeas }));
   };
-  const allIdeas = (ids: string[]) => ids.every((id) => snap.cards[id]?.idea);
+  // 文獻不能是想法（spec 待確認 9）：只看不是文獻的
+  const allIdeas = (ids: string[]) => ids.filter((id) => !snap.cards[id]?.ref).every((id) => snap.cards[id]?.idea);
   const markIdeas = (ids: string[]) => {
     const on = !allIdeas(ids);
     store.undo.stopCapturing();
@@ -270,7 +271,7 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
     if (one) out.push({ label: "打開", icon: "expand", onSelect: () => setOpenCard(ids[0]) });
     if (column) out.push({ label: "放到這個白板", icon: "board", onSelect: () => app.canvas.current?.placeCards(ids) });
     else out.push({ label: "加到白板…", icon: "board", onSelect: () => at && setCtx({ ...at, pick: true }) });
-    out.push(ideaItem(ids));
+    if (ids.some((id) => !snap.cards[id]?.ref)) out.push(ideaItem(ids));
     out.push({
       label: one ? "永久刪除卡片" : `永久刪除 ${ids.length} 張卡片`,
       icon: "trash",
@@ -289,7 +290,7 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
       className="row-more"
       title="卡片選項"
       items={[
-        ideaItem([c.id]),
+        ...(c.ref ? [] : [ideaItem([c.id])]),
         {
           label: "永久刪除卡片",
           danger: true,
@@ -601,7 +602,7 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
                 <div key={c.id} data-card={c.id} className={`ctable-row${openCard === c.id ? " on" : ""}${sel.has(c.id) ? " picked" : ""}`} {...drag(c.id)} onClick={(e) => onCardClick(e, c.id)} onContextMenu={(e) => onCardContext(e, c.id)}>
                   <span className="col-title">
                     {u && u.color !== "default" && <span className={`bar c-${u.color}`} />}
-                    {c.idea && <IdeaMark />}
+                    {c.ref ? <RefMark /> : c.idea && <IdeaMark />}
                     <span className={c.name ? "" : "empty"}>{c.name || "未命名卡片"}</span>
                   </span>
                   {!narrow && !column && <span className="col-body">{c.rest.split("\n")[0]}</span>}
@@ -641,7 +642,7 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
                     <div className="cgrid-title empty">未命名卡片</div>
                   )}
                   <div className="cgrid-meta">
-                    {c.idea && <IdeaMark />}
+                    {c.ref ? <RefMark /> : c.idea && <IdeaMark />}
                     {here(c.id)}
                     {bs.length ? `${boardName(bs[0])}${bs.length > 1 ? ` +${bs.length - 1}` : ""}` : "不在白板上"}・{formatTime(c.updatedAt)}
                   </div>
@@ -696,6 +697,15 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
       </div>
       {menu}
     </div>
+  );
+}
+
+/** 文獻的小圖示（名字前面的 ❡） */
+function RefMark() {
+  return (
+    <span className="ref-mark" title="文獻" aria-label="文獻">
+      <Icon name="ref" size={14} />
+    </span>
   );
 }
 
@@ -830,6 +840,7 @@ function FilterEditor({ filter: f, onChange, onRemove }: { filter: Filter; onCha
           <label key={k} className="fe-check">
             <input type="radio" name={`k-${f.id}`} checked={f.is === k} onChange={() => onChange({ ...f, is: k })} />
             {k === "idea" && <Icon name="idea" size={16} />}
+            {k === "ref" && <Icon name="ref" size={16} />}
             <span>{KIND_NAMES[k]}</span>
           </label>
         ))}
