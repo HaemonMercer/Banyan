@@ -1,7 +1,7 @@
 // 把貼上、拖進來、上傳的檔案變成媒體庫可以收的樣子：判斷類型、檢查大小、算雜湊，
-// 再依類型準備：圖片（HEIC 轉 JPEG、尺寸、縮圖）、影片（封面、長度）、音訊（長度）、PDF（頁數、第一頁封面）。
+// 再依類型準備：圖片（HEIC 轉 JPEG、SVG 讀大小、尺寸、縮圖）、影片（封面、長度）、音訊（長度）、PDF（頁數、第一頁封面）。
 import type { MediaKind } from "../store/model";
-import { extOf, kindOfFile, limitOf, limitText } from "./kinds";
+import { extOf, isSvg, kindOfFile, limitOf, limitText, SVG } from "./kinds";
 import { pdfCover, toBlob } from "./pdf";
 import { sha256 } from "./sha256";
 
@@ -26,6 +26,8 @@ export interface Prepared {
   h: number;
   duration?: number;
   pages?: number;
+  /** 加入了，但要提醒使用者的事（例如壞掉的 SVG 當附件加入） */
+  note?: string;
 }
 
 /** 失敗的原因（給使用者看） */
@@ -47,6 +49,13 @@ export function mediaFiles(list: FileList | File[] | DataTransferItemList | null
 
 export async function prepare(file: Blob, fileName = ""): Promise<Prepared | IngestError> {
   const kind = kindOfFile(file.type, fileName);
+  if (kind === "image" && isSvg(file.type, fileName)) {
+    const p = await prepareSvg(file, fileName);
+    if (p) return p;
+    // 壞掉的 SVG：照附件加入
+    if (file.size > limitOf("file")) return { error: limitText("file") };
+    return { kind: "file", id: await sha256(file), blob: file, mime: SVG, name: baseName(fileName, "file"), ext: "svg", thumb: null, w: 0, h: 0, note: "這個 SVG 打不開，當成附件加入" };
+  }
   if (kind === "image") return prepareImage(file, fileName);
   if (file.size > limitOf(kind)) return { error: limitText(kind) };
   const ext = extOf(fileName);
@@ -93,6 +102,48 @@ async function prepareImage(file: Blob, fileName: string): Promise<Prepared | In
   const thumb = s < 1 || mime === "image/gif" ? await draw(img, Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s)), "image/webp", 0.85) : null;
   const id = await sha256(blob);
   return { id, kind: "image", blob, thumb, mime, name: baseName(fileName, "image"), ext: "", w, h };
+}
+
+/** SVG 的大小：width、height（px 或沒有單位），沒有就用 viewBox 的比例，都沒有是 300×150（瀏覽器的預設） */
+export function svgSize(text: string): { w: number; h: number } | null {
+  const doc = new DOMParser().parseFromString(text, SVG);
+  const root = doc.documentElement;
+  if (!root || root.nodeName.toLowerCase() !== "svg" || doc.getElementsByTagName("parsererror").length) return null;
+  const num = (v: string | null) => {
+    const m = v && /^\s*([\d.]+)\s*(px)?\s*$/.exec(v);
+    const n = m ? Number(m[1]) : NaN;
+    return n > 0 ? n : null;
+  };
+  const vb = (root.getAttribute("viewBox") ?? "").trim().split(/[\s,]+/).map(Number);
+  const vw = vb.length === 4 && vb[2] > 0 ? vb[2] : null;
+  const vh = vb.length === 4 && vb[3] > 0 ? vb[3] : null;
+  let w = num(root.getAttribute("width"));
+  let h = num(root.getAttribute("height"));
+  if (w && !h) h = vw && vh ? (w * vh) / vw : 150;
+  else if (h && !w) w = vw && vh ? (h * vw) / vh : 300;
+  else if (!w && !h) [w, h] = vw && vh ? [vw, vh] : [300, 150];
+  return { w: Math.max(1, Math.round(w!)), h: Math.max(1, Math.round(h!)) };
+}
+
+/** SVG：存原檔，大小從 SVG 讀，縮圖畫成 WebP；打不開回傳 null */
+export async function prepareSvg(file: Blob, fileName = ""): Promise<Prepared | null> {
+  if (file.size > limitOf("image")) return null;
+  const size = svgSize(await file.text().catch(() => ""));
+  if (!size) return null;
+  // 一定要用 SVG 的類型，<img> 才畫得出來
+  const blob = file.type === SVG ? file : new Blob([file], { type: SVG });
+  let img: HTMLImageElement;
+  try {
+    img = await load(blob);
+  } catch {
+    return null;
+  }
+  const { w, h } = size;
+  const s = Math.min(1, THUMB / Math.max(w, h));
+  // 很小的 SVG 縮圖也畫大一點，格子裡才清楚
+  const up = Math.max(s, Math.min(4, 256 / Math.max(w, h)));
+  const thumb = await draw(img, Math.max(1, Math.round(w * up)), Math.max(1, Math.round(h * up)), "image/webp", 0.85);
+  return { id: await sha256(blob), kind: "image", blob, thumb, mime: SVG, name: baseName(fileName, "image"), ext: "", w, h };
 }
 
 /** 檔名去掉副檔名；剪貼簿貼上的沒有名字，用「圖片 2026-12-13 14.05」 */

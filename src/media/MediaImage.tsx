@@ -93,7 +93,8 @@ export function Lightbox() {
   const m = mediaHub()?.store.getSnapshot().media[id];
   return createPortal(
     <div className="lightbox" onPointerDown={(e) => e.target === e.currentTarget && setShown(null)}>
-      <MediaImage id={id} className="lightbox-img" />
+      {/* SVG 是向量圖：放大到畫面大小也不會糊 */}
+      <MediaImage id={id} className={`lightbox-img${m?.mime === "image/svg+xml" ? " is-svg" : ""}`} />
       <button className="lightbox-close icon-btn" aria-label="關閉" onClick={() => setShown(null)}>
         <Icon name="x" size={18} />
       </button>

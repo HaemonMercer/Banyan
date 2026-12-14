@@ -479,7 +479,7 @@ export function MediaPage() {
         <div key={m.id} className={`mgrid-cell k-${m.kind}${isOn(m.id) ? " on" : ""}`} onClick={(e) => click(e, m.id)} onDoubleClick={() => openMedia(m, showMedia)}>
           <div className="mgrid-pic">
             <MediaTileThumb m={m} />
-            {m.kind === "image" ? m.mime === "image/gif" && <span className="gif-tag">GIF</span> : <span className="gif-tag">{tileTag(m)}</span>}
+            {m.kind === "image" ? (m.mime === "image/gif" || m.mime === "image/svg+xml") && <span className="gif-tag">{m.mime === "image/gif" ? "GIF" : "SVG"}</span> : <span className="gif-tag">{tileTag(m)}</span>}
             <MoreMenu className="cell-more" items={menu(m)} />
           </div>
           <div className="mgrid-name">{m.name}</div>
@@ -583,7 +583,7 @@ export function MediaPage() {
 }
 
 const typeName = (m: Media) => {
-  if (m.kind === "image") return ({ "image/png": "PNG 圖片", "image/jpeg": "JPEG 圖片", "image/gif": "GIF 圖片", "image/webp": "WebP 圖片" } as Record<string, string>)[m.mime] ?? "圖片";
+  if (m.kind === "image") return ({ "image/png": "PNG 圖片", "image/jpeg": "JPEG 圖片", "image/gif": "GIF 圖片", "image/webp": "WebP 圖片", "image/svg+xml": "SVG 圖片" } as Record<string, string>)[m.mime] ?? "圖片";
   if (m.kind === "file") return `${fileTypeLabel(m)} 檔案`;
   return KIND_LABEL[m.kind];
 };

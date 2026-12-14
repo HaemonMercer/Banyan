@@ -22,9 +22,13 @@ const AUDIO_EXT = /\.(mp3|m4a|wav|ogg|oga|aac|flac|opus)$/i;
 const HEIC = /^image\/hei[cf]/;
 const HEIC_EXT = /\.(heic|heif)$/i;
 
-/** 從檔案判斷類型；SVG、HTML 這些當附件（不在 Banyan 裡顯示） */
+export const SVG = "image/svg+xml";
+/** 是 SVG 檔（看類型或副檔名） */
+export const isSvg = (mime: string, name = "") => mime === SVG || /\.svgz?$/i.test(name);
+
+/** 從檔案判斷類型；SVG 是圖片（只放在 <img> 裡顯示）；HTML 這些當附件（不在 Banyan 裡顯示） */
 export function kindOfFile(mime: string, name = ""): MediaKind {
-  if (IMAGE_TYPES.includes(mime) || HEIC.test(mime) || HEIC_EXT.test(name)) return "image";
+  if (IMAGE_TYPES.includes(mime) || isSvg(mime, name) || HEIC.test(mime) || HEIC_EXT.test(name)) return "image";
   if (mime.startsWith("video/") || VIDEO_EXT.test(name)) return "video";
   if (mime.startsWith("audio/") || AUDIO_EXT.test(name)) return "audio";
   if (mime === "application/pdf" || /\.pdf$/i.test(name)) return "pdf";

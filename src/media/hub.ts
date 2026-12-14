@@ -9,7 +9,8 @@ import type { Media } from "../store/model";
 import { isDesktop, tokenOf, type Ws } from "../sync/server";
 import type { Sync } from "../sync/session";
 import { FileStore, type StoredFile } from "./files";
-import { prepare, thumbOf, type Prepared } from "./ingest";
+import { prepare, prepareSvg, thumbOf, type Prepared } from "./ingest";
+import { SVG } from "./kinds";
 import { normalizeUrl, PROVIDER_NAME, unfurl, videoOf, NoFetch } from "./links";
 import { sha256Text } from "./sha256";
 
@@ -64,11 +65,63 @@ export class MediaHub {
     readonly sync: Sync | null,
   ) {
     this.files = new FileStore(ws.db);
+    // 之前當附件加進來的 SVG 改成圖片（spec「SVG 也當圖片」已決定 1）；工作區同步進來時也檢查
+    this.stopSvg = store.subscribe(this.checkSvg);
+    setTimeout(this.checkSvg, 0);
     if (this.remote) {
       void this.pump();
       this.timer = setInterval(() => void this.pump(), RETRY_MS);
       window.addEventListener("online", this.onOnline);
     }
+  }
+
+  private stopSvg: () => void;
+  /** 試過轉換的 SVG 附件（這次打開只試一次） */
+  private svgTried = new Set<string>();
+
+  private checkSvg = () => {
+    if (this.closed || this.store.readOnly) return;
+    for (const m of Object.values(this.store.getSnapshot().media))
+      if (m.kind === "file" && (m.ext === "svg" || m.mime === SVG) && !this.svgTried.has(m.id)) {
+        this.svgTried.add(m.id);
+        void this.svgToImage(m.id);
+      }
+  };
+
+  /** 一個 SVG 附件改成圖片：補上大小與縮圖，白板上高度跟著內容的物件改成照比例的高度 */
+  private async svgToImage(id: string) {
+    const blob = await this.blobOf(id).catch(() => null);
+    // 離線、還沒下載：下次打開再試
+    if (!blob || this.closed) return;
+    const name = this.store.getSnapshot().media[id]?.name ?? "";
+    const p = await prepareSvg(new Blob([blob], { type: SVG }), `${name}.svg`).catch(() => null);
+    // 壞掉的 SVG 就留著當附件
+    if (!p || this.closed || this.store.readOnly) return;
+    try {
+      const had = await this.files.get(id);
+      await this.files.put(id, { blob: p.blob, thumb: p.thumb, mime: SVG, uploaded: !this.remote || !p.thumb ? (had?.uploaded ?? true) : false });
+    } catch {
+      return;
+    }
+    const y = this.store.media.get(id);
+    if (!y || y.get("kind") !== "file") return;
+    this.store.doc.transact(() => {
+      y.set("kind", "image");
+      y.set("mime", SVG);
+      y.set("w", p.w);
+      y.set("h", p.h);
+      y.delete("ext");
+      this.store.boards.forEach((b) => {
+        const items = b.get("items") as Y.Map<Y.Map<unknown>> | undefined;
+        items?.forEach((it) => {
+          if (it.get("type") !== "image" || it.get("media") !== id || typeof it.get("h") === "number") return;
+          const w = (it.get("w") as number) || p.w;
+          it.set("h", Math.max(1, Math.round((w * p.h) / p.w)));
+        });
+      });
+    }, META);
+    this.show(id, p.blob, p.thumb);
+    void this.pump();
   }
 
   private get remote() {
@@ -139,7 +192,26 @@ export class MediaHub {
   async blobOf(id: string): Promise<Blob | null> {
     let f = await this.files.get(id).catch(() => undefined);
     if (!f?.blob && this.remote) f = await this.fetchFile(id, false);
-    return f?.blob ?? null;
+    return f?.blob ? this.typed(id, f.blob) : null;
+  }
+
+  /** 原檔照媒體資料的類型（伺服器把 SVG 當下載送出，類型是 octet-stream） */
+  private typed(id: string, blob: Blob): Blob {
+    const mime = this.store.media.get(id)?.get("mime") as string | undefined;
+    // 縮圖是 WebP（不用換）；伺服器送回的原檔是 octet-stream
+    return mime === SVG && !/^image\/(?!svg)/.test(blob.type) && blob.type !== SVG ? new Blob([blob], { type: SVG }) : blob;
+  }
+
+  /** 顯示用的網址：SVG 用 data URL（在 <img> 裡不會執行程式；就算被單獨打開也是另一個來源，碰不到 Banyan 的資料），其他用 blob URL */
+  private async display(id: string, blob: Blob): Promise<string> {
+    const b = this.typed(id, blob);
+    if (b.type !== SVG) return URL.createObjectURL(b);
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result as string);
+      r.onerror = () => reject(r.error);
+      r.readAsDataURL(b);
+    });
   }
 
   private async load(id: string, thumb: boolean) {
@@ -151,7 +223,9 @@ export class MediaHub {
     if (this.closed) return;
     // 圖片沒有縮圖時用原圖；其他類型沒有封面就是沒有
     const blob = f && (thumb ? (f.thumb ?? (image ? f.blob : null)) : f.blob);
-    if (blob) this.urls.set(k, URL.createObjectURL(blob));
+    const url = blob ? await this.display(id, blob).catch(() => null) : null;
+    if (this.closed) return;
+    if (url) this.urls.set(k, url);
     else this.missing.add(k);
     this.emit();
   }
@@ -169,7 +243,8 @@ export class MediaHub {
         had?.thumb ? Promise.resolve(had.thumb) : this.get(id, true),
       ]);
       if (!orig && !small) return had;
-      const f: StoredFile = { blob: orig, thumb: small, mime: orig?.type || (this.store.media.get(id)?.get("mime") as string) || "", uploaded: true, link };
+      const typed = orig ? this.typed(id, orig) : null;
+      const f: StoredFile = { blob: typed, thumb: small, mime: (this.store.media.get(id)?.get("mime") as string) || typed?.type || "", uploaded: true, link };
       await this.files.put(id, f).catch(() => {});
       return f;
     } catch {
@@ -200,7 +275,10 @@ export class MediaHub {
     for (const f of files) {
       const p = await prepare(f.blob, f.name).catch(() => ({ error: "這個檔案打不開" }));
       if ("error" in p) out.errors.push(p.error);
-      else ready.push(p);
+      else {
+        ready.push(p);
+        if (p.note) out.errors.push(p.note);
+      }
     }
     for (const p of ready) {
       try {
@@ -245,9 +323,13 @@ export class MediaHub {
       if (!b) continue;
       const k = key(id, t);
       this.missing.delete(k);
-      const old = this.urls.get(k);
-      if (old) URL.revokeObjectURL(old);
-      this.urls.set(k, URL.createObjectURL(b));
+      void this.display(id, b).then((url) => {
+        if (this.closed) return;
+        const old = this.urls.get(k);
+        if (old?.startsWith("blob:")) URL.revokeObjectURL(old);
+        this.urls.set(k, url);
+        this.emit();
+      });
     }
   }
 
@@ -419,7 +501,7 @@ export class MediaHub {
   /** 下載的檔名：名字加上副檔名 */
   fileName(id: string, mime = ""): string {
     const m = this.store.getSnapshot().media[id];
-    const ext = m?.ext || extFromMime(mime || m?.mime || "");
+    const ext = m?.ext || extFromMime(m?.mime || mime || "");
     return `${m?.name || "檔案"}${ext ? `.${ext}` : ""}`;
   }
 
@@ -475,9 +557,10 @@ export class MediaHub {
 
   close() {
     this.closed = true;
+    this.stopSvg();
     if (this.timer) clearInterval(this.timer);
     window.removeEventListener("online", this.onOnline);
-    this.urls.forEach((u) => URL.revokeObjectURL(u));
+    this.urls.forEach((u) => u.startsWith("blob:") && URL.revokeObjectURL(u));
     this.urls.clear();
     void this.files.close();
   }
@@ -490,6 +573,7 @@ const extFromMime = (mime: string) =>
       "image/png": "png",
       "image/jpeg": "jpg",
       "image/gif": "gif",
+      "image/svg+xml": "svg",
       "image/webp": "webp",
       "application/pdf": "pdf",
       "video/mp4": "mp4",

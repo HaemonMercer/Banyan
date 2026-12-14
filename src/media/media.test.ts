@@ -37,6 +37,9 @@ describe("網址", () => {
 describe("檔案類型", () => {
   it("依 mime 和副檔名分類", () => {
     expect(kindOfFile("image/png", "a.png")).toBe("image");
+    expect(kindOfFile("image/svg+xml", "logo.svg")).toBe("image");
+    expect(kindOfFile("", "logo.svg")).toBe("image");
+    expect(kindOfFile("text/html", "page.html")).toBe("file");
     expect(kindOfFile("video/mp4", "a.mp4")).toBe("video");
     expect(kindOfFile("application/pdf", "a.pdf")).toBe("pdf");
     expect(kindOfFile("audio/mpeg", "a.mp3")).toBe("audio");
