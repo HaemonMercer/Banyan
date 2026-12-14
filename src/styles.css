@@ -2134,3 +2134,65 @@ input.media-panel-name { width: 100%; border: 0; outline: none; padding: 0 4px; 
 .ref-card-by span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ref-card-title { font-size: 14px; font-weight: 600; line-height: 1.4; color: var(--text); word-break: break-word; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .ref-card-title.empty { color: #c7c6c3; font-weight: 500; }
+
+/* ---------- 文獻的附件（設計圖 76j、76k、76l） ---------- */
+.ref-head.attach-over { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: var(--radius-sm); }
+.ref-attach .ref-field-name { padding-top: 6px; }
+.ref-attach-list { display: flex; flex-direction: column; gap: 2px; min-width: 0; margin-left: -6px; }
+.ref-attach-row { position: relative; display: flex; align-items: flex-start; gap: 8px; padding: 4px 6px; border-radius: var(--radius-xs); cursor: pointer; min-width: 0; }
+.ref-attach-row:hover, .ref-attach-row.on { background: var(--hover); }
+.ref-attach-row[data-over="before"] { box-shadow: inset 0 2px 0 var(--accent); }
+.ref-attach-row[data-over="after"] { box-shadow: inset 0 -2px 0 var(--accent); }
+.ref-attach-row.gone { cursor: default; }
+.ref-attach-row.gone .ref-attach-name { color: var(--muted); text-decoration: line-through; }
+.attach-chip { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 28px; height: 18px; margin-top: 1px; padding: 0 4px; border-radius: 4px; font-size: 9px; font-weight: 700; letter-spacing: 0.02em; background: #f1f1ef; color: #787774; }
+.attach-chip.k-pdf { background: #fbe4e4; color: #d44c47; }
+.attach-chip.k-image { background: #e7f3f8; color: #337ea9; }
+.attach-chip.k-video, .attach-chip.k-embed { background: #f4eeee; color: #9f6b53; }
+.attach-chip.k-audio { background: #f6f3f9; color: #9065b0; }
+.attach-chip.k-web { background: #edf3ec; color: #448361; }
+.attach-chip.k-web img { width: 12px; height: 12px; }
+.attach-chip.gone { background: none; color: #c7c6c3; }
+.ref-attach-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ref-attach-name { font-size: 14px; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ref-attach-meta { font-size: 11px; line-height: 15px; color: var(--muted); }
+.ref-attach-meta.err { color: #d44c47; }
+.ref-attach-rename { font: inherit; font-size: 14px; line-height: 20px; border: 0; outline: none; padding: 0 4px; margin-left: -4px; border-radius: 4px; box-shadow: 0 0 0 2px var(--accent); background: var(--panel); }
+.ref-attach-more { flex: none; width: 24px; height: 24px; opacity: 0; }
+.ref-attach-row:hover .ref-attach-more, .ref-attach-row.on .ref-attach-more { opacity: 1; }
+.ref-attach-add { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; height: 26px; padding: 0 6px; border-radius: var(--radius-xs); font-size: 13px; color: var(--muted); }
+.ref-attach-add:hover { background: var(--hover); color: var(--text); }
+
+/* 表格與白板上的迴紋針 */
+.attach-clip { display: inline-flex; align-items: center; gap: 2px; height: 20px; padding: 0 4px; border-radius: 4px; font-size: 12px; color: var(--muted); }
+.attach-clip:hover { background: var(--hover); color: var(--text); }
+.attach-clip.on-card { margin-left: auto; flex: none; height: 18px; font-size: 11px; }
+.ref-card-by .attach-clip span { overflow: visible; }
+[data-card].attach-over { box-shadow: inset 0 0 0 2px var(--accent); background: rgba(68, 131, 97, 0.08) !important; }
+
+/* 從媒體庫選附件 */
+.dialog.attach-picker { width: min(800px, calc(100vw - 32px)); padding: 20px 24px 16px; display: flex; flex-direction: column; max-height: calc(100vh - 64px); }
+.dialog.attach-picker.over { box-shadow: var(--shadow-float), 0 0 0 3px var(--accent); }
+.attach-picker-head { display: flex; align-items: flex-start; justify-content: space-between; }
+.attach-picker-head .dialog-title { margin-bottom: 2px; }
+.attach-picker-sub { font-size: 12px; color: var(--muted); margin: 0; }
+.attach-picker-tools { display: flex; align-items: center; gap: 6px; margin: 16px 0 14px; flex-wrap: wrap; }
+.attach-picker-tools .view-search { width: 240px; margin-right: 8px; }
+.attach-kind { height: 24px; padding: 0 11px; border-radius: 12px; font-size: 12px; box-shadow: 0 0 0 1px var(--line-strong); }
+.attach-kind.on { background: var(--text); color: var(--panel); box-shadow: none; }
+.attach-unused { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.attach-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; overflow: auto; min-height: 120px; padding: 2px; }
+.attach-tile { position: relative; display: flex; flex-direction: column; align-items: stretch; text-align: left; padding: 8px; border-radius: var(--radius-sm); box-shadow: 0 0 0 1px var(--line-strong); min-width: 0; }
+.attach-tile:hover { background: var(--hover); }
+.attach-tile.on { box-shadow: 0 0 0 2px var(--accent); }
+.attach-tile.done { opacity: 0.5; cursor: default; }
+.attach-tile.done:hover { background: none; }
+.attach-tile-pic { display: block; aspect-ratio: 16 / 10; border-radius: var(--radius-xs); overflow: hidden; background: var(--sidebar); }
+.attach-tile-pic .media-img > img { object-fit: cover; }
+.attach-tile-name { margin-top: 8px; font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attach-tile-meta { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attach-tile-check { position: absolute; top: 14px; right: 14px; width: 18px; height: 18px; border-radius: 50%; background: var(--panel); box-shadow: 0 0 0 1px #c7c6c4; display: flex; align-items: center; justify-content: center; color: #fff; }
+.attach-tile-check.on { background: var(--accent); box-shadow: none; }
+.attach-empty { padding: 48px 0; text-align: center; color: var(--muted); font-size: 13px; }
+.attach-picker-foot { display: flex; align-items: center; gap: 12px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px; }
+.attach-picker-hint { font-size: 12px; color: #9b9a97; }

@@ -15,7 +15,7 @@ import { Icon, type IconName } from "./Icon";
 import { MoreMenu, Popover, Tip } from "./Menu";
 
 type View = "grid" | "list";
-type UseFilter = "all" | "used" | "unused" | `board:${string}`;
+type UseFilter = "all" | "used" | "unused" | "refs" | `board:${string}`;
 type TimeFilter = "all" | "today" | "7d" | "30d";
 type SortField = "createdAt" | "name" | "size";
 interface ViewState {
@@ -96,12 +96,18 @@ export function useLabel(store: Store, u: MediaUse): { icon: IconName; name: str
   const snap = store.getSnapshot();
   if (u.kind === "card") return { icon: "card", name: snap.cards[u.cardId]?.name || "未命名卡片", kind: "卡片" };
   if (u.kind === "doc") return { icon: "doc", name: snap.docs[u.docId]?.name || "未命名文件", kind: "文件" };
+  if (u.kind === "ref") return { icon: "ref", name: snap.cards[u.cardId]?.name || "未命名文獻", kind: "文獻・附件" };
   return { icon: "board", name: snap.boards[u.boardId]?.title || "未命名白板", kind: "白板" };
 }
 
 /** 跳到用到圖片的地方 */
 export function goToUse(app: AppState, u: MediaUse) {
   if (u.kind === "card") return app.openFocus(u.cardId);
+  // 文獻的附件：打開文獻庫和這篇的面板
+  if (u.kind === "ref") {
+    app.showRefs();
+    return app.setOpenCard(u.cardId);
+  }
   if (u.kind === "doc") {
     const items = app.store.getSnapshot().items;
     for (const [boardId, list] of Object.entries(items))
@@ -114,12 +120,17 @@ export function goToUse(app: AppState, u: MediaUse) {
 /** 永久刪除：有用到的先問（設計圖 78e） */
 export async function confirmDeleteMedia(app: AppState, ids: string[], uses: Map<string, MediaUse[]>): Promise<boolean> {
   const snap = app.store.getSnapshot();
-  const n = ids.reduce((sum, id) => sum + (uses.get(id)?.length ?? 0), 0);
+  const all = ids.flatMap((id) => uses.get(id) ?? []);
+  const n = all.length;
   if (n) {
     const one = ids.length === 1;
+    // 文獻的附件分開算（spec「文獻的附件」：刪除確認把附件算進去）
+    const refs = new Set(all.flatMap((u) => (u.kind === "ref" ? [u.cardId] : []))).size;
+    const rest = all.filter((u) => u.kind !== "ref").length;
+    const where = refs ? `附在 ${refs} 篇文獻上${rest ? `，也用在 ${rest} 個地方` : ""}` : `用在 ${n} 個地方`;
     const ok = await app.confirm({
       title: one ? `永久刪除「${snap.media[ids[0]]?.name ?? "媒體"}」？` : `永久刪除 ${ids.length} 項？`,
-      body: `${one ? "它" : "這些"}用在 ${n} 個地方，刪除後那裡會顯示「已從媒體庫刪除」。`,
+      body: `${one ? "它" : "這些"}${where}，刪除後那裡會顯示「已從媒體庫刪除」。`,
       confirmLabel: "刪除",
       danger: true,
     });
@@ -165,6 +176,7 @@ export function MediaPage() {
       const u = uses.get(m.id) ?? [];
       if (vs.use === "used" && !u.length) return false;
       if (vs.use === "unused" && u.length) return false;
+      if (vs.use === "refs" && !u.some((x) => x.kind === "ref")) return false;
       if (vs.use.startsWith("board:") && !u.some((x) => (x.kind === "board" || x.kind === "text") && x.boardId === vs.use.slice(6))) return false;
       return true;
     });
@@ -293,6 +305,7 @@ export function MediaPage() {
                 ["all", "全部"],
                 ["used", "有用到"],
                 ["unused", "沒有用到"],
+                ["refs", "文獻庫"],
               ] as const
             ).map(([k, label]) => (
               <button key={k} className={vs.use === k ? "checked" : ""} onClick={() => update({ use: k })}>
@@ -421,7 +434,7 @@ export function MediaPage() {
     <div className="pills inline">
       {vs.use !== "all" && (
         <button className="pill" onClick={() => update({ use: "all" })}>
-          用在：{vs.use === "used" ? "有用到" : vs.use === "unused" ? "沒有用到" : snap.boards[vs.use.slice(6)]?.title || "未命名白板"}
+          用在：{vs.use === "used" ? "有用到" : vs.use === "unused" ? "沒有用到" : vs.use === "refs" ? "文獻庫" : snap.boards[vs.use.slice(6)]?.title || "未命名白板"}
           <Icon name="x" size={14} />
         </button>
       )}

@@ -13,6 +13,7 @@ import { TypeMenu } from "./TypeMenu";
 import { ValueEditor, ValueView } from "../database/props";
 import { Icon } from "../Icon";
 import { freshRef, refsDb, useFetcher } from "./io";
+import { RefAttachments, useAttachDrop } from "./Attachments";
 
 /** 文獻庫的內建屬性：面板自己畫，屬性區不再列 */
 export const BUILTIN_PROPS: readonly string[] = Object.values(P);
@@ -28,9 +29,10 @@ export function RefHead({ cardId, props }: { cardId: string; /** 自己加的屬
   const c = card?.ref;
   const ro = store.readOnly;
   const [typeAt, setTypeAt] = useState<At | null>(null);
+  const drop = useAttachDrop(cardId);
   if (!c) return null;
   return (
-    <div className="ref-head">
+    <div className={`ref-head${drop.over ? " attach-over" : ""}`} {...drop.handlers}>
       <button className="ref-type" disabled={ro} onClick={(e) => setTypeAt(e.currentTarget.getBoundingClientRect())}>
         {TYPE_NAMES[kindOf(c)]}
         {!ro && <Icon name="chevD" size={12} />}
@@ -45,6 +47,7 @@ export function RefHead({ cardId, props }: { cardId: string; /** 自己加的屬
       <RefFields cardId={cardId} c={c} />
       <RefMeta cardId={cardId} />
       {props}
+      <RefAttachments cardId={cardId} />
     </div>
   );
 }

@@ -26,6 +26,17 @@ const BUILTIN: (Omit<PropDef, "order" | "options"> & { options?: PropDef["option
   { id: P.tags, name: "標籤", type: "multi", locked: true },
   { id: P.coll, name: "收藏集", type: "multi", locked: true },
   { id: P.added, name: "加入時間", type: "created", locked: true },
+  {
+    id: P.attach,
+    name: "附件",
+    type: "select",
+    locked: true,
+    ref: "attach",
+    options: [
+      { id: "pdf", name: "有 PDF", color: "red" },
+      { id: "some", name: "有附件", color: "gray" },
+    ],
+  },
 ];
 
 /** 文獻庫還沒建立 */
@@ -59,7 +70,7 @@ export function ensureRefs(s: Store) {
       let db = items.get(REFS_DB);
       if (!db) {
         const views = new Y.Map<unknown>();
-        const table = { name: "表格", kind: "table", pos: 0, group: null, cols: [P.author, P.year, P.type, P.source, P.added], hidden: [P.ident, P.tags, P.coll], widths: { name: 320, [P.author]: 160, [P.year]: 80, [P.type]: 110, [P.source]: 180, [P.added]: 110 } };
+        const table = { name: "表格", kind: "table", pos: 0, group: null, cols: [P.author, P.year, P.type, P.source, P.added, P.attach], hidden: [P.ident, P.tags, P.coll], widths: { name: 320, [P.author]: 160, [P.year]: 80, [P.type]: 110, [P.source]: 180, [P.added]: 110, [P.attach]: 72 } };
         views.set("refs-table", toYMap(table));
         views.set("refs-list", toYMap({ name: "清單", kind: "list", pos: 1, group: null, shown: [P.author, P.year] }));
         items.set(REFS_DB, (db = toYMap({ type: "database", title: "文獻庫", x: 0, y: 0, w: 848, h: null, color: "default", z: 1, props: new Y.Map(), views })));
@@ -246,6 +257,8 @@ export function unmakeRefs(s: Store, cardIds: string[]) {
       }
       m.delete("ref");
       m.delete("notDup");
+      // 附件清單一起拿掉，媒體還在媒體庫
+      m.delete("attach");
       // 只在文獻庫填的屬性一起拿掉
       props?.forEach((_, p) => m.delete(PROP_KEY + p));
     }
@@ -460,6 +473,13 @@ export function mergeRefs(s: Store, keep: string, drop: string, picks: CslKey[])
       if (cur === undefined) km.set(k, v);
       else if (Array.isArray(cur) && Array.isArray(v)) km.set(k, [...new Set([...cur, ...v])]);
     });
+    // 附件合在一起：留下的那篇在前，重複的只留一份
+    const da = dm.get("attach");
+    if (da instanceof Y.Array && da.length) {
+      const have = new Set(attachOf(km));
+      const extra = [...new Set(da.toArray() as string[])].filter((x) => !have.has(x));
+      if (extra.length) attachArr(km).push(extra);
+    }
     const nd = [...new Set([...((km.get("notDup") as string[] | undefined) ?? []), ...((dm.get("notDup") as string[] | undefined) ?? [])])].filter((x) => x !== keep && x !== drop);
     if (nd.length) km.set("notDup", nd);
     else km.delete("notDup");
@@ -498,3 +518,64 @@ function relink(frag: unknown, from: string, to: string) {
 
 /** 整份書目資料（合併時顯示用） */
 export const refOf = (snap: Snapshot, id: string): Csl | undefined => snap.cards[id]?.ref;
+
+// ---------- 附件（spec「文獻的附件」） ----------
+
+/** 卡片的附件清單（媒體 id） */
+function attachOf(m: YMap): string[] {
+  const a = m.get("attach");
+  return a instanceof Y.Array ? (a.toArray() as string[]) : [];
+}
+
+function attachArr(m: YMap): Y.Array<string> {
+  const a = m.get("attach");
+  if (a instanceof Y.Array) return a as Y.Array<string>;
+  const n = new Y.Array<string>();
+  m.set("attach", n);
+  return n;
+}
+
+/** 附上媒體（接在最後，或放在 index）；已經附過的跳過。回傳新附上的數量 */
+export function addAttachments(s: Store, cardId: string, mediaIds: string[], index?: number): number {
+  const m = s.cards.get(cardId);
+  if (!m || !(m.get("ref") instanceof Y.Map) || s.readOnly) return 0;
+  const have = new Set(attachOf(m));
+  const add = [...new Set(mediaIds)].filter((id) => id && !have.has(id));
+  if (!add.length) return 0;
+  s.transact(() => {
+    const a = attachArr(m);
+    a.insert(Math.max(0, Math.min(index ?? a.length, a.length)), add);
+    m.set("updatedAt", Date.now());
+  });
+  return add.length;
+}
+
+/** 從這篇移除（媒體留在媒體庫） */
+export function removeAttachment(s: Store, cardId: string, mediaId: string) {
+  const m = s.cards.get(cardId);
+  const a = m?.get("attach");
+  if (!m || !(a instanceof Y.Array)) return;
+  const list = a.toArray() as string[];
+  if (!list.includes(mediaId)) return;
+  s.transact(() => {
+    for (let i = list.length - 1; i >= 0; i--) if (list[i] === mediaId) a.delete(i, 1);
+    if (!a.length) m.delete("attach");
+    m.set("updatedAt", Date.now());
+  });
+}
+
+/** 調順序：把 mediaId 移到 to（移動前的位置算法：放在原本第 to 個的前面；to 等於長度是最後） */
+export function moveAttachment(s: Store, cardId: string, mediaId: string, to: number) {
+  const m = s.cards.get(cardId);
+  const a = m?.get("attach");
+  if (!m || !(a instanceof Y.Array)) return;
+  const list = a.toArray() as string[];
+  const from = list.indexOf(mediaId);
+  if (from < 0) return;
+  const at = to > from ? to - 1 : to;
+  if (at === from) return;
+  s.transact(() => {
+    a.delete(from, 1);
+    a.insert(Math.max(0, Math.min(at, a.length)), [mediaId]);
+  });
+}

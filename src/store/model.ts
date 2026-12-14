@@ -24,6 +24,10 @@ export interface Card {
   idea?: true;
   /** 書目資料（CSL-JSON）：有這個欄位的是文獻（spec「文獻庫與想法」的「文獻庫」） */
   ref?: Csl;
+  /** 文獻的附件（媒體 id，照顯示的順序；第一個是主要附件）；沒有附件時不放這個欄位 */
+  attach?: string[];
+  /** 附件裡有 PDF */
+  attachPdf?: true;
   /** 文獻：按過「不是重複」的另一篇文獻（卡片 id） */
   notDup?: string[];
   /** 在資料庫裡填的屬性的值：屬性 id → 值。彙總、公式算出來的值也放在這裡（只在算過的快照副本裡） */
@@ -134,8 +138,8 @@ export interface PropDef {
   ref?: RefField;
 }
 
-/** 文獻庫的內建欄：類型、作者、年份、出處、識別碼 */
-export type RefField = "type" | "author" | "year" | "source" | "ident";
+/** 文獻庫的內建欄：類型、作者、年份、出處、識別碼、附件 */
+export type RefField = "type" | "author" | "year" | "source" | "ident" | "attach";
 
 /** 文獻庫的收藏集（spec「文獻庫頁的版面」）：樹狀，一篇文獻可以在好幾個 */
 export interface Collection {

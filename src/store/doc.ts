@@ -70,6 +70,8 @@ export class Store {
   private linkedCards = new Set<string>();
   /** 內文有圖片的卡片：圖片改名或刪除時要重算摘要 */
   private imageCards = new Set<string>();
+  /** 有附件的文獻：媒體變了要重算（有沒有 PDF） */
+  private attachCards = new Set<string>();
   private linkedTexts = new Map<string, { board: string; item: string }>();
   /** 連結的資料庫：名稱和屬性跟著來源 */
   private linkedDbs = new Map<string, { board: string; item: string }>();
@@ -185,8 +187,9 @@ export class Store {
         if (m) media[id] = mediaOf(m, id);
         else delete media[id];
       }
-      // 卡片摘要裡的圖片名字跟著改：只重算內文有圖片的卡片
+      // 卡片摘要裡的圖片名字跟著改：只重算內文有圖片的卡片；文獻的附件（有沒有 PDF）也一樣
       for (const id of this.imageCards) d.cards.add(id);
+      for (const id of this.attachCards) d.cards.add(id);
     }
     if (d.cards.size) {
       cards = { ...cards };
@@ -194,8 +197,10 @@ export class Store {
       for (const id of d.cards) {
         const was = cards[id];
         const m = this.cards.get(id);
-        if (m) cards[id] = cardOf(m, id);
+        if (m) cards[id] = cardOf(m, id, this.media);
         else delete cards[id];
+        if (cards[id]?.attach) this.attachCards.add(id);
+        else this.attachCards.delete(id);
         const body = m?.get("body");
         if (body instanceof Y.XmlFragment && linkIds(body).length) this.linkedCards.add(id);
         else this.linkedCards.delete(id);
@@ -206,7 +211,7 @@ export class Store {
       if (renamed) {
         for (const id of this.linkedCards) {
           const m = this.cards.get(id);
-          if (m) cards[id] = cardOf(m, id);
+          if (m) cards[id] = cardOf(m, id, this.media);
         }
         for (const { board, item } of this.linkedTexts.values()) addTo(d.items, board, item);
       }
@@ -323,9 +328,12 @@ function addTo(map: Map<string, Set<string>>, key: string, value: string) {
   else map.set(key, new Set([value]));
 }
 
-function cardOf(m: Y.Map<unknown>, id: string): Card {
+function cardOf(m: Y.Map<unknown>, id: string, media: Y.Map<Y.Map<unknown>>): Card {
   const r = m.get("ref");
   const ref = r instanceof Y.Map ? (r.toJSON() as Csl) : undefined;
+  const at = m.get("attach");
+  // 附件只有文獻有；同一份出現兩次（兩個人同時附）只算一次
+  const attach = ref && at instanceof Y.Array ? [...new Set(at.toArray() as string[])] : [];
   const body = plain(m.get("body"));
   const notDup = m.get("notDup");
   return {
@@ -337,6 +345,8 @@ function cardOf(m: Y.Map<unknown>, id: string): Card {
     updatedAt: (m.get("updatedAt") as number) ?? 0,
     ...(m.get("idea") === true && { idea: true as const }),
     ...(ref && { ref }),
+    ...(attach.length && { attach }),
+    ...(attach.some((x) => media.get(x)?.get("kind") === "pdf") && { attachPdf: true as const }),
     ...(Array.isArray(notDup) && notDup.length && { notDup: notDup as string[] }),
     props: propsOf(m),
   };

@@ -17,7 +17,7 @@ describe("文獻庫", () => {
     const db = s.getSnapshot().items[REFS_BOARD][REFS_DB];
     expect(db.type).toBe("database");
     if (db.type !== "database") return;
-    expect(db.props.map((p) => p.id)).toEqual([P.author, P.year, P.type, P.source, P.ident, P.tags, P.coll, P.added]);
+    expect(db.props.map((p) => p.id)).toEqual([P.author, P.year, P.type, P.source, P.ident, P.tags, P.coll, P.added, P.attach]);
     expect(db.props.every((p) => p.locked)).toBe(true);
     expect(s.undo.undoStack).toHaveLength(0);
     // 不出現在白板清單

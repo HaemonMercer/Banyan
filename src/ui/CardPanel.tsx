@@ -34,7 +34,8 @@ export async function confirmDeleteCards(app: DeleteApp, ids: string[]): Promise
         ? n ? `它出現在 ${n} 個白板上，會從這些白板一起移除。` : "它不在任何白板上。"
         : n ? `它們出現在 ${n} 個白板上，會從這些白板一起移除。` : "它們不在任何白板上。",
       detail: links ? `有 ${links} 個地方連到${one ? "它" : "它們"}。` : undefined,
-      note: "刪除後可以用 ⌘Z 復原。",
+      // 文獻的附件留在媒體庫（spec「文獻的附件」）
+      note: ids.some((id) => store.getSnapshot().cards[id]?.attach) ? "附件會留在媒體庫。刪除後可以用 ⌘Z 復原。" : "刪除後可以用 ⌘Z 復原。",
       confirmLabel: "刪除",
       danger: true,
       dontAsk: () => saveLocal(ASK_DELETE_CARD, false),

@@ -34,7 +34,9 @@ export type MediaUse =
   | { kind: "card"; cardId: string }
   | { kind: "doc"; docId: string }
   /** 白板上的文字物件 */
-  | { kind: "text"; boardId: string; itemId: string };
+  | { kind: "text"; boardId: string; itemId: string }
+  /** 文獻的附件 */
+  | { kind: "ref"; cardId: string };
 
 /** 每份媒體用在哪裡；同一個地方用兩次只算一次 */
 export function mediaUses(s: Store): Map<string, MediaUse[]> {
@@ -60,6 +62,8 @@ export function mediaUses(s: Store): Map<string, MediaUse[]> {
   s.cards.forEach((c, cardId) => {
     const body = c.get("body");
     if (body instanceof Y.XmlFragment) mediaIds(body).forEach((id) => add(id, { kind: "card", cardId }, `c:${cardId}`));
+    const at = c.get("attach");
+    if (at instanceof Y.Array && c.get("ref") instanceof Y.Map) (at.toArray() as string[]).forEach((id) => add(id, { kind: "ref", cardId }, `r:${cardId}`));
   });
   s.docs.forEach((d, docId) => {
     const body = d.get("body");

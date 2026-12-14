@@ -1,4 +1,5 @@
 // 屬性的顯示與編輯：表格、看板的卡片、卡片面板共用。
+import { AttachClip } from "../refs/Attachments";
 import { useLayoutEffect, useRef, useState } from "react";
 import * as D from "../../store/dbActions";
 import { DATE_FORMATS, dateProp, dateValue, dayOf, dayValue, endProp, FORMAT_NAMES, formatDay, isAuto, readOnlyProp, splitDate, timeOf, TYPE_NAMES, valueOf } from "../../store/database";
@@ -42,6 +43,8 @@ export const Tag = ({ option }: { option: PropOption }) => <span className={`db-
 /** 一個屬性的值 */
 export function ValueView({ p, card, max }: { p: PropDef; card: Card | undefined; max?: number }) {
   if (p.type === "rollup" || p.type === "formula") return <CalcView p={p} card={card} />;
+  // 文獻的附件：迴紋針，點了打開主要附件（spec「文獻的附件」）
+  if (p.ref === "attach") return <AttachClip card={card} />;
   const v = valueOf(card, p);
   if (p.type === "relation") return v === undefined ? null : <RelationTags p={p} ids={v as string[]} max={max} />;
   if (p.type === "check") return <span className={`db-check${v ? " on" : ""}`}>{v ? <Icon name="check" size={12} /> : null}</span>;

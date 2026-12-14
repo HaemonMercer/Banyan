@@ -21,6 +21,10 @@ import { Icon } from "../Icon";
 import { Tip } from "../Menu";
 import { copyBibtex, exportRefs, freshRef, readText, refsDb, useFetcher } from "./io";
 import { TypeMenu } from "./TypeMenu";
+import { canDropAttach, dropOnRef } from "./Attachments";
+import { addFiles } from "../../media/add";
+import { rememberFresh } from "../../editor/imageUi";
+import { MEDIA_DRAG } from "../Canvas";
 
 /** 導航列上的名字：全部文獻不另外寫 */
 export function refsScopeName(snap: Snapshot, scope: string | undefined): string | null {
@@ -114,6 +118,43 @@ export function RefsPage() {
     },
   };
 
+  // 拖檔案、媒體到表格（spec「文獻的附件」）：拖到某一列上附到那一篇（那列藍框）；PDF 拖到空白處建立新文獻
+  const rowEl = useRef<HTMLElement | null>(null);
+  const markRow = (el: HTMLElement | null) => {
+    if (rowEl.current === el) return;
+    rowEl.current?.classList.remove("attach-over");
+    rowEl.current = el;
+    el?.classList.add("attach-over");
+  };
+  const isBib = (f: File) => /\.(bib|bibtex|ris|json)$/i.test(f.name);
+  const isPdf = (f: File) => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
+  const newFromPdfs = async (mediaIds: string[]) => {
+    const now = store.getSnapshot();
+    const ids = mediaIds.filter((id) => now.media[id]?.kind === "pdf");
+    if (!ids.length) return;
+    const refs = R.addRefs(store, ids.map((id) => ({ csl: { type: "document", title: now.media[id].name } as Csl })), { collection: inColl });
+    refs.forEach((r, i) => R.addAttachments(store, r, [ids[i]]));
+    store.undo.stopCapturing();
+    if (refs[0]) setOpenCard(refs[0]);
+    app.toast(refs.length > 1 ? `已建立 ${refs.length} 篇文獻，附上 PDF` : "已建立一篇文獻，附上這份 PDF", { label: "復原", run: () => store.undo.undo() });
+  };
+  const onDropMain = async (data: DataTransfer) => {
+    const row = rowEl.current?.dataset.card;
+    markRow(null);
+    if (row && snap.cards[row]?.ref && !store.readOnly) return dropOnRef(app, row, data);
+    const files = [...data.files];
+    if (files.some(isBib)) return startImport(files.filter(isBib));
+    if (store.readOnly) return;
+    const media = data.getData(MEDIA_DRAG);
+    if (media) return snap.media[media]?.kind === "pdf" ? newFromPdfs([media]) : app.toast("拖到某一篇文獻上就能附上");
+    const pdfs = files.filter(isPdf);
+    if (!pdfs.length) return files.length && app.toast("拖到某一篇文獻上就能附上；拖到空白處只接受 PDF 和 BibTeX、RIS、CSL-JSON");
+    const r = await addFiles(pdfs, app.toast);
+    if (!r) return;
+    rememberFresh(r.media, r.fresh);
+    await newFromPdfs(r.ids);
+  };
+
   const title = refsScopeName(snap, scope) ?? "全部文獻";
   const menuRows = (cardIds: string[], done: () => void): ReactNode => (
     <>
@@ -138,12 +179,18 @@ export function RefsPage() {
       ) : db ? (
         <div
           className="refs-main"
-          onDragOver={(e) => e.dataTransfer.types.includes("Files") && (e.preventDefault(), (e.dataTransfer.dropEffect = "copy"))}
-          onDrop={(e) => {
-            const files = [...e.dataTransfer.files].filter((f) => /\.(bib|bibtex|ris|json)$/i.test(f.name));
-            if (!files.length) return;
+          onDragOver={(e) => {
+            if (!canDropAttach(e.dataTransfer)) return;
             e.preventDefault();
-            void startImport(files);
+            e.dataTransfer.dropEffect = "copy";
+            const el = (e.target as Element).closest<HTMLElement>("[data-card]");
+            markRow(el && snap.cards[el.dataset.card ?? ""]?.ref && !store.readOnly ? el : null);
+          }}
+          onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && markRow(null)}
+          onDrop={(e) => {
+            if (!canDropAttach(e.dataTransfer)) return;
+            e.preventDefault();
+            void onDropMain(e.dataTransfer);
           }}
         >
           <AppCtx.Provider value={{ ...app, boardId: REFS_BOARD }}>

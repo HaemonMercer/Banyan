@@ -15,6 +15,7 @@ export const P = {
   tags: "ref-tags",
   coll: "ref-coll",
   added: "ref-added",
+  attach: "ref-attach",
 } as const;
 
 export const isRefsDb = (boardId: string, dbId: string) => boardId === REFS_BOARD && dbId === REFS_DB;

@@ -124,6 +124,8 @@ export function valueOf(card: Card | undefined, p: PropDef): PropValue | undefin
 function refValue(card: Card, field: NonNullable<PropDef["ref"]>): PropValue | undefined {
   const c = card.ref;
   if (!c) return undefined;
+  // 附件：有 PDF 是「pdf」，其他附件是「some」（篩選「附件：有／沒有／有 PDF」）
+  if (field === "attach") return card.attach?.length ? (card.attachPdf ? "pdf" : "some") : undefined;
   const v = field === "type" ? kindOf(c) : field === "author" ? authorsText(leadOf(c)) : field === "year" ? yearOf(c) : field === "source" ? sourceOf(c) : identifierOf(c);
   return v === "" ? undefined : v;
 }

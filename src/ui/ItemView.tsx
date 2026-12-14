@@ -13,6 +13,7 @@ import { Tip } from "./Menu";
 import { TableView } from "./TableView";
 import { openLightbox } from "../media/MediaImage";
 import { BoardMedia, openBoardMedia } from "../media/MediaBody";
+import { AttachClip } from "./refs/Attachments";
 
 export type Corner = "nw" | "ne" | "sw" | "se";
 
@@ -208,6 +209,7 @@ function Body(p: Props & { caretAt: CaretAt | null }) {
               <div className="ref-card-by">
                 <Icon name="ref" size={12} />
                 <span>{by || "沒有作者"}</span>
+                <AttachClip card={card} className="on-card" />
               </div>
               <div className={`ref-card-title${title ? "" : " empty"}`}>{title || "未命名文獻"}</div>
             </div>
