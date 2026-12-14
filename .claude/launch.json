@@ -34,6 +34,23 @@
         "preview:demo"
       ],
       "port": 1431
+    },
+    {
+      "name": "demo-check",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "vite",
+        "preview",
+        "--mode",
+        "demo",
+        "--outDir",
+        "dist-demo",
+        "--port",
+        "1432",
+        "--strictPort",
+        "--bypass-lock"
+      ],
+      "port": 1432
     }
   ]
 }

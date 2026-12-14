@@ -3908,17 +3908,17 @@ decks : Y.Map<id, Y.Map{ title, theme, createdAt, updatedAt,
 已決定（2026-12-14 使用者選擇）：
 - 形式：**純靜態網頁**，不需要資料伺服器。打開就直接用，資料只存在這個瀏覽器（IndexedDB）。
 - 內容：第一次打開放好**示範內容**，一打開就看得到各個功能。
-- 放在：**GitHub Pages**（`https://haemonmercer.github.io/Banyan/`），用 GitHub Actions 建置與發佈。
+- 放在：**GitHub Pages**（`https://haemonmercer.github.io/Banyan-Website/`），另一個 repo `HaemonMercer/Banyan-Website` 只放建置好的檔案。（2026-12-14 使用者指定這個 repo；原本規劃的 `/Banyan/` 與 GitHub Actions 不用了。）
 
 ### 要做什麼
 讓還沒裝桌面版、沒有伺服器的人，點一個網址就能試用 Banyan：白板、卡片庫、文件、資料庫、行事曆、文獻庫、媒體庫都能用，關掉再打開內容還在。
 
 ### 怎麼建置
 - 同一份程式碼，多一種建置：`npm run build:demo`（`vite build --mode demo`）。用 `import.meta.env.MODE === "demo"`（包成 `isDemo`）判斷，正式版的行為完全不變。
-- 網址在子路徑 `/Banyan/`，Vite 的 `base` 在試用版設成 `/Banyan/`；圖示、字型、pdf.js 的 worker 都要跟著這個路徑。
+- 網址在子路徑 `/Banyan-Website/`，Vite 的 `base` 在試用版設成 `/Banyan-Website/`；圖示、字型、pdf.js 的 worker 都要跟著這個路徑。
 - 不包進控制臺（`/admin`）。
-- GitHub Actions：新增 `.github/workflows/pages.yml`，`npm ci` → `npm test` → `npm run build:demo` → 用 `actions/deploy-pages` 發佈。觸發的分支見待確認 2，也可以在 Actions 頁手動執行。
-- GitHub Pages 要在 repo 的 Settings › Pages 把來源設成「GitHub Actions」，這一步要使用者在網頁上自己開。
+- 發佈：`npm run publish:demo`（`scripts/publish-demo.sh`）：`npm test` → `npm run build:demo` → 複製 `dist-demo` 到 Banyan-Website 的暫存 clone，換掉全部檔案（留 `.nojekyll`、重寫 README）→ commit「網頁試用版：Banyan <commit>」→ 推上 `main`。加 `--dry` 只準備 commit 不推。疊在原本的歷史上，不用 force push，要退回舊版就 revert。
+- 手動發佈，不會因為推 `rewrite` 自動更新（取代待確認 2 的做法）。Banyan-Website 的 Pages 從 `main` 的根目錄發佈，已經開好。
 
 ### 畫面與行為
 - **打開就進工作區**：不顯示登入頁，直接開一個本機工作區「試用工作區」。
@@ -3978,7 +3978,7 @@ decks : Y.Map<id, Y.Map{ title, theme, createdAt, updatedAt,
 - 重設：關掉試用工作區、刪掉它的 IndexedDB 與媒體檔，刪除、歸檔過的也一起救回來，再重新打開（會重放示範內容）。
 - 控制臺的程式還是會被打包成一個沒用到的小檔案（不會下載），不影響試用。
 - 已知：文獻庫匯入的文獻在右欄的卡片列表裡沒有標題（卡片內文是筆記，名字在書目資料裡），這是現有的行為，示範內容的 4 筆文獻也一樣。
-- 本機試看：`npm run build:demo` 後 `npm run preview:demo`，打開 `http://localhost:1431/Banyan/`。
+- 本機試看：`npm run build:demo` 後 `npm run preview:demo`，打開 `http://localhost:1431/Banyan-Website/`。
 
 ### UI 設計
 Penpot「Banyan」設計檔的「網頁試用版」頁面；PNG 在 `Design/ui/demo/`。

@@ -10,7 +10,8 @@
     "preview:demo": "vite preview --mode demo --outDir dist-demo --port 1431",
     "preview": "vite preview",
     "test": "vitest run",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "publish:demo": "scripts/publish-demo.sh"
   },
   "dependencies": {
     "@hocuspocus/provider": "^4.10.0",
