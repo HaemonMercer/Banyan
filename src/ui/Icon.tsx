@@ -11,6 +11,7 @@ const PATHS = {
   doc: '<path d="M14 3.5H7.5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8z"/><path d="M14 3.5V8h4.5M9 12.5h6M9 16h4"/>',
   cards: '<rect x="4" y="6" width="13" height="14" rx="2"/><path d="M8 3.5h10a2 2 0 0 1 2 2V16"/>',
   cursor: '<path d="M6 4l12 7.5-5.5 1.3L10 18.5z"/>',
+  idea: '<path d="M12 3.5c.7 4.7 3.3 7.3 8 8.5-4.7 1.2-7.3 3.8-8 8.5-.7-4.7-3.3-7.3-8-8.5 4.7-1.2 7.3-3.8 8-8.5z"/>',
   card: '<rect x="4" y="5" width="16" height="14" rx="2.5"/><path d="M8 10h8M8 14h5"/>',
   text: '<path d="M6 6h12M12 6v13"/>',
   section: '<rect x="3.5" y="5.5" width="17" height="13" rx="2.5" stroke-dasharray="3 2.5"/>',

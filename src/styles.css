@@ -648,6 +648,10 @@ button.twisty:hover { background: var(--active); color: var(--text); }
 .lib-scroll .ctable-row { cursor: grab; }
 .here { display: inline-flex; vertical-align: -2px; color: var(--accent); }
 .cgrid-meta .here { margin-right: 6px; }
+/* 想法標籤（spec「文獻庫與想法」）：名字前面的綠色 ✦ */
+.idea-mark { display: inline-flex; flex: none; color: var(--accent); vertical-align: -2px; }
+.cgrid-meta .idea-mark { margin-right: 4px; }
+.chip.idea-chip { background: var(--accent-soft); color: var(--accent); font-weight: 600; cursor: default; }
 .lib-col .panel.in-column { width: 100%; flex: 1; border-left: 0; min-height: 0; }
 .panel.in-column .panel-body { padding: 8px 24px 32px; }
 .panel.in-column .panel-title { font-size: 24px; }
@@ -1949,3 +1953,14 @@ input.media-panel-name { width: 100%; border: 0; outline: none; padding: 0 4px; 
 .web-blocked-icon { display: flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: var(--radius-sm); background: var(--sidebar); }
 .web-blocked-title { margin-top: 6px; font-weight: 700; }
 .web-blocked-text { color: var(--text-2); font-size: 14px; margin-bottom: 8px; }
+
+/* 快速記下（⌘⇧N，設計圖 77）：畫面上方中間的小輸入框，其他地方稍微變暗 */
+.capture-mask { position: fixed; inset: 0; z-index: 90; background: rgba(15, 15, 15, 0.12); display: flex; justify-content: center; align-items: flex-start; padding-top: 96px; }
+.capture { width: min(600px, calc(100vw - 32px)); background: var(--panel); border-radius: var(--radius-lg); box-shadow: var(--shadow-float); display: flex; flex-direction: column; }
+.capture-head { display: flex; align-items: center; gap: 6px; padding: 10px 10px 0 20px; font-size: 13px; color: var(--muted); }
+.capture-head .icon-btn { margin-left: auto; }
+.capture-body { padding: 4px 20px 16px; max-height: 50vh; overflow: auto; }
+.capture-body .capture-text { min-height: 48px; font-size: 15px; }
+.capture-foot { display: flex; align-items: center; gap: 8px; padding: 10px 12px 10px 20px; border-top: 1px solid var(--line); }
+.capture-hint { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+.capture-foot kbd { font: inherit; font-size: 12px; color: var(--muted); margin-left: 4px; }

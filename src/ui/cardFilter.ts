@@ -8,7 +8,12 @@ export type TextOp = "contains" | "notContains";
 export type Filter =
   | { id: string; field: "board"; mode: "any" | "none"; boards: string[] }
   | { id: string; field: "updatedAt" | "createdAt"; op: DateOp; date: string }
-  | { id: string; field: "title" | "body"; op: TextOp; text: string };
+  | { id: string; field: "title" | "body"; op: TextOp; text: string }
+  /** 種類：一般卡片或想法（文獻做好後加 "ref"） */
+  | { id: string; field: "kind"; is: Kind };
+
+export type Kind = "card" | "idea";
+export const KIND_NAMES: Record<Kind, string> = { card: "一般卡片", idea: "想法" };
 
 export type FilterField = Filter["field"];
 export type DateFilter = Extract<Filter, { field: "updatedAt" | "createdAt" }>;
@@ -24,6 +29,7 @@ export const FIELD_NAMES: Record<FilterField, string> = {
   createdAt: "建立時間",
   title: "名字",
   body: "內容",
+  kind: "種類",
 };
 
 export const SORT_NAMES: Record<Sort["field"], string> = { title: "名字", updatedAt: "最後修改", createdAt: "建立時間" };
@@ -41,12 +47,14 @@ export const TEXT_OPS: Record<TextOp, string> = { contains: "包含", notContain
 export function newFilter(field: FilterField, id: string): Filter {
   if (field === "board") return { id, field, mode: "any", boards: [] };
   if (field === "updatedAt" || field === "createdAt") return { id, field, op: "7d", date: "" };
+  if (field === "kind") return { id, field, is: "idea" };
   return { id, field, op: "contains", text: "" };
 }
 
 /** 條件還沒填完整（沒勾白板、沒打字、沒選日期）時不算數 */
 export function isActive(f: Filter): boolean {
   if (f.field === "board") return f.mode === "none" || f.boards.length > 0;
+  if (f.field === "kind") return true;
   if (f.field === "title" || f.field === "body") return f.text.trim() !== "";
   return f.op === "after" || f.op === "before" ? f.date !== "" : true;
 }
@@ -60,6 +68,7 @@ function startOfDay(t: number) {
 function match(f: Filter, card: Card, boards: string[], now: number): boolean {
   if (!isActive(f)) return true;
   if (f.field === "board") return f.mode === "none" ? boards.length === 0 : f.boards.some((b) => boards.includes(b));
+  if (f.field === "kind") return f.is === "idea" ? !!card.idea : !card.idea;
   if (f.field === "title" || f.field === "body") {
     const has = card[f.field === "title" ? "name" : "body"].toLowerCase().includes(f.text.trim().toLowerCase());
     return f.op === "contains" ? has : !has;
@@ -87,12 +96,13 @@ function match(f: Filter, card: Card, boards: string[], now: number): boolean {
 export function applyCards(
   cards: Card[],
   boardsOf: (cardId: string) => string[],
-  opts: { query: string; filters: Filter[]; sort: Sort; now?: number },
+  opts: { query: string; filters: Filter[]; sort: Sort; now?: number; onlyIdeas?: boolean },
 ): Card[] {
   const now = opts.now ?? Date.now();
   const q = opts.query.trim().toLowerCase();
   const out = cards.filter(
     (c) =>
+      (!opts.onlyIdeas || c.idea) &&
       (!q || c.body.toLowerCase().includes(q)) &&
       opts.filters.every((f) => match(f, c, boardsOf(c.id), now)),
   );
@@ -115,6 +125,7 @@ export function filterLabel(f: Filter, boardName: (id: string) => string): strin
     return `${name}：${first}${f.boards.length > 1 ? ` 等 ${f.boards.length} 個` : ""}`;
   }
   if (f.field === "title" || f.field === "body") return f.text.trim() ? `${name}：${TEXT_OPS[f.op]}「${f.text.trim()}」` : name;
+  if (f.field === "kind") return `${name}：${KIND_NAMES[f.is]}`;
   const d = f as DateFilter;
   if ((d.op === "after" || d.op === "before") && !d.date) return name;
   return `${name}：${d.op === "after" ? `${formatDay(d.date)} 之後` : d.op === "before" ? `${formatDay(d.date)} 之前` : DATE_OPS[d.op]}`;

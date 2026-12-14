@@ -2,7 +2,7 @@
   "mcpServers": {
     "penpot": {
       "type": "http",
-      "url": "https://design.penpot.app/mcp/stream"
+      "url": "http://localhost:9001/mcp/stream"
     }
   }
 }

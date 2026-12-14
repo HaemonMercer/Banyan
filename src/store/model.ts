@@ -19,6 +19,8 @@ export interface Card {
   rest: string;
   createdAt: number;
   updatedAt: number;
+  /** 有「想法」標籤（spec「文獻庫與想法」的「想法」）；沒有標籤時不放這個欄位 */
+  idea?: true;
   /** 在資料庫裡填的屬性的值：屬性 id → 值。彙總、公式算出來的值也放在這裡（只在算過的快照副本裡） */
   props?: Record<string, PropValue>;
   /** 彙總、公式算出來的結果（compute.ts） */

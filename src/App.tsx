@@ -42,6 +42,7 @@ import { writeFragment } from "./editor/markdown";
 import { useSync } from "./sync/ctx";
 import { isDesktop, SCHEMA, type Ws } from "./sync/server";
 import { TopStatus } from "./sync/TopStatus";
+import { QuickCapture } from "./ui/QuickCapture";
 import { Sidebar } from "./ui/Sidebar";
 
 /** 每個工作區各記各的；本機工作區沿用原本的名字 */
@@ -349,10 +350,19 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
     if (id) requestAnimationFrame(() => canvas.current?.focusItem(id));
   });
 
+  // 快速記下（⌘⇧N）：在任何地方都能叫出來
+  const [capturing, setCapturing] = useState(false);
+
   // 復原、重做在每一頁都可以用；L 切換白板上的卡片庫右欄
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return; // 編輯器已經處理（例如文字的復原）
+      if (!dialog && (e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        if (store.readOnly) toast("檢視者不能新增");
+        else setCapturing(true);
+        return;
+      }
       if (dialog || focus || docFocus) {
         if ((focus || docFocus) && (e.metaKey || e.ctrlKey) && ["z", "y"].includes(e.key.toLowerCase())) {
           e.preventDefault();
@@ -378,7 +388,7 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [store, dialog, focus, docFocus, page.kind, libOpen, openCard, setLibOpen]);
+  }, [store, dialog, focus, docFocus, page.kind, libOpen, openCard, setLibOpen, toast]);
 
   const recentAlive = useMemo(
     () => recent.filter((r) => (r.kind === "board" ? snap.boards[r.id] : r.kind === "doc" ? snap.docs[r.id] && findDoc(store, r.id) : snap.cards[r.id])),
@@ -562,6 +572,7 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
         <Lightbox />
         <PdfReader />
         <WebPane />
+        {capturing && <QuickCapture onClose={() => setCapturing(false)} />}
         {dialog && (
           <ConfirmDialog
             opts={dialog.opts}

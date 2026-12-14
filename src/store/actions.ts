@@ -243,17 +243,30 @@ export function migrateBoardTree(s: Store) {
 
 // ---------- 卡片 ----------
 
-/** body 是 Markdown 文字，或要複製的內文；不給就是空的標題 1（打字就是名字） */
-export function createCard(s: Store, body?: string | Y.XmlFragment): string {
+/** body 是 Markdown 文字，或要複製的內文；不給就是空的標題 1（打字就是名字）。idea：一開始就有想法標籤 */
+export function createCard(s: Store, body?: string | Y.XmlFragment, opts: { idea?: boolean } = {}): string {
   const id = uid();
   s.transact(() => {
     const m = new Y.Map<unknown>();
     m.set("body", body === undefined ? fragmentFromJSON(NEW_CARD) : typeof body === "string" ? fragmentFromMarkdown(body) : body.clone());
     m.set("createdAt", now());
     m.set("updatedAt", now());
+    if (opts.idea) m.set("idea", true);
     s.cards.set(id, m);
   });
   return id;
+}
+
+/** 標成想法或拿掉想法標籤（spec「文獻庫與想法」）。只是一個記號：不改最後修改時間，可以 ⌘Z 復原 */
+export function setIdea(s: Store, ids: string[], on: boolean) {
+  s.transact(() =>
+    ids.forEach((id) => {
+      const m = s.cards.get(id);
+      if (!m) return;
+      if (on) m.set("idea", true);
+      else m.delete("idea");
+    }),
+  );
 }
 
 /** 新增一張以這段文字為名字的卡片（打 @ 時用）；文字原樣當名字，不當 Markdown 解讀 */

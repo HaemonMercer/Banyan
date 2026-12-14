@@ -60,8 +60,14 @@ function CardBody({ cardId, autoFocus }: { cardId: string; autoFocus?: boolean }
   const boards = A.boardsWithCard(store, cardId).map((id) => snap.boards[id]).filter(Boolean);
   return (
     <>
-      {boards.length > 0 && (
+      {(boards.length > 0 || card.idea) && (
       <div className="appears">
+        {card.idea && (
+          <span className="chip idea-chip">
+            <Icon name="idea" size={14} />
+            想法
+          </span>
+        )}
         {boards.map((b) => (
             <button
               key={b.id}
@@ -119,7 +125,18 @@ function Backlinks({ links }: { links: A.Backlink[] }) {
 }
 
 function cardMenu(app: AppState, cardId: string, after: () => void) {
+  const { store } = app;
+  const idea = !!store.getSnapshot().cards[cardId]?.idea;
   return [
+    {
+      label: idea ? "不是想法" : "標成想法",
+      icon: "idea" as const,
+      onSelect: () => {
+        store.undo.stopCapturing();
+        A.setIdea(store, [cardId], !idea);
+        store.undo.stopCapturing();
+      },
+    },
     {
       label: "永久刪除卡片",
       danger: true,

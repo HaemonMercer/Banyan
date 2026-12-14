@@ -6,6 +6,7 @@ import * as A from "../store/actions";
 import { isLoose } from "../store/doc";
 import type { Card, Color } from "../store/model";
 import { formatTime, loadLocal, saveLocal, useApp, useSnapshot } from "./app-state";
+import { ContextMenu, type CtxItem } from "./ContextMenu";
 import { CARD_DRAG, CARDS_DRAG } from "./Canvas";
 import { confirmDeleteCard, confirmDeleteCards } from "./CardPanel";
 import {
@@ -14,6 +15,8 @@ import {
   FIELD_NAMES,
   filterLabel,
   isActive,
+  KIND_NAMES,
+  type Kind,
   newFilter,
   SORT_NAMES,
   TEXT_OPS,
@@ -64,6 +67,10 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
   }));
   const [searchOpen, setSearchOpen] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
+  // 只看想法：臨時的，不記下來（spec「文獻庫與想法」）
+  const [onlyIdeas, setOnlyIdeas] = useState(false);
+  // 右鍵選單；pick 是「加到白板…」換成選白板
+  const [ctx, setCtx] = useState<{ x: number; y: number; ids: string[]; pick?: boolean } | null>(null);
 
   const update = (patch: Partial<ViewState>) => {
     const next = { ...vs, ...patch };
@@ -96,8 +103,8 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
   const boardsOf = (id: string) => usage[id]?.boards ?? [];
   const boardName = (id: string) => snap.boards[id]?.title || "未命名白板";
   const list = useMemo(
-    () => applyCards(Object.values(snap.cards), (id) => usage[id]?.boards ?? [], { query, filters: vs.filters, sort: vs.sort }),
-    [snap.cards, usage, query, vs.filters, vs.sort],
+    () => applyCards(Object.values(snap.cards), (id) => usage[id]?.boards ?? [], { query, filters: vs.filters, sort: vs.sort, onlyIdeas }),
+    [snap.cards, usage, query, vs.filters, vs.sort, onlyIdeas],
   );
   const filtering = vs.filters.some(isActive);
 
@@ -136,11 +143,12 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
       setOpenCard(id);
     }
   };
-  // Mac 的 Ctrl 點擊是右鍵，收到的是 contextmenu
+  // Mac 的 Ctrl 點擊是右鍵，收到的是 contextmenu，當加選；其他的右鍵打開選單（設計圖 77b）
   const onCardContext = (e: MouseEvent, id: string) => {
-    if (!IS_MAC || !e.ctrlKey) return;
     e.preventDefault();
-    toggle(id);
+    if (IS_MAC && e.ctrlKey) return toggle(id);
+    if (store.readOnly) return;
+    setCtx({ x: e.clientX, y: e.clientY, ids: sel.has(id) ? picked : [id] });
   };
 
   // ⌘A 全選看得到的、Esc 取消。右欄要滑鼠在上面才接 ⌘A，否則是選白板的物件
@@ -244,13 +252,44 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
 
   const newCard = () => {
     store.undo.stopCapturing();
-    setOpenCard(A.createCard(store));
+    // 只看想法時新增的也是想法，不然會馬上被篩掉
+    setOpenCard(A.createCard(store, undefined, { idea: onlyIdeas }));
+  };
+  const allIdeas = (ids: string[]) => ids.every((id) => snap.cards[id]?.idea);
+  const markIdeas = (ids: string[]) => {
+    const on = !allIdeas(ids);
+    store.undo.stopCapturing();
+    A.setIdea(store, ids, on);
+    store.undo.stopCapturing();
+  };
+  const ideaItem = (ids: string[]) => ({ label: allIdeas(ids) ? "不是想法" : "標成想法", icon: "idea" as const, onSelect: () => markIdeas(ids) });
+  const ctxItems = (ids: string[]): CtxItem[] => {
+    const one = ids.length === 1;
+    const at = ctx;
+    const out: CtxItem[] = [];
+    if (one) out.push({ label: "打開", icon: "expand", onSelect: () => setOpenCard(ids[0]) });
+    if (column) out.push({ label: "放到這個白板", icon: "board", onSelect: () => app.canvas.current?.placeCards(ids) });
+    else out.push({ label: "加到白板…", icon: "board", onSelect: () => at && setCtx({ ...at, pick: true }) });
+    out.push(ideaItem(ids));
+    out.push({
+      label: one ? "永久刪除卡片" : `永久刪除 ${ids.length} 張卡片`,
+      icon: "trash",
+      danger: true,
+      sep: true,
+      onSelect: async () => {
+        if (!(await confirmDeleteCards(app, ids))) return;
+        if (openCard && ids.includes(openCard)) setOpenCard(null);
+        clear();
+      },
+    });
+    return out;
   };
   const menuFor = (c: Card) => store.readOnly ? null : (
     <MoreMenu
       className="row-more"
       title="卡片選項"
       items={[
+        ideaItem([c.id]),
         {
           label: "永久刪除卡片",
           danger: true,
@@ -305,6 +344,12 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
           </button>
         </Tip>
         <span className="pick-count">已選 {picked.length} 張</span>
+        {!store.readOnly && !column && (
+          <button className="view-btn" onClick={() => markIdeas(picked)}>
+            <Icon name="idea" size={15} />
+            {allIdeas(picked) ? "不是想法" : "標成想法"}
+          </button>
+        )}
         {!column && (
           <button className="view-btn" onClick={() => setSel(new Set(list.map((c) => c.id)))}>
             全選
@@ -318,6 +363,13 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
                 <Icon name="check" size={16} />
               </button>
             </Tip>
+            {!store.readOnly && (
+              <Tip label={allIdeas(picked) ? "不是想法" : "標成想法"}>
+                <button className="icon-btn" onClick={() => markIdeas(picked)}>
+                  <Icon name="idea" size={16} />
+                </button>
+              </Tip>
+            )}
             <Tip label="放到這個白板">
               <button
                 className="icon-btn"
@@ -372,6 +424,11 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
             </Tip>
           ))}
           <span className="grow" />
+          <Tip label="只看想法">
+            <button className={`icon-btn idea-toggle${onlyIdeas ? " on" : ""}`} aria-pressed={onlyIdeas} onClick={() => setOnlyIdeas(!onlyIdeas)}>
+              <Icon name="idea" size={16} />
+            </button>
+          </Tip>
           <Popover
             align="right"
             button={(_, toggle) => (
@@ -455,6 +512,7 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
                 button={(_, toggle) => (
                   <button className={`pill${isActive(f) ? " active" : ""}`} onClick={toggle}>
                     {f.field === "board" && <Icon name="board" size={15} />}
+                    {f.field === "kind" && <Icon name="idea" size={15} />}
                     <span>{filterLabel(f, boardName)}</span>
                     <Icon name="chevD" size={14} />
                   </button>
@@ -512,9 +570,15 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
           </div>
         ) : list.length === 0 ? (
           <div className="page-empty">
-            <div>{filtering ? "沒有符合篩選條件的卡片" : "沒有符合的卡片"}</div>
-            {filtering && (
-              <button className="btn" onClick={() => update({ filters: [] })}>
+            <div>{filtering ? "沒有符合篩選條件的卡片" : onlyIdeas && !query ? "還沒有想法" : "沒有符合的卡片"}</div>
+            {(filtering || onlyIdeas) && (
+              <button
+                className="btn"
+                onClick={() => {
+                  update({ filters: [] });
+                  setOnlyIdeas(false);
+                }}
+              >
                 清除篩選
               </button>
             )}
@@ -537,6 +601,7 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
                 <div key={c.id} data-card={c.id} className={`ctable-row${openCard === c.id ? " on" : ""}${sel.has(c.id) ? " picked" : ""}`} {...drag(c.id)} onClick={(e) => onCardClick(e, c.id)} onContextMenu={(e) => onCardContext(e, c.id)}>
                   <span className="col-title">
                     {u && u.color !== "default" && <span className={`bar c-${u.color}`} />}
+                    {c.idea && <IdeaMark />}
                     <span className={c.name ? "" : "empty"}>{c.name || "未命名卡片"}</span>
                   </span>
                   {!narrow && !column && <span className="col-body">{c.rest.split("\n")[0]}</span>}
@@ -576,6 +641,7 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
                     <div className="cgrid-title empty">未命名卡片</div>
                   )}
                   <div className="cgrid-meta">
+                    {c.idea && <IdeaMark />}
                     {here(c.id)}
                     {bs.length ? `${boardName(bs[0])}${bs.length > 1 ? ` +${bs.length - 1}` : ""}` : "不在白板上"}・{formatTime(c.updatedAt)}
                   </div>
@@ -586,12 +652,35 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
           </div>
         );
 
+  const menu = ctx && (
+    ctx.pick ? (
+      <FloatingPicker
+        x={ctx.x}
+        y={ctx.y}
+        onClose={() => setCtx(null)}
+        onPick={(id) => {
+          const ids = ctx.ids;
+          setCtx(null);
+          store.undo.stopCapturing();
+          const r = A.addCards(store, id, ids);
+          clear();
+          const dup = r.existed ? `${r.existed} 張已經在這個白板上` : "";
+          if (!r.added.length) return app.toast(dup);
+          app.toast(`已加到「${boardName(id)}」${dup && `，${dup}`}`, { label: "打開", run: () => app.openBoard(id, { focusItem: r.added[0] }) });
+        }}
+      />
+    ) : (
+      <ContextMenu x={ctx.x} y={ctx.y} items={ctxItems(ctx.ids)} onClose={() => setCtx(null)} />
+    )
+  );
+
   if (column)
     return (
       <div className="lib-view" ref={rootRef}>
         {bar}
         {pills}
         <div className="lib-scroll">{content}</div>
+        {menu}
       </div>
     );
   return (
@@ -605,6 +694,37 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
         {pills}
         {content}
       </div>
+      {menu}
+    </div>
+  );
+}
+
+/** 想法標籤的小圖示（名字前面的綠色 ✦） */
+function IdeaMark() {
+  return (
+    <span className="idea-mark" title="想法" aria-label="想法">
+      <Icon name="idea" size={14} />
+    </span>
+  );
+}
+
+/** 右鍵選單的「加到白板…」：在原處換成選白板；點外面、Esc 關掉 */
+function FloatingPicker({ x, y, onPick, onClose }: { x: number; y: number; onPick(id: string): void; onClose(): void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const close = (e: Event) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !ref.current?.contains(e.target as Node)) onClose();
+    };
+    window.addEventListener("pointerdown", close, true);
+    window.addEventListener("keydown", close, true);
+    return () => {
+      window.removeEventListener("pointerdown", close, true);
+      window.removeEventListener("keydown", close, true);
+    };
+  }, [onClose]);
+  return (
+    <div ref={ref} className="menu ctx-menu" style={{ left: Math.min(x, innerWidth - 280), top: Math.min(y, innerHeight - 340) }} onPointerDown={(e) => e.stopPropagation()}>
+      <BoardPicker onPick={onPick} />
     </div>
   );
 }
@@ -702,6 +822,18 @@ function FilterEditor({ filter: f, onChange, onRemove }: { filter: Filter; onCha
           <span>不在任何白板上</span>
         </label>
       </>
+    );
+  } else if (f.field === "kind") {
+    body = (
+      <div className="fe-list">
+        {(Object.keys(KIND_NAMES) as Kind[]).map((k) => (
+          <label key={k} className="fe-check">
+            <input type="radio" name={`k-${f.id}`} checked={f.is === k} onChange={() => onChange({ ...f, is: k })} />
+            {k === "idea" && <Icon name="idea" size={16} />}
+            <span>{KIND_NAMES[k]}</span>
+          </label>
+        ))}
+      </div>
     );
   } else if (f.field === "title" || f.field === "body") {
     op = (

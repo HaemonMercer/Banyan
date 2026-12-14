@@ -1,6 +1,6 @@
 // Yjs 文件的結構與快照。
 //
-//   cards  : Y.Map<cardId, Y.Map{ body: Y.XmlFragment（編輯器的文件；第一個標題是名字）, createdAt, updatedAt }>
+//   cards  : Y.Map<cardId, Y.Map{ body: Y.XmlFragment（編輯器的文件；第一個標題是名字）, createdAt, updatedAt, idea?: true（想法標籤） }>
 //   boards : Y.Map<boardId, Y.Map{ title, parent, order, createdAt, updatedAt, items: Y.Map<itemId, Y.Map<欄位>> }>
 //
 //   projects: Y.Map<projectId, Y.Map{ name, order, archived, createdAt }>（資料庫的專案；資料庫物件的 project 是專案 id）
@@ -296,6 +296,7 @@ function cardOf(m: Y.Map<unknown>, id: string): Card {
     body: plain(m.get("body")),
     createdAt: (m.get("createdAt") as number) ?? 0,
     updatedAt: (m.get("updatedAt") as number) ?? 0,
+    ...(m.get("idea") === true && { idea: true as const }),
     props: propsOf(m),
   };
 }

@@ -131,6 +131,20 @@ export function itemMenu(opts: {
         : { label: "摺疊", icon: "chevD", onSelect: () => opts.setCollapsed(ids, true) },
     );
   }
+  // 想法標籤（spec「文獻庫與想法」）：卡片全部是想法時是「不是想法」
+  const cardIds = [...new Set(picked.flatMap((i) => (i.type === "card" ? [i.cardId] : [])))];
+  if (cardIds.length && !store.readOnly) {
+    const all = cardIds.every((id) => store.getSnapshot().cards[id]?.idea);
+    out.push({
+      label: all ? "不是想法" : "標成想法",
+      icon: "idea",
+      onSelect: () => {
+        store.undo.stopCapturing();
+        A.setIdea(store, cardIds, !all);
+        store.undo.stopCapturing();
+      },
+    });
+  }
   const fixed = picked.filter((i) => (i.type === "card" && !i.collapsed && i.h !== null) || (i.type === "text" && i.h !== null));
   if (fixed.length) out.push({ label: "高度自動", icon: "height", onSelect: () => opts.autoHeight(fixed.map((i) => i.id)) });
   if (opts.copyImage) out.push({ label: "複製成圖片", icon: "image", shortcut: "⇧⌘C", onSelect: opts.copyImage });

@@ -50,4 +50,14 @@ describe("卡片庫篩選", () => {
     expect(filterLabel({ id: "1", field: "board", mode: "any", boards: ["B1", "B2"] }, name)).toBe("所在白板：第二章 文獻回顧 等 2 個");
     expect(filterLabel({ id: "1", field: "updatedAt", op: "7d", date: "" }, name)).toBe("最後修改：過去 7 天");
   });
+
+  it("種類與只看想法", () => {
+    const list = [{ ...cards[0], idea: true as const }, cards[1], cards[2]];
+    const go = (filters: Filter[], onlyIdeas = false) =>
+      applyCards(list, (id) => where[id], { query: "", filters, sort: { field: "updatedAt", dir: "desc" }, now, onlyIdeas }).map((c) => c.id);
+    expect(go([], true)).toEqual(["a"]);
+    expect(go([{ id: "1", field: "kind", is: "idea" }])).toEqual(["a"]);
+    expect(go([{ id: "1", field: "kind", is: "card" }])).toEqual(["b", "c"]);
+    expect(filterLabel({ id: "1", field: "kind", is: "idea" }, () => "")).toBe("種類：想法");
+  });
 });

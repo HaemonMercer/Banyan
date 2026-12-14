@@ -319,3 +319,31 @@ describe("Markdown 內文", () => {
     expect(after[ids[1]]).toMatchObject({ type: "text", text: "大標" });
   });
 });
+
+describe("想法標籤", () => {
+  it("新增時帶標籤、標上與拿掉、可以復原，不改最後修改時間", () => {
+    const { s, c } = setup();
+    const idea = A.createCard(s, "# 想到的", { idea: true });
+    expect(s.getSnapshot().cards[idea].idea).toBe(true);
+    expect(s.getSnapshot().cards[c].idea).toBeUndefined();
+    const before = s.getSnapshot().cards[c].updatedAt;
+    s.undo.stopCapturing();
+    A.setIdea(s, [c], true);
+    expect(s.getSnapshot().cards[c].idea).toBe(true);
+    expect(s.getSnapshot().cards[c].updatedAt).toBe(before);
+    s.undo.stopCapturing();
+    A.setIdea(s, [c, idea], false);
+    expect(s.getSnapshot().cards[c].idea).toBeUndefined();
+    expect(s.getSnapshot().cards[idea].idea).toBeUndefined();
+    s.undo.undo();
+    expect(s.getSnapshot().cards[c].idea).toBe(true);
+    expect(s.getSnapshot().cards[idea].idea).toBe(true);
+  });
+
+  it("檢視者不能改", () => {
+    const { s, c } = setup();
+    s.readOnly = true;
+    A.setIdea(s, [c], true);
+    expect(s.getSnapshot().cards[c].idea).toBeUndefined();
+  });
+});
