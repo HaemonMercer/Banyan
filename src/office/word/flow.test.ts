@@ -30,6 +30,11 @@ describe("多欄的排法", () => {
     expect(brief(place(lines(4, 0, { 1: { force: "column" }, 2: { force: "column" } }), [zone(0, 4, 2)], 100)).map((s) => s.slice(0, 2))).toEqual([[0, 0], [0, 1], [1, 0]]);
   });
 
+  it("接在上一段下面時，每一欄的最上面對齊", () => {
+    const units = lines(5, 0, { 0: { mb: 6 } }).map((u, i) => (i ? { ...u, top: u.top + 6, bottom: u.bottom + 6 } : u));
+    expect(brief(place(units, [zone(0, 1, 1), zone(1, 5, 2)], 36))).toEqual([[0, 0, 0, 1, 0], [0, 0, 1, 3, 16], [0, 1, 3, 5, 16]]);
+  });
+
   it("標題不留在一欄的最下面；剩下的地方放不下就換頁", () => {
     expect(brief(place(lines(12, 0, { 9: { keep: true } }), [zone(0, 12, 2)], 100))).toEqual([[0, 0, 0, 9, 0], [0, 1, 9, 12, 0]]);
     expect(brief(place(lines(12), [zone(0, 10, 1), zone(10, 12, 2)], 100))).toEqual([[0, 0, 0, 10, 0], [1, 0, 10, 12, 0]]);

@@ -16,7 +16,7 @@ import { asPicture, mediaPicture, pickImage, type Doc } from "../use";
 import { pictureParagraph, toWord } from "./cards";
 import { changePlugin, changesOf, track } from "./changes";
 import { talkKey, talkPlugin, type Range } from "./comments";
-import { insertTable, pageBreak, plugins, setList, setPara, setRun, textState } from "./editor";
+import { insertTable, pageBreak, plugins, setList, setPara, setRun, textState, wordAt } from "./editor";
 import { plain, type WordFile } from "./file";
 import { dropSpot, Grip, nearText } from "./Grip";
 import { changePaper, paperNow, sameSection } from "./paper";
@@ -583,14 +583,14 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
           openSide(itemId);
           return v.dispatch(v.state.tr.setMeta(talkKey, { active: id, rev: null }));
         }
-        const pos = v.posAtCoords({ left: x, top: y })?.pos ?? -1;
+        const pos = nearText(host.current!.parentElement!, v, x, y) ?? v.posAtCoords({ left: x, top: y })?.pos ?? -1;
         const c = changesOf(v.state.doc, file.look.styles).find((k) => k.from <= pos && pos <= k.to);
         if (c) v.dispatch(v.state.tr.setMeta(talkKey, { active: null, rev: { from: c.from, to: c.to } }));
       },
       { once: true, capture: true },
     );
   };
-  /** 編輯中點多欄的空白處：游標放到那一欄最近的字 */
+  /** 編輯中點多欄的列：游標放到那一欄最近的字 */
   const pressBlank = (e: React.MouseEvent) => {
     const v = view.current;
     const t = e.target as Element;
@@ -600,11 +600,19 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
     e.preventDefault();
     const { doc, selection } = v.state;
     const sel = TextSelection.near(doc.resolve(pos));
+    // 雙擊選詞、連點三下選整段
+    if (e.detail > 1) {
+      // 點在字的右半邊時，最近的位置在它後面：退一格才是點到的字
+      const on = sel.head > sel.$head.start() && v.coordsAtPos(sel.head, -1).left > e.clientX ? sel.head - 1 : sel.head;
+      const [from, to] = e.detail === 2 ? wordAt(doc.resolve(on)) : [sel.$head.start(), sel.$head.end()];
+      v.dispatch(v.state.tr.setSelection(TextSelection.create(doc, from, to)));
+      return v.focus();
+    }
     const anchor = e.shiftKey ? selection.anchor : sel.head;
     const to = (head: number) => v.dispatch(v.state.tr.setSelection(TextSelection.between(doc.resolve(anchor), doc.resolve(head))));
     to(sel.head);
     v.focus();
-    // 瀏覽器不會從空白處開始選字：按著拖的時候自己選
+    // 擋掉了瀏覽器的選字：按著拖的時候自己選
     const stop = () => {
       window.removeEventListener("mousemove", drag);
       window.removeEventListener("mouseup", stop);

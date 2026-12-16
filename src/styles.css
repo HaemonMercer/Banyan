@@ -328,7 +328,7 @@ input, textarea { font: inherit; color: inherit; }
 .btn { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 16px; border-radius: var(--radius-sm); background: var(--panel); box-shadow: 0 0 0 1px var(--line-strong); font-weight: 600; color: var(--text); }
 .btn:hover { background: var(--sidebar); }
 .btn.primary { background: var(--accent); color: #fff; box-shadow: none; min-width: 130px; }
-.btn.primary:hover { background: #1b74cc; }
+.btn.primary:hover { background: #3a7054; }
 
 /* ---------- 下方浮動列 ---------- */
 .canvas-ui { container-type: inline-size; position: absolute; left: 0; right: 0; bottom: 24px; display: flex; align-items: center; justify-content: center; pointer-events: none; z-index: 30; padding: 0 20px; }

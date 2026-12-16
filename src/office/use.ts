@@ -63,7 +63,7 @@ export function useOffice<T extends { close(): void }>(media: Media, open: (b: B
         if (draft.mime === content) {
           blob = draft.blob;
           at = await sha256(blob);
-          shown.current = at;
+          // 存了之後內容會變、這裡會再跑一次：還沒打開就不能先記成已經顯示
           await hub.saveContent(id, blob);
           toast(`「${name.current}」已救回還沒存完的修改`);
         }

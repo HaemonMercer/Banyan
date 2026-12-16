@@ -37,6 +37,9 @@
 /* 底色和框線改畫在紙上（.wd-skin），一欄一塊 */
 .wd-flow > p.wd-split { background: none !important; border-color: transparent !important; }
 .wd-flow > p.wd-split::after { position: relative; left: var(--ex); top: var(--ey); }
+.wd-caret { position: absolute; width: max(1px, calc(1px / var(--z, 1))); background: #000; pointer-events: none; animation: wd-blink 1.06s steps(1) infinite; }
+.wd-caret[hidden] { display: none; }
+@keyframes wd-blink { 50% { opacity: 0; } }
 .wd-skin { position: absolute; box-sizing: border-box; }
 .wd-flow > p.wd-split > *, .wd-flow > table.wd-split tr { pointer-events: auto; }
 .wd-flow > table.wd-split { border-collapse: separate; border-spacing: 0; }
@@ -128,6 +131,8 @@ td .sl-text { position: static; }
 /* 比一般的 Floating Bar 長：窄的時候照工具列的規則靠左，再窄就置中（縮放控制那時在上面一排） */
 @container (max-width: 880px) { .canvas-ui > .of-bar { margin: 0 auto 0 0; } }
 @container (max-width: 690px) { .canvas-ui > .of-bar { margin: 0 auto; } }
+/* Word 打字時最長：更早就把縮放控制移到上面一排 */
+@container (max-width: 880px) { .canvas-ui > .of-bar.long { margin: 0 auto; } .canvas-ui:has(> .of-bar.long) .zoom { bottom: 60px; } }
 .of-btn { gap: 6px; font-size: 13px; width: auto; padding: 0 8px; }
 .of-btn > span { white-space: nowrap; }
 .of-font { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
@@ -165,7 +170,7 @@ td .sl-text { position: static; }
 .of-hist-row button { padding: 4px 8px; border-radius: var(--radius-sm); font-size: 13px; color: var(--text-2); }
 .of-hist-row button:hover { background: var(--hover); }
 /* 換頁後面沒有字：段落記號留在原來那一頁，不在下一頁多空一行 */
-.wd-page-br + .ProseMirror-separator, .wd-page-br + .ProseMirror-separator + .ProseMirror-trailingBreak, .wd-page-br + .ProseMirror-trailingBreak { display: none; }
+.ProseMirror-separator:has(+ .wd-page-br), .wd-page-br + .ProseMirror-separator, .wd-page-br + .ProseMirror-separator + .ProseMirror-trailingBreak, .wd-page-br + .ProseMirror-trailingBreak { display: none; }
 
 /* ---------- 全螢幕 ---------- */
 .wd-mirror { position: fixed; left: -100000px; top: 0; visibility: hidden; pointer-events: none; --z: 1; }

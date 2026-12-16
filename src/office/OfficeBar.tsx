@@ -147,7 +147,7 @@ export default function OfficeBar({ itemId, fallback = null }: { itemId: string;
   if (a.kind === "word" && !a.typing) return <div className="fbar float"><PaperControls {...a.paper} set={a.setPaper} /><div className="fbar-group"><ColsMenu a={a} named /></div></div>;
   if (a.kind === "word")
     return (
-      <div className="fbar of-bar float">
+      <div className="fbar of-bar long float">
         <div className="fbar-group">
           <Pick label="段落樣式" button={<span className="of-style">{a.styles.find((s) => s.id === a.style)?.name ?? "內文"}</span>}>
             {(close) => <List close={close} items={a.styles.map((s) => ({ key: s.id, label: s.name, on: s.id === a.style, run: () => a.set({ style: s.id }) }))} />}

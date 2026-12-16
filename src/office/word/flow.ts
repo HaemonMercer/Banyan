@@ -11,6 +11,8 @@ export interface Unit {
   keep?: boolean;
   /** 區塊自己的上距：換頁之後還留著 */
   mt: number;
+  /** 區塊自己的下距 */
+  mb?: number;
 }
 export interface Zone {
   from: number;
@@ -37,6 +39,8 @@ interface Filled {
   h: number;
   /** 第一欄最上面留多少 */
   lead: number;
+  /** 其他欄最上面留多少：和上一段的間距 */
+  gap: number;
 }
 
 export function place(units: Unit[], zones: Zone[], H: number): { slots: Slot[]; pages: number } {
@@ -48,14 +52,14 @@ export function place(units: Unit[], zones: Zone[], H: number): { slots: Slot[];
     y = 0;
   };
   /** 把 from 之後的放進 n 欄、每欄高 h。must：整頁都給它了，放不下也要放一塊 */
-  const fill = (from: number, z: Zone, h: number, lead: number, must: boolean): Filled => {
+  const fill = (from: number, z: Zone, h: number, lead: number, gap: number, must: boolean): Filled => {
     const slots: Filled["slots"] = [];
     let i = from;
     let tall = 0;
     for (let col = 0; col < z.n && i < z.to; col++) {
       if (i > from && units[i].force === "page") break;
       const start = i;
-      const over = col ? (units[i].force ? units[i].mt : 0) : lead;
+      const over = col ? Math.max(gap, units[i].force ? units[i].mt : 0) : lead;
       const base = units[start].top - over;
       while (i < z.to) {
         const u = units[i];
@@ -75,7 +79,7 @@ export function place(units: Unit[], zones: Zone[], H: number): { slots: Slot[];
       slots.push({ col, from: start, to: i, h: used });
       tall = Math.max(tall, used);
     }
-    return { slots, next: i, h: tall, lead };
+    return { slots, next: i, h: tall, lead, gap };
   };
   zones.forEach((z, zi) => {
     if (z.from >= z.to) return;
@@ -84,7 +88,8 @@ export function place(units: Unit[], zones: Zone[], H: number): { slots: Slot[];
     let i = z.from;
     while (i < z.to) {
       const lead = i === z.from && y > 0 ? Math.max(0, units[i].top - units[i - 1].bottom) : (i === z.from && (!zi || !z.cont)) || units[i].force ? units[i].mt : 0;
-      let f = fill(i, z, H - y, lead, y === 0);
+      const gap = i === z.from && y > 0 ? Math.min(lead, units[i - 1].mb ?? 0) : 0;
+      let f = fill(i, z, H - y, lead, gap, y === 0);
       if (!f.slots.length) {
         turn();
         continue;
@@ -94,14 +99,14 @@ export function place(units: Unit[], zones: Zone[], H: number): { slots: Slot[];
         let [lo, hi] = [0, H - y];
         while (hi - lo > 0.5) {
           const mid = (lo + hi) / 2;
-          const t = fill(i, z, mid, lead, false);
+          const t = fill(i, z, mid, lead, gap, false);
           if (t.next === z.to) hi = mid;
           else lo = mid;
         }
-        const t = fill(i, z, hi, lead, false);
+        const t = fill(i, z, hi, lead, gap, false);
         if (t.next === z.to) f = t;
       }
-      const dy = (s: Filled["slots"][number]) => y + (s.col ? (units[s.from].force ? units[s.from].mt : 0) : f.lead);
+      const dy = (s: Filled["slots"][number]) => y + (s.col ? Math.max(f.gap, units[s.from].force ? units[s.from].mt : 0) : f.lead);
       for (const s of f.slots) out.push({ ...s, zone: zi, page, y: dy(s) });
       i = f.next;
       if (i < z.to) turn();

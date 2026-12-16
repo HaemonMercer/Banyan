@@ -6,7 +6,7 @@ import type { BoardItem, BoxItem, EdgeItem, Item, Rect, Side, CardItem, Database
 import { EDGE_WIDTH, edgeDashArray, isBox } from "../store/model";
 import { buildMind, inMind, kidsOf, layoutMind, mindRoot, mindTarget, mindTree, type MindPlace, type MindTarget } from "../store/mind";
 import { linkAt } from "../editor/cardLinkUi";
-import { confirmDeleteBoards, useApp, useSnapshot } from "./app-state";
+import { confirmDeleteBoards, useApp, useSnapshot, type DocPageAt } from "./app-state";
 import { confirmDeleteCards } from "./CardPanel";
 import {
   bounds,
@@ -1272,6 +1272,11 @@ export function Canvas() {
     const g = geo?.rows[ch];
     return g && !g.folded ? { ch, page: pageAtX(g, setup, p.x - rectOf(it).x) } : null;
   };
+  /** Office 檔開全螢幕：白板這邊先結束編輯、存好，不然兩邊會互相蓋掉 */
+  const openOffice = (id: string, at?: DocPageAt) => {
+    flushSync(() => setEditing(null));
+    app.openOffice(id, at);
+  };
   /** 雙擊文件（spec「雙擊頁面打開全螢幕」方案 C）：字小到不好改、按著 ⌘、檢視者時打開全螢幕，停在那一頁 */
   const docDouble = (e: React.MouseEvent, id: string): boolean => {
     const it = items[id];
@@ -1281,7 +1286,7 @@ export function Canvas() {
       const [ch, page] = (paper?.dataset.at ?? "0/0").split("/").map(Number);
       const r = paper?.getBoundingClientRect();
       const k = r && paper ? paper.offsetWidth / r.width : 1;
-      app.openOffice(id, { ch, page, ...(r && { x: (e.clientX - r.left) * k, y: (e.clientY - r.top) * k }) });
+      openOffice(id, { ch, page, ...(r && { x: (e.clientX - r.left) * k, y: (e.clientY - r.top) * k }) });
       return true;
     }
     if (it?.type !== "doc" || !(store.readOnly || e.metaKey || e.ctrlKey || camRef.current.z < FOCUS_ZOOM)) return false;
@@ -2027,7 +2032,7 @@ export function Canvas() {
     const ask = (what: "play" | "history") => () => officeHandle(it.id)?.[what]?.();
     const r = rectOf(it as ImageItem);
     return {
-      full: () => app.openOffice(it.id),
+      full: () => openOffice(it.id),
       play: kind === "slides" && isOffice(it) ? ask("play") : undefined,
       notes: kind === "word" && isOffice(it) ? () => openSide(it.id) : undefined,
       history: isOffice(it) ? ask("history") : undefined,
@@ -2083,6 +2088,7 @@ export function Canvas() {
         return;
       }
       if (e.key === "Escape") {
+        if (e.defaultPrevented) return; // 這一下已經用來離開 Office 檔的打字：選取留著
         setSelection(new Set());
         setEditing(null);
         setTool("select");
@@ -2117,7 +2123,7 @@ export function Canvas() {
           app.openDocFocus(only.id);
         } else if (only?.type === "image" && officeKind(snap.media[only.media])) {
           e.preventDefault();
-          app.openOffice(only.id);
+          openOffice(only.id);
         }
       } else if (mod && e.key.toLowerCase() === "a") {
         e.preventDefault();

@@ -169,8 +169,9 @@ export class Mirror {
         const css = getComputedStyle(d);
         const mt = parseFloat(css.marginTop) || 0;
         if (css.breakBefore === "column") force = "page";
+        const mb = parseFloat(css.marginBottom) || 0;
         const keep = css.breakAfter === "avoid";
-        const put = (top: number, bottom: number, line: number, kind: Own["kind"], at: number, f?: Unit["force"]) => units.push({ top: top - base, bottom: bottom - base, k, line, kind, pos: at, mt: line ? 0 : mt, keep, force: f });
+        const put = (top: number, bottom: number, line: number, kind: Own["kind"], at: number, f?: Unit["force"]) => units.push({ top: top - base, bottom: bottom - base, k, line, kind, pos: at, mt: line ? 0 : mt, mb, keep, force: f });
         if (n.type.name === "table") {
           let until = 0;
           n.forEach((tr, ro, y) => {
@@ -342,7 +343,41 @@ export const movePlugin = () =>
     key: moveKey,
     state: { init: () => DecorationSet.empty, apply: (tr, set) => (tr.getMeta(moveKey) as DecorationSet | undefined) ?? set.map(tr.mapping, tr.doc) },
     props: { decorations: (s) => moveKey.getState(s) },
+    view: (v) => new Caret(v),
   });
+/** 段落接到別欄、別頁的部分：瀏覽器會把閃爍的游標畫在原本那一欄裡，所以自己畫 */
+class Caret {
+  private el = document.createElement("i");
+  private later = () => void setTimeout(() => !this.view.isDestroyed && this.update());
+  constructor(private view: EditorView) {
+    this.el.className = "wd-caret";
+    this.el.hidden = true;
+    view.dom.parentElement?.append(this.el);
+    view.dom.addEventListener("focus", this.later);
+    view.dom.addEventListener("blur", this.later);
+  }
+  update() {
+    const { view: v, el } = this;
+    const { $head, empty } = v.state.selection;
+    const p = empty && v.hasFocus() && v.editable && $head.parent.isTextblock ? v.nodeDOM($head.before()) : null;
+    const on = p instanceof HTMLElement && p.classList.contains("wd-split");
+    el.hidden = !on;
+    v.dom.style.caretColor = on ? "transparent" : "";
+    if (!on) return;
+    const host = el.parentElement!;
+    const box = host.getBoundingClientRect();
+    const z = box.width / host.offsetWidth || 1;
+    const c = v.coordsAtPos($head.pos);
+    Object.assign(el.style, { left: `${(c.left - box.left) / z}px`, top: `${(c.top - box.top) / z}px`, height: `${(c.bottom - c.top) / z}px` });
+    // 動了就從亮的開始
+    el.getAnimations().forEach((a) => (a.currentTime = 0));
+  }
+  destroy() {
+    this.view.dom.removeEventListener("focus", this.later);
+    this.view.dom.removeEventListener("blur", this.later);
+    this.el.remove();
+  }
+}
 /** 把多欄的每一段移到自己的位置 */
 export function placeMoves(v: EditorView, flows: Flow[]) {
   plans.set(v, flows);

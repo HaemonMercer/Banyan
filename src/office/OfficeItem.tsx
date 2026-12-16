@@ -1,5 +1,6 @@
 // 白板上的 Office 檔：名稱、打開中與打不開的樣子，裡面交給 Word 或 PowerPoint（設計圖 93、93d、93g）。
 // 這個檔案和底下的引擎第一次用到時才下載。
+import { flushSync } from "react-dom";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { mediaHub } from "../media/hub";
@@ -195,7 +196,8 @@ function Name({ item, media, icon, other, unsaved, setEditing }: Props & { media
             onClick={(e) => {
               e.stopPropagation();
               const at = officeHandle(item.id)?.where?.();
-              setEditing(null);
+              // 先結束編輯、存好，全螢幕才讀得到最後的內容
+              flushSync(() => setEditing(null));
               openOffice(item.id, at);
             }}
           >

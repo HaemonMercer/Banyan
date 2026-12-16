@@ -72,10 +72,10 @@ const offsetOf = (s: PMNode, k: number) => {
 };
 const hasSect = (f: WordFile, n: PMNode) => withoutSect(f.look.styles, n.attrs.ppr ?? null) !== (n.attrs.ppr ?? null);
 
-/** 多欄的列點在空白處：游標放到那一欄最近的字。不是多欄、或點在字上的是 null */
+/** 多欄的列：游標放到點的那一欄最近的字（移過位置的字瀏覽器會算錯）。不是多欄、或點在表格、圖片上的是 null */
 export function nearText(root: HTMLElement, v: EditorView, x: number, y: number): number | null {
   const t = document.elementFromPoint(x, y);
-  if (t && v.dom.contains(t) && !t.matches("section, .wd-body")) return null;
+  if (t && v.dom.contains(t) && t.closest("table, img, [contenteditable=false]")) return null;
   const on = blocksOn(root, v, x, y);
   if (!on?.list.length || !plans.get(v)?.[on.section]?.plan) return null;
   const far = (b: BlockAt) => Math.max(b.r.top - y, y - b.r.bottom, 0);
@@ -88,10 +88,13 @@ export function nearText(root: HTMLElement, v: EditorView, x: number, y: number)
   // 最後是換欄、換頁：放在它前面，打的字才留在這一欄
   const end = pos + node.nodeSize - (node.lastChild?.type.name === "br" && node.lastChild.attrs.kind ? 2 : 1);
   for (let p = pos + 1; p <= end; p++) {
-    const c = v.coordsAtPos(p, p === end ? -1 : 1);
-    if (c.left < r.left - 2 || c.left > r.right + 2) continue;
-    const d = Math.max(c.top - line, line - c.bottom, 0) * 1000 + Math.abs(c.left - x);
-    if (d < least) [best, least] = [p, d];
+    // 換行的地方有兩個位置：上一行的行尾、下一行的行首
+    for (const side of p === end ? [-1] : [1, -1]) {
+      const c = v.coordsAtPos(p, side);
+      if (c.left < r.left - 2 || c.left > r.right + 2) continue;
+      const d = Math.max(c.top - line, line - c.bottom, 0) * 1000 + Math.abs(c.left - x);
+      if (d < least) [best, least] = [p, d];
+    }
   }
   return best;
 }

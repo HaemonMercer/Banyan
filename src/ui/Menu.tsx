@@ -107,7 +107,11 @@ export function Popover({
     const close = (e: Event) => {
       // 從這裡打開的浮動選單（例如日期選單）畫在 body 最後面，點它、在它上面按 Esc 都不算
       if (document.querySelector(".db-pop")) return;
-      if (e instanceof KeyboardEvent ? e.key === "Escape" : !ref.current?.contains(e.target as Node)) setOpen(false);
+      if (e instanceof KeyboardEvent ? e.key !== "Escape" : ref.current?.contains(e.target as Node)) return;
+      // 這一下 Esc 只關選單，不要連底下的打字、選取也離開；選單裡的輸入框自己還要用
+      const t = e.target as Element;
+      if (e instanceof KeyboardEvent && !(ref.current?.contains(t) && t.matches("input, textarea, [contenteditable=true]"))) e.stopPropagation();
+      setOpen(false);
     };
     window.addEventListener("pointerdown", close, true);
     window.addEventListener("keydown", close, true);

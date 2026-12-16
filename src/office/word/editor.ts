@@ -1,12 +1,13 @@
 // Word 的編輯器：按鍵、清單編號與表格的樣子、改格式的動作。
+/// <reference lib="es2022.intl" />
 import { baseKeymap, chainCommands, createParagraphNear, deleteSelection, joinBackward, joinForward, newlineInCode, selectNodeBackward, selectNodeForward } from "@tiptap/pm/commands";
 import { history, isHistoryTransaction, redo, undo } from "@tiptap/pm/history";
 import { InputRule, inputRules } from "@tiptap/pm/inputrules";
 import { keymap } from "@tiptap/pm/keymap";
-import type { Node as PMNode } from "@tiptap/pm/model";
+import type { Node as PMNode, ResolvedPos } from "@tiptap/pm/model";
 import { Plugin, PluginKey, Selection, TextSelection, type Command, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { canSplit, ReplaceStep } from "@tiptap/pm/transform";
-import { goToNextCell } from "@tiptap/pm/tables";
+import { cellAround, goToNextCell, nextCell, TableMap } from "@tiptap/pm/tables";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import type { TextState } from "../ui";
 import { attr, child, els } from "../xml";
@@ -359,6 +360,55 @@ const sectPlugin = () =>
     },
   });
 
+/** 表格的 ↑↓：到上下那一格，最上最下就離開表格；從外面進去也是（瀏覽器會照順序跳到隔壁格） */
+export const rowKey = (dir: 1 | -1): Command => (state, dispatch, view) => {
+  const { $head, empty } = state.selection;
+  if (!empty || !view || !$head.parent.isTextblock || !view.endOfTextblock(dir > 0 ? "down" : "up")) return false;
+  const x = view.coordsAtPos($head.pos).left;
+  const $cell = cellAround($head);
+  /** 往 dir 的方向從哪裡開始找 */
+  let from: number;
+  const edge = (pos: number, size: number) => (dir > 0 ? pos + 1 : pos + size - 1);
+  if ($cell) {
+    // 格子裡還有別的段落：留給瀏覽器
+    if ($head.index($cell.depth + 1) !== (dir > 0 ? $cell.nodeAfter!.childCount - 1 : 0)) return false;
+    const $next = nextCell($cell, "vert", dir);
+    from = $next ? edge($next.pos, $next.nodeAfter!.nodeSize) : dir > 0 ? $cell.after(-1) : $cell.before(-1);
+  } else {
+    const at = dir > 0 ? $head.after() : $head.before();
+    const table = dir > 0 ? state.doc.resolve(at).nodeAfter : state.doc.resolve(at).nodeBefore;
+    if (table?.type.name !== "table") return false;
+    const map = TableMap.get(table);
+    const start = dir > 0 ? at + 1 : at - table.nodeSize + 1;
+    const cells = map.cellsInRect({ left: 0, right: map.width, top: dir > 0 ? 0 : map.height - 1, bottom: dir > 0 ? 1 : map.height });
+    // 左右位置在哪一格
+    const cell = cells.filter((c, i) => !i || view.coordsAtPos(start + c + 2).left <= x).pop()!;
+    from = edge(start + cell, table.nodeAt(cell)!.nodeSize);
+  }
+  const sel = Selection.findFrom(state.doc.resolve(from), dir, true);
+  if (!sel) return false;
+  if (!dispatch) return true;
+  // 留在差不多的左右位置
+  const { $head: $to } = sel;
+  const y = view.coordsAtPos($to.pos);
+  let [best, least] = [$to.pos, Infinity];
+  for (let p = $to.start(); p <= $to.end(); p++) {
+    const c = view.coordsAtPos(p);
+    if (c.top >= y.bottom || c.bottom <= y.top) continue;
+    if (Math.abs(c.left - x) < least) [best, least] = [p, Math.abs(c.left - x)];
+  }
+  dispatch(state.tr.setSelection(TextSelection.create(state.doc, best)).scrollIntoView());
+  return true;
+};
+
+/** 游標所在的詞 */
+export function wordAt($p: ResolvedPos): [number, number] {
+  const at = $p.parentOffset;
+  const parts = [...new Intl.Segmenter("zh-Hant", { granularity: "word" }).segment($p.parent.textBetween(0, $p.parent.content.size, undefined, "\ufffc"))];
+  const hit = parts.find((w) => at >= w.index && at < w.index + w.segment.length) ?? parts[parts.length - 1];
+  return hit ? [$p.start() + hit.index, $p.start() + hit.index + hit.segment.length] : [$p.pos, $p.pos];
+}
+
 const toggle = (f: WordFile, k: "b" | "i" | "u"): Command => (s, d, v) => setRun(f, { [k]: !textState(s, f)[k] })(s, d, v);
 
 export function plugins(f: WordFile, exit: () => void): Plugin[] {
@@ -399,6 +449,8 @@ export function plugins(f: WordFile, exit: () => void): Plugin[] {
       "Shift-Tab": chainCommands(goToNextCell(-1), shiftLevel(f, -1), () => true),
       Backspace: chainCommands(leaveList(f), deleteSelection, trackedJoin(-1), keepBreak, joinBackward, selectNodeBackward),
       Delete: chainCommands(deleteSelection, trackedJoin(1), joinForward, selectNodeForward),
+      ArrowDown: rowKey(1),
+      ArrowUp: rowKey(-1),
       "Mod-s": () => true,
       Escape: () => (exit(), true),
     }),
