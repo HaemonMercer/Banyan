@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { attr, child, els, parseBit } from "../xml";
+import { attr, child, els, parseBit, textOf, xmlText } from "../xml";
 import { Zip } from "../zip";
 import { addShape, blankSlides, boxOf, editShape, fillText, placeholder, setBox, shapesOf, SlideFile, titleOnly, type Deck, type Layout, type Slide } from "./file";
-import { changeFrame, changeTop, copyPlan, emptyPic, filled, follow, frame, frameKind, frameText, isNum, lookers, named, numbered, numOn, sameLooks, setNumbers, settle } from "./plan";
+import { changeFrame, changeTop, copyPlan, emptyPic, filled, follow, frame, frameKind, frameText, isNum, lookers, named, numbered, numOn, relayout, restore, sameLooks, setNumbers, settle } from "./plan";
 import { setBg } from "./paint";
 import { background, ctxOf } from "./style";
 
@@ -130,6 +130,68 @@ describe("編輯版面", () => {
     expect(JSON.stringify(num)).toContain('"kids":["2"]');
     expect(nums({ slides: [numbered(g.blank(list[2]), g.layouts.get(list[2])!.root, true)] })).toEqual([1]);
     expect(nums(step(d, part, false))).toEqual([0, 0]);
+  });
+
+  it("換版面：照種類和順序放，放不下的留在原地，空的框拿掉、補上新的", async () => {
+    const f = await open();
+    const L = [...f.layouts.values()];
+    const at = (i: number, texts: string[]) => texts.reduce((s, t, n) => (t ? typed(s, shapesOf(s.root)[n].id, t) : s), f.blank(L[i].part));
+    const read = (s: Slide) => shapesOf(s.root).map(({ e }) => textOf(child(e, "p:txBody")!));
+    const box = (s: Slide, n: number) => boxOf(shapesOf(s.root)[n].e, f.layoutOf(s));
+    // 標題＋副標題 → 標題＋內容：位置跟著新版面
+    const a = relayout(at(0, ["題", "副"]), L[0], L[1]);
+    expect(read(a)).toEqual(["題", "副"]);
+    expect([box(a, 0).y, box(a, 1).y].map(Math.round)).toEqual([38, 192]);
+    // 兩個內容 → 一個：左邊空的就放右邊那個；都有的話第二個留在原地
+    expect(read(relayout(at(2, ["題", "", "右"]), L[2], L[1]))).toEqual(["題", "右"]);
+    const two = at(2, ["題", "左", "右"]);
+    const b = relayout(two, L[2], L[1]);
+    expect(read(b)).toEqual(["題", "左", "右"]);
+    expect(box(b, 2)).toMatchObject(box(two, 2));
+    expect(restore(b, [shapesOf(b.root)[2].id], f.layoutOf(b))).toBeNull();
+    // 再換回來，兩個都有自己的框
+    const c = relayout(b, f.layoutOf(b), L[2]);
+    expect([read(c), box(c, 1), box(c, 2)]).toEqual([["題", "左", "右"], box(two, 1), box(two, 2)]);
+    // 空白：有字的留著，沒字的拿掉
+    const d = relayout(at(1, ["題", ""]), L[1], L[4]);
+    expect([read(d), Math.round(box(d, 0).y)]).toEqual([["題"], 38]);
+    expect(shapesOf(relayout(d, L[4], L[2]).root)).toHaveLength(3);
+    // 兩個內容 → 只有標題 → 標題及內容：留在原地的有框了，就填滿它
+    const e = relayout(relayout(two, L[2], L[3]), L[3], L[1]);
+    expect([box(e, 1), box(e, 2)]).toEqual([box(a, 1), box(two, 2)]);
+    const g = await SlideFile.open(await f.save({ slides: [a, b, c, d].map(f.copy) }));
+    expect(g.deck.slides.map((s) => g.layoutOf(s)!.name)).toEqual(["標題及內容", "標題及內容", "兩個內容", "空白"]);
+  });
+
+  it("換版面：自己移動過的不動；圖片換到新的圖片框會重新裁", async () => {
+    const f = await open();
+    const L = [...f.layouts.values()];
+    const pic = (w: number): Layout => ({ ...L[3], part: `p${w}`, root: addShape(L[3].root, frame("pic", { x: 600, y: 200, w, h: 300 }, L[3].root)).root });
+    let s: Slide = { ...f.blank(L[1].part) };
+    s = { ...s, root: editShape(s.root, shapesOf(s.root)[0].id, (e) => setBox(e, { x: 5, y: 6, w: 70, h: 80 })) };
+    const n = relayout(s, L[1], pic(300));
+    expect(boxOf(shapesOf(n.root)[0].e, pic(300))).toMatchObject({ x: 5, y: 6, w: 70, h: 80 });
+    const id = shapesOf(n.root)[1].id;
+    const put = { ...n, root: editShape(n.root, id, (e) => filled(e, "rId9", { w: 600, h: 300 }, boxOf(e, pic(300)))) };
+    const crop = (x: Slide) => attr(child(child(shapesOf(x.root)[1].e, "p:blipFill"), "a:srcRect"), "l");
+    expect([crop(put), crop(relayout(put, pic(300), pic(600)))]).toEqual(["25000", undefined]);
+  });
+
+  it("換回版面的樣子：位置、字級、顏色、整段粗體拿掉，部分的粗體留著", async () => {
+    const f = await open();
+    const l = [...f.layouts.values()][1];
+    const s0 = f.blank(l.part);
+    const [t, b] = shapesOf(s0.root).map((x) => x.id);
+    expect(restore(s0, [t, b], l)).toBeNull();
+    let s: Slide = { ...s0, root: editShape(s0.root, t, (e) => setBox(fillText(e, [parseBit('<a:p><a:pPr algn="r"/><a:r><a:rPr sz="1000" b="1"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:rPr><a:t>題</a:t></a:r></a:p>')]), { x: 1, y: 2, w: 3, h: 4 })) };
+    s = { ...s, root: editShape(s.root, b, (e) => fillText(e, [parseBit('<a:p><a:pPr lvl="1" marL="0"/><a:r><a:rPr b="1" sz="900"/><a:t>重</a:t></a:r><a:r><a:rPr sz="900"/><a:t>點</a:t></a:r></a:p>')])) };
+    const r = restore(s, [t, b], l)!;
+    const [x, y] = shapesOf(r.root).map(({ e }) => xmlText(e));
+    expect(boxOf(shapesOf(r.root)[0].e, l)).toMatchObject(boxOf(shapesOf(s0.root)[0].e, l));
+    expect(x).not.toMatch(/sz="1000"|b="1"|FF0000|algn/);
+    expect(y).toMatch(/<a:pPr lvl="1"\/><a:r><a:rPr b="1"\/>/);
+    expect(y).not.toMatch(/sz="900"|marL/);
+    expect(restore(r, [t, b], l)).toBeNull();
   });
 
   it("刪掉框：空的一起拿掉，有內容的留在原地；新的框投影片也有", async () => {

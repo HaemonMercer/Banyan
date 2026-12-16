@@ -19,11 +19,11 @@ import { attr, child, el, els, parseBit as parse, path as down, setChild, textOf
 import { align, angleAt, bounds, canGroup, distribute, editAt, group, localPoint, movable, nudge, parentOf, place as placeAt, placed, pulled, removeAt, scaled, touched, ungroup, union, type Align } from "./arrange";
 import "./arrange.css";
 import { copyShapes, hasClip, prepare, takeOf } from "./clip";
-import { addRelTo, addShape, boxOf, editShape, figure, isHidden, moveLayer, picture, placeholder, setBox, setHidden, shapeAt, shapesOf, textBox, titleOnly, type Box, type Deck, type Plan, type Slide, type SlideFile } from "./file";
+import { addRelTo, addShape, boxOf, editShape, figure, isHidden, moveLayer, picture, placeholder, setBox, setHidden, shapeAt, shapesOf, textBox, titleOnly, type Box, type Deck, type Layout, type Plan, type Slide, type SlideFile } from "./file";
 import { addPictureTo, toSlide } from "./cards";
 import { endsOf, inside, isLine, line as lineShape, lineAt, setEnds, sizeAt, sizeOf, squared, table, type Pt, type Rect, type Tool } from "./insert";
 import InsertBar, { PLAN_TOOLS, TOOLS, type MenuKind } from "./InsertBar";
-import { anchored, changeFrame, changeTop, copyPlan, emptyPic, filled, follow, frame, frameKind, frameText, freshPlan, hasTitle, isNum, lookers, named, numbered, numOn, planNumbered, prompted, sameLooks, setNumbers, setShared, settle, sharedOn, usedBy } from "./plan";
+import { anchored, changeFrame, changeTop, copyPlan, emptyPic, filled, follow, frame, frameKind, frameText, freshPlan, hasTitle, isNum, lookers, named, numbered, numOn, planNumbered, prompted, relayout, restore, sameLooks, setNumbers, setShared, settle, sharedOn, usedBy } from "./plan";
 import PlanList from "./PlanList";
 import { countOf, insertLine, nextCell, removeLine, sizeLine, tableOf, type Axis } from "./table";
 import TableMarks, { type Line } from "./TableMarks";
@@ -426,10 +426,10 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     put(setNumbers(file, deckRef.current, pickRef.current, on));
     setSel([]);
   };
-  /** 換成這個版面時，頁碼照它的開關 */
-  const follows = (s: Slide, part: string) => {
-    const l = file.layouts.get(part);
-    return l && child(l.root, "p:hf") ? numbered(s, l.root, numOn(l.root)).root : s.root;
+  /** 換成這個版面，頁碼照它的開關 */
+  const switched = (s: Slide, l: Layout) => {
+    const next = relayout(s, file.layoutOf(s), l);
+    return child(l.root, "p:hf") ? numbered(next, l.root, numOn(l.root)) : next;
   };
   const usersOf = (part: string) => deckRef.current.slides.filter((s) => (file.masterAt(part) ? file.layoutOf(s)?.master.part : file.layoutOf(s)?.part) === part);
   const move = (dx: number, dy: number, merge = false) => {
@@ -914,6 +914,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
           ];
     const l = file.layoutOf(now());
     const n = target.shapes.length;
+    const restored = plan ? null : restore(now(), sel, l);
     const alignTo = (how: Align) => () => arrange((r) => align(r, sel, how, page, l));
     const shapeItems = (): CtxItem[] => [
       { label: "對齊", icon: "alignLeft", sep: !!cellItems.length, sub: ALIGNS.map((a, i) => ({ label: a.label.replace("對齊", ""), icon: a.icon, sep: i === 3, onSelect: alignTo(a.how) })) },
@@ -923,6 +924,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
       ...(n > 1 ? [{ label: "群組", icon: GROUP, shortcut: "⌘G", disabled: !canGroup(now().root, sel), onSelect: groupUp }] : []),
       ...(sel.some(isGroup) ? [{ label: "取消群組", icon: GROUP, shortcut: "⇧⌘G", onSelect: groupOff }] : []),
       ...(n === 1 ? [{ label: "上移一層", icon: "insU" as const, onSelect: () => layer(1) }, { label: "下移一層", icon: "insD" as const, onSelect: () => layer(-1) }] : []),
+      ...(restored ? [{ label: "換回版面的樣子", icon: "undo" as const, sep: true, onSelect: () => edit(restored) }] : []),
       { label: "再製", icon: "copy", shortcut: "⌘D", sep: true, onSelect: () => void paste(true) },
       { label: cellItems.length ? "刪除表格" : "刪除", icon: "trash", shortcut: "⌫", danger: true, onSelect: removeShapes },
     ];
@@ -1202,7 +1204,8 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
         now: l,
         pick: (part) => {
           const s = now();
-          if (part !== file.layoutOf(s)?.part) edit({ ...s, rels: s.rels.map((r) => (r.type === "slideLayout" ? { ...r, target: part } : r)), root: follows(s, part) });
+          const to = file.layouts.get(part);
+          if (to && part !== file.layoutOf(s)?.part) edit(switched(s, to));
         },
         edit: (add) => {
           if (!l) return;

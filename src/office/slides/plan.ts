@@ -312,6 +312,115 @@ export function follow(slides: Slide[], old: Layout, next: Layout): Slide[] {
   });
 }
 
+// ---------- 換版面、換回版面的樣子 ----------
+
+/** 版面上的哪一個框管這一個；好幾個搶同一個框時，編號一樣的才算 */
+function homeOf(root: El, e: El, l: Layout): El | undefined {
+  const from = parents(e, l)[0];
+  if (!from || !shapesOf(l.root).some((x) => x.e === from)) return undefined;
+  const same = (x: El) => attr(placeholder(x), "idx") === attr(placeholder(from), "idx");
+  return same(e) || !shapesOf(root).some((x) => x.e !== e && placeholder(x.e) && parents(x.e, l)[0] === from) ? from : undefined;
+}
+
+/** 留在原地時抄下來的位置和樣子拿掉；字自己的樣子留著 */
+function loose(e: El): El {
+  const pr = child(e, "p:spPr");
+  const tx = child(e, "p:txBody");
+  const out = pr && e.name !== "p:graphicFrame" ? setChild(e, "p:spPr", setChild(pr, "a:xfrm", null)) : e;
+  if (!tx) return out;
+  const body = child(tx, "a:bodyPr") ?? el("a:bodyPr");
+  return setChild(out, "p:txBody", setChild(setChild(tx, "a:bodyPr", { ...withKids(body, body.kids), attrs: {} }, TX), "a:lstStyle", el("a:lstStyle"), TX));
+}
+
+/**
+ * 換成另一個版面：標題對標題、內文對內文、圖片對圖片照順序放。
+ * 放不下的留在原地，空的框拿掉，新版面多的框加上空的。自己移動過、改過樣子的保持原樣；
+ * 之前放不下而留在原地的，這次有框就跟著框的位置。
+ */
+export function relayout(s: Slide, old: Layout | undefined, next: Layout): Slide {
+  const kindOf = (e: El) => frameKind(e) ?? typeOf(e);
+  const to = [...framesOf(next.root).values()];
+  const from = shapesOf(s.root)
+    .filter(({ e }) => placeholder(e) && !SMALL.includes(typeOf(e)))
+    .map(({ id, e }) => {
+      const up = old && homeOf(s.root, e, old);
+      return { id, e, up, lost: !!old && !up, kind: kindOf(up ?? e), empty: isEmpty(e) };
+    });
+  const pairs = new Map<string, El>();
+  const left = new Set(to);
+  for (const kind of new Set(from.map((x) => x.kind))) {
+    const spots = to.filter((x) => kindOf(x) === kind);
+    const mine = from.filter((x) => x.kind === kind);
+    // 框不夠時，有內容的先放
+    const line = mine.length > spots.length ? [...mine.filter((x) => !x.empty), ...mine.filter((x) => x.empty)] : mine;
+    spots.forEach((spot, i) => line[i] && (pairs.set(line[i].id, spot), left.delete(spot)));
+  }
+  const taken = new Set([...shapesOf(next.root), ...shapesOf(s.root)].map(({ e }) => Number(attr(placeholder(e), "idx") ?? 0)));
+  let root = s.root;
+  const gone: string[] = [];
+  for (const { id, e, up, lost, empty } of from) {
+    const spot = pairs.get(id);
+    if (spot) {
+      let x = withPh(lost ? loose(e) : e, withAttrs(el("p:ph", placeholder(spot)!.attrs), { hasCustomPrompt: null }));
+      if (x.name === "p:pic" && !xfrmOf(x)) x = recrop(x, boxOf(e, old), boxOf(x, next));
+      root = editShape(root, id, () => x);
+    } else if (empty) gone.push(id);
+    else {
+      // 換一個沒用過的編號，才不會跟到新版面上不相干的框
+      let idx = 13;
+      while (taken.has(idx)) idx++;
+      taken.add(idx);
+      const x = up && old ? pinned(e, up, old) : e;
+      root = editShape(root, id, () => withPh(x, withAttrs(placeholder(x)!, { ...(up && { type: attr(placeholder(up), "type") ?? null }), idx: frameKind(up ?? x) === "title" ? null : idx })));
+    }
+  }
+  if (gone.length) root = withTree(root, (t) => withKids(t, t.kids.filter((_, i) => !gone.includes(String(i)))));
+  for (const e of left) root = addShape(root, (id) => emptyFrame(e, id)).root;
+  return { ...s, root, rels: s.rels.map((r) => (r.type === "slideLayout" ? { ...r, target: next.part } : r)) };
+}
+
+const LOOKS = ["a:ln", "a:noFill", "a:solidFill", "a:gradFill", "a:blipFill", "a:pattFill", "a:grpFill", "a:effectLst", "a:effectDag", "a:latin", "a:ea", "a:cs", "a:sym"];
+/** 拿掉自己的位置、大小和字的樣子。只有一部分字有的粗體、斜體、底線是強調，留著 */
+function plain(e: El, l: Layout): El {
+  if (e.name === "p:pic") {
+    if (!xfrmOf(e)) return e;
+    const x = setChild(e, "p:spPr", el("p:spPr"));
+    return recrop(x, boxOf(e, l), boxOf(x, l));
+  }
+  const tx = child(e, "p:txBody");
+  let out = setChild(e, "p:spPr", el("p:spPr"));
+  if (!tx) return out;
+  const runs = els(tx, "a:p").flatMap((p) => els(p).filter((k) => ["a:r", "a:fld"].includes(k.name)));
+  const whole = ["b", "i", "u"].filter((k) => runs.every((r) => attr(child(r, "a:rPr"), k) !== undefined));
+  const bare = (r: El) => withKids(withAttrs(r, Object.fromEntries(["sz", ...whole].map((k) => [k, null]))), r.kids.filter((k) => typeof k === "string" || !LOOKS.includes(k.name)));
+  const ps = els(tx).map((p) => {
+    if (p.name === "a:bodyPr") return { ...withKids(p, p.kids), attrs: {} };
+    if (p.name === "a:lstStyle") return el("a:lstStyle");
+    if (p.name !== "a:p") return p;
+    return withKids(p, p.kids.flatMap((k): El["kids"] => {
+      if (typeof k === "string") return [k];
+      if (k.name === "a:pPr") return attr(k, "lvl") ? [el("a:pPr", { lvl: attr(k, "lvl") })] : [];
+      if (k.name === "a:endParaRPr") return [bare(k)];
+      const rp = child(k, "a:rPr");
+      return [rp ? setChild(k, "a:rPr", bare(rp)) : k];
+    }));
+  });
+  out = setChild(out, "p:txBody", withKids(tx, ps));
+  return out;
+}
+/** 「換回版面的樣子」；沒有東西要換就是 null。表格、放在內文框裡的圖片不處理 */
+export function restore(s: Slide, ids: string[], l: Layout | undefined): Slide | null {
+  if (!l) return null;
+  let root = s.root;
+  for (const id of ids) {
+    const e = id.includes(".") ? undefined : shapeAt(s.root, id);
+    if (!e || !placeholder(e) || !(e.name === "p:sp" || (e.name === "p:pic" && frameKind(e) === "pic")) || !homeOf(s.root, e, l)) continue;
+    const x = plain(e, l);
+    if (xmlText(x) !== xmlText(e)) root = editShape(root, id, () => x);
+  }
+  return root === s.root ? null : { ...s, root };
+}
+
 // ---------- 清單 ----------
 
 export const usedBy = (slides: Slide[]): Map<string, number> => {
