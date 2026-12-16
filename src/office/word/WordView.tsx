@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { closeHistory, redo, undo } from "@tiptap/pm/history";
 import { EditorState, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { EditorView } from "@tiptap/pm/view";
+import { keepBlocks } from "../../editor/keepBlocks";
 import { countWords } from "../../store/docs";
 import { useApp, useSnapshot, type DocPageAt } from "../../ui/app-state";
 import { Outline, type Heading } from "../../ui/DocFocus";
@@ -190,7 +191,7 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
       editable: () => live.current.editing,
       attributes: { class: "wd-body", spellcheck: "false" },
       dispatchTransaction: (raw) => {
-        const tr = track(v.state, raw, meRef.current);
+        const tr = track(v.state, keepBlocks(v.state, raw), meRef.current);
         v.updateState(v.state.apply(tr));
         if (tr.docChanged) {
           changed.current = true;
