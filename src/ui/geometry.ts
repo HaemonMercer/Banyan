@@ -51,6 +51,15 @@ export function fitCamera(r: Rect, w: number, h: number, pad = 60): Camera {
   return { z, x: w / 2 - (r.x + r.w / 2) * z, y: h / 2 - (r.y + r.h / 2) * z };
 }
 
+/** 兩個鏡頭之間的一格（t 從 0 到 1）：畫面中央走直線，縮放等比例變化 */
+export function glide(a: Camera, b: Camera, t: number, w: number, h: number): Camera {
+  const mid = { x: w / 2, y: h / 2 };
+  const pa = toWorld(a, mid);
+  const pb = toWorld(b, mid);
+  const z = a.z * (b.z / a.z) ** t;
+  return { z, x: mid.x - (pa.x + (pb.x - pa.x) * t) * z, y: mid.y - (pa.y + (pb.y - pa.y) * t) * z };
+}
+
 /** 從 rect 中心往 toward 的方向，和邊框的交點 */
 function borderPoint(r: Rect, toward: Point, gap: number): { p: Point; side: Side } {
   const c = center(r);

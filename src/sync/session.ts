@@ -6,6 +6,7 @@ import { createBoard, migrateBoardTree, migrateCardTitles, migrateRichText } fro
 import { isDemo } from "../demo/mode";
 import { seedStore } from "../demo/seed";
 import { Store } from "../store/doc";
+import { History, openBackend } from "../store/history";
 import { addLocal, ApiError, DEFAULT_LOCAL, hasCopy, refresh, SCHEMA, servers, setHasCopy, setUnsynced, tokenOf, type LocalWs, type RemoteWs, type Ws } from "./server";
 
 export type SyncStatus = "synced" | "syncing" | "offline" | "auth";
@@ -253,6 +254,9 @@ export async function openWorkspace(ws: Ws): Promise<Opened> {
     sync = new Sync(ws, store);
     if (noCopy || !hasCopy(ws.db)) ready = sync.firstSync();
   }
+  // 本地歷史：第一次同步完成才開始記；存不了就不記，不影響編輯
+  let closed = false;
+  if (!noCopy) void ready.then(() => !closed && new History(store, openBackend(`${ws.db}:history`)));
   return {
     ws,
     store,
@@ -261,7 +265,10 @@ export async function openWorkspace(ws: Ws): Promise<Opened> {
     ready,
     seeded,
     close: async () => {
+      closed = true;
       sync?.close();
+      // 連不上時第一次同步不會完成，不能一直等
+      await store.history?.close();
       await persistence.destroy().catch(() => {});
     },
   };

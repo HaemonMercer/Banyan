@@ -15,9 +15,10 @@ import { PageMenus } from "./FloatingBar";
 import { Icon } from "./Icon";
 import { MoreMenu, Tip } from "./Menu";
 import { FindBar } from "./FindBar";
+import { TemplateMenu, TemplateName } from "./Templates";
 
 /** 大綱的一列：標題 1、2、3 */
-interface Heading {
+export interface Heading {
   level: number;
   text: string;
   /** 標題在編輯器裡的位置 */
@@ -72,10 +73,13 @@ const gapEl = () => {
   return el;
 };
 
-export function DocFocus({ focus, backLabel, onPage }: { focus: DocFocusAt; backLabel: string; onPage(at: { ch: number; page: number }): void }) {
+/** onClose 有給就是在編輯文件模板（spec「模板」），docId 是模板的 id */
+export function DocFocus({ focus, backLabel, onPage, onClose }: { focus: DocFocusAt; backLabel: string; onPage?(at: { ch: number; page: number }): void; onClose?(): void }) {
   const app = useApp();
-  const { store, closeDocFocus } = app;
-  const doc = useSnapshot(store).docs[focus.docId];
+  const { store } = app;
+  const closeDocFocus = onClose ?? app.closeDocFocus;
+  const snap = useSnapshot(store);
+  const doc = onClose ? snap.templates[focus.docId] : snap.docs[focus.docId];
   const body = docBody(store, focus.docId);
   const page = doc?.page;
   const box = page && pageBox(page);
@@ -109,6 +113,8 @@ export function DocFocus({ focus, backLabel, onPage }: { focus: DocFocusAt; back
     const editable = (t: HTMLElement) => t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable;
     const onKey = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
+      // 對話框開著：交給它
+      if (document.querySelector(".dialog-mask")) return;
       // ⌘F 尋找、⌘⌥F 尋找與取代：選了字就放進尋找框
       if (mod && !e.shiftKey && e.code === "KeyF") {
         e.preventDefault();
@@ -271,7 +277,7 @@ export function DocFocus({ focus, backLabel, onPage }: { focus: DocFocusAt; back
     let ch = 0;
     const per = perChapter.current;
     while (ch < per.length - 1 && n >= per[ch]) n -= per[ch++];
-    onPage({ ch, page: n });
+    onPage?.({ ch, page: n });
     findHere();
   };
 
@@ -320,9 +326,10 @@ export function DocFocus({ focus, backLabel, onPage }: { focus: DocFocusAt; back
         <Tip label="返回" shortcut="Esc">
           <button className="focus-back" onClick={closeDocFocus}>
             <Icon name="chevL" size={16} />
-            <span>返回 {backLabel}</span>
+            <span>{onClose ? "返回" : `返回 ${backLabel}`}</span>
           </button>
         </Tip>
+        {onClose && <TemplateName id={focus.docId} />}
         <Tip label={outline ? "收起大綱" : "大綱"} shortcut="⌘⇧O">
           <button className={`doc-outline-btn${outline ? " on" : ""}`} aria-label="大綱" aria-pressed={outline} onClick={toggleOutline}>
             <Icon name="list" size={18} />
@@ -330,10 +337,20 @@ export function DocFocus({ focus, backLabel, onPage }: { focus: DocFocusAt; back
         </Tip>
         <span className="grow" />
         <span className="doc-focus-words">{words.toLocaleString()} 字</span>
-        {!store.readOnly && (
+        {onClose ? (
+          <TemplateMenu id={focus.docId} after={onClose} />
+        ) : (
           <MoreMenu
             title="文件選項"
-            items={[{ label: "移除文件", icon: "trash", danger: true, onSelect: () => app.canvas.current?.removeItems([focus.itemId]) }]}
+            items={[
+              { label: "歷史", icon: "clock", onSelect: () => app.openHistory("doc", focus.docId) },
+              ...(store.readOnly
+                ? []
+                : [
+                    { label: "存成模板", icon: "template" as const, onSelect: () => app.saveTemplate("doc", focus.docId) },
+                    { label: "移除文件", icon: "trash" as const, danger: true, sep: true, onSelect: () => app.canvas.current?.removeItems([focus.itemId]) },
+                  ]),
+            ]}
           />
         )}
       </div>
@@ -377,7 +394,7 @@ export function DocFocus({ focus, backLabel, onPage }: { focus: DocFocusAt; back
 }
 
 /** 大綱面板（設計圖 61）：章粗體，子章節縮一格，標題 3 再縮一格；右邊是頁碼 */
-function Outline({ heads, here, shut, setShut, onJump }: { heads: Heading[]; here: number; shut: Set<string>; setShut(s: Set<string>): void; onJump(h: Heading): void }) {
+export function Outline({ heads, here, shut, setShut, onJump }: { heads: Heading[]; here: number; shut: Set<string>; setShut(s: Set<string>): void; onJump(h: Heading): void }) {
   const ref = useRef<HTMLDivElement>(null);
   // 現在的位置跑出大綱的畫面時，捲過去
   useEffect(() => {

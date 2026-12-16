@@ -1,0 +1,733 @@
+// 白板上的 Word（設計圖 93、93b）：固定大小的紙，一章一列。看和編輯是同一個編輯器，沒有在編輯時是唯讀。
+// 分頁和「文件」一樣用 CSS 多欄：一列是一個固定高度的多欄容器，一欄就是一頁。
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { closeHistory, redo, undo } from "@tiptap/pm/history";
+import { EditorState, TextSelection, type Transaction } from "@tiptap/pm/state";
+import { EditorView } from "@tiptap/pm/view";
+import { countWords } from "../../store/docs";
+import { useApp, useSnapshot, type DocPageAt } from "../../ui/app-state";
+import { Outline, type Heading } from "../../ui/DocFocus";
+import { Icon } from "../../ui/Icon";
+import { servers } from "../../sync/server";
+import { useSyncApi } from "../../sync/ctx";
+import { offer, openSide, setActive, useSide, type Things } from "../ui";
+import { asPicture, mediaPicture, pickImage, type Doc } from "../use";
+import { pictureParagraph, toWord } from "./cards";
+import { changePlugin, changesOf, track } from "./changes";
+import { talkKey, talkPlugin, type Range } from "./comments";
+import { insertTable, pageBreak, plugins, setList, setPara, setRun, textState } from "./editor";
+import { plain, type WordFile } from "./file";
+import { dropSpot, Grip } from "./Grip";
+import { changePaper, paperNow, sameSection } from "./paper";
+import { Talk } from "./Talk";
+import { fitGaps, gapPlugin, mapFlows, Mirror, placeGaps, type Flow } from "./pages";
+import { bodyH, bodyW, PAGE_GAP, pageOfSection, type PageSetup } from "./schema";
+import type { RunChange } from "./styles";
+
+/** 兩列之間的距離 */
+const ROW_GAP = 72;
+
+interface Row {
+  page: PageSetup;
+  pages: number;
+  top: number;
+  name: string;
+}
+
+/** 全螢幕：紙往下排，左邊是大綱（設計圖 93f） */
+export interface WordFull {
+  at?: DocPageAt;
+  outline: boolean;
+  onWords(n: number): void;
+  onPage(at: { ch: number; page: number }): void;
+}
+
+interface Props {
+  itemId: string;
+  doc: Doc<WordFile>;
+  file: WordFile;
+  editing: boolean;
+  /** 雙擊的位置 */
+  at: { x: number; y: number } | null;
+  onExit(): void;
+  onEdit(): void;
+  onSize(w: number, h: number): void;
+  /** 可以改（不是唯讀、沒有別人在改）：東西可以拖進來 */
+  free: boolean;
+  full?: WordFull;
+}
+
+export default function WordView({ itemId, doc, file, editing, at, onExit, onEdit, onSize, free, full }: Props) {
+  const { store, canvas, toast, selection } = useApp();
+  const snap = useSnapshot(store);
+  const snapRef = useRef(snap);
+  snapRef.current = snap;
+  const host = useRef<HTMLDivElement>(null);
+  const view = useRef<EditorView | null>(null);
+  const [rows, setRows] = useState<Row[]>([]);
+  /** 游標在第幾列的第幾頁 */
+  const [cursor, setCursor] = useState("");
+  const cursorRef = useRef(cursor);
+  cursorRef.current = cursor;
+  const [slash, setSlash] = useState<{ x: number; y: number; q: string; from: number } | null>(null);
+  const isFull = !!full;
+  /** 白板上選了整份，沒有在打字 */
+  const picked = !isFull && !editing && free && selection.size === 1 && selection.has(itemId);
+  // 右欄的註解與修訂
+  const side = useSide();
+  const talking = side.id === itemId;
+  const [, setTick] = useState(0);
+  const ws = useSyncApi()?.ws;
+  const me = (ws?.kind === "remote" && servers().find((s) => s.url === ws.server)?.user.name) || "我";
+  const meRef = useRef(me);
+  meRef.current = me;
+  /** 全螢幕現在看到第幾列 */
+  const seen = useRef(0);
+  const live = useRef({ editing, onExit, doc, full, picked, talking });
+  live.current = { editing, onExit, doc, full, picked, talking };
+  const scroller = useRef<HTMLDivElement>(null);
+  const flows = useRef<Flow[]>([]);
+  /** 內容改了：重新分頁 */
+  const reflow = useRef<() => void>(() => {});
+  const zoom = useRef(1);
+  const [ready, setReady] = useState(false);
+  const changed = useRef(false);
+
+  const addImage = useCallback(
+    async (blob: Blob | null) => {
+      const v = view.current;
+      const p = blob && (await asPicture(blob));
+      if (!v || !blob) return;
+      if (!p) return toast("這張圖片打不開", undefined, { icon: "error" });
+      const page = pageOfSection(v.state.selection.$from.node(1));
+      const s = Math.min(1, bodyW(page) / p.w, bodyH(page) / p.h);
+      const node = await file.image(p.blob, Math.round(p.w * s), Math.round(p.h * s));
+      if (v.isDestroyed) return;
+      v.dispatch(v.state.tr.replaceSelectionWith(node, false).scrollIntoView());
+      v.focus();
+    },
+    [file, toast],
+  );
+
+  /** 不是打字的修改：自己一步復原；沒有在編輯時馬上存起來 */
+  const doIt = useCallback(
+    (tr: Transaction) => {
+      const v = view.current;
+      if (!v) return;
+      v.dispatch(closeHistory(tr));
+      if (live.current.editing) return;
+      changed.current = false;
+      const last = v.state.doc;
+      live.current.doc.commit(() => file.save(last));
+    },
+    [file],
+  );
+
+  /** 告訴 Floating Bar 現在的格式 */
+  const report = useCallback(() => {
+    const v = view.current;
+    if (!v || !(live.current.editing || live.current.picked)) return;
+    const s = textState(v.state, file);
+    const { doc } = v.state;
+    // 全螢幕改正在看的那一節；白板上選了整份就全部改
+    const [a, z] = live.current.full ? sameSection(doc, Math.min(seen.current, doc.childCount - 1)) : [0, doc.childCount - 1];
+    const which = Array.from({ length: z - a + 1 }, (_, k) => a + k);
+    const run = (c: Parameters<typeof setPara>[1] | null, r: RunChange | null, list?: "bullet" | "number" | null) => {
+      if (r) setRun(file, r)(v.state, v.dispatch, v);
+      if (c) setPara(file, c)(v.state, v.dispatch, v);
+      if (list !== undefined) setList(file, list)(v.state, v.dispatch, v);
+      v.focus();
+    };
+    setActive({
+      kind: "word",
+      itemId,
+      typing: live.current.editing && (!live.current.full || document.activeElement === v.dom),
+      paper: paperNow(which.map((i) => pageOfSection(doc.child(i)))),
+      setPaper: (c) => {
+        const tr = v.state.tr;
+        v.state.doc.forEach((n, pos, i) => void (i >= a && i <= z && tr.setNodeAttribute(pos, "page", JSON.stringify(changePaper(pageOfSection(n), c)))));
+        doIt(tr);
+      },
+      text: s,
+      style: s.style,
+      line: s.line,
+      styles: file.look.styles.choices(),
+      set: ({ style, line, align, list, b, i, u, size, font, color }) => {
+        const r: RunChange = {};
+        for (const [k, x] of Object.entries({ b, i, u, size, font, color })) if (x !== undefined) (r as Record<string, unknown>)[k] = x;
+        const p = { ...(style !== undefined && { style }), ...(line !== undefined && { line }), ...(align !== undefined && { align: align === "justify" ? "both" : align }) };
+        run(Object.keys(p).length ? p : null, Object.keys(r).length ? r : null, list);
+      },
+      insert: (what) => {
+        if (what === "table") insertTable(file)(v.state, v.dispatch);
+        else if (what === "break") pageBreak(file)(v.state, v.dispatch, v);
+        else void pickImage().then(addImage);
+        if (what !== "image") v.focus();
+      },
+    });
+  }, [file, itemId, addImage, doIt]);
+
+  useLayoutEffect(() => {
+    const root = host.current!;
+    const v = new EditorView(root, {
+      state: EditorState.create({ doc: file.doc, plugins: [...plugins(file, () => live.current.onExit()), talkPlugin(), changePlugin(() => meRef.current), ...(isFull ? [gapPlugin()] : [])] }),
+      editable: () => live.current.editing,
+      attributes: { class: "wd-body", spellcheck: "false" },
+      dispatchTransaction: (raw) => {
+        const tr = track(v.state, raw, meRef.current);
+        v.updateState(v.state.apply(tr));
+        if (tr.docChanged) {
+          changed.current = true;
+          live.current.doc.touch(() => file.save(v.state.doc));
+          if (isFull) {
+            flows.current = mapFlows(flows.current, tr.mapping);
+            fitGaps(v, flows.current, zoom.current);
+            reflow.current();
+          }
+        }
+        report();
+        if (live.current.talking) setTick((n) => n + 1);
+        const { $from, empty } = v.state.selection;
+        const m = empty && /^\/([^\s/]*)$/.exec($from.parent.textContent);
+        if (m && $from.parentOffset === $from.parent.content.size && $from.depth === 2) {
+          const r = v.coordsAtPos($from.start());
+          const box = root.getBoundingClientRect();
+          const z = box.width / root.offsetWidth || 1;
+          setSlash({ x: (r.left - box.left) / z, y: (r.bottom - box.top) / z, q: m[1], from: $from.start() });
+        } else setSlash(null);
+      },
+      // 全螢幕：離開打字就換成紙張設定
+      handleDOMEvents: { focus: () => void setTimeout(report), blur: () => void setTimeout(report) },
+      // 游標跑到畫面外就移動白板
+      handleScrollToSelection: () => {
+        if (isFull) {
+          showCursor(v);
+          return true;
+        }
+        canvas.current?.reveal(v.coordsAtPos(v.state.selection.head));
+        return true;
+      },
+      handlePaste: (_, e) => {
+        const img = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith("image/"));
+        if (!img) return false;
+        void addImage(img);
+        return true;
+      },
+    });
+    view.current = v;
+    changed.current = false;
+    return () => {
+      // 換白板、關掉時還在編輯：先存起來
+      if (changed.current) {
+        const last = v.state.doc;
+        live.current.doc.commit(() => file.save(last));
+      }
+      v.destroy();
+      view.current = null;
+    };
+  }, [file, report, canvas, addImage, isFull]);
+
+  /** 游標跑到畫面外就捲過去 */
+  const showCursor = (v: EditorView) => {
+    const el = scroller.current;
+    if (!el) return;
+    const r = v.coordsAtPos(v.state.selection.head);
+    const b = el.getBoundingClientRect();
+    if (r.top < b.top + 20 || r.bottom > b.bottom - 100) el.scrollTo({ top: el.scrollTop + r.top - b.top - el.clientHeight / 3 });
+  };
+
+  // ---------- 全螢幕 ----------
+  const [heads, setHeads] = useState<Heading[]>([]);
+  const [here, setHere] = useState(-1);
+  const [shut, setShut] = useState<Set<string>>(() => new Set());
+  useLayoutEffect(() => {
+    if (!isFull) return;
+    const mirror = new Mirror(file);
+    let timer: ReturnType<typeof setTimeout>;
+    let alive = true;
+    const run = () => {
+      const v = view.current;
+      if (!v || !alive) return;
+      const doc = v.state.doc;
+      flows.current = mirror.measure(doc);
+      placeGaps(v, flows.current);
+      fitGaps(v, flows.current, zoom.current);
+      setRows((old) => {
+        const now = flows.current.map((f): Row => ({ page: f.page, pages: f.pages, top: f.top, name: "" }));
+        return JSON.stringify(old) === JSON.stringify(now) ? old : now;
+      });
+      // 大綱：檔案裡最大的標題當第一層
+      const found: { level: number; text: string; pos: number; page: number }[] = [];
+      let before = 0;
+      flows.current.forEach((f, i) => {
+        doc.child(i).forEach((n, o) => {
+          const level = n.type.name === "paragraph" ? file.look.styles.heading(n.attrs.ppr) : 0;
+          if (level) found.push({ level, text: plain(n).trim(), pos: f.start + o, page: before + 1 + f.cuts.filter((c) => c.pos <= f.start + o).reduce((a, c) => Math.max(a, c.page), 0) });
+        });
+        before += f.pages;
+      });
+      const min = Math.min(...found.map((h) => h.level));
+      const no = [0, 0, 0];
+      setHeads(
+        found.flatMap((h) => {
+          const level = h.level - min + 1;
+          if (level > 3) return [];
+          no[level - 1]++;
+          no.fill(0, level);
+          return [{ ...h, level, key: no.slice(0, level).join(".") }];
+        }),
+      );
+      live.current.full?.onWords(countWords(plain(doc)));
+      setReady(true);
+    };
+    reflow.current = () => {
+      clearTimeout(timer);
+      timer = setTimeout(run, 150);
+    };
+    run();
+    void document.fonts?.ready.then(() => reflow.current());
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+      reflow.current = () => {};
+      mirror.destroy();
+    };
+  }, [isFull, file]);
+
+  // 視窗窄的時候紙跟著縮小
+  const [scale, setScale] = useState(1);
+  zoom.current = scale;
+  const paperW = Math.max(0, ...rows.map((r) => r.page.w));
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el || !paperW) return;
+    const fit = () => setScale(Math.min(1, Math.max(0.2, (el.clientWidth - 48) / paperW)));
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [isFull, paperW]);
+
+  /** 第 ch 列第 page 頁的紙 */
+  const paperAt = (ch: number, page: number) => host.current?.parentElement?.querySelector<HTMLElement>(`.wd-paper[data-at="${ch}/${page}"]`);
+  // 打開時停在那一頁，游標放在雙擊的地方或那一頁的開頭
+  const opened = useRef(false);
+  useLayoutEffect(() => {
+    const v = view.current;
+    const el = scroller.current;
+    if (!ready || opened.current || !v || !el) return;
+    opened.current = true;
+    const to = full?.at;
+    const paper = to && paperAt(to.ch, to.page)?.getBoundingClientRect();
+    let pos = 2;
+    if (to && paper) {
+      const f = flows.current[to.ch];
+      pos = (f?.cuts.find((c) => c.page === to.page)?.pos ?? f?.start ?? 1) + 1;
+      el.scrollTo({ top: el.scrollTop + paper.top - el.getBoundingClientRect().top - 20 });
+      if (to.x !== undefined && to.y !== undefined) {
+        const r = paperAt(to.ch, to.page)!.getBoundingClientRect();
+        pos = v.posAtCoords({ left: r.left + to.x * zoom.current, top: r.top + to.y * zoom.current })?.pos ?? pos;
+      }
+    }
+    v.dispatch(v.state.tr.setSelection(TextSelection.near(v.state.doc.resolve(Math.min(pos, v.state.doc.content.size)))));
+    if (editing) v.focus();
+  }, [ready, rows]);
+
+  const onScroll = () => {
+    const el = scroller.current;
+    const v = view.current;
+    if (!el || !v) return;
+    const line = el.getBoundingClientRect().top + el.clientHeight / 3;
+    let at = { ch: 0, page: 0 };
+    for (const p of el.querySelectorAll<HTMLElement>(".wd-paper")) {
+      if (p.getBoundingClientRect().top > line) break;
+      const [ch, page] = p.dataset.at!.split("/").map(Number);
+      at = { ch, page };
+    }
+    full?.onPage(at);
+    if (seen.current !== at.ch) {
+      seen.current = at.ch;
+      report();
+    }
+    let n = -1;
+    heads.forEach((h, i) => {
+      const d = v.nodeDOM(h.pos);
+      if (d instanceof HTMLElement && d.getBoundingClientRect().top <= line) n = i;
+    });
+    setHere(n);
+  };
+  useEffect(() => void (isFull && onScroll()), [heads, rows]);
+  const jump = (h: Heading) => {
+    const v = view.current;
+    const el = scroller.current;
+    const d = v?.nodeDOM(h.pos);
+    if (!v || !el || !(d instanceof HTMLElement)) return;
+    el.scrollTo({ top: el.scrollTop + d.getBoundingClientRect().top - el.getBoundingClientRect().top - 40 });
+    v.dispatch(v.state.tr.setSelection(TextSelection.near(v.state.doc.resolve(h.pos + v.state.doc.nodeAt(h.pos)!.nodeSize - 1), -1)));
+    v.dom.focus({ preventScroll: true });
+  };
+
+  // ---------- 拖進來（設計圖 93e） ----------
+  useEffect(() => {
+    if (!free || isFull) return;
+    const env = {
+      picture: mediaPicture,
+      cardName: (id: string) => snapRef.current.cards[id]?.name || "未命名卡片",
+      mediaName: (id: string) => snapRef.current.media[id]?.name ?? "",
+    };
+    const put = async (at: unknown, t: Things) => {
+      const v = view.current;
+      if (!v) return;
+      let pos = at as number;
+      const before = v.state.doc;
+      const s = before.resolve(pos).node(1);
+      const page = pageOfSection(s);
+      const from = before.resolve(pos).start(1);
+      let above = 0;
+      s.forEach((n, o) => void (from + o < pos && n.type.name === "paragraph" && n.content.size && (above = file.look.styles.heading(n.attrs.ppr) || above)));
+      const empty = before.childCount === 1 && s.childCount === 1 && !s.firstChild!.content.size && s.firstChild!.type.name === "paragraph";
+      // 空白的檔案照卡片原本的標題；不然最高到標題 3（和「文件」一樣）
+      const level = empty ? 0 : Math.max(2, above);
+      const nodes = [];
+      for (const c of t.cards ?? []) nodes.push(...(await toWord(file, c.blocks(level), page, env)));
+      for (const id of t.images ?? []) {
+        const p = await mediaPicture(id);
+        if (p) nodes.push(await pictureParagraph(file, p, page));
+        else toast("這張圖片還沒下載到這台裝置", undefined, { icon: "error" });
+      }
+      // 等圖片時換了一份、內容改了：放棄
+      if (!nodes.length || view.current !== v || v.state.doc !== before) return;
+      if (empty) pos = 1;
+      v.dispatch(empty ? v.state.tr.replaceWith(1, 1 + s.firstChild!.nodeSize, nodes) : v.state.tr.insert(pos, nodes));
+      if (live.current.editing) return;
+      changed.current = false;
+      const last = v.state.doc;
+      live.current.doc.commit(() => file.save(last));
+    };
+    return offer(itemId, {
+      where: () => {
+        const [ch, page] = (cursorRef.current || "0/0").split("/").map(Number);
+        return { ch, page };
+      },
+      spot: (x, y) => {
+        const v = view.current;
+        const d = v && host.current && dropSpot(host.current.parentElement!, v, file, x, y);
+        return d ? { line: d.line, at: d.pos } : null;
+      },
+      put,
+    });
+  }, [free, isFull, file, itemId, toast]);
+
+  // 數每一列有幾頁
+  useLayoutEffect(() => {
+    if (isFull) return;
+    const el = host.current!;
+    const measure = () => {
+      let top = 0;
+      const now = [...el.querySelectorAll<HTMLElement>(":scope > .wd-body > section")].map((s, i): Row => {
+        const n = view.current!.state.doc.maybeChild(i);
+        const page = JSON.parse((n?.attrs.page as string) || "{}") as PageSetup;
+        const step = page.w + PAGE_GAP;
+        const first = n?.firstChild;
+        const row = { page, top, pages: Math.max(1, Math.round((s.scrollWidth + step - bodyW(page)) / step)), name: first?.type.name === "paragraph" && file.look.styles.heading(first.attrs.ppr) === 1 ? plain(first).trim() : "" };
+        top += page.h + ROW_GAP;
+        return row;
+      });
+      setRows((old) => (JSON.stringify(old) === JSON.stringify(now) ? old : now));
+    };
+    measure();
+    const mo = new MutationObserver(measure);
+    mo.observe(el, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ["style"] });
+    let alive = true;
+    void document.fonts?.ready.then(() => alive && measure());
+    // 圖片有寫死大小，不用等它載入
+    return () => {
+      alive = false;
+      mo.disconnect();
+    };
+  }, [file, isFull]);
+
+  const end = rows[rows.length - 1];
+  const w = isFull ? paperW : Math.max(0, ...rows.map((r) => r.pages * (r.page.w + PAGE_GAP) - PAGE_GAP));
+  const h = !end ? 0 : isFull ? end.top + end.pages * (end.page.h + PAGE_GAP) - PAGE_GAP : end.top + end.page.h;
+  useLayoutEffect(() => {
+    if (w && h) onSize(w, h);
+  }, [w, h, onSize]);
+  // 縮放換了：空白重新量
+  useLayoutEffect(() => {
+    if (isFull && view.current) fitGaps(view.current, flows.current, scale);
+  }, [isFull, scale, h]);
+
+  // 開始、離開編輯
+  useEffect(() => {
+    const v = view.current;
+    if (!v) return;
+    v.setProps({});
+    if (!editing) {
+      setSlash(null);
+      setCursor("");
+      setActive(null, itemId);
+      if (changed.current) {
+        changed.current = false;
+        const last = v.state.doc;
+        doc.commit(() => file.save(last));
+      }
+      v.dom.blur();
+      return;
+    }
+    if (isFull) {
+      if (opened.current) v.focus();
+      report();
+      return () => setActive(null, itemId);
+    }
+    const hit = at && v.posAtCoords({ left: at.x, top: at.y });
+    const sel = hit ? TextSelection.near(v.state.doc.resolve(hit.pos)) : TextSelection.atEnd(v.state.doc);
+    v.dispatch(v.state.tr.setSelection(sel));
+    v.focus();
+    return () => setActive(null, itemId);
+    // at 只在開始編輯時用
+  }, [editing, file, itemId, isFull]);
+
+  // 白板上選了整份：紙張設定
+  useEffect(() => {
+    if (!picked) return;
+    report();
+    return () => setActive(null, itemId);
+  }, [picked, rows, report, itemId]);
+
+  // ---------- 註解 ----------
+  useEffect(() => {
+    if (!talking) return;
+    return () => {
+      const v = view.current;
+      if (v) v.dispatch(v.state.tr.setMeta(talkKey, { draft: null, active: null, rev: null }));
+    };
+  }, [talking]);
+  useEffect(() => {
+    if (!isFull) return;
+    const off = offer(itemId, { undo: (re) => void (view.current && (re ? redo : undo)(view.current.state, view.current.dispatch)) });
+    return () => (off(), openSide(null));
+  }, [isFull, itemId]);
+  const addNoteAt = (from: number, to: number) => {
+    const v = view.current!;
+    openSide(itemId);
+    v.dispatch(v.state.tr.setMeta(talkKey, { draft: { from, to }, active: null, rev: null }));
+  };
+  /** 點有註解的字：打開右欄。右欄開著時，點修訂就選到那一項 */
+  const pressNote = (e: React.PointerEvent) => {
+    const id = e.button === 0 ? (e.target as Element).closest?.<HTMLElement>("[data-cmt]")?.dataset.cmt : undefined;
+    const rev = !id && e.button === 0 && talking && !!(e.target as Element).closest?.(".wd-ins, .wd-del, .wd-end-ins, .wd-end-del");
+    if (!id && !rev) return;
+    const { clientX: x, clientY: y } = e;
+    window.addEventListener(
+      "pointerup",
+      (u) => {
+        const v = view.current;
+        if (!v || Math.hypot(u.clientX - x, u.clientY - y) > 4) return;
+        if (id) {
+          openSide(itemId);
+          return v.dispatch(v.state.tr.setMeta(talkKey, { active: id, rev: null }));
+        }
+        const pos = v.posAtCoords({ left: x, top: y })?.pos ?? -1;
+        const c = changesOf(v.state.doc, file.look.styles).find((k) => k.from <= pos && pos <= k.to);
+        if (c) v.dispatch(v.state.tr.setMeta(talkKey, { active: null, rev: { from: c.from, to: c.to } }));
+      },
+      { once: true, capture: true },
+    );
+  };
+  const showNote = (to: Range | undefined) => {
+    const v = view.current;
+    if (!v || !to) return;
+    const r = v.coordsAtPos(to.from, 1);
+    const el = scroller.current;
+    if (!isFull) return canvas.current?.reveal(r);
+    if (!el) return;
+    const b = el.getBoundingClientRect();
+    if (r.top < b.top + 20 || r.bottom > b.bottom - 100) el.scrollTo({ top: el.scrollTop + r.top - b.top - el.clientHeight / 3 });
+  };
+  const talk = talking && alive(view.current) && (
+    <Talk
+      view={view.current!}
+      me={me}
+      canEdit={free}
+      styles={file.look.styles}
+      forced={file.forced}
+      run={(tr) => {
+        doIt(tr);
+        // 送出後回到文件，不要留在輸入框
+        const home = host.current?.closest<HTMLElement>(".of-full");
+        if (home) home.focus({ preventScroll: true });
+        // 在白板上編輯：焦點回到紙上，⌘Z 才復原得到
+        else if (editing) view.current?.focus();
+        else (document.activeElement as HTMLElement | null)?.blur();
+      }}
+      show={showNote}
+      onClose={() => openSide(null)}
+    />
+  );
+
+  // 綠框跟著游標所在的那一頁
+  useEffect(() => {
+    if (!editing || isFull) return;
+    const move = () => {
+      const v = view.current;
+      const el = host.current;
+      if (!v || !el || !v.hasFocus()) return;
+      const c = v.coordsAtPos(v.state.selection.head);
+      const box = el.getBoundingClientRect();
+      const z = box.width / el.offsetWidth || 1;
+      const x = (c.left - box.left) / z;
+      const y = (c.top - box.top) / z;
+      const i = rows.findIndex((r) => y < r.top + r.page.h + ROW_GAP / 2);
+      const r = rows[i];
+      if (r) setCursor(`${i}/${Math.min(r.pages - 1, Math.max(0, Math.floor(x / (r.page.w + PAGE_GAP))))}`);
+    };
+    move();
+    document.addEventListener("selectionchange", move);
+    return () => document.removeEventListener("selectionchange", move);
+  }, [editing, rows, isFull]);
+
+  const addPage = (i: number) => {
+    const v = view.current!;
+    let end = 0;
+    for (let k = 0; k <= i; k++) end += v.state.doc.child(k).nodeSize;
+    const { paragraph, br } = v.state.schema.nodes;
+    const tr = v.state.tr.insert(end - 1, [paragraph.create(null, br.create({ kind: "page" })), paragraph.create()]);
+    v.dispatch(tr.setSelection(TextSelection.near(tr.doc.resolve(end + 3), 1)));
+    at = null;
+    onEdit();
+  };
+
+  let no = 0;
+  const total = rows.reduce((a, x) => a + x.pages, 0);
+  const pages = (
+    <div className={`${isFull ? "wd-full" : "doc-view"} wd-view${editing ? " on" : ""}`} data-office={itemId} style={isFull ? ({ width: w, height: h, transform: scale < 1 ? `scale(${scale})` : undefined, "--z": scale } as React.CSSProperties) : undefined}>
+      {rows.map((r, i) =>
+        Array.from({ length: r.pages }, (_, k) => {
+          no++;
+          return (
+            <div key={`${i}/${k}`} data-at={`${i}/${k}`} className={`wd-paper${cursor === `${i}/${k}` ? " picked" : ""}`} style={{ left: isFull ? (w - r.page.w) / 2 : k * (r.page.w + PAGE_GAP), top: isFull ? r.top + k * (r.page.h + PAGE_GAP) : r.top, width: r.page.w, height: r.page.h }}>
+              <Part file={file} rid={r.page.head} page={no} pages={total} style={{ top: r.page.header, left: r.page.left, right: r.page.right }} />
+              <Part file={file} rid={r.page.foot} page={no} pages={total} style={{ bottom: r.page.footer, left: r.page.left, right: r.page.right }} />
+            </div>
+          );
+        }),
+      )}
+      {!isFull && rows.length > 1 && rows.map((r, i) => r.name && <div key={i} className="doc-chapter-name" style={{ left: 0, top: r.top, maxWidth: r.page.w }}><span>{r.name}</span></div>)}
+      <div
+        ref={host}
+        className="wd-host"
+        style={{ width: w || undefined, height: h || undefined }}
+        onPointerDown={(e) => {
+          pressNote(e);
+          if (editing) e.stopPropagation();
+        }}
+        onKeyDown={(e) => {
+          if (!editing) return;
+          // 打字時白板的快捷鍵不作用
+          e.stopPropagation();
+        }}
+      />
+      {!store.readOnly &&
+        !isFull &&
+        !file.locked &&
+        rows.map((r, i) => (
+          <button
+            key={i}
+            className="doc-add-sub wd-add"
+            aria-label="新增頁面"
+            style={{ left: r.pages * (r.page.w + PAGE_GAP), top: r.top, height: r.page.h }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+            onClick={() => addPage(i)}
+          >
+            <Icon name="plus" size={18} />
+          </button>
+        ))}
+      {slash && editing && <Slash key={slash.from} at={slash} view={view.current!} file={file} addImage={addImage} onClose={() => setSlash(null)} />}
+      {editing && alive(view.current) && <Grip root={host.current!.parentElement!} view={view.current!} file={file} onNote={addNoteAt} onOut={isFull ? undefined : (blocks, x, y) => void canvas.current?.dropBlock(blocks, x, y)} />}
+      {!isFull && talk && side.slot && createPortal(talk, side.slot)}
+    </div>
+  );
+  if (!full) return pages;
+  return (
+    <>
+      {full.outline && <Outline heads={heads} here={here} shut={shut} setShut={setShut} onJump={jump} />}
+      <div className="focus-scroll wd-scroll" ref={scroller} onScroll={onScroll}>
+        <div style={{ position: "relative", width: w * scale, height: h * scale, margin: "0 auto" }}>{pages}</div>
+      </div>
+      {talk}
+    </>
+  );
+}
+const alive = (v: EditorView | null) => !!v && !v.isDestroyed;
+
+/** 頁首、頁尾 */
+function Part({ file, rid, page, pages, style }: { file: WordFile; rid?: string; page: number; pages: number; style: React.CSSProperties }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const dom = file.partDom(rid, page, pages);
+    ref.current!.replaceChildren(...(dom ? [dom] : []));
+  }, [file, rid, page, pages]);
+  return <div ref={ref} className="wd-part" style={style} />;
+}
+
+/** 打「/」：插入與轉換（設計圖 93b） */
+function Slash({ at, view, file, addImage, onClose }: { at: { x: number; y: number; q: string; from: number }; view: EditorView; file: WordFile; addImage(b: Blob | null): Promise<void>; onClose(): void }) {
+  const { styles } = file.look;
+  const run = (c: ReturnType<typeof setPara>) => () => void c(view.state, view.dispatch, view);
+  const quote = styles.choices().find((s) => s.name === "引文");
+  const all = [
+    { label: "文字", keys: "text wz", icon: "text" as const, run: run(setPara(file, { style: styles.defaultPara, num: null })) },
+    ...[1, 2, 3].flatMap((n) => {
+      const id = styles.headingId(n);
+      return id ? [{ label: `標題 ${n}`, keys: `h${n} heading`, icon: `h${n}` as "h1", run: run(setPara(file, { style: id })) }] : [];
+    }),
+    { label: "項目清單", keys: "bullet list ul", icon: "listUl" as const, run: run(setList(file, "bullet")) },
+    { label: "編號清單", keys: "number list ol", icon: "listOl" as const, run: run(setList(file, "number")) },
+    ...(quote ? [{ label: "引用", keys: "quote", icon: "quote" as const, run: run(setPara(file, { style: quote.id })) }] : []),
+    { label: "表格", keys: "table", icon: "tableGrid" as const, run: run(insertTable(file)) },
+    { label: "圖片", keys: "image", icon: "image" as const, run: () => void pickImage().then(addImage) },
+    { label: "換頁", keys: "page break", icon: "pageBreak" as const, run: run(pageBreak(file)) },
+  ];
+  const list = all.filter((x) => `${x.label} ${x.keys}`.toLowerCase().includes(at.q.toLowerCase()));
+  const [cur, setCur] = useState(0);
+  const pick = (i: number) => {
+    const x = list[i];
+    if (!x) return;
+    view.dispatch(view.state.tr.delete(at.from, view.state.selection.$from.end()));
+    x.run();
+    onClose();
+    view.focus();
+  };
+  const ref = useRef({ pick, cur, n: list.length });
+  ref.current = { pick, cur: Math.min(cur, list.length - 1), n: list.length };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      const { pick, cur, n } = ref.current;
+      if (e.key === "Escape") onClose();
+      else if (!n) return;
+      else if (e.key === "Enter" || e.key === "Tab") pick(cur);
+      else if (e.key === "ArrowDown") setCur((cur + 1) % n);
+      else if (e.key === "ArrowUp") setCur((cur + n - 1) % n);
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [onClose]);
+  if (!list.length) return null;
+  return (
+    <div className="menu wd-slash" role="menu" style={{ left: at.x, top: at.y }} onPointerDown={(e) => (e.stopPropagation(), e.preventDefault())}>
+      {list.map((x, i) => (
+        <button key={x.label} role="menuitem" className={i === ref.current.cur ? "active" : ""} onPointerEnter={() => setCur(i)} onClick={() => pick(i)}>
+          <Icon name={x.icon} size={16} />
+          <span className="ctx-label">{x.label}</span>
+        </button>
+      ))}
+    </div>
+  );
+}

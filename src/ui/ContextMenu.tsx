@@ -1,4 +1,5 @@
 // 白板物件的右鍵選單（spec「Floating Bar 只放樣式」）：打開、進入、改名、對齊與平均分布、從白板移除。
+import { officeKind } from "../store/media";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as A from "../store/actions";
 import { isBox, type BoxItem, type Item, type Rect } from "../store/model";
@@ -96,16 +97,25 @@ export function itemMenu(opts: {
   chapters?: { fold?(): void; unfold?(): void };
   /** 文件：全螢幕打開 */
   openDoc?(itemId: string): void;
+  /** 文件：歷史、存成模板（文件的 id） */
+  docHistory?(docId: string): void;
+  saveDoc?(docId: string): void;
   /** 圖片：在媒體庫中顯示、下載 */
   showInMedia?(mediaId: string): void;
   downloadMedia?(mediaId: string): void;
   /** 網頁書籤、嵌入影片：網址（有才顯示「用瀏覽器開啟」「複製網址」） */
   mediaUrl?(mediaId: string): string | undefined;
+  /** Word、PowerPoint：播放、註解與修訂、歷史、存成另一份 */
+  office?: { full(): void; play?(): void; notes?(): void; history?(): void; copy(): void };
   openUrl?(url: string): void;
 }): CtxItem[] {
   const { store, boardId, picked } = opts;
   const single = picked.length === 1 ? picked[0] : null;
   const out: CtxItem[] = [];
+  if (opts.office) out.push({ label: "全螢幕", icon: "expand", shortcut: "⌘↵", onSelect: opts.office.full });
+  if (opts.office?.play) out.push({ label: "播放", icon: "play", onSelect: opts.office.play });
+  if (opts.office?.notes) out.push({ label: "註解與修訂", icon: "comment", onSelect: opts.office.notes });
+  if (opts.office?.history) out.push({ label: "歷史", icon: "clock", onSelect: opts.office.history });
   if (single?.type === "image") {
     if (opts.showInMedia) out.push({ label: "在媒體庫中顯示", icon: "image", onSelect: () => opts.showInMedia!(single.media) });
     const url = opts.mediaUrl?.(single.media);
@@ -114,20 +124,23 @@ export function itemMenu(opts: {
       out.push({ label: "複製網址", icon: "link", onSelect: () => void navigator.clipboard.writeText(url) });
     } else if (opts.downloadMedia) out.push({ label: "下載", icon: "download", onSelect: () => opts.downloadMedia!(single.media) });
   }
+  if (opts.office) out.push({ label: "存成另一份", icon: "copy", onSelect: opts.office.copy });
   if (single?.type === "card") out.push({ label: "打開", icon: "expand", shortcut: "⌘↵", onSelect: () => opts.open(single.cardId) });
   if (single?.type === "card" && opts.showInRefs && store.getSnapshot().cards[single.cardId]?.ref)
     out.push({ label: "在文獻庫顯示", icon: "ref", onSelect: () => opts.showInRefs!(single.cardId) });
   if (single?.type === "doc" && opts.openDoc) out.push({ label: "全螢幕", icon: "expand", shortcut: "⌘↵", onSelect: () => opts.openDoc!(single.id) });
+  if (single?.type === "doc" && opts.docHistory) out.push({ label: "歷史", icon: "clock", onSelect: () => opts.docHistory!(single.docId) });
+  if (single?.type === "doc" && opts.saveDoc) out.push({ label: "存成模板", icon: "template", onSelect: () => opts.saveDoc!(single.docId) });
   if (single?.type === "board") out.push({ label: "進入", icon: "enter", onSelect: () => opts.enter(single.boardId) });
   if (single?.type === "section") out.push({ label: "改名", icon: "pencil", onSelect: () => opts.rename(single.id) });
   if (single?.type === "node") out.push({ label: "轉成卡片", icon: "card", onSelect: () => opts.toCard(single.id) });
   if (opts.chapters?.fold) out.push({ label: "摺疊全部章節", icon: "chevD", onSelect: opts.chapters.fold });
   if (opts.chapters?.unfold) out.push({ label: "展開全部章節", icon: "chevR", onSelect: opts.chapters.unfold });
   if (opts.writeUp) out.push({ label: "寫成文件", icon: "doc", onSelect: opts.writeUp });
-  if (picked.some(isBox) && single?.type !== "image") out.push({ label: "建立區塊", icon: "section", onSelect: opts.wrap });
-  const cards = picked.filter((i) => i.type === "card" || i.type === "doc");
+  if (picked.some(isBox) && (single?.type !== "image" || opts.office)) out.push({ label: "建立區塊", icon: "section", onSelect: opts.wrap });
+  const cards = picked.filter((i) => i.type === "card" || i.type === "doc" || (i.type === "image" && !!officeKind(store.getSnapshot().media[i.media])));
   if (cards.length) {
-    const allCollapsed = cards.every((c) => (c.type === "card" || c.type === "doc") && c.collapsed);
+    const allCollapsed = cards.every((c) => (c.type === "image" ? c.collapsed !== false : (c.type === "card" || c.type === "doc") && c.collapsed));
     const ids = cards.map((c) => c.id);
     out.push(
       allCollapsed

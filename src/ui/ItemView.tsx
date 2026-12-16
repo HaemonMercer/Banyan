@@ -1,5 +1,5 @@
 // 白板上的一個方塊物件：卡片、文字、區塊、子白板入口（照設計圖 01–05）。
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as A from "../store/actions";
 import type { BoxItem, Color, NodeItem, Rect, Side } from "../store/model";
 import { useApp, useSnapshot } from "./app-state";
@@ -13,7 +13,10 @@ import { Tip } from "./Menu";
 import { TableView } from "./TableView";
 import { openLightbox } from "../media/MediaImage";
 import { BoardMedia, openBoardMedia } from "../media/MediaBody";
+import { officeKind } from "../store/media";
 import { AttachClip } from "./refs/Attachments";
+
+const OfficeItem = lazy(() => import("../office/OfficeItem"));
 
 export type Corner = "nw" | "ne" | "sw" | "se";
 
@@ -92,7 +95,10 @@ export const ItemView = memo(function ItemView(p: Props) {
   const table = item.type === "table";
   // 文件的大小由頁數決定，縮小時照樣顯示頁面
   const paper = item.type === "doc" && !collapsed;
-  const auto = p.autoHeight && !paper && (!lod || node || table);
+  // 攤開的 Word、PowerPoint：自己量大小（Design/office-spec.md）
+  const office = item.type === "image" ? officeKind(store.getSnapshot().media[item.media]) : null;
+  const open = office && item.type === "image" && item.collapsed === false;
+  const auto = p.autoHeight && !paper && !open && (!lod || node || table);
   // 雙擊的位置：進入編輯時游標放在這裡
   const caretAt = useRef<CaretAt | null>(null);
 
@@ -113,7 +119,8 @@ export const ItemView = memo(function ItemView(p: Props) {
 
   const cls = [
     "item",
-    `item-${item.type}`,
+    open ? "item-office" : `item-${item.type}`,
+    office && !open && "of-folded",
     `c-${item.color}`,
     p.selected && "selected",
     p.editing && "editing",
@@ -124,7 +131,7 @@ export const ItemView = memo(function ItemView(p: Props) {
     p.mind && (p.mind.both || p.mind.side === "right") && "out-right",
     p.mind && (p.mind.both || p.mind.side === "left") && "out-left",
     p.anchor && "anchoring",
-    lod && !paper && "lod",
+    lod && !paper && !open && "lod",
     collapsed && "collapsed",
     paper && "paper",
     p.page && "one-page",
@@ -143,6 +150,13 @@ export const ItemView = memo(function ItemView(p: Props) {
         e.stopPropagation();
         if (p.editing) return;
         // 媒體：圖片看大圖、PDF 打開閱讀器、網頁在右欄瀏覽、附件用系統的程式打開
+        if (item.type === "image" && office) {
+          if (open && p.onDocDouble(e, item.id)) return;
+          caretAt.current = open ? { x: e.clientX, y: e.clientY, scrollTop: 0 } : null;
+          if (!open && !store.readOnly) A.setCollapsed(store, boardId, [item.id], false);
+          if (!store.readOnly) p.setEditing(item.id);
+          return;
+        }
         if (item.type === "image") return openBoardMedia(store.getSnapshot().media[item.media], openLightbox);
         if (item.type === "doc" && p.onDocDouble(e, item.id)) return;
         // 文獻：白板上是書目卡，雙擊打開文獻面板（spec「白板上的文獻卡片」）
@@ -171,6 +185,7 @@ export const ItemView = memo(function ItemView(p: Props) {
         !p.editing &&
         !fit &&
         !paper &&
+        !(open && office === "word") &&
         (["nw", "ne", "sw", "se"] as const).map((c) => (
           <div key={c} className={`handle handle-${c}`} onPointerDown={(e) => p.onResizeDown(e, item.id, c)} />
         ))}
@@ -320,6 +335,27 @@ function Body(p: Props & { caretAt: CaretAt | null }) {
   }
 
   if (item.type === "database") return <DatabaseView item={item} lod={p.lod} editing={p.editing} onEdit={(v) => p.setEditing(v ? item.id : null)} />;
+
+  if (item.type === "image") {
+    const m = snap.media[item.media];
+    const office = officeKind(m);
+    if (office && item.collapsed === false)
+      return (
+        <Suspense fallback={null}>
+          <OfficeItem item={item} editing={p.editing} width={p.rect.w} at={p.caretAt} setEditing={p.setEditing} onMeasure={p.onMeasure} />
+        </Suspense>
+      );
+    if (office)
+      return (
+        <div className="of-row-card">
+          <button className="card-btn" aria-label="展開" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={() => A.setCollapsed(store, boardId, [item.id], false)}>
+            <Icon name="chevR" size={16} />
+          </button>
+          <span className={`of-mark ${office === "word" ? "W" : "P"}`}>{office === "word" ? "W" : "P"}</span>
+          <span>{m.name}</span>
+        </div>
+      );
+  }
 
   // 縮小時用縮圖
   if (item.type === "image") return <BoardMedia id={item.media} thumb={p.lod || p.rect.w * p.rect.h < 200 * 200} />;

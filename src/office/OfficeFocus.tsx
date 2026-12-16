@@ -1,0 +1,190 @@
+// Word、PowerPoint 的全螢幕（Design/office-spec.md「全螢幕」，設計圖 93f、93f2）：佔滿白板的區域，照「文件」的全螢幕。
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { mediaHub } from "../media/hub";
+import { officeKind } from "../store/media";
+import type { Media } from "../store/model";
+import { useApp, useSnapshot, type DocPageAt } from "../ui/app-state";
+import { Icon } from "../ui/Icon";
+import { MoreMenu, Tip } from "../ui/Menu";
+import OfficeBar from "./OfficeBar";
+import { History, keyOf, openSlides, openWord, State, useGate } from "./OfficeItem";
+import SlidesView from "./slides/SlidesView";
+import { officeHandle, openSide } from "./ui";
+import { useOffice } from "./use";
+import WordView from "./word/WordView";
+
+interface Props {
+  itemId: string;
+  mediaId: string;
+  at?: DocPageAt;
+  backLabel: string;
+  /** 現在看到哪一頁、哪一張 */
+  onPage(at: DocPageAt): void;
+  onClose(): void;
+}
+const PANEL = { word: "banyan.docOutline", slides: "banyan.slideThumbs" };
+
+export default function OfficeFocus(p: Props) {
+  const { store } = useApp();
+  const media = useSnapshot(store).media[p.mediaId];
+  const kind = officeKind(media);
+  return media && kind ? <Full key={p.mediaId} {...p} media={media} kind={kind} /> : null;
+}
+
+function Full({ itemId, media, kind, at, backLabel, onPage, onClose }: Props & { media: Media; kind: "word" | "slides" }) {
+  const { store, canvas, showMedia } = useApp();
+  const word = kind === "word";
+  const [hist, setHist] = useState(false);
+  const [play, setPlay] = useState(false);
+  const [info, setInfo] = useState("");
+  const pos = useRef(at);
+  const page = useCallback((to: DocPageAt) => {
+    pos.current = to;
+    onPage(to);
+  }, [onPage]);
+  // 大綱、縮圖：打開或收起記在這台裝置；沒記過就看視窗夠不夠寬
+  const [panel, setPanel] = useState(() => {
+    const v = localStorage.getItem(PANEL[kind]);
+    return v ? v === "1" : window.innerWidth >= (word ? 1370 : 1000);
+  });
+  const toggle = useCallback(() => setPanel((v) => (localStorage.setItem(PANEL[kind], v ? "0" : "1"), !v)), [kind]);
+  const root = useRef<HTMLDivElement>(null);
+
+  // 手機寬度只能看
+  const [want, setWant] = useState(() => window.innerWidth >= 768);
+  const gate = { media, editing: want, setEditing: () => setWant(false) };
+  const wordDoc = useOffice(media, openWord, word && want, word);
+  const slideDoc = useOffice(media, openSlides, !word && want, !word);
+  const doc = word ? wordDoc : slideDoc;
+  const { on, other } = useGate(gate, !!wordDoc.file?.locked);
+  // 別人改完了就輪到自己
+  const was = useRef(other);
+  useEffect(() => {
+    if (was.current && !other && window.innerWidth >= 768) setWant(true);
+    was.current = other;
+  }, [other]);
+
+  // 按鍵不給底下的畫布；Esc 一層一層退出（裡面先處理，剩下的才返回）
+  const menuEsc = useRef(false);
+  const own = (e: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; code: string; preventDefault(): void }) => {
+    if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.code !== "KeyO") return false;
+    e.preventDefault();
+    toggle();
+    return true;
+  };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      // 選單開著：這一下 Esc 只關選單
+      if (e.key === "Escape" && document.querySelector(".menu")) {
+        menuEsc.current = true;
+        setTimeout(() => (menuEsc.current = false));
+        return;
+      }
+      if (document.querySelector(".dialog-mask, .sl-play") || root.current?.contains(e.target as Node)) return;
+      const t = e.target as HTMLElement;
+      if (t.closest?.("input, textarea, [contenteditable=true], .menu")) return;
+      e.stopPropagation();
+      if (!own(e) && e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [onClose, toggle]);
+
+  const name = word ? "文件" : "簡報";
+  const exit = () => {
+    if (menuEsc.current) return;
+    const el = document.activeElement as HTMLElement | null;
+    // Word：先離開打字，再按一次才返回
+    if (word && el && root.current?.contains(el) && el.isContentEditable) {
+      root.current.focus({ preventScroll: true });
+      return;
+    }
+    onClose();
+  };
+  const common = { itemId: `${itemId}:full`, editing: on, at: null, onExit: exit, onEdit: () => {}, onSize: nothing, free: on };
+  return (
+    <div
+      ref={root}
+      className="focus doc-focus of-full"
+      role="dialog"
+      aria-label={`全螢幕編輯${name}`}
+      tabIndex={-1}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (own(e)) return;
+        const t = e.target as Element;
+        const idle = t === root.current || (!t.closest("textarea, input") && !!t.closest(".focus-top, .doc-focus-bar, .of-talk"));
+        if (!idle || e.nativeEvent.isComposing) return;
+        if (e.key === "Escape" && !menuEsc.current) onClose();
+        if ((e.metaKey || e.ctrlKey) && e.code === "KeyZ") {
+          e.preventDefault();
+          officeHandle(`${itemId}:full`)?.undo?.(e.shiftKey);
+        }
+      }}
+      onContextMenu={(e) => !(e.target as Element).closest("textarea, .ProseMirror") && e.preventDefault()}
+    >
+      <div className="focus-top">
+        <Tip label="返回" shortcut="Esc">
+          <button className="focus-back" onClick={onClose}>
+            <Icon name="chevL" size={16} />
+            <span>返回 {backLabel}</span>
+          </button>
+        </Tip>
+        <Tip label={word ? (panel ? "收起大綱" : "大綱") : panel ? "收起縮圖" : "縮圖"} shortcut="⌘⇧O">
+          <button className={`doc-outline-btn${panel ? " on" : ""}`} aria-label={word ? "大綱" : "縮圖"} aria-pressed={panel} onClick={toggle}>
+            <Icon name="list" size={18} />
+          </button>
+        </Tip>
+        <span className="grow" />
+        {other && <span className="doc-focus-words of-other">{other}正在編輯</span>}
+        {doc.unsaved && (
+          <Tip label={doc.unsaved}>
+            <span className="of-warn of-warn-full">!</span>
+          </Tip>
+        )}
+        <span className="doc-focus-words">{info}</span>
+        {!word && (
+          <Tip label="播放">
+            <button className="icon-btn" aria-label="播放" disabled={!doc.file} onClick={() => setPlay(true)}>
+              <Icon name="play" size={16} />
+            </button>
+          </Tip>
+        )}
+        <MoreMenu
+          title={`${name}選項`}
+          items={[
+            ...(word ? [{ label: "註解與修訂", icon: "comment" as const, onSelect: () => openSide(`${itemId}:full`) }] : []),
+            { label: "歷史", icon: "clock", onSelect: () => (doc.flush(), setHist(true)) },
+            { label: "在媒體庫中顯示", icon: "image", onSelect: () => showMedia(media.id) },
+            { label: "下載", icon: "download", onSelect: () => void doc.flush().then(() => mediaHub()?.download(media.id)) },
+            ...(store.readOnly ? [] : [{ label: "存成另一份", icon: "copy" as const, onSelect: () => void doc.flush().then(() => canvas.current?.copyOffice(itemId)) }, { label: "從白板移除", icon: "trash" as const, danger: true, sep: true, onSelect: () => canvas.current?.removeItems([itemId]) }]),
+          ]}
+        />
+      </div>
+      <div className="doc-focus-body">
+        {wordDoc.file ? (
+          <WordView key={keyOf(wordDoc.file)} {...common} doc={wordDoc} file={wordDoc.file} full={{ at: pos.current, outline: panel, onWords: (n) => setInfo(`${n.toLocaleString()} 字`), onPage: page }} />
+        ) : slideDoc.file ? (
+          <SlidesView
+            key={keyOf(slideDoc.file)}
+            {...common}
+            doc={slideDoc}
+            file={slideDoc.file}
+            width={0}
+            play={play}
+            onPlay={() => setPlay(true)}
+            onPlayed={() => (setPlay(false), root.current?.querySelector<HTMLElement>(".sl-full")?.focus())}
+            full={{ at: pos.current?.page, thumbs: panel, onAt: (i, n) => (setInfo(`第 ${i + 1} 張，共 ${n} 張`), page({ ch: 0, page: i })) }}
+          />
+        ) : (
+          <State problem={doc.problem} media={media} />
+        )}
+      </div>
+      {on && <div className="doc-focus-bar"><OfficeBar itemId={`${itemId}:full`} /></div>}
+      <span className="focus-esc">Esc 返回</span>
+      {hist && createPortal(<History media={media} onClose={() => setHist(false)} />, document.body)}
+    </div>
+  );
+}
+const nothing = () => {};

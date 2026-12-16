@@ -30,6 +30,10 @@ import { IMAGE } from "./image";
 import { insertImages } from "./imageUi";
 import { MediaPicker } from "../media/MediaPicker";
 import type { MediaKind } from "../store/model";
+import { setPage } from "../store/docs";
+import { filled, plain, type TemplateData } from "../store/templates";
+import { useApp } from "../ui/app-state";
+import { toChapters } from "./chapters";
 
 // ── 區塊類型（斜線選單與「轉換成」共用） ──
 
@@ -54,7 +58,7 @@ export const KINDS: Kind[] = [
 const DIVIDER: Kind = { kind: "hr", label: "分隔線", glyph: "—", md: "---", alias: ["hr", "divider", "line", "---"] };
 const SLASH_KINDS = [...KINDS, DIVIDER];
 /** 文件才有（spec「換頁」） */
-type SlashItem = Omit<Kind, "kind"> & { kind: BlockKind | "pageBreak" | "image"; media?: MediaKind[] };
+type SlashItem = Omit<Kind, "kind"> & { kind: BlockKind | "pageBreak" | "image" | "template"; media?: MediaKind[] };
 const PAGE: SlashItem = { kind: "pageBreak", label: "換頁", glyph: "⤓", md: "⌘↵", alias: ["page", "break", "pagebreak", "huanye"] };
 /** 從媒體庫選圖片（spec「卡片內文的圖片區塊」） */
 const IMAGE_ITEMS: SlashItem[] = [
@@ -65,15 +69,18 @@ const IMAGE_ITEMS: SlashItem[] = [
   { kind: "image", media: ["file", "audio"], label: "檔案", glyph: "📎", md: "", alias: ["file", "attachment", "audio", "dangan", "fujian"] },
 ];
 
-export function filterKinds(query: string, page = false, image = false): SlashItem[] {
+/** 套用模板（spec「模板」）：卡片和文件才有 */
+const TEMPLATE: SlashItem = { kind: "template", label: "模板", glyph: "", md: "", alias: ["template", "moban"] };
+
+export function filterKinds(query: string, page = false, image = false, template = false): SlashItem[] {
   const q = query.trim().toLowerCase().replace(/\s+/g, "");
-  const all: SlashItem[] = [...SLASH_KINDS, ...(image ? IMAGE_ITEMS : []), ...(page ? [PAGE] : [])];
+  const all: SlashItem[] = [...SLASH_KINDS, ...(image ? IMAGE_ITEMS : []), ...(page ? [PAGE] : []), ...(template ? [TEMPLATE] : [])];
   if (!q) return all;
   return all.filter((k) => k.label.replace(/\s+/g, "").toLowerCase().includes(q) || k.alias.some((a) => a.startsWith(q)));
 }
 
 function Glyph({ k }: { k: { glyph: string } }) {
-  return <span className="kind-glyph">{k.glyph}</span>;
+  return <span className="kind-glyph">{k.glyph || <Icon name="template" size={16} />}</span>;
 }
 
 // ── 版面計算 ──
@@ -670,8 +677,40 @@ export function useTriggerMenu<T>(
   return { state, items, active, setActive, pick, close, box };
 }
 
-export function SlashMenu({ editor, keys }: { editor: Editor; keys: SlashKeys }) {
+export function SlashMenu({ editor, keys, docId }: { editor: Editor; keys: SlashKeys; /** 卡片或文件的 id；有給才有「模板」 */ docId?: string }) {
   const view = editor.view;
+  const app = useApp();
+  const { store } = app;
+  const kindOf = docId ? (store.cards.has(docId) ? "card" : store.docs.has(docId) ? "doc" : null) : null;
+  /** 空的：整份換成模板；有內容：插在游標的位置 */
+  const insertTemplate = (t: TemplateData) => {
+    if (editor.isDestroyed) return;
+    const { doc, selection, schema } = editor.state;
+    const content = filled(t);
+    let blank = !doc.textContent.trim();
+    doc.descendants((n) => {
+      if (n.isAtom && !n.isText) blank = false;
+    });
+    if (blank) {
+      const json = { type: "doc", content: kindOf === "doc" ? toChapters(content) : content };
+      view.dispatch(view.state.tr.replaceWith(0, doc.content.size, schema.nodeFromJSON(json).content).scrollIntoView());
+      if (kindOf === "doc" && t.page) setPage(store, [docId!], t.page);
+    } else {
+      const nodes = plain(content).map((n) => schema.nodeFromJSON(n));
+      const b = blockAt(selection.$from);
+      // 清單、引用裡面的放到整塊下面
+      const $at = selection.$from;
+      let d = $at.depth;
+      while (d > 0 && !isOuter($at.node(d - 1))) d--;
+      const from = $at.before(d);
+      const empty = b?.node.type.name === "paragraph" && !b.node.content.size && b.pos === from;
+      const start = empty ? from : $at.after(d);
+      const tr = view.state.tr.replaceWith(start, $at.after(d), nodes);
+      tr.setSelection(TextSelection.near(tr.doc.resolve(start + nodes.reduce((n, x) => n + x.nodeSize, 0)), -1));
+      view.dispatch(tr.scrollIntoView());
+    }
+    view.focus();
+  };
   const apply = (k: SlashItem, s: TriggerState) => {
     const tr = view.state.tr.delete(s.from, view.state.selection.head).setMeta(slashKey, { close: true });
     view.dispatch(tr);
@@ -680,6 +719,7 @@ export function SlashMenu({ editor, keys }: { editor: Editor; keys: SlashKeys })
       const c = view.coordsAtPos(at);
       return setPicker({ at, left: c.left, top: c.top, bottom: c.bottom, kinds: k.media ?? ["image"] });
     }
+    if (k.kind === "template") return app.openTemplates({ kinds: [kindOf!], pick: insertTemplate });
     const state = view.state;
     const b = blockAt(state.selection.$from);
     if (!b) return;
@@ -725,7 +765,7 @@ export function SlashMenu({ editor, keys }: { editor: Editor; keys: SlashKeys })
     editor,
     slashKey,
     keys,
-    (q) => filterKinds(q, !!editor.schema.nodes[PAGE_BREAK] && canBreakAt(editor.state), !!editor.schema.nodes[IMAGE]),
+    (q) => filterKinds(q, !!editor.schema.nodes[PAGE_BREAK] && canBreakAt(editor.state), !!editor.schema.nodes[IMAGE], !!kindOf),
     apply,
   );
   if (picker)

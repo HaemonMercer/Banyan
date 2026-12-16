@@ -1,0 +1,147 @@
+// 編輯 Word、PowerPoint 時的 Floating Bar：只放樣式（Design/office-spec.md「Floating Bar：只放樣式」，設計圖 93b、93c）。
+import type { ReactNode } from "react";
+import { Icon, type IconName } from "../ui/Icon";
+import { PaperControls } from "../ui/FloatingBar";
+import { Popover, Tip } from "../ui/Menu";
+import { useActive, type TextChange, type TextState } from "./ui";
+
+const FONTS = ["新細明體", "標楷體", "微軟正黑體", "思源黑體", "Arial", "Calibri", "Times New Roman"];
+const SIZES = [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 60, 72];
+const INKS = ["#000000", "#595959", "#8c8c8c", "#c00000", "#d9730d", "#cb912f", "#448361", "#337ea9", "#9065b0", "#c14c8a"];
+const FILLS = ["#ffffff", "#f1f1ef", "#448361", "#337ea9", "#d9730d", "#cb912f", "#9065b0", "#c14c8a", "#c00000", "#37352f"];
+const LINES = [1, 1.15, 1.25, 1.5, 2, 2.5, 3];
+const ALIGNS: [string, string, IconName][] = [["left", "靠左", "textLeft"], ["center", "置中", "textCenter"], ["right", "靠右", "textRight"], ["justify", "左右對齊", "textJustify"]];
+
+/** 按下去不要搶走編輯器的游標 */
+const keep = (e: React.PointerEvent) => e.preventDefault();
+
+function Pick({ label, button, children }: { label: string; button: ReactNode; children(close: () => void): ReactNode }) {
+  return (
+    <Popover
+      align="center"
+      up
+      button={(open, toggle) => (
+        <Tip label={label}>
+          <button className={`color-btn of-btn${open ? " on" : ""}`} aria-label={label} onPointerDown={keep} onClick={toggle}>
+            {button}
+            <Icon name="chevD" size={12} />
+          </button>
+        </Tip>
+      )}
+    >
+      {(close) => <div className="of-pop" onPointerDown={keep}>{children(close)}</div>}
+    </Popover>
+  );
+}
+const List = ({ items, close }: { items: { key: string; label: ReactNode; on: boolean; run(): void }[]; close(): void }) => (
+  <div className="menu-list of-list">
+    {items.map((x) => (
+      <button key={x.key} className={x.on ? "on" : ""} onClick={() => (x.run(), close())}>
+        {x.label}
+        {x.on && <Icon name="check" size={14} />}
+      </button>
+    ))}
+  </div>
+);
+const Colors = ({ list, value, none, onPick }: { list: string[]; value: string; none?: string; onPick(c: string | null): void }) => (
+  <>
+    <div className="of-colors">
+      {list.map((c) => (
+        <button key={c} aria-label={c} className={c === value.toLowerCase() ? "on" : ""} style={{ background: c }} onClick={() => onPick(c)} />
+      ))}
+    </div>
+    {none && <button className="of-none" onClick={() => onPick(null)}>{none}</button>}
+  </>
+);
+
+function TextTools({ t, set }: { t: TextState; set(c: TextChange): void }) {
+  const flip = (k: "b" | "i" | "u", label: string, key: string) => (
+    <Tip label={label} shortcut={key}>
+      <button className={`icon-btn of-${k}${t[k] ? " on" : ""}`} aria-label={label} aria-pressed={t[k]} onPointerDown={keep} onClick={() => set({ [k]: !t[k] })}>
+        {k.toUpperCase()}
+      </button>
+    </Tip>
+  );
+  const fonts = t.font && !FONTS.includes(t.font) ? [t.font, ...FONTS] : FONTS;
+  const al = ALIGNS.find(([v]) => v === t.align) ?? ALIGNS[0];
+  return (
+    <>
+      <div className="fbar-group">
+        <Pick label="字型" button={<span className="of-font">{t.font || "字型"}</span>}>
+          {(close) => <List close={close} items={fonts.map((f) => ({ key: f, label: <span style={{ fontFamily: `"${f}"` }}>{f}</span>, on: f === t.font, run: () => set({ font: f }) }))} />}
+        </Pick>
+        <Pick label="字級" button={<span>{Math.round(t.size * 10) / 10}</span>}>
+          {(close) => <List close={close} items={SIZES.map((n) => ({ key: String(n), label: String(n), on: n === t.size, run: () => set({ size: n }) }))} />}
+        </Pick>
+      </div>
+      <div className="fbar-group">
+        {flip("b", "粗體", "⌘B")}
+        {flip("i", "斜體", "⌘I")}
+        {flip("u", "底線", "⌘U")}
+        <Pick label="文字顏色" button={<span className="of-ink" style={{ borderColor: t.color }}>A</span>}>
+          {(close) => <Colors list={INKS} value={t.color} onPick={(c) => (c && set({ color: c }), close())} />}
+        </Pick>
+      </div>
+      <div className="fbar-group">
+        <Pick label="對齊" button={<Icon name={al[2]} size={16} />}>
+          {(close) => <List close={close} items={ALIGNS.map(([v, label, icon]) => ({ key: v, label: <span className="of-row"><Icon name={icon} size={16} />{label}</span>, on: v === t.align, run: () => set({ align: v }) }))} />}
+        </Pick>
+        <Tip label="項目清單">
+          <button className={`icon-btn${t.list === "bullet" ? " on" : ""}`} aria-label="項目清單" onPointerDown={keep} onClick={() => set({ list: t.list === "bullet" ? null : "bullet" })}><Icon name="listUl" size={18} /></button>
+        </Tip>
+        <Tip label="編號清單">
+          <button className={`icon-btn${t.list === "number" ? " on" : ""}`} aria-label="編號清單" onPointerDown={keep} onClick={() => set({ list: t.list === "number" ? null : "number" })}><Icon name="listOl" size={18} /></button>
+        </Tip>
+      </div>
+    </>
+  );
+}
+
+export default function OfficeBar({ itemId, fallback = null }: { itemId: string; fallback?: ReactNode }) {
+  const a = useActive();
+  if (!a || a.itemId !== itemId) return fallback;
+  if (a.kind === "word" && !a.typing) return <div className="fbar float"><PaperControls {...a.paper} set={a.setPaper} /></div>;
+  if (a.kind === "word")
+    return (
+      <div className="fbar of-bar float">
+        <div className="fbar-group">
+          <Pick label="段落樣式" button={<span className="of-style">{a.styles.find((s) => s.id === a.style)?.name ?? "內文"}</span>}>
+            {(close) => <List close={close} items={a.styles.map((s) => ({ key: s.id, label: s.name, on: s.id === a.style, run: () => a.set({ style: s.id }) }))} />}
+          </Pick>
+        </div>
+        <TextTools t={a.text} set={a.set} />
+        <div className="fbar-group">
+          <Pick label="行距" button={<Icon name="lineHeight" size={16} />}>
+            {(close) => <List close={close} items={LINES.map((n) => ({ key: String(n), label: String(n), on: Math.abs(n - a.line) < 0.01, run: () => a.set({ line: n }) }))} />}
+          </Pick>
+        </div>
+      </div>
+    );
+  if (a.text) return <div className="fbar of-bar float"><TextTools t={a.text} set={a.set} /></div>;
+  if (a.shape)
+    return (
+      <div className="fbar of-bar float">
+        <div className="fbar-group">
+          {a.shape.fill && (
+            <Pick label="填滿" button={<span className="of-swatch" style={{ background: a.shape.fill === "none" ? undefined : a.shape.fill }} />}>
+              {(close) => <Colors list={FILLS} value={a.shape!.fill} none="沒有填滿" onPick={(c) => (a.paint({ fill: c }), close())} />}
+            </Pick>
+          )}
+          <Pick label="外框顏色" button={<span className="of-swatch line" style={{ borderColor: a.shape.line === "none" ? undefined : a.shape.line }} />}>
+            {(close) => <Colors list={FILLS} value={a.shape!.line} none="沒有外框" onPick={(c) => (a.paint({ line: c }), close())} />}
+          </Pick>
+        </div>
+      </div>
+    );
+  if (a.layouts?.length)
+    return (
+      <div className="fbar of-bar float">
+        <div className="fbar-group">
+          <Pick label="版面配置" button={<span>{a.layouts.find((l) => l.on)?.name ?? "版面配置"}</span>}>
+            {(close) => <List close={close} items={a.layouts!.map((l) => ({ key: l.id, label: l.name, on: l.on, run: () => a.layout(l.id) }))} />}
+          </Pick>
+        </div>
+      </div>
+    );
+  return null;
+}

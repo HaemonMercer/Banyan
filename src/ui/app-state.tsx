@@ -7,8 +7,10 @@ import { filledCount, linksTo } from "../store/dbActions";
 import { wordCount } from "../store/docs";
 import { descendantsOf } from "../store/actions";
 import type { Layout } from "./layout";
+import type { Kind } from "../store/versions";
+import type { TemplateWant } from "./Templates";
 
-export type Tool = "select" | "card" | "text" | "section" | "node" | "table" | "database" | "doc" | "board";
+export type Tool = "select" | "card" | "text" | "section" | "node" | "table" | "database" | "doc" | "office" | "board";
 
 /** 主區域的頁面：白板頁、卡片庫頁、資料庫頁、行事曆頁、或某個白板 */
 export type Page = { kind: "boards" } | { kind: "cards" } | { kind: "refs"; scope?: string } | { kind: "media"; media?: string } | { kind: "databases"; db?: string } | { kind: "calendar" } | { kind: "board"; id: string };
@@ -58,6 +60,8 @@ export interface CanvasApi {
   dropBlock(content: unknown[], x: number, y: number): string | null;
   /** 從白板移除（文件有寫過字會先問） */
   removeItems(ids: string[]): void;
+  /** Word、PowerPoint 存成另一份，放在旁邊 */
+  copyOffice(itemId: string): void;
 }
 
 export interface DocFocusAt {
@@ -77,6 +81,8 @@ export interface DocPageAt {
 export interface ToastOpts {
   icon?: IconName | "spin" | "error";
   stay?: boolean;
+  /** 第二個按鈕 */
+  also?: { label: string; run(): void };
 }
 
 export interface AppState {
@@ -109,6 +115,8 @@ export interface AppState {
   focusDoc: DocFocusAt | null;
   openDocFocus(itemId: string, at?: DocPageAt): void;
   closeDocFocus(): void;
+  /** Word、PowerPoint 的全螢幕（Design/office-spec.md）；at 是從哪一頁、哪一張打開 */
+  openOffice(itemId: string, at?: DocPageAt): void;
   /** 打開 @ 連結的卡片：專注編輯中就換成那張，否則開在卡片面板 */
   openLink(cardId: string): void;
   tool: Tool;
@@ -125,6 +133,15 @@ export interface AppState {
   /** 提示；可以帶一個按鈕。icon：前面的圖示（spin 是轉圈、error 是紅色驚嘆號）；stay：不自動消失，等下一個提示取代 */
   toast(msg: string, action?: { label: string; run(): void }, opts?: ToastOpts): void;
   canvas: { current: CanvasApi | null };
+  /** 歷史裡的唯讀畫布：不記鏡頭、打開時縮放到全部 */
+  preview?: boolean;
+  /** 打開卡片、文件、白板的歷史（spec「本地歷史」） */
+  openHistory(kind: Kind, id: string): void;
+  openDeleted(): void;
+  /** 選模板的視窗（spec「模板」） */
+  openTemplates(want: TemplateWant): void;
+  saveTemplate(kind: Kind, id: string): void;
+  editTemplate(id: string): void;
 }
 
 export const AppCtx = createContext<AppState | null>(null);

@@ -1,0 +1,115 @@
+// 正在編輯的 Word 或 PowerPoint：Floating Bar 從這裡讀目前的格式、送出修改。一次只有一份在編輯。
+import type { JSONContent } from "@tiptap/core";
+import { useSyncExternalStore } from "react";
+import type { PageSetup } from "../store/paper";
+import type { PaperNow } from "./word/paper";
+
+export interface TextState {
+  b: boolean;
+  i: boolean;
+  u: boolean;
+  size: number;
+  font: string;
+  color: string;
+  align: string;
+  list: "bullet" | "number" | null;
+}
+export type TextChange = Partial<TextState>;
+
+export interface WordActive {
+  kind: "word";
+  itemId: string;
+  /** 正在打字；不是的話 Floating Bar 放紙張設定 */
+  typing: boolean;
+  paper: PaperNow;
+  setPaper(c: Partial<PageSetup>): void;
+  text: TextState;
+  style: string;
+  styles: { id: string; name: string }[];
+  line: number;
+  set(c: TextChange & { style?: string; line?: number }): void;
+  insert(what: "table" | "image" | "break"): void;
+}
+export interface SlidesActive {
+  kind: "slides";
+  itemId: string;
+  /** 正在打字 */
+  text: TextState | null;
+  set(c: TextChange): void;
+  /** 選了圖形：填滿與外框 */
+  shape: { fill: string; line: string } | null;
+  paint(c: { fill?: string | null; line?: string | null }): void;
+  /** 只選了投影片 */
+  layouts: { id: string; name: string; on: boolean }[] | null;
+  layout(id: string): void;
+}
+export type Active = WordActive | SlidesActive;
+
+let now: Active | null = null;
+const subs = new Set<() => void>();
+export function setActive(a: Active | null, owner?: string) {
+  // 別的組件已經接手就不要清掉它的
+  if (!a && owner && now?.itemId !== owner) return;
+  now = a;
+  subs.forEach((s) => s());
+}
+export const useActive = () =>
+  useSyncExternalStore(
+    (l) => (subs.add(l), () => void subs.delete(l)),
+    () => now,
+  );
+
+// ---------- 白板上的每一份：畫布從這裡叫它 ----------
+
+/** 拖到上面的東西會放在哪裡；視窗座標 */
+export interface Spot {
+  /** 插入線：橫的在段落之間，直的在投影片之間 */
+  line?: { x: number; y: number; w: number; h: number };
+  /** 圖片會放進去的那一張投影片 */
+  box?: { x: number; y: number; w: number; h: number };
+  at: unknown;
+}
+export interface Things {
+  /** blocks：內容，標題接在第 level 級標題的底下 */
+  cards?: { name: string; blocks(level: number): JSONContent[] }[];
+  /** 媒體庫的圖片 */
+  images?: string[];
+}
+export interface Handle {
+  spot(x: number, y: number, what: "card" | "image"): Spot | null;
+  put(at: unknown, things: Things): Promise<void>;
+  play(): void;
+  history(): void;
+  /** 正在編輯的是哪一頁、哪一張 */
+  where(): { ch: number; page: number };
+  /** 不在打字時的復原、重做（全螢幕） */
+  undo(redo: boolean): void;
+}
+const handles = new Map<string, Partial<Handle>>();
+export const officeHandle = (itemId: string) => handles.get(itemId);
+/** 登記這一份做得到的事，回傳取消的函式 */
+export function offer(itemId: string, h: Partial<Handle>) {
+  const all = handles.get(itemId) ?? {};
+  handles.set(itemId, Object.assign(all, h));
+  return () => {
+    for (const k of Object.keys(h) as (keyof Handle)[]) if (all[k] === h[k]) delete all[k];
+    if (!Object.keys(all).length && handles.get(itemId) === all) handles.delete(itemId);
+  };
+}
+
+// ---------- 右欄的註解：哪一份打開了，畫在哪裡 ----------
+
+let side: { id: string | null; slot: HTMLElement | null } = { id: null, slot: null };
+const sideSubs = new Set<() => void>();
+const setSideState = (c: Partial<typeof side>) => {
+  side = { ...side, ...c };
+  sideSubs.forEach((s) => s());
+};
+/** id 是白板上的組件；全螢幕裡的是 `${id}:full` */
+export const openSide = (id: string | null) => void (side.id !== id && setSideState({ id }));
+export const setSlot = (slot: HTMLElement | null) => setSideState({ slot });
+export const useSide = () =>
+  useSyncExternalStore(
+    (l) => (sideSubs.add(l), () => void sideSubs.delete(l)),
+    () => side,
+  );

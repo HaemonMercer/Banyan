@@ -1,11 +1,13 @@
 // 「⋯」按鈕打開的小選單，點外面或按 Esc 會關掉。
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./Icon";
 
 export interface MenuItem {
   label: string;
   icon?: IconName;
   danger?: boolean;
+  /** 上面畫一條分隔線 */
+  sep?: boolean;
   onSelect(): void;
 }
 
@@ -45,8 +47,9 @@ export function MoreMenu({
       {open && (
         <div className={`menu menu-${align}${up ? " menu-up" : ""}`}>
           {items.map((it) => (
+            <Fragment key={it.label}>
+            {it.sep && <div className="menu-sep" />}
             <button
-              key={it.label}
               className={it.danger ? "danger" : ""}
               onClick={() => {
                 setOpen(false);
@@ -56,6 +59,7 @@ export function MoreMenu({
               {it.icon && <Icon name={it.icon} size={16} />}
               {it.label}
             </button>
+            </Fragment>
           ))}
         </div>
       )}

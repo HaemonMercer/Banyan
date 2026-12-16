@@ -190,7 +190,17 @@ export class MediaFiles {
     const wss = this.db.prepare("SELECT DISTINCT workspace_id ws FROM media").all() as { ws: string }[];
     for (const { ws } of wss) {
       const doc = this.docs.load(ws);
-      const live = new Set(doc.getMap("media").keys());
+      const live = new Set<string>();
+      doc.getMap("media").forEach((m, id) => {
+        live.add(id);
+        // Word、PowerPoint 改過的內容與版本（Design/office-spec.md「伺服器要改的」）
+        const media = m as { get?(k: string): unknown };
+        if (typeof media.get !== "function") return;
+        const content = media.get("content");
+        if (typeof content === "string") live.add(content);
+        const revs = media.get("revs") as { forEach?(f: (r: { content?: unknown }) => void): void } | undefined;
+        if (typeof revs?.forEach === "function") revs.forEach((r) => void (typeof r?.content === "string" && live.add(r.content)));
+      });
       doc.destroy();
       const rows = this.db.prepare("SELECT id, unused_since FROM media WHERE workspace_id = ?").all(ws) as { id: string; unused_since: number | null }[];
       for (const r of rows) {

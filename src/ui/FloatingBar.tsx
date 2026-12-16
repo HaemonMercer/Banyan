@@ -203,30 +203,23 @@ function TextMenu<T extends string>(p: { label: string; button: string; options:
   );
 }
 
-/** 文件的紙張、方向、邊界（設計圖 55b） */
-export function PageMenus({ docIds }: { docIds: string[] }) {
-  const { store } = useApp();
-  const page = toPage(useSnapshot(store).docs[docIds[0]]?.page);
-  const set = (patch: Partial<PageSetup>) => {
-    store.undo.stopCapturing();
-    Docs.setPage(store, docIds, patch);
-    store.undo.stopCapturing();
-  };
+/** 紙張、方向、邊界；Word 也用這一組。不在選單裡的寫「自訂」，好幾種的寫「多種」 */
+export function PaperControls({ size, landscape: wide, margin, set }: { size: PaperSize | "" | null; landscape: boolean | null; margin: PaperMargin | "" | null; set(patch: Partial<PageSetup>): void }) {
   return (
     <>
       <div className="fbar-group">
         <TextMenu
           label="紙張"
-          button={page.size}
+          button={size || (size === null ? "多種紙張" : "自訂紙張")}
           options={(Object.keys(PAPERS) as PaperSize[]).map((k) => [k, k, PAPERS[k].map(Math.round).join(" × ")])}
-          value={page.size}
+          value={size as PaperSize}
           onPick={(size) => set({ size })}
         />
       </div>
       <div className="fbar-group">
         {([[false, "直式", "M7 4.5h10v15H7z"], [true, "橫式", "M4.500 7h15v10h-15z"]] as const).map(([landscape, label, d]) => (
           <Tip key={label} label={label}>
-            <button className={`icon-btn${page.landscape === landscape ? " on" : ""}`} aria-label={label} aria-pressed={page.landscape === landscape} onClick={() => set({ landscape })}>
+            <button className={`icon-btn${wide === landscape ? " on" : ""}`} aria-label={label} aria-pressed={wide === landscape} onClick={() => set({ landscape })}>
               {draw(24, d, { strokeLinejoin: "round" })}
             </button>
           </Tip>
@@ -235,14 +228,27 @@ export function PageMenus({ docIds }: { docIds: string[] }) {
       <div className="fbar-group">
         <TextMenu
           label="邊界"
-          button={`${MARGIN_NAMES[page.margin]}邊界`}
+          button={margin ? `${MARGIN_NAMES[margin]}邊界` : margin === null ? "多種邊界" : "自訂邊界"}
           options={(Object.keys(MARGINS) as PaperMargin[]).map((k) => [k, MARGIN_NAMES[k], `${MARGINS[k]} 公分`])}
-          value={page.margin}
+          value={margin as PaperMargin}
           onPick={(margin) => set({ margin })}
         />
       </div>
     </>
   );
+}
+
+/** 文件的紙張、方向、邊界（設計圖 55b） */
+export function PageMenus({ docIds }: { docIds: string[] }) {
+  const { store } = useApp();
+  const snap = useSnapshot(store);
+  const page = toPage((snap.docs[docIds[0]] ?? snap.templates[docIds[0]])?.page);
+  const set = (patch: Partial<PageSetup>) => {
+    store.undo.stopCapturing();
+    Docs.setPage(store, docIds, patch);
+    store.undo.stopCapturing();
+  };
+  return <PaperControls {...page} set={set} />;
 }
 
 /** 只放可以調整外觀的東西；動作（打開、進入、改名、移除、對齊）在右鍵選單 */

@@ -1,6 +1,6 @@
 // 卡片面板（設計圖 02、11b、12c）與專注編輯畫面（設計圖 16）：像打開一頁筆記，大標題、寬鬆的內文；上方是「出現在」哪些白板。
 // 在卡片庫頁是右側面板（可以關閉、放寬）；在白板上放在卡片庫右欄裡，上方是「← 卡片庫」。
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import * as A from "../store/actions";
 import { ASK_DELETE_CARD, loadLocal, saveLocal, useApp, useSnapshot, type AppState } from "./app-state";
 import { RichEditor } from "../editor/RichEditor";
@@ -10,7 +10,8 @@ import { unmakeRefs } from "../store/refs";
 import { CalendarRow } from "./CalendarPage";
 import { Icon } from "./Icon";
 import { EdgeLinks } from "./EdgeLinks";
-import { MoreMenu, Tip } from "./Menu";
+import { MoreMenu, Tip, type MenuItem } from "./Menu";
+import { useFocusKeys } from "./focusKeys";
 
 type DeleteApp = Pick<AppState, "store" | "confirm" | "toast">;
 
@@ -150,23 +151,31 @@ function Backlinks({ links }: { links: A.Backlink[] }) {
   );
 }
 
-function cardMenu(app: AppState, cardId: string, after: () => void) {
+function cardMenu(app: AppState, cardId: string, after: () => void): MenuItem[] {
   const { store } = app;
   const card = store.getSnapshot().cards[cardId];
   const idea = !!card?.idea;
+  const history: MenuItem = { label: "歷史", icon: "clock", onSelect: () => app.openHistory("card", cardId) };
+  // 檢視者只能看歷史
+  if (store.readOnly) return [history];
+  const template: MenuItem = { label: "存成模板", icon: "template", onSelect: () => app.saveTemplate("card", cardId) };
   // 文獻不能同時是想法（spec 待確認 9）；可以移出文獻庫
   if (card?.ref)
     return [
       {
         label: "移出文獻庫",
-        icon: "out" as const,
+        icon: "out",
         onSelect: async () => {
           const ok = await app.confirm({ title: `把「${card.name || "未命名文獻"}」移出文獻庫？`, body: "書目資料會刪除，卡片和筆記留在卡片庫。", note: "可以用 ⌘Z 復原。", confirmLabel: "移出", danger: true });
           if (ok) unmakeRefs(store, [cardId]);
         },
       },
+      history,
+      template,
       {
         label: "永久刪除文獻",
+        icon: "trash",
+        sep: true,
         danger: true,
         onSelect: async () => {
           if (await confirmDeleteCard(app, cardId)) after();
@@ -176,15 +185,19 @@ function cardMenu(app: AppState, cardId: string, after: () => void) {
   return [
     {
       label: idea ? "不是想法" : "標成想法",
-      icon: "idea" as const,
+      icon: "idea",
       onSelect: () => {
         store.undo.stopCapturing();
         A.setIdea(store, [cardId], !idea);
         store.undo.stopCapturing();
       },
     },
+    history,
+    template,
     {
       label: "永久刪除卡片",
+      icon: "trash",
+      sep: true,
       danger: true,
       onSelect: async () => {
         if (await confirmDeleteCard(app, cardId)) after();
@@ -221,7 +234,7 @@ export function CardPanel({ cardId, inColumn }: { cardId: string; inColumn?: boo
           </button>
         )}
         <span className="grow" />
-        {!store.readOnly && <MoreMenu title="卡片選項" items={cardMenu(app, cardId, () => setOpenCard(null))} />}
+        <MoreMenu title="卡片選項" items={cardMenu(app, cardId, () => setOpenCard(null))} />
         {!inColumn && (
           <button className="icon-btn" title={wide ? "縮回" : "放寬面板"} onClick={() => setWide(!wide)}>
             <Icon name="widen" size={16} />
@@ -245,29 +258,7 @@ export function CardPanel({ cardId, inColumn }: { cardId: string; inColumn?: boo
 export function CardFocus({ cardId, backLabel }: { cardId: string; backLabel: string }) {
   const app = useApp();
   const { closeFocus } = app;
-  useEffect(() => {
-    // 先攔下按鍵，不讓底下的畫布收到（例如 Delete 刪掉選取的物件）
-    const editable = (t: HTMLElement) => t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable;
-    const onKey = (e: KeyboardEvent) => {
-      const mod = e.metaKey || e.ctrlKey;
-      if (mod && ["z", "y"].includes(e.key.toLowerCase())) return; // 復原交給 App
-      // 打字的地方要自己收到按鍵（編輯器的快捷鍵、斜線選單）；畫布本來就不處理打字區的按鍵
-      if (editable(e.target as HTMLElement)) return;
-      e.stopPropagation();
-      if (e.key === "Escape") closeFocus();
-    };
-    // Esc 離開打字區（斜線選單開著時，編輯器會自己攔下 Esc）
-    const onEsc = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement;
-      if (e.key === "Escape" && editable(t)) t.blur();
-    };
-    window.addEventListener("keydown", onKey, true);
-    window.addEventListener("keydown", onEsc);
-    return () => {
-      window.removeEventListener("keydown", onKey, true);
-      window.removeEventListener("keydown", onEsc);
-    };
-  }, [closeFocus]);
+  useFocusKeys(closeFocus);
 
   return (
     <div className="focus" role="dialog" aria-label="專注編輯卡片">
@@ -278,7 +269,7 @@ export function CardFocus({ cardId, backLabel }: { cardId: string; backLabel: st
           </button>
         </Tip>
         <span className="grow" />
-        {!app.store.readOnly && <MoreMenu title="卡片選項" items={cardMenu(app, cardId, closeFocus)} />}
+        <MoreMenu title="卡片選項" items={cardMenu(app, cardId, closeFocus)} />
       </div>
       <div className="focus-scroll">
         <div className="focus-col">

@@ -5,6 +5,9 @@ import type { Board } from "../store/model";
 import { confirmDeleteBoard, formatTime, loadLocal, saveLocal, useApp, useSnapshot } from "./app-state";
 import { Icon } from "./Icon";
 import { MoreMenu, Tip } from "./Menu";
+import { FromTemplateButton, fromTemplate } from "./Templates";
+import { applyBoard } from "../store/templates";
+import { fitOnOpen } from "./Canvas";
 
 const COLLAPSED = "banyan.collapsed";
 const TREE_DRAG = "application/x-banyan-tree";
@@ -85,6 +88,14 @@ export function BoardsPage() {
     setRenaming(id);
   };
 
+  const newFromTemplate = (parent: string | null) =>
+    fromTemplate(app, ["board"], (t) => {
+      const id = applyBoard(store, t, { parent });
+      if (parent) expand(parent);
+      fitOnOpen.add(id);
+      return () => openBoard(id);
+    });
+
   const remove = async (id: string) => {
     if (await confirmDeleteBoard(app, id, A.descendantsOf(store, id))) {
       store.undo.stopCapturing();
@@ -140,11 +151,19 @@ export function BoardsPage() {
       <div className="page-inner">
         <div className="page-head">
           <h1 className="page-title">白板</h1>
-          <Tip label="新白板">
-            <button className="btn primary icon-only" onClick={() => newBoard(null)}>
-              <Icon name="plus" />
-            </button>
-          </Tip>
+          {!store.readOnly && (
+            <div className="page-tools">
+              <span className="new-group">
+                <Tip label="新白板">
+                  <button className="btn primary icon-only" onClick={() => newBoard(null)}>
+                    <Icon name="plus" />
+                  </button>
+                </Tip>
+                <FromTemplateButton onClick={() => newFromTemplate(null)} />
+              </span>
+              <MoreMenu title="更多" items={[{ label: "最近刪除", icon: "trash", onSelect: app.openDeleted }]} />
+            </div>
+          )}
         </div>
         <label className="page-search">
           <Icon name="search" />
@@ -260,11 +279,18 @@ export function BoardsPage() {
                       </Tip>
                       <MoreMenu
                         title="白板選項"
-                        items={[
-                          { label: "重新命名", onSelect: () => setRenaming(b.id) },
-                          { label: "新增子白板", onSelect: () => newBoard(b.id) },
-                          { label: "刪除白板", danger: true, onSelect: () => remove(b.id) },
-                        ]}
+                        items={
+                          store.readOnly
+                            ? [{ label: "歷史", icon: "clock", onSelect: () => app.openHistory("board", b.id) }]
+                            : [
+                                { label: "重新命名", icon: "pencil", onSelect: () => setRenaming(b.id) },
+                                { label: "新增子白板", icon: "plus", onSelect: () => newBoard(b.id) },
+                                { label: "從模板新增子白板", icon: "template", onSelect: () => newFromTemplate(b.id) },
+                                { label: "歷史", icon: "clock", onSelect: () => app.openHistory("board", b.id) },
+                                { label: "存成模板", icon: "template", onSelect: () => app.saveTemplate("board", b.id) },
+                                { label: "刪除白板", icon: "trash", danger: true, sep: true, onSelect: () => remove(b.id) },
+                              ]
+                        }
                       />
                     </span>
                   </span>

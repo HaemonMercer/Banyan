@@ -313,6 +313,17 @@ export interface Doc {
   folds: string[];
 }
 
+/** 模板（spec「模板」）；內容在 Yjs，見 templates.ts */
+export interface Template {
+  id: string;
+  kind: "card" | "doc" | "board";
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+  /** 文件模板的紙張設定 */
+  page: PageSetup;
+}
+
 export type Arrow = "none" | "end" | "start" | "both";
 /** 走法：直線、曲線、折線 */
 export type EdgeStyle = "straight" | "curve" | "elbow";
@@ -351,6 +362,8 @@ export interface ImageItem extends Box {
   type: "image";
   /** 媒體 id（內容的 SHA-256） */
   media: string;
+  /** Word、PowerPoint：false 是攤開；沒有或 true 是摺疊（spec office-spec.md「白板物件」） */
+  collapsed?: boolean;
 }
 
 /** 媒體的類型（spec「媒體庫：影片、嵌入影片、PDF、網頁與其他檔案」）；舊資料沒有記的是 image */
@@ -394,6 +407,19 @@ export interface Media {
   fetchError?: string;
   /** 附件、音訊、影片的副檔名（名字裡已經去掉了） */
   ext?: string;
+  /** Word、PowerPoint 改過之後，目前內容的 SHA-256；沒有時等於 id */
+  content?: string;
+}
+
+/** Office 檔的一個版本；id 是版本的 key */
+export interface MediaRev {
+  id: string;
+  content: string;
+  /** 從哪個內容改來的 */
+  base: string;
+  size: number;
+  at: number;
+  by: string;
 }
 
 export type BoxItem = ImageItem | CardItem | TextItem | SectionItem | NodeItem | BoardItem | DatabaseItem | TableItem | DocItem;

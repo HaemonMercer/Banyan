@@ -205,6 +205,10 @@ export function RichEditor({ fragment, docId, watch, className, placeholder, aut
   const { store, canvas } = useApp();
   const sync = useSync();
   const readOnly = watch || store.readOnly;
+  // 本地歷史：第一次打開先記一個版本（不是卡片、文件的會自己略過）
+  useEffect(() => {
+    if (docId && !watch) store.history?.opened(doc ? "doc" : "card", docId);
+  }, [store, docId, doc, watch]);
   useEffect(() => {
     if (!docId || readOnly) return;
     return () => {
@@ -311,7 +315,7 @@ export function RichEditor({ fragment, docId, watch, className, placeholder, aut
       <EditorContent editor={editor} />
       {slot && createPortal(below, slot)}
       {editor && handles && !readOnly && <BlockHandles editor={editor} dragOut={dragOut} />}
-      {editor && !inline && <SlashMenu editor={editor} keys={slashKeys} />}
+      {editor && !inline && <SlashMenu editor={editor} keys={slashKeys} docId={docId} />}
       {editor && <MentionMenu editor={editor} keys={mentionKeys} fragment={fragment} />}
     </LinkTips>
   );

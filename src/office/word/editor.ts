@@ -1,0 +1,386 @@
+// Word 的編輯器：按鍵、清單編號與表格的樣子、改格式的動作。
+import { baseKeymap, chainCommands, createParagraphNear, deleteSelection, joinBackward, joinForward, newlineInCode, selectNodeBackward, selectNodeForward } from "@tiptap/pm/commands";
+import { history, redo, undo } from "@tiptap/pm/history";
+import { InputRule, inputRules } from "@tiptap/pm/inputrules";
+import { keymap } from "@tiptap/pm/keymap";
+import type { Node as PMNode } from "@tiptap/pm/model";
+import { Plugin, PluginKey, TextSelection, type Command, type EditorState, type Transaction } from "@tiptap/pm/state";
+import { canSplit } from "@tiptap/pm/transform";
+import { goToNextCell } from "@tiptap/pm/tables";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import type { TextState } from "../ui";
+import { attr, child, els } from "../xml";
+import { trackedJoin } from "./changes";
+import type { WordFile } from "./file";
+import { bodyW, rprOf, type PageSetup } from "./schema";
+import { border, changePara, changeRun, formatNumber, runCss, shadeOf, withoutSect, type ParaChange, type RunChange } from "./styles";
+import { NEW_TABLE } from "./write";
+
+
+// ---------- 清單編號、表格的樣子 ----------
+
+/** 每個段落前面的編號，和表格每一格的框線、底色 */
+export function looks(doc: PMNode, f: WordFile): Decoration[] {
+  const out: Decoration[] = [];
+  const { styles } = f.look;
+  const counts = new Map<string, number[]>();
+  let prev: { style?: string; contextual?: boolean; pos: number; node: PMNode } | null = null;
+  doc.descendants((n, pos) => {
+    if (n.type.name === "table") {
+      tableLook(n, f).forEach((style, at) => style && out.push(Decoration.node(pos + 1 + at, pos + 1 + at + n.nodeAt(at)!.nodeSize, { style })));
+      const w = tableCss(n, f);
+      out.push(Decoration.node(pos, pos + n.nodeSize, { style: w }));
+      prev = null;
+      return true;
+    }
+    if (n.type.name !== "paragraph") return n.type.name !== "opaque";
+    const { p } = styles.paraOf(n.attrs.ppr);
+    let css = "";
+    if (p.num && p.num !== "0") {
+      const lvl = p.lvl ?? 0;
+      const l = f.numbering.level(p.num, lvl);
+      if (l) {
+        const c = counts.get(p.num) ?? [];
+        c.length = Math.max(c.length, lvl + 1);
+        for (let i = 0; i < lvl; i++) c[i] ??= f.numbering.level(p.num, i)?.start ?? 1;
+        c[lvl] = c[lvl] === undefined ? l.start : c[lvl] + 1;
+        c.length = lvl + 1;
+        counts.set(p.num, c);
+        const label = l.fmt === "bullet" ? bullet(l.text) : l.text.replace(/%(\d)/g, (_, k) => formatNumber(c[Number(k) - 1] ?? 1, f.numbering.level(p.num, Number(k) - 1)?.fmt ?? "decimal"));
+        const own = styles.readPara(styles.bit(n.attrs.ppr));
+        const left = own.left ?? l.left ?? p.left ?? 0;
+        const first = own.first ?? l.first ?? p.first ?? 0;
+        css = `margin-left:${left}pt;text-indent:${first}pt;--hang:${Math.max(0, -first)}pt`;
+        out.push(Decoration.node(pos, pos + n.nodeSize, { class: "wd-num", "data-num": label }));
+      }
+    }
+    // 同一種樣式的段落之間不留間距
+    if (prev && p.contextual && prev.style === p.style && prev.pos + prev.node.nodeSize === pos) {
+      css += ";margin-top:0";
+      if (prev.contextual) out.push(Decoration.node(prev.pos, pos, { style: "margin-bottom:0" }));
+    }
+    // 空的段落：高度照段落記號的字級
+    if (!n.childCount) {
+      const mark = child(styles.bit(n.attrs.ppr), "w:rPr");
+      if (mark) css += `;${runCss({ size: styles.readRun(mark).size })}`;
+    }
+    if (css) out.push(Decoration.node(pos, pos + n.nodeSize, { style: css }));
+    prev = { style: p.style, contextual: p.contextual, pos, node: n };
+    return false;
+  });
+  return out;
+}
+/** Symbol、Wingdings 字型的符號在別的字型裡看不到，換成長得像的 */
+const bullet = (t: string) => t.replace(/[-]/g, (c) => ({ "": "•", "": "▪", "": "■", "": "➢", "": "✓", "": "❖", "": "●", "": "◆" })[c] ?? "•").replace(/^o$/, "◦");
+
+function tableStyles(n: PMNode, f: WordFile) {
+  const pr = f.look.styles.bit(n.attrs.pr);
+  const chain = [];
+  for (let id = attr(child(pr, "w:tblStyle"), "w:val"), i = 0; id && i < 10; i++) {
+    const s = f.look.styles.list.get(id);
+    if (!s) break;
+    chain.unshift(s.el);
+    id = s.based;
+  }
+  return { pr, chain };
+}
+
+function tableCss(n: PMNode, f: WordFile): string {
+  const { pr } = tableStyles(n, f);
+  const widths = colWidths(n);
+  const tw = child(pr, "w:tblW");
+  const pct = attr(tw, "w:type") === "pct" ? Number(attr(tw, "w:w")?.replace("%", "")) / (attr(tw, "w:w")?.includes("%") ? 1 : 50) : 0;
+  const jc = attr(child(pr, "w:jc"), "w:val");
+  const ind = Number(attr(child(pr, "w:tblInd"), "w:w") ?? 0) / 15;
+  return `width:${pct ? `${pct}%` : `${widths.reduce((a, b) => a + b, 0)}px`};${jc === "center" ? "margin-left:auto;margin-right:auto" : jc === "right" || jc === "end" ? "margin-left:auto" : `margin-left:${ind}px`}`;
+}
+function colWidths(n: PMNode): number[] {
+  const out: number[] = [];
+  n.firstChild?.forEach((c) => out.push(...((c.attrs.colwidth as number[] | null) ?? Array(c.attrs.colspan as number).fill(100))));
+  return out;
+}
+
+const looked = new WeakMap<PMNode, Map<number, string>>();
+/** 每一格的 CSS；key 是格子在表格裡的位置 */
+function tableLook(n: PMNode, f: WordFile): Map<number, string> {
+  const had = looked.get(n);
+  if (had) return had;
+  const out = new Map<number, string>();
+  const { pr, chain } = tableStyles(n, f);
+  const look = child(pr, "w:tblLook");
+  const bits = parseInt(attr(look, "w:val") ?? "04A0", 16);
+  const flag = (k: string, bit: number) => (attr(look, k) !== undefined ? ["1", "true"].includes(attr(look, k)!) : !!(bits & bit));
+  const on = { firstRow: flag("w:firstRow", 0x20), lastRow: flag("w:lastRow", 0x40), firstCol: flag("w:firstColumn", 0x80), lastCol: flag("w:lastColumn", 0x100), band: !flag("w:noHBand", 0x200) };
+  const base = [...chain.map((s) => child(child(s, "w:tblPr"), "w:tblBorders")), child(pr, "w:tblBorders")];
+  const side = (k: string) => base.reduce<string | undefined>((v, b) => border(child(b, `w:${k}`)) ?? v, undefined);
+  const edge = { top: side("top"), left: side("left") ?? side("start"), bottom: side("bottom"), right: side("right") ?? side("end"), h: side("insideH"), v: side("insideV") };
+  const mar = [...chain.map((s) => child(child(s, "w:tblPr"), "w:tblCellMar")), child(pr, "w:tblCellMar")].filter(Boolean).pop();
+  const pad = (k: string, d: number) => Number(attr(child(mar, `w:${k}`), "w:w") ?? d) / 15;
+  const padding = `padding:${pad("top", 0)}px ${pad("right", 108)}px ${pad("bottom", 0)}px ${pad("left", 108)}px`;
+  const rows = n.childCount;
+  n.forEach((r, ro, y) => {
+    r.forEach((c, co, x) => {
+      const lastRow = y + (c.attrs.rowspan as number) >= rows;
+      const lastCol = x === r.childCount - 1;
+      const b: Record<string, string | undefined> = { top: y ? edge.h : edge.top, bottom: lastRow ? edge.bottom : edge.h, left: x ? edge.v : edge.left, right: lastCol ? edge.right : edge.v };
+      let shade: string | undefined;
+      let text = "";
+      const band = on.band ? ((y - (on.firstRow ? 1 : 0)) % 2 === 0 ? "band1Horz" : "band2Horz") : "";
+      const parts = [band, on.firstCol && !x && "firstCol", on.lastCol && lastCol && "lastCol", on.lastRow && lastRow && "lastRow", on.firstRow && !y && "firstRow"].filter(Boolean);
+      for (const s of chain) {
+        shade = shadeOf(child(s, "w:tcPr")) ?? shade;
+        for (const p of parts) {
+          const t = els(s, "w:tblStylePr").find((k) => attr(k, "w:type") === p);
+          if (!t) continue;
+          const tc = child(t, "w:tcPr");
+          shade = shadeOf(tc) ?? shade;
+          for (const k of ["top", "bottom", "left", "right"]) b[k] = border(child(child(tc, "w:tcBorders"), `w:${k}`)) ?? b[k];
+          text += `;${runCss(f.look.styles.readRun(child(t, "w:rPr")))}`;
+        }
+      }
+      const own = f.look.styles.bit(c.attrs.pr);
+      const tb = child(own, "w:tcBorders");
+      for (const k of ["top", "bottom", "left", "right"]) b[k] = border(child(tb, `w:${k}`)) ?? b[k];
+      shade = shadeOf(own) ?? shade;
+      const va = attr(child(own, "w:vAlign"), "w:val");
+      const cw = c.attrs.colwidth as number[] | null;
+      out.set(
+        ro + 1 + co,
+        [padding, cw && `width:${cw.reduce((p, q) => p + q, 0)}px`, ...Object.entries(b).map(([k, v]) => v && `border-${k}:${v}`), shade && `background:${shade}`, va && `vertical-align:${va === "center" ? "middle" : va}`, text.slice(1)].filter(Boolean).join(";"),
+      );
+    });
+  });
+  looked.set(n, out);
+  return out;
+}
+
+const lookKey = new PluginKey<DecorationSet>("wdLook");
+export const lookPlugin = (f: WordFile) =>
+  new Plugin<DecorationSet>({
+    key: lookKey,
+    state: {
+      init: (_, s) => DecorationSet.create(s.doc, looks(s.doc, f)),
+      apply: (tr, old) => (tr.docChanged ? DecorationSet.create(tr.doc, looks(tr.doc, f)) : old),
+    },
+    props: { decorations: (s) => lookKey.getState(s) },
+  });
+
+// ---------- 動作 ----------
+
+const paras = (s: EditorState) => {
+  const out: { n: PMNode; pos: number }[] = [];
+  s.doc.nodesBetween(s.selection.from, s.selection.to, (n, pos) => {
+    if (n.type.name === "paragraph") out.push({ n, pos });
+    return n.type.name !== "frame";
+  });
+  return out;
+};
+
+/** 改選取的文字；沒有選取時，之後打的字用新的格式 */
+export const setRun = (f: WordFile, c: RunChange): Command => (state, dispatch) => {
+  if (!dispatch) return true;
+  const { r } = state.schema.marks;
+  const tr = state.tr;
+  const { from, to, empty } = state.selection;
+  if (empty) {
+    const marks = state.storedMarks ?? state.selection.$from.marks();
+    const next = changeRun(f.look.styles, rprOf(marks), c);
+    const rest = marks.filter((m) => m.type !== r);
+    dispatch(tr.setStoredMarks(next ? r.create({ rpr: next }).addToSet(rest) : rest));
+    return true;
+  }
+  state.doc.nodesBetween(from, to, (n, pos) => {
+    if (n.type.name === "frame") return false;
+    if (!n.isInline || n.type.name === "raw") return;
+    const a = Math.max(from, pos);
+    const b = Math.min(to, pos + n.nodeSize);
+    const next = changeRun(f.look.styles, rprOf(n.marks), c);
+    if (next) tr.addMark(a, b, r.create({ rpr: next }));
+    else tr.removeMark(a, b, r);
+  });
+  dispatch(tr);
+  return true;
+};
+
+export const setPara = (f: WordFile, c: ParaChange): Command => (state, dispatch) => {
+  const list = paras(state);
+  if (!list.length) return false;
+  if (dispatch) {
+    const tr = state.tr;
+    for (const { n, pos } of list) tr.setNodeMarkup(pos, undefined, { ...n.attrs, ppr: changePara(f.look.styles, n.attrs.ppr, c) });
+    dispatch(tr.setStoredMarks(state.storedMarks));
+  }
+  return true;
+};
+
+/** 這一段是哪種清單 */
+export const listOf = (f: WordFile, ppr: string | null): "bullet" | "number" | null => {
+  const { p } = f.look.styles.paraOf(ppr);
+  return p.num && p.num !== "0" && f.numbering.level(p.num, p.lvl) ? (f.numbering.isBullet(p.num, p.lvl) ? "bullet" : "number") : null;
+};
+
+export const setList = (f: WordFile, want: "bullet" | "number" | null): Command => (state, dispatch, view) => {
+  if (!want) return setPara(f, { num: null })(state, dispatch, view);
+  const list = paras(state);
+  if (!list.length || !dispatch) return !!list.length;
+  // 接著上一段的清單
+  const $p = state.doc.resolve(list[0].pos);
+  const before = $p.nodeBefore;
+  const same = before?.type.name === "paragraph" && listOf(f, before.attrs.ppr) === want ? f.look.styles.paraOf(before.attrs.ppr).p.num : undefined;
+  return setPara(f, { num: { id: same ?? f.numbering.create(want === "bullet"), lvl: 0 } })(state, dispatch, view);
+};
+
+const shiftLevel = (f: WordFile, by: number): Command => (state, dispatch) => {
+  const list = paras(state).filter(({ n }) => listOf(f, n.attrs.ppr));
+  if (!list.length) return false;
+  if (dispatch) {
+    const tr = state.tr;
+    for (const { n, pos } of list) {
+      const { p } = f.look.styles.paraOf(n.attrs.ppr);
+      const lvl = Math.min(8, Math.max(0, (p.lvl ?? 0) + by));
+      if (f.numbering.level(p.num, lvl)) tr.setNodeMarkup(pos, undefined, { ...n.attrs, ppr: changePara(f.look.styles, n.attrs.ppr, { num: { id: p.num!, lvl } }) });
+    }
+    dispatch(tr);
+  }
+  return true;
+};
+
+/** Enter：分成兩段。標題後面接內文；書籤、分節只留在一邊；空的清單項目離開清單 */
+const split = (f: WordFile): Command => (state, dispatch, view) => {
+  const { $from } = state.selection;
+  const n = $from.parent;
+  if (n.type.name !== "paragraph") return false;
+  if (!n.content.size && listOf(f, n.attrs.ppr)) return setList(f, null)(state, dispatch, view);
+  if (!dispatch) return true;
+  const tr = state.tr.deleteSelection();
+  const $p = tr.selection.$from;
+  const marks = state.storedMarks ?? $p.marks();
+  const { styles } = f.look;
+  const st = styles.list.get(styles.paraOf($p.parent.attrs.ppr).p.style ?? "");
+  const atEnd = $p.parentOffset === $p.parent.content.size;
+  const start = $p.parentOffset === 0 && !atEnd;
+  const a = $p.parent.attrs;
+  const next = atEnd && !start && st?.next && st.next !== st.id ? changePara(styles, withoutBreak(a.ppr, f), { style: st.next }) : withoutBreak(a.ppr, f);
+  if (!canSplit(tr.doc, $p.pos)) return false;
+  const pos = $p.pos;
+  const before = $p.before();
+  tr.split(pos, 1, [{ type: n.type, attrs: { src: null, ppr: next, pre: "", post: a.post } }]);
+  tr.setNodeMarkup(before, undefined, { ...a, ppr: withoutSect(styles, a.ppr), post: "" });
+  if (!(atEnd && st?.next && st.next !== st.id)) tr.ensureMarks(marks);
+  dispatch(tr.scrollIntoView());
+  return true;
+};
+const withoutBreak = (ppr: string | null, f: WordFile) => (f.look.styles.readPara(f.look.styles.bit(ppr)).breakBefore ? changePara(f.look.styles, ppr, { breakBefore: false }) : ppr);
+
+/** 換頁：從游標的地方開始新的一頁 */
+export const pageBreak = (f: WordFile): Command => (state, dispatch, view) => {
+  for (let d = state.selection.$from.depth; d > 0; d--) if (state.selection.$from.node(d).type.name === "table") return false;
+  if (!dispatch || !view) return true;
+  dispatch(state.tr.replaceSelectionWith(state.schema.nodes.br.create({ kind: "page" }), false));
+  return split(f)(view.state, view.dispatch, view);
+};
+
+export function insertTable(f: WordFile): Command {
+  return (state, dispatch) => {
+    const { $from } = state.selection;
+    const { paragraph, table, table_row, table_cell } = state.schema.nodes;
+    if ($from.depth !== 2) return false; // 表格裡不再放表格
+    if (!dispatch) return true;
+    const page = JSON.parse($from.node(1).attrs.page as string) as PageSetup;
+    const w = Math.floor(bodyW(page) / 3);
+    const t = table.create({ pr: NEW_TABLE }, [0, 1, 2].map(() => table_row.create(null, [0, 1, 2].map(() => table_cell.create({ colwidth: [w] }, paragraph.create())))));
+    const empty = !$from.parent.content.size;
+    const at = empty ? $from.before() : $from.after();
+    const tr = state.tr;
+    if (empty) tr.delete(at, $from.after());
+    tr.insert(at, [t, paragraph.create()]);
+    dispatch(tr.setSelection(TextSelection.near(tr.doc.resolve(at + 3))).scrollIntoView());
+    void f;
+    return true;
+  };
+}
+
+/** 清單開頭按 ⌫：先離開清單 */
+const leaveList = (f: WordFile): Command => (state, dispatch, view) => {
+  const { empty, $from } = state.selection;
+  return empty && $from.parentOffset === 0 && !!listOf(f, $from.parent.attrs.ppr) && setList(f, null)(state, dispatch, view);
+};
+
+const toggle = (f: WordFile, k: "b" | "i" | "u"): Command => (s, d, v) => setRun(f, { [k]: !textState(s, f)[k] })(s, d, v);
+
+export function plugins(f: WordFile, exit: () => void): Plugin[] {
+  const style = (n: number) => (f.look.styles.headingId(n) ? setPara(f, { style: f.look.styles.headingId(n)! }) : null);
+  /** 段落開頭打「# 」「- 」「1. 」 */
+  const rule = (re: RegExp, cmd: (m: RegExpMatchArray) => Command | null) =>
+    new InputRule(re, (state, m, start, end) => {
+      const c = cmd(m);
+      if (!c || listOf(f, state.selection.$from.parent.attrs.ppr)) return null;
+      let out: Transaction | null = null;
+      const cut = state.apply(state.tr.delete(start, end));
+      c(cut, (tr) => (out = tr));
+      if (!out) return null;
+      // 刪掉記號和改格式合成一步
+      const tr = state.tr.delete(start, end);
+      (out as Transaction).steps.forEach((s) => tr.step(s));
+      return tr;
+    });
+  return [
+    inputRules({
+      rules: [
+        rule(/^(#{1,3})\s$/, (m) => style(m[1].length)),
+        rule(/^[-*]\s$/, () => setList(f, "bullet")),
+        rule(/^1\.\s$/, () => setList(f, "number")),
+      ],
+    }),
+    keymap({
+      "Mod-z": undo,
+      "Shift-Mod-z": redo,
+      "Mod-y": redo,
+      "Mod-b": toggle(f, "b"),
+      "Mod-i": toggle(f, "i"),
+      "Mod-u": toggle(f, "u"),
+      Enter: split(f),
+      "Shift-Enter": (s, d) => (d?.(s.tr.replaceSelectionWith(s.schema.nodes.br.create(), true).scrollIntoView()), true),
+      "Mod-Enter": pageBreak(f),
+      Tab: chainCommands(goToNextCell(1), shiftLevel(f, 1), (s, d) => (d?.(s.tr.replaceSelectionWith(s.schema.nodes.tab.create(), true).scrollIntoView()), true)),
+      "Shift-Tab": chainCommands(goToNextCell(-1), shiftLevel(f, -1), () => true),
+      Backspace: chainCommands(leaveList(f), deleteSelection, trackedJoin(-1), joinBackward, selectNodeBackward),
+      Delete: chainCommands(deleteSelection, trackedJoin(1), joinForward, selectNodeForward),
+      "Mod-s": () => true,
+      Escape: () => (exit(), true),
+    }),
+    keymap({ ...baseKeymap, Enter: chainCommands(newlineInCode, createParagraphNear) }),
+    history(),
+    lookPlugin(f),
+  ];
+}
+
+/** 游標所在文字現在的格式 */
+export function textState(s: EditorState, f: WordFile): TextState & { style: string; line: number } {
+  const { $from, empty, from, to } = s.selection;
+  const ppr = ($from.parent.attrs.ppr as string | null) ?? null;
+  const { p, r } = f.look.styles.paraOf(ppr);
+  let marks = s.storedMarks ?? $from.marks();
+  if (!empty) {
+    let first = true;
+    s.doc.nodesBetween(from, to, (n) => {
+      if (first && n.isText) {
+        marks = n.marks;
+        first = false;
+      }
+    });
+  }
+  const own = { ...r, ...f.look.styles.runOf(rprOf(marks)) };
+  return {
+    b: !!own.b,
+    i: !!own.i,
+    u: !!own.u,
+    size: own.size ?? 10,
+    font: own.ea || own.latin || "",
+    color: own.color || "#000000",
+    align: { both: "justify", end: "right", start: "left" }[p.align ?? ""] ?? p.align ?? "left",
+    list: listOf(f, ppr),
+    style: p.style ?? f.look.styles.defaultPara,
+    line: p.lineRule === "auto" || !p.lineRule ? (p.line ?? 1) : 0,
+  };
+}

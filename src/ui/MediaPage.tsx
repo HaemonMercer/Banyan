@@ -97,6 +97,7 @@ export function useLabel(store: Store, u: MediaUse): { icon: IconName; name: str
   if (u.kind === "card") return { icon: "card", name: snap.cards[u.cardId]?.name || "未命名卡片", kind: "卡片" };
   if (u.kind === "doc") return { icon: "doc", name: snap.docs[u.docId]?.name || "未命名文件", kind: "文件" };
   if (u.kind === "ref") return { icon: "ref", name: snap.cards[u.cardId]?.name || "未命名文獻", kind: "文獻・附件" };
+  if (u.kind === "template") return { icon: "template", name: snap.templates[u.templateId]?.name || "未命名模板", kind: "模板" };
   return { icon: "board", name: snap.boards[u.boardId]?.title || "未命名白板", kind: "白板" };
 }
 
@@ -114,6 +115,7 @@ export function goToUse(app: AppState, u: MediaUse) {
       for (const it of Object.values(list)) if (it.type === "doc" && it.docId === u.docId) return app.openBoard(boardId, { focusItem: it.id });
     return;
   }
+  if (u.kind === "template") return app.editTemplate(u.templateId);
   app.openBoard(u.boardId, { focusItem: u.itemId });
 }
 

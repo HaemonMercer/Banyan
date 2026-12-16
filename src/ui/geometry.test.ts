@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { edgeGeom, inSection, nearestSide } from "./geometry";
+import { describe, expect, it, test } from "vitest";
+import { edgeGeom, glide, inSection, nearestSide } from "./geometry";
 
 const R = (x: number, y: number, w = 200, h = 100) => ({ x, y, w, h });
 
@@ -88,4 +88,15 @@ describe("在不在區塊裡", () => {
     expect(inSection(s, R(290, 50), true)).toBe(false);
     expect(inSection(s, R(100, 50), true)).toBe(true);
   });
+});
+
+test("滑動的頭尾就是兩個鏡頭", () => {
+  const a = { x: 10, y: -40, z: 0.4 };
+  const b = { x: -900, y: 300, z: 1 };
+  for (const [t, want] of [[0, a], [1, b]] as const) {
+    const c = glide(a, b, t, 1200, 800);
+    expect(c.x).toBeCloseTo(want.x);
+    expect(c.y).toBeCloseTo(want.y);
+    expect(c.z).toBeCloseTo(want.z);
+  }
 });

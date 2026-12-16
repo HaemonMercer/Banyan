@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import * as A from "../store/actions";
-import type { BoardItem, BoxItem, EdgeItem, Item, Rect, Side, CardItem, DatabaseItem, DbRef, DocItem, ViewKind } from "../store/model";
+import type { BoardItem, BoxItem, EdgeItem, Item, Rect, Side, CardItem, DatabaseItem, DbRef, DocItem, ImageItem, ViewKind } from "../store/model";
 import { EDGE_WIDTH, edgeDashArray, isBox } from "../store/model";
 import { buildMind, inMind, kidsOf, layoutMind, mindRoot, mindTarget, mindTree, type MindPlace, type MindTarget } from "../store/mind";
 import { linkAt } from "../editor/cardLinkUi";
@@ -14,6 +14,7 @@ import {
   contains,
   edgeGeom,
   fitCamera,
+  glide,
   hits,
   nearestSide,
   inSection,
@@ -46,6 +47,7 @@ import { Pop } from "./database/Pop";
 import { ItemView, type Corner } from "./ItemView";
 import { copyPng, shootElement, shootParts } from "./snapshot";
 import { Tip } from "./Menu";
+import { SectionJump } from "./SectionJump";
 import { Toolbar } from "./Toolbar";
 import { snapMove, snapResize, type Guide } from "./snap";
 import { GridBackground } from "./GridBackground";
@@ -53,10 +55,16 @@ import { FindBar } from "./FindBar";
 import { viewIn, type Hit } from "../editor/find";
 import type { EditorView } from "@tiptap/pm/view";
 import { SnapGuides } from "./SnapGuides";
+import { fromTemplate } from "./Templates";
+import { applyBoard, applyCard, applyDoc } from "../store/templates";
 import { addFiles, addUrl, draggingFiles, draggingUrl, filesOf, urlOf } from "../media/add";
 import { mediaHub, openExternal } from "../media/hub";
-import { boardSize, keepsRatio, widthOnly } from "../store/media";
+import { boardSize, keepsRatio, officeKind, widthOnly } from "../store/media";
 import type { Media } from "../store/model";
+import OfficeBar from "../office/OfficeBar";
+import { newOffice, OfficePick } from "../office/OfficePick";
+import { officeHandle, openSide, type Spot } from "../office/ui";
+import "../office/office.css";
 
 /** 拖卡片：內容是卡片 id，好幾張用逗號隔開 */
 export const CARD_DRAG = "application/x-banyan-card";
@@ -75,6 +83,8 @@ const MIN_H = 40;
 /** 摺疊的卡片只剩一列的高度 */
 const COLLAPSED_H = 40;
 const isCollapsed = (it: BoxItem) => (it.type === "card" || it.type === "doc") && !!it.collapsed;
+/** 攤開的 Word、PowerPoint（Design/office-spec.md） */
+const isOffice = (it: Item | undefined): it is ImageItem => it?.type === "image" && it.collapsed === false;
 /** 可以拖出範圍來新增的工具 */
 const drawable = (t: string): t is "section" => t === "section";
 /** 卡片拖到文件上停這麼久才算要放進去（毫秒） */
@@ -82,10 +92,12 @@ const DWELL = 300;
 /** 卡片會放進文件的哪裡；line 是插入線，視窗座標 */
 interface DocDrop {
   id: string;
+  /** 放進 Word、PowerPoint（Design/office-spec.md「和白板上的東西結合」） */
+  office?: Spot;
   /** 第幾章的第幾個區塊前面 */
   chapter: number;
   index: number;
-  line: { x: number; y: number; w: number };
+  line?: { x: number; y: number; w: number; h?: number };
 }
 /** 高度固定，只能改寬度：摺疊的卡片、子白板、表格 */
 const fixedHeight = (it: BoxItem) => it.type === "board" || it.type === "table" || isCollapsed(it);
@@ -169,6 +181,8 @@ type Drag =
       /** 可以放進資料庫的卡片；選的有別的東西就不行 */
       cards: string[];
       drop: DbDrop | null;
+      /** 拖的全是圖片時，可以放進 Word、PowerPoint 的媒體 */
+      pics: string[];
       /** 放開會複製進哪份文件 */
       doc: DocDrop | null;
       /** 可以送到別的白板的卡片（spec「把卡片拖到別的白板」）：選取裡的卡片，不含資料庫、心智圖裡的 */
@@ -220,6 +234,9 @@ function loadCam(boardId: string): Camera {
   return { x: 0, y: 0, z: 1 };
 }
 
+/** 剛從模板新增的白板：第一次打開縮放到全部 */
+export const fitOnOpen = new Set<string>();
+
 const other = (end: EdgeEnd): EdgeEnd => (end === "from" ? "to" : "from");
 
 /** 連接點的中心在框外多遠（和 styles.css 的 .connect 一致） */
@@ -231,7 +248,14 @@ export function Canvas() {
   const snap = useSnapshot(store);
   const items = snap.items[boardId] ?? {};
   const rootRef = useRef<HTMLDivElement>(null);
-  const [cam, setCam] = useState<Camera>(() => loadCam(boardId));
+  const [cam, setCamState] = useState<Camera>(() => loadCam(boardId));
+  // 滑動中（跳到區塊）只要有別的地方動到鏡頭，就停在當下
+  const gliding = useRef(0);
+  const setCam = useCallback((c: Camera | ((c: Camera) => Camera)) => {
+    cancelAnimationFrame(gliding.current);
+    setCamState(c);
+  }, []);
+  useEffect(() => () => cancelAnimationFrame(gliding.current), []);
   const camRef = useRef(cam);
   camRef.current = cam;
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -248,6 +272,8 @@ export function Canvas() {
     if (editingDoc) touchRecent({ kind: "doc", id: editingDoc });
   }, [editingDoc, touchRecent]);
   const [flash, setFlash] = useState<string | null>(null);
+  /** 「跳到區塊」的清單打開了 */
+  const [jumping, setJumping] = useState(false);
   const placed = useRef(false);
   const [space, setSpace] = useState(false);
   // 別人正在做的事（spec「協作畫面」）：拖著的物件、正在編輯的內文
@@ -258,12 +284,13 @@ export function Canvas() {
   const watched = new Set(usePeers(sync, useCallback((s) => s.peers.flatMap((p) => p.edit ?? []).sort().join(","), [])).split(","));
   const [heights, setHeights] = useState<Record<string, number>>({});
   const [widths, setWidths] = useState<Record<string, number>>({});
-  const [dropHint, setDropHint] = useState<{ p: Point; icon: "card" | "board"; many: boolean; drop: DbDrop | null; doc: DocDrop | null } | null>(null);
+  const [dropHint, setDropHint] = useState<{ p: Point; icon: "card" | "board" | "image"; many: boolean; drop: DbDrop | null; doc: DocDrop | null } | null>(null);
   /** 資料庫裡有連線的卡片，相對於資料庫左上角的位置 */
   const [innerRects, setInnerRects] = useState<Record<string, Record<string, Rect>>>({});
   const showToast = app.toast;
-  const [ctx, setCtx] = useState<{ x: number; y: number; alignRight?: boolean; items?: CtxItem[] } | null>(null);
+  const [ctx, setCtx] = useState<{ x: number; y: number; alignRight?: boolean; items?: CtxItem[]; /** 在空白處按的 */ blank?: boolean } | null>(null);
   /** 正在選要放哪個資料庫；白板上的位置 */
+  const [officePick, setOfficePick] = useState<{ at: Point; x: number; y: number } | null>(null);
   const [dbPick, setDbPick] = useState<{ at: Point; x: number; y: number } | null>(null);
   const closeCtx = useCallback(() => {
     setCtx(null);
@@ -299,11 +326,15 @@ export function Canvas() {
   useEffect(() => {
     setCam(loadCam(boardId));
     setEditing(null);
+    setJumping(false);
   }, [boardId]);
   useEffect(() => {
+    if (app.preview) return;
     const t = setTimeout(() => localStorage.setItem(`banyan.cam.${boardId}`, JSON.stringify(cam)), 300);
     return () => clearTimeout(t);
-  }, [cam, boardId]);
+  }, [cam, boardId, app.preview]);
+  // 本地歷史：第一次打開先記一個版本
+  useEffect(() => store.history?.opened("board", boardId), [store, boardId]);
 
   const onMeasure = useCallback((id: string, h: number, w?: number) => {
     setHeights((prev) => (prev[id] === h ? prev : { ...prev, [id]: h }));
@@ -319,12 +350,13 @@ export function Canvas() {
         const one = docSize(toPage(snap.docs[it.docId]?.page), [1]);
         return { w: widths[it.id] ?? one.w, h: heights[it.id] ?? one.h };
       }
+      if (isOffice(it)) return { w: officeKind(snap.media[it.media]) === "word" ? (widths[it.id] ?? 794) : it.w, h: heights[it.id] ?? 320 };
       return {
       w: it.type === "node" ? (widths[it.id] ?? 60) : it.type === "database" ? (widths[it.id] ?? it.w) : it.w,
       h: it.type === "board" ? A.ENTRY.h : isCollapsed(it) ? COLLAPSED_H : (it.h ?? heights[it.id] ?? (it.type === "node" ? 30 : it.type === "database" ? 320 : 80)),
       };
     },
-    [heights, widths, snap.docs],
+    [heights, widths, snap.docs, snap.media],
   );
   const spots = useMemo(() => layoutMind(items, mind, sizeOf), [items, mind, sizeOf]);
   const isHidden = useCallback((it: Item) => inMind(mind, it) && !spots.has(it.id), [mind, spots]);
@@ -396,6 +428,8 @@ export function Canvas() {
     const r = rootRef.current!.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   };
+  /** 放得進 Word、PowerPoint 的圖片 */
+  const isPicture = (it: Item | undefined) => it?.type === "image" && snap.media[it.media]?.kind === "image";
   const worldPoint = (e: { clientX: number; clientY: number }) => toWorld(camRef.current, screenPoint(e));
 
   const viewSize = () => {
@@ -465,6 +499,12 @@ export function Canvas() {
       }
       let r = rectOf(it);
       let shown = id;
+      // Word、PowerPoint 的某一頁、某一張
+      const paper = at && isOffice(it) ? rootRef.current?.querySelector(`[data-office="${id}"] [data-at="${at.ch}/${at.page}"]`) : null;
+      if (paper) {
+        const b = paper.getBoundingClientRect();
+        r = { ...worldPoint({ clientX: b.left, clientY: b.top }), w: b.width / camRef.current.z, h: b.height / camRef.current.z };
+      }
       const db = dbOf(items, it);
       if (db) {
         const el = rootRef.current?.querySelector(`[data-db="${db.id}"] [data-item="${id}"]`);
@@ -530,6 +570,7 @@ export function Canvas() {
         return cardId;
       },
       removeItems: (ids) => void removeRef.current(ids),
+      copyOffice: (id) => officeMenuRef.current(id)?.copy(),
     };
   }, [app.canvas, focusItem, items, rectOf]);
 
@@ -544,6 +585,11 @@ export function Canvas() {
   useEffect(() => {
     const el = rootRef.current!;
     const onWheel = (e: WheelEvent) => {
+      // 在「跳到區塊」的清單上：捲清單，不動畫布
+      if ((e.target as Element).closest(".jump")) {
+        if (e.ctrlKey || e.metaKey) e.preventDefault();
+        return;
+      }
       e.preventDefault();
       // 卡片內容放不下時捲卡片。樣式是 overflow: hidden，所以要自己捲（原因見 styles.css 的 .world）
       if (!e.ctrlKey && !e.metaKey) {
@@ -578,14 +624,53 @@ export function Canvas() {
     else setCam({ x: 0, y: 0, z: 1 });
   }, [boxes, rectOf]);
 
+  /** 跳到區塊（spec「白板：跳到區塊」）：0.2 秒滑過去，縮放到剛好放得下 */
+  const jumpTo = (id: string) => {
+    const it = items[id];
+    if (!it || !isBox(it)) return;
+    const { w, h } = viewSize();
+    const to = fitCamera(rectOf(it), w, h);
+    setFlash(id);
+    setTimeout(() => setFlash((f) => (f === id ? null : f)), 1200);
+    if (document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) return setCam(to);
+    cancelAnimationFrame(gliding.current);
+    const from = camRef.current;
+    const start = performance.now();
+    const step = (now: number) => {
+      const t = Math.min(1, Math.max(0, (now - start) / 200));
+      if (t === 1) return setCamState(to);
+      setCamState(glide(from, to, 1 - (1 - t) ** 3, w, h));
+      gliding.current = requestAnimationFrame(step);
+    };
+    gliding.current = requestAnimationFrame(step);
+  };
+
+  // 歷史的預覽：量好大小之後縮放到全部，之前先不顯示
+  const [fitted, setFitted] = useState(!app.preview);
+  const fitRef = useRef(fitAll);
+  fitRef.current = fitAll;
+  useEffect(() => {
+    if (!app.preview && !fitOnOpen.has(boardId)) return;
+    const t = setTimeout(() => {
+      fitOnOpen.delete(boardId);
+      fitRef.current();
+      setFitted(true);
+    }, 60);
+    return () => clearTimeout(t);
+  }, [app.preview, boardId]);
+
   const resetZoom = useCallback(() => {
     const { w, h } = viewSize();
     zoomAt({ x: w / 2, y: h / 2 }, 1);
   }, [zoomAt]);
 
   // ---------- 新增 ----------
-  const place = (type: BoxItem["type"], at: Point, source?: DbRef | ViewKind) => {
+  const place = (type: BoxItem["type"] | "office", at: Point, source?: DbRef | ViewKind) => {
     if (store.readOnly) return;
+    if (type === "office") {
+      const r = rootRef.current!.getBoundingClientRect();
+      return setOfficePick({ at, x: r.left + cam.x + at.x * cam.z, y: r.top + cam.y + at.y * cam.z });
+    }
     // 先選新的要用哪種檢視，或連結現有的
     if (type === "database" && !source) {
       const r = rootRef.current!.getBoundingClientRect();
@@ -622,6 +707,28 @@ export function Canvas() {
     setSelection(new Set([id]));
     if (type !== "board") setEditing(id);
   };
+
+  /** 從模板新增，放在游標的位置（spec「模板」） */
+  const placeTemplate = (at: Point) =>
+    fromTemplate(app, ["card", "doc", "board"], (t) => {
+      const size = DEFAULT_SIZE[t.kind];
+      if (t.kind === "board") {
+        const id = applyBoard(store, t, { parent: boardId, at });
+        fitOnOpen.add(id);
+        return () => app.openBoard(id);
+      }
+      if (t.kind === "doc") {
+        const paper = docSize(toPage(t.page), [1]);
+        const id = applyDoc(store, t, boardId, { x: at.x - paper.w / 2, y: at.y - 60, ...size });
+        return () => app.openDocFocus(id);
+      }
+      const cardId = applyCard(store, t);
+      const { id } = A.addItem(store, boardId, { type: "card", cardId, x: at.x - size.w / 2, y: at.y - 30, ...size });
+      return () => {
+        setSelection(new Set([id]));
+        app.setOpenCard(cardId);
+      };
+    });
 
   /** 放一個區塊並開始打標題 */
   const addSection = (r: Rect) => {
@@ -783,7 +890,11 @@ export function Canvas() {
   };
   useEffect(() => clearDwell, []);
   /** 放在這份文件第幾章的第幾個區塊前面 */
-  const dropInDoc = (id: string, x: number, y: number): DocDrop | null => {
+  const dropInDoc = (id: string, x: number, y: number, what: "card" | "image"): DocDrop | null => {
+    if (isOffice(items[id])) {
+      const office = officeHandle(id)?.spot?.(x, y, what);
+      return office ? { id, office, chapter: 0, index: 0, line: office.line } : null;
+    }
     const view = rootRef.current?.querySelector<HTMLElement>(`[data-doc="${id}"]`);
     const inside = (r: DOMRect, px: number, py: number) => px >= r.left && px <= r.right && py >= r.top && py <= r.bottom;
     const paper = [...(view?.querySelectorAll<HTMLElement>(".doc-paper, [data-fold]") ?? [])].find((p) => inside(p.getBoundingClientRect(), x, y));
@@ -817,26 +928,30 @@ export function Canvas() {
     return { id, chapter, index: next ? next.i : above.i + 1, line: { x: left, w: width, y: line } };
   };
   /** 游標下最上面的是文件，而且停得夠久；show 在剛停夠久、游標又沒動的時候叫 */
-  const docUnder = (e: { clientX: number; clientY: number }, skip: string[], show: (d: DocDrop | null) => void): DocDrop | null => {
+  const docUnder = (e: { clientX: number; clientY: number }, skip: string[], show: (d: DocDrop | null) => void, what: "card" | "image" = "card"): DocDrop | null => {
     const p = worldPoint(e);
     let hit: BoxItem | null = null;
     for (let i = boxes.length - 1; i >= 0 && !hit; i--) if (!skip.includes(boxes[i].id) && hits(rectOf(boxes[i]), p)) hit = boxes[i];
-    if (hit?.type !== "doc" || isCollapsed(hit) || !onCanvasAt(e)) {
+    if (!hit || !((hit.type === "doc" && what === "card" && !isCollapsed(hit)) || isOffice(hit)) || !onCanvasAt(e)) {
       clearDwell();
       return null;
     }
     const id = hit.id;
     if (dwell.current?.id !== id) {
       clearDwell();
-      const d = { id, since: Date.now(), x: e.clientX, y: e.clientY, timer: setTimeout(() => dwell.current === d && show(dropInDoc(id, d.x, d.y)), DWELL) };
+      const d = { id, since: Date.now(), x: e.clientX, y: e.clientY, timer: setTimeout(() => dwell.current === d && show(dropInDoc(id, d.x, d.y, what)), DWELL) };
       dwell.current = d;
     }
     dwell.current.x = e.clientX;
     dwell.current.y = e.clientY;
-    return Date.now() - dwell.current.since >= DWELL ? dropInDoc(id, e.clientX, e.clientY) : null;
+    return Date.now() - dwell.current.since >= DWELL ? dropInDoc(id, e.clientX, e.clientY, what) : null;
   };
   const putInDoc = (cardIds: string[], d: DocDrop) => {
     const doc = items[d.id];
+    if (d.office) {
+      const cards = [...new Set(cardIds)].map((id) => ({ name: snap.cards[id]?.name ?? "", blocks: (level: number) => Docs.cardBlocks(store, id, level) }));
+      return void officeHandle(d.id)?.put?.(d.office.at, { cards });
+    }
     if (doc?.type !== "doc") return;
     store.undo.stopCapturing();
     Docs.insertCards(store, doc.docId, d.chapter, d.index, [...new Set(cardIds)]);
@@ -1160,6 +1275,15 @@ export function Canvas() {
   /** 雙擊文件（spec「雙擊頁面打開全螢幕」方案 C）：字小到不好改、按著 ⌘、檢視者時打開全螢幕，停在那一頁 */
   const docDouble = (e: React.MouseEvent, id: string): boolean => {
     const it = items[id];
+    if (isOffice(it)) {
+      if (!(store.readOnly || e.metaKey || e.ctrlKey || camRef.current.z < FOCUS_ZOOM)) return false;
+      const paper = document.elementsFromPoint(e.clientX, e.clientY).find((el): el is HTMLElement => el instanceof HTMLElement && !!el.dataset.at);
+      const [ch, page] = (paper?.dataset.at ?? "0/0").split("/").map(Number);
+      const r = paper?.getBoundingClientRect();
+      const k = r && paper ? paper.offsetWidth / r.width : 1;
+      app.openOffice(id, { ch, page, ...(r && { x: (e.clientX - r.left) * k, y: (e.clientY - r.top) * k }) });
+      return true;
+    }
     if (it?.type !== "doc" || !(store.readOnly || e.metaKey || e.ctrlKey || camRef.current.z < FOCUS_ZOOM)) return false;
     if (it.collapsed) return app.openDocFocus(id), true;
     const at = pageAt(e, id);
@@ -1310,6 +1434,7 @@ export function Canvas() {
       canAttach: moving.length === 1 && (items[id].type === "node" || items[id].type === "card"),
       target: null,
       cards: moving.every((i) => items[i].type === "card") ? moving : [],
+      pics: moving.every((i) => isPicture(items[i])) ? moving.map((i) => (items[i] as ImageItem).media) : [],
       drop: null,
       doc: null,
       sendable: moving.filter((i) => {
@@ -1414,7 +1539,7 @@ export function Canvas() {
       }
       // 按住 ⌘／Ctrl 暫時不吸附
       const drop = moved && d.cards.length ? dbUnder(e, d.ids) : null;
-      const doc = moved && !drop && d.cards.length ? docUnder(e, d.ids, (doc) => setDrag((x) => (x?.kind === "move" ? { ...x, doc, target: null, into: null, guides: [] } : x))) : null;
+      const doc = moved && !drop && (d.cards.length || d.pics.length) ? docUnder(e, d.ids, (doc) => setDrag((x) => (x?.kind === "move" ? { ...x, doc, target: null, into: null, guides: [] } : x)), d.pics.length ? "image" : "card") : null;
       const target = moved && !drop && !doc && d.canAttach ? mindTarget(mind, spots, p, d.ids) : null;
       if (moved && !d.detach && !target && !drop && !doc && !(e.metaKey || e.ctrlKey)) {
         const s = snapMove({ ...d.base, x: d.base.x + dx, y: d.base.y + dy }, d.others, { zoom: cam.z });
@@ -1478,6 +1603,7 @@ export function Canvas() {
     } else if (d.kind === "inner") dropInner(e, d);
     else if (d.kind === "move" && d.moved && d.send) sendTo(d.send.board, d.sendable, !e.altKey);
     else if (d.kind === "move" && d.moved && d.drop) putIn(d.cards.map(cardIdOf), d.drop);
+    else if (d.kind === "move" && d.moved && d.doc && d.pics.length) void officeHandle(d.doc.id)?.put?.(d.doc.office!.at, { images: d.pics });
     else if (d.kind === "move" && d.moved && d.doc) putInDoc(Docs.readingOrder(d.cards, (id) => rectOf(items[id] as BoxItem)).map(cardIdOf), d.doc);
     else if (d.kind === "move" && d.moved && d.target) {
       store.undo.stopCapturing();
@@ -1553,7 +1679,13 @@ export function Canvas() {
     // 文件的名稱在框的外面
     const name = t.closest<HTMLElement>(".doc-name")?.dataset.itemName;
     const hit = (name && byId(name)) || topBoxAt(worldPoint(e));
-    if (!hit) return setCtx(null);
+    if (!hit) {
+      if (store.readOnly || t.closest(".canvas-ui")) return setCtx(null);
+      const at = worldPoint(e);
+      setSelection(new Set());
+      setEditing(null);
+      return setCtx({ x: e.clientX, y: e.clientY, blank: true, items: [{ label: "從模板新增", icon: "template", onSelect: () => placeTemplate(at) }] });
+    }
     const sel = selection.has(hit.id) ? selection : new Set([hit.id]);
     setSelection(sel);
     const cname = !name && sel.size === 1 ? t.closest<HTMLElement>(".doc-chapter-name") : null;
@@ -1704,6 +1836,11 @@ export function Canvas() {
 
   const onDragOver = (e: React.DragEvent) => {
     if (store.readOnly) return;
+    if (e.dataTransfer.types.includes(MEDIA_DRAG)) {
+      // 媒體庫的圖片可以放進 Word、PowerPoint
+      const show = (doc: DocDrop | null) => setDropHint(doc && { p: screenPoint(e), icon: "image", many: false, drop: null, doc });
+      show(docUnder(e, [], show, "image"));
+    }
     if (draggingFiles(e.dataTransfer) || draggingUrl(e.dataTransfer) || e.dataTransfer.types.includes(MEDIA_DRAG)) {
       e.preventDefault();
       e.dataTransfer.dropEffect = "copy";
@@ -1734,6 +1871,8 @@ export function Canvas() {
       e.preventDefault();
       store.undo.stopCapturing();
       const snapMedia = store.getSnapshot().media;
+      const ids = media.split(",");
+      if (toDoc?.office && ids.every((id) => snapMedia[id]?.kind === "image")) return void officeHandle(toDoc.id)?.put?.(toDoc.office.at, { images: ids });
       return placeMedia(media.split(",").flatMap((id) => (snapMedia[id] ? [snapMedia[id]] : [])), p);
     }
     const files = filesOf(e.dataTransfer);
@@ -1871,12 +2010,32 @@ export function Canvas() {
     list.forEach((m, i) => {
       const size = sizes[i];
       // 高度跟著內容的（網頁書籤、附件）先用大概的高度置中
-      ids.push(A.addItem(store, boardId, { type: "image", media: m.id, x, y: p.y - (size.h ?? 120) / 2, ...size }).id);
+      const office = officeKind(m);
+      ids.push(A.addItem(store, boardId, { type: "image", media: m.id, x, y: office ? p.y - 60 : p.y - (size.h ?? 120) / 2, ...size, ...(office && { collapsed: false }) }).id);
       x += size.w + 24;
     });
     store.undo.stopCapturing();
     setSelection(new Set(ids));
+    return ids;
   };
+  /** Word、PowerPoint 在右鍵選單多的項目 */
+  const officeMenu = (id: string | null) => {
+    const it = id ? items[id] : undefined;
+    const m = it?.type === "image" ? snap.media[it.media] : undefined;
+    const kind = officeKind(m);
+    if (!it || !m || !kind) return undefined;
+    const ask = (what: "play" | "history") => () => officeHandle(it.id)?.[what]?.();
+    const r = rectOf(it as ImageItem);
+    return {
+      full: () => app.openOffice(it.id),
+      play: kind === "slides" && isOffice(it) ? ask("play") : undefined,
+      notes: kind === "word" && isOffice(it) ? () => openSide(it.id) : undefined,
+      history: isOffice(it) ? ask("history") : undefined,
+      copy: () => void mediaHub()?.duplicate(m.id).then((c) => c && placeMedia([c], { x: r.x + r.w + 80 + boardSize(c).w / 2, y: r.y + 60 })),
+    };
+  };
+  const officeMenuRef = useRef(officeMenu);
+  officeMenuRef.current = officeMenu;
   const placeMediaRef = useRef(placeMedia);
   placeMediaRef.current = placeMedia;
 
@@ -1936,7 +2095,7 @@ export function Canvas() {
       } else if (innerPicked && !mod && e.key.startsWith("Arrow")) {
         e.preventDefault();
         moveInner(e.key);
-      } else if (e.key === "Enter" && !mod && !e.shiftKey && single && (items[single]?.type === "table" || items[single]?.type === "doc") && !store.readOnly) {
+      } else if (e.key === "Enter" && !mod && !e.shiftKey && single && (items[single]?.type === "table" || items[single]?.type === "doc" || isOffice(items[single])) && !store.readOnly) {
         e.preventDefault();
         setEditing(single);
       } else if (e.key === "Enter" && !mod && !e.shiftKey && single && isRefCard(items[single])) {
@@ -1956,6 +2115,9 @@ export function Canvas() {
         } else if (only?.type === "doc") {
           e.preventDefault();
           app.openDocFocus(only.id);
+        } else if (only?.type === "image" && officeKind(snap.media[only.media])) {
+          e.preventDefault();
+          app.openOffice(only.id);
         }
       } else if (mod && e.key.toLowerCase() === "a") {
         e.preventDefault();
@@ -2002,8 +2164,12 @@ export function Canvas() {
         resetZoom();
       } else if (e.shiftKey && e.code === "Digit1") {
         fitAll();
+      } else if (!mod && !e.altKey && e.key.toLowerCase() === "j") {
+        if (app.preview || !sectionCount || document.querySelector(".dialog-mask")) return;
+        e.preventDefault(); // 不然這個字會打進搜尋框
+        setJumping(true);
       } else if (!mod && !e.altKey) {
-        const t = ({ v: "select", c: "card", t: "text", s: "section", m: "node", b: "board", d: "database", g: "table", w: "doc" } as const)[e.key.toLowerCase()];
+        const t = ({ v: "select", c: "card", t: "text", s: "section", m: "node", b: "board", d: "database", g: "table", w: "doc", o: "office" } as const)[e.key.toLowerCase()];
         if (t && !store.readOnly) setTool(t);
       }
     };
@@ -2016,7 +2182,7 @@ export function Canvas() {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [store, boardId, items, selection, setSelection, setTool, fitAll, resetZoom, app, editing]);
+  }, [store, boardId, items, selection, setSelection, setTool, fitAll, resetZoom, app, editing, sectionCount]);
 
   // 選取一個心智圖節點時的鍵盤：Tab、Enter 新增，方向鍵移動，直接打字編輯。
   // 用 capture 搶在工具快捷鍵前面
@@ -2146,7 +2312,8 @@ export function Canvas() {
   const overDb = (ed: EdgeItem) => [ed.from, ed.to].some((id) => innerRects[dbOf(items, items[id])?.id ?? ""]?.[id]);
   const dropLine = host.drop?.line;
   const docLine = (drag?.kind === "inner" || drag?.kind === "move" ? drag.doc : dropHint?.doc)?.line;
-  const canvasBox = dropLine || docLine || drag?.kind === "inner" ? rootRef.current?.getBoundingClientRect() : undefined;
+  const docBox = (drag?.kind === "move" ? drag.doc : dropHint?.doc)?.office?.box;
+  const canvasBox = docBox || dropLine || docLine || drag?.kind === "inner" ? rootRef.current?.getBoundingClientRect() : undefined;
   const single = selection.size === 1 ? [...selection][0] : null;
   /** 尋找：鏡頭移到現在這一個（縮放不變）；在收起來的地方就先展開 */
   const revealHit = (view: EditorView, hit: Hit) => {
@@ -2227,7 +2394,7 @@ export function Canvas() {
   return (
     <div
       ref={rootRef}
-      className={`canvas${sending ? (sending.copy ? " sending copy" : " sending") : ""}`}
+      className={`canvas${fitted ? "" : " unfitted"}${sending ? (sending.copy ? " sending copy" : " sending") : ""}`}
       style={{ cursor }}
       onPointerDown={onBackgroundDown}
       onScroll={(e) => {
@@ -2396,7 +2563,8 @@ export function Canvas() {
       {dropLine && canvasBox && (
         <div className="db-line" style={{ left: dropLine.x - canvasBox.left, top: dropLine.y - canvasBox.top, width: dropLine.w, height: dropLine.h }} />
       )}
-      {docLine && canvasBox && <div className="db-line doc-line" style={{ left: docLine.x - canvasBox.left, top: docLine.y - canvasBox.top - 1.5, width: docLine.w, height: 3 }} />}
+      {docLine && canvasBox && <div className="db-line doc-line" style={{ left: docLine.x - canvasBox.left, top: docLine.y - canvasBox.top - (docLine.h ? 0 : 1.5), width: docLine.w, height: docLine.h || 3 }} />}
+      {docBox && canvasBox && <div className="doc-drop-box" style={{ left: docBox.x - canvasBox.left, top: docBox.y - canvasBox.top, width: docBox.w, height: docBox.h }} />}
       {drag?.kind === "inner" && drag.moved && canvasBox && (
         <div className="db-ghost" style={{ left: drag.now.x - canvasBox.left, top: drag.now.y - canvasBox.top }}>
           <span>{snap.cards[cardIdOf(drag.ids[0])]?.name || "未命名卡片"}</span>
@@ -2436,7 +2604,7 @@ export function Canvas() {
       })}
       <textarea ref={pasteCatcher} className="paste-catcher" aria-hidden="true" tabIndex={-1} onPaste={onPaste} />
       <div className="canvas-ui" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
-        {store.readOnly ? null : selection.size > 0 && !innerPicked ? <FloatingBar /> : <Toolbar />}
+        {store.readOnly ? null : editing && isOffice(items[editing]) ? <OfficeBar itemId={editing} /> : single && isOffice(items[single]) ? <OfficeBar itemId={single} fallback={<Toolbar />} /> : selection.size > 0 && !innerPicked ? <FloatingBar /> : <Toolbar />}
         <div className="zoom float">
           <Tip label="縮小">
             <button className="icon-btn" onClick={() => zoomAt({ x: viewSize().w / 2, y: viewSize().h / 2 }, cam.z / 1.25)}>
@@ -2459,8 +2627,33 @@ export function Canvas() {
               <Icon name="fit" />
             </button>
           </Tip>
+          {sectionCount > 0 && !app.preview && (
+            <SectionJump
+              open={jumping}
+              onOpen={setJumping}
+              sections={() => boxes.flatMap((b) => (b.type === "section" ? [{ id: b.id, title: b.title, color: b.color, rect: rectOf(b) }] : []))}
+              middle={() => toWorld(cam, { x: viewSize().w / 2, y: viewSize().h / 2 })}
+              onPick={jumpTo}
+            />
+          )}
         </div>
       </div>
+      {officePick && (
+        <Pop at={officePick} onClose={() => setOfficePick(null)}>
+          <OfficePick
+            onNew={(kind) => {
+              const { at } = officePick;
+              setOfficePick(null);
+              void newOffice(kind).then((m) => m && setEditing(placeMedia([m], at)?.[0] ?? null));
+            }}
+            onPick={(m) => {
+              setOfficePick(null);
+              store.undo.stopCapturing();
+              placeMedia([m], officePick.at);
+            }}
+          />
+        </Pop>
+      )}
       {dbPick && (
         <Pop at={dbPick} onClose={() => setDbPick(null)}>
           <DbPick
@@ -2469,7 +2662,7 @@ export function Canvas() {
           />
         </Pop>
       )}
-      {ctx && selection.size > 0 && (!innerPicked || canShoot(selection)) && (
+      {ctx && (ctx.blank || (selection.size > 0 && (!innerPicked || canShoot(selection)))) && (
         <ContextMenu
           x={ctx.x}
           y={ctx.y}
@@ -2477,7 +2670,10 @@ export function Canvas() {
           onClose={closeCtx}
           items={ctx.items ?? (store.readOnly || innerPicked
             // 檢視者、資料庫裡的卡片：只能複製成圖片
-            ? [{ label: "複製成圖片", icon: "image", shortcut: "⇧⌘C", onSelect: copyImage }]
+            ? [
+                ...(!app.preview && single && items[single]?.type === "doc" ? [{ label: "歷史", icon: "clock" as const, onSelect: () => app.openHistory("doc", (items[single] as DocItem).docId) }] : []),
+                { label: "複製成圖片", icon: "image", shortcut: "⇧⌘C", onSelect: copyImage },
+              ]
             : itemMenu({
             store,
             boardId,
@@ -2510,8 +2706,11 @@ export function Canvas() {
             downloadMedia: (id) => void mediaHub()?.download(id),
             mediaUrl: (id) => store.getSnapshot().media[id]?.url,
             openUrl: (url) => void openExternal(url),
+            office: officeMenu(single),
             chapters: single ? chapterFolds(single) : undefined,
             openDoc: (id) => app.openDocFocus(id),
+            docHistory: (id) => app.openHistory("doc", id),
+            saveDoc: (id) => app.saveTemplate("doc", id),
           }))}
         />
       )}

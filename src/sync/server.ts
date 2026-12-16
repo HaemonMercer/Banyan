@@ -265,6 +265,8 @@ export async function forget(ws: Ws) {
   });
   // 媒體庫的圖片檔
   indexedDB.deleteDatabase(`${ws.db}:media`);
+  // 本地歷史
+  indexedDB.deleteDatabase(`${ws.db}:history`);
 }
 
 /** 向伺服器問最新的工作區清單。不在清單上的回傳在 gone（還沒刪掉副本） */

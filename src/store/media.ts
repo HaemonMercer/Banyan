@@ -3,7 +3,8 @@
 import * as Y from "yjs";
 import { mediaIds } from "../editor/markdown";
 import type { Store } from "./doc";
-import type { Media } from "./model";
+import type { Media, MediaRev } from "./model";
+import { templateMedia } from "./templates";
 
 /** 加進媒體庫；已經有同一份（內容相同）就不動。回傳原本就有 */
 export function addMedia(s: Store, m: Media): boolean {
@@ -23,6 +24,59 @@ export function renameMedia(s: Store, id: string, name: string) {
   s.transact(() => m.set("name", n));
 }
 
+// ---------- Word、PowerPoint（Design/office-spec.md「媒體多的欄位」） ----------
+
+/** 是 Word 還是 PowerPoint；照副檔名，所以原本就在媒體庫的附件不用改資料 */
+export const officeKind = (m: Pick<Media, "kind" | "ext"> | undefined): "word" | "slides" | null => (m?.kind !== "file" ? null : m.ext === "docx" ? "word" : m.ext === "pptx" ? "slides" : null);
+
+/** 除了原檔，保留最近幾個版本 */
+const KEEP_REVS = 20;
+/** 同一個人這麼久以內的修改算同一個版本 */
+const SAME_REV = 10 * 60_000;
+
+/** 目前用的內容；沒改過就是原檔 */
+export const contentOf = (s: Store, id: string): string => (s.media.get(id)?.get("content") as string | undefined) ?? id;
+
+/** 版本，新的在前；不含原檔 */
+export function mediaRevs(s: Store, id: string): MediaRev[] {
+  const revs = s.media.get(id)?.get("revs");
+  if (!(revs instanceof Y.Map)) return [];
+  return [...(revs as Y.Map<Omit<MediaRev, "id">>).entries()].map(([k, r]) => ({ ...r, id: k })).sort((a, b) => b.at - a.at);
+}
+
+/** 換成新的內容（編輯完存檔、還原），記一個版本 */
+export function setContent(s: Store, id: string, content: string, size: number, by: string, now = Date.now()) {
+  const m = s.media.get(id);
+  const base = contentOf(s, id);
+  if (!m || base === content) return;
+  s.transact(() => {
+    let revs = m.get("revs") as Y.Map<Omit<MediaRev, "id">> | undefined;
+    if (!(revs instanceof Y.Map)) m.set("revs", (revs = new Y.Map()));
+    const list = mediaRevs(s, id);
+    const last = list[0];
+    // 接著上一個版本改、隔沒多久：取代它，清單才不會一長串
+    const merge = last && last.by === by && last.content === base && now - last.at < SAME_REV;
+    if (merge) revs.delete(last.id);
+    revs.set(crypto.randomUUID(), { content, base: merge ? last.base : base, size, at: now, by });
+    for (const old of list.slice(merge ? KEEP_REVS : KEEP_REVS - 1)) revs.delete(old.id);
+    m.set("content", content);
+    m.set("size", size);
+  });
+}
+
+/** 媒體庫用到的所有檔案：每份的原檔，加上 Office 檔目前的內容與版本 */
+export function contentIds(s: Store): Set<string> {
+  const out = new Set<string>();
+  s.media.forEach((m, id) => {
+    out.add(id);
+    const c = m.get("content");
+    if (typeof c === "string") out.add(c);
+    const revs = m.get("revs");
+    if (revs instanceof Y.Map) revs.forEach((r) => out.add((r as MediaRev).content));
+  });
+  return out;
+}
+
 /** 永久刪除：用到的地方顯示「圖片已刪除」。可以復原（檔案留著，伺服器 31 天後才清） */
 export function deleteMedia(s: Store, ids: string[]) {
   s.transact(() => ids.forEach((id) => s.media.delete(id)));
@@ -36,7 +90,9 @@ export type MediaUse =
   /** 白板上的文字物件 */
   | { kind: "text"; boardId: string; itemId: string }
   /** 文獻的附件 */
-  | { kind: "ref"; cardId: string };
+  | { kind: "ref"; cardId: string }
+  /** 自己的模板 */
+  | { kind: "template"; templateId: string };
 
 /** 每份媒體用在哪裡；同一個地方用兩次只算一次 */
 export function mediaUses(s: Store): Map<string, MediaUse[]> {
@@ -69,6 +125,7 @@ export function mediaUses(s: Store): Map<string, MediaUse[]> {
     const body = d.get("body");
     if (body instanceof Y.XmlFragment) mediaIds(body).forEach((id) => add(id, { kind: "doc", docId }, `d:${docId}`));
   });
+  s.templates.forEach((t, templateId) => templateMedia(t).forEach((id) => add(id, { kind: "template", templateId }, `t:${templateId}`)));
   return out;
 }
 
@@ -86,7 +143,7 @@ export const PDF_FOOT = 52;
  * 放上白板時的大小（設計圖 81）。h 是 null 的高度跟著內容（網頁書籤、音訊、附件，只能調寬度）。
  * 影片 400 寬照比例；嵌入影片 360 寬 16:9 加標題列；PDF 200 寬照第一頁比例加名字列；網頁書籤 320；音訊、附件 280。
  */
-export function boardSize(m: Pick<Media, "kind" | "w" | "h">): { w: number; h: number | null } {
+export function boardSize(m: Pick<Media, "kind" | "w" | "h" | "ext">): { w: number; h: number | null } {
   switch (m.kind ?? "image") {
     case "video": {
       const r = m.w && m.h ? m.h / m.w : 9 / 16;
@@ -100,6 +157,8 @@ export function boardSize(m: Pick<Media, "kind" | "w" | "h">): { w: number; h: n
       return { w: 320, h: null };
     case "audio":
     case "file":
+      // Word 的寬度由紙張決定；PowerPoint 預設一列兩張
+      if (officeKind(m)) return { w: officeKind(m) === "word" ? 794 : 2 * 360 + 24 + 2 * 20, h: null };
       return { w: 280, h: null };
     default:
       return imageSize(m);

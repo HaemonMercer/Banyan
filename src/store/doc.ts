@@ -6,7 +6,7 @@
 //
 //   projects: Y.Map<projectId, Y.Map{ name, order, archived, createdAt }>（資料庫的專案；資料庫物件的 project 是專案 id）
 //
-//   media  : Y.Map<mediaId, Y.Map{ kind, name, mime, size, w, h, createdAt, createdBy, duration?, pages?, url?, desc?, site?, icon?, cover?, frame?, fetchedAt? }>
+//   media  : Y.Map<mediaId, Y.Map{ kind, name, mime, size, w, h, createdAt, createdBy, duration?, pages?, url?, desc?, site?, icon?, cover?, frame?, fetchedAt?, content?, revs? }>
 //            （媒體庫；id 是內容或網址的 SHA-256，檔案另外存）
 //
 //   collections: Y.Map<collectionId, Y.Map{ name, parent, order, createdAt }>（文獻庫的收藏集；文獻的收藏集存在卡片的值 p:ref-coll）
@@ -28,8 +28,9 @@ import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
 import { cardOutline, fragmentText, linkIds, mediaIds } from "../editor/markdown";
 import { toPage } from "./paper";
-import type { Board, Card, Collection, DbView, Doc, Item, Media, Project, PropDef, PropOption, PropValue } from "./model";
+import type { Board, Card, Collection, DbView, Doc, Item, Media, Project, PropDef, PropOption, PropValue, Template } from "./model";
 import type { Csl } from "../refs/csl";
+import type { History } from "./history";
 import { P as REF_PROPS, REFS_BOARD, REFS_DB } from "../refs/ids";
 
 export const LOCAL = "local";
@@ -46,6 +47,7 @@ export interface Snapshot {
   projects: Record<string, Project>;
   media: Record<string, Media>;
   collections: Record<string, Collection>;
+  templates: Record<string, Template>;
   /** boardId → itemId → 物件 */
   items: Record<string, Record<string, Item>>;
 }
@@ -62,6 +64,8 @@ export class Store {
   readonly projects: Y.Map<Y.Map<unknown>>;
   readonly media: Y.Map<Y.Map<unknown>>;
   readonly collections: Y.Map<Y.Map<unknown>>;
+  /** 自己的模板（spec「模板」）；裡面的卡片和文件不在 cards、docs */
+  readonly templates: Y.Map<Y.Map<unknown>>;
   readonly undo: Y.UndoManager;
   private snap: Snapshot | null = null;
   /** 上次算完快照之後變動的地方 */
@@ -85,7 +89,8 @@ export class Store {
     this.projects = doc.getMap("projects");
     this.media = doc.getMap("media");
     this.collections = doc.getMap("collections");
-    this.undo = new Y.UndoManager([this.cards, this.boards, this.docs, this.projects, this.media, this.collections], {
+    this.templates = doc.getMap("templates");
+    this.undo = new Y.UndoManager([this.cards, this.boards, this.docs, this.projects, this.media, this.collections, this.templates], {
       // 編輯器打的字由編輯器自己復原；只有表格的格子也記在這裡，因為換一格編輯器就換一個
       trackedOrigins: new Set<unknown>([LOCAL, ySyncPluginKey]),
       captureTransaction: (tx) => tx.origin !== ySyncPluginKey || [...tx.changed.keys()].some((t) => inTable(t as Y.AbstractType<unknown>)),
@@ -105,7 +110,7 @@ export class Store {
 
   getSnapshot = (): Snapshot => {
     if (!this.snap) {
-      this.snap = { cards: {}, boards: {}, docs: {}, projects: {}, media: {}, collections: {}, items: {} };
+      this.snap = { cards: {}, boards: {}, docs: {}, projects: {}, media: {}, collections: {}, templates: {}, items: {} };
       this.dirty = newDirty();
       this.cards.forEach((_, id) => this.dirty.cards.add(id));
       this.boards.forEach((_, id) => this.dirty.boards.add(id));
@@ -113,9 +118,10 @@ export class Store {
       this.projects.forEach((_, id) => this.dirty.projects.add(id));
       this.media.forEach((_, id) => this.dirty.media.add(id));
       this.collections.forEach((_, id) => this.dirty.collections.add(id));
+      this.templates.forEach((_, id) => this.dirty.templates.add(id));
     }
     const d = this.dirty;
-    if (d.cards.size || d.docs.size || d.projects.size || d.media.size || d.collections.size || d.boards.size || d.meta.size || d.items.size) {
+    if (d.cards.size || d.docs.size || d.projects.size || d.media.size || d.collections.size || d.templates.size || d.boards.size || d.meta.size || d.items.size) {
       this.dirty = newDirty();
       this.snap = this.update(this.snap, d);
     }
@@ -124,6 +130,9 @@ export class Store {
 
   /** 檢視者，或版本太舊：所有修改都不做 */
   readOnly = false;
+
+  /** 本地歷史；預覽用的、還沒打開的沒有 */
+  history: History | null = null;
 
   transact(fn: () => void) {
     if (this.readOnly) return;
@@ -150,6 +159,9 @@ export class Store {
     } else if ((t as unknown) === this.collections) {
       if (changed) changed.forEach((k) => k && d.collections.add(k));
       else d.collections.add(path[0]!);
+    } else if ((t as unknown) === this.templates) {
+      if (changed) changed.forEach((k) => k && d.templates.add(k));
+      else d.templates.add(path[0]!);
     } else if ((t as unknown) === this.media) {
       if (changed) changed.forEach((k) => k && d.media.add(k));
       else d.media.add(path[0]!);
@@ -170,7 +182,15 @@ export class Store {
 
   /** 只重算變動的部分；沒變的物件沿用原本的，畫面才不會跟著重畫 */
   private update(prev: Snapshot, d: Dirty): Snapshot {
-    let { cards, boards, docs, projects, media, collections, items } = prev;
+    let { cards, boards, docs, projects, media, collections, templates, items } = prev;
+    if (d.templates.size) {
+      templates = { ...templates };
+      for (const id of d.templates) {
+        const m = this.templates.get(id);
+        if (m) templates[id] = { id, kind: m.get("kind") as Template["kind"], name: (m.get("name") as string) ?? "", createdAt: (m.get("createdAt") as number) ?? 0, updatedAt: (m.get("updatedAt") as number) ?? 0, page: toPage(m.get("page")) };
+        else delete templates[id];
+      }
+    }
     if (d.collections.size) {
       collections = { ...collections };
       for (const id of d.collections) {
@@ -288,7 +308,7 @@ export class Store {
         items = { ...items, [REFS_BOARD]: { ...items[REFS_BOARD], [REFS_DB]: { ...refs, props } } };
       }
     }
-    return { cards, boards, docs, projects, media, collections, items };
+    return { cards, boards, docs, projects, media, collections, templates, items };
   }
 
   /** 收藏集當成「收藏集」屬性的選項 */
@@ -309,6 +329,7 @@ export class Store {
 interface Dirty {
   cards: Set<string>;
   collections: Set<string>;
+  templates: Set<string>;
   docs: Set<string>;
   projects: Set<string>;
   media: Set<string>;
@@ -320,7 +341,7 @@ interface Dirty {
   items: Map<string, Set<string>>;
 }
 
-const newDirty = (): Dirty => ({ cards: new Set(), collections: new Set(), docs: new Set(), projects: new Set(), media: new Set(), boards: new Set(), meta: new Set(), items: new Map() });
+const newDirty = (): Dirty => ({ cards: new Set(), collections: new Set(), templates: new Set(), docs: new Set(), projects: new Set(), media: new Set(), boards: new Set(), meta: new Set(), items: new Map() });
 
 function addTo(map: Map<string, Set<string>>, key: string, value: string) {
   const set = map.get(key);
@@ -367,7 +388,7 @@ export function collectionOptions(all: Record<string, Collection>): PropOption[]
   return out;
 }
 
-const MEDIA_OPTIONAL = ["duration", "pages", "url", "desc", "site", "icon", "cover", "frame", "fetchedAt", "fetchError", "ext"] as const;
+const MEDIA_OPTIONAL = ["duration", "pages", "url", "desc", "site", "icon", "cover", "frame", "fetchedAt", "fetchError", "ext", "content"] as const;
 
 function mediaOf(m: Y.Map<unknown>, id: string): Media {
   const num = (k: string) => (m.get(k) as number | undefined) ?? 0;

@@ -29,6 +29,8 @@ import {
 } from "./cardFilter";
 import { Icon } from "./Icon";
 import { MoreMenu, Popover, Tip } from "./Menu";
+import { FromTemplateButton, fromTemplate } from "./Templates";
+import { applyCard } from "../store/templates";
 
 const IS_MAC = /Mac/.test(navigator.platform);
 
@@ -255,6 +257,11 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
     // 只看想法時新增的也是想法，不然會馬上被篩掉
     setOpenCard(A.createCard(store, undefined, { idea: onlyIdeas }));
   };
+  const newFromTemplate = () =>
+    fromTemplate(app, ["card"], (t) => {
+      const id = applyCard(store, t, { idea: onlyIdeas });
+      return () => setOpenCard(id);
+    });
   // 文獻不能是想法（spec 待確認 9）：只看不是文獻的
   const allIdeas = (ids: string[]) => ids.filter((id) => !snap.cards[id]?.ref).every((id) => snap.cards[id]?.idea);
   const markIdeas = (ids: string[]) => {
@@ -495,11 +502,14 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
               </button>
             </Tip>
           )}
-          <Tip label="新卡片">
-            <button className="btn primary small icon-only" onClick={newCard}>
-              <Icon name="plus" />
-            </button>
-          </Tip>
+          <span className="new-group">
+            <Tip label="新卡片">
+              <button className="btn primary small icon-only" onClick={newCard}>
+                <Icon name="plus" />
+              </button>
+            </Tip>
+            {!store.readOnly && <FromTemplateButton small onClick={newFromTemplate} />}
+          </span>
         </div>
     );
 
@@ -690,6 +700,7 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
       <div className="page-inner">
         <div className="page-head">
           <h1 className="page-title">卡片庫</h1>
+          {!store.readOnly && <MoreMenu title="更多" items={[{ label: "最近刪除", icon: "trash", onSelect: app.openDeleted }]} />}
         </div>
         {bar}
         {pills}

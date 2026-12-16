@@ -17,8 +17,11 @@ import { toPage, type PageSetup, type Row } from "./paper";
 /** 摺疊時的寬度 */
 export const DOC_W = 320;
 
+/** 文件；文件模板也用同一個全螢幕編輯，所以 id 也可以是模板的 */
+export const docMap = (s: Store, id: string) => s.docs.get(id) ?? s.templates.get(id);
+
 export function docBody(s: Store, docId: string): Y.XmlFragment | undefined {
-  const b = s.docs.get(docId)?.get("body");
+  const b = docMap(s, docId)?.get("body");
   return b instanceof Y.XmlFragment ? b : undefined;
 }
 
@@ -40,7 +43,7 @@ export function createDoc(s: Store, boardId: string, box: { x: number; y: number
 /** 編輯器改了內容：只更新修改時間，不進復原紀錄 */
 export function touchDoc(s: Store, docId: string) {
   if (s.readOnly) return;
-  s.doc.transact(() => s.docs.get(docId)?.set("updatedAt", Date.now()), UNTRACKED);
+  s.doc.transact(() => docMap(s, docId)?.set("updatedAt", Date.now()), UNTRACKED);
 }
 
 /** 舊的內容沒有分章節：補上，名字用原本的標題 */
@@ -48,7 +51,7 @@ export function ensureChapters(s: Store, docId: string) {
   const b = docBody(s, docId);
   if (!b || s.readOnly) return;
   s.doc.transact(() => {
-    const m = s.docs.get(docId)!;
+    const m = docMap(s, docId)!;
     if (m.get("title") === undefined && b.toArray().some((n) => n instanceof Y.XmlElement && n.nodeName !== "chapter")) m.set("title", fragmentTitle(b));
     if (!b.length) b.insert(0, blocksFromJSON([{ type: "heading", attrs: { level: 1 } }]));
     normalizeChapters(b);
@@ -56,13 +59,13 @@ export function ensureChapters(s: Store, docId: string) {
 }
 
 export function renameDoc(s: Store, docId: string, title: string) {
-  s.transact(() => s.docs.get(docId)?.set("title", title.trim()));
+  s.transact(() => docMap(s, docId)?.set("title", title.trim()));
 }
 
 /** 紙張、方向、邊界；整份文件用同一種 */
 export function setPage(s: Store, docIds: string[], patch: Partial<PageSetup>) {
   s.transact(() => docIds.forEach((id) => {
-    const m = s.docs.get(id);
+    const m = docMap(s, id);
     m?.set("page", { ...toPage(m.get("page")), ...patch });
   }));
 }
@@ -75,7 +78,7 @@ export function addChapter(s: Store, docId: string) {
     const c = new Y.XmlElement("chapter");
     c.insert(0, blocksFromJSON([{ type: "heading", attrs: { level: 1 } }]));
     b.insert(b.length, [c]);
-    s.docs.get(docId)!.set("updatedAt", Date.now());
+    docMap(s, docId)!.set("updatedAt", Date.now());
   });
 }
 
@@ -92,7 +95,7 @@ export function moveChapter(s: Store, docId: string, from: number, to: number) {
     const newSubs = c.toArray().filter((n) => headingLevel(n) === 2);
     carryFolds(s, docId, [[old, c], ...oldSubs.map((n, i): [unknown, unknown] => [n, newSubs[i]])]);
     normalizeChapters(b);
-    s.docs.get(docId)!.set("updatedAt", Date.now());
+    docMap(s, docId)!.set("updatedAt", Date.now());
   });
 }
 
@@ -117,7 +120,7 @@ export function renameChapter(s: Store, docId: string, ch: number, sub: number, 
     if (!h) return;
     h.delete(0, h.length);
     if (text) h.insert(0, [new Y.XmlText(text)]);
-    s.docs.get(docId)!.set("updatedAt", Date.now());
+    docMap(s, docId)!.set("updatedAt", Date.now());
   });
 }
 
@@ -149,7 +152,7 @@ export function addPage(s: Store, docId: string, ch: number, row: Row, page: num
   const { content, block } = withNewPage(old, row, page, cuts);
   s.transact(() => {
     writeChapter(c, old, content);
-    s.docs.get(docId)!.set("updatedAt", Date.now());
+    docMap(s, docId)!.set("updatedAt", Date.now());
   });
   return block;
 }
@@ -165,7 +168,7 @@ export function deletePage(s: Store, docId: string, ch: number, row: Row, page: 
     if (content.childCount) writeChapter(c, old, content);
     else dropChapter(b, ch);
     normalizeChapters(b);
-    s.docs.get(docId)!.set("updatedAt", Date.now());
+    docMap(s, docId)!.set("updatedAt", Date.now());
   });
 }
 
@@ -181,7 +184,7 @@ export function deleteUnit(s: Store, docId: string, ch: number, sub: number) {
     if (from === 0 && to === c.length) dropChapter(b, ch);
     else if (to > from) c.delete(from, to - from);
     normalizeChapters(b);
-    s.docs.get(docId)!.set("updatedAt", Date.now());
+    docMap(s, docId)!.set("updatedAt", Date.now());
   });
 }
 
@@ -214,7 +217,7 @@ export function moveSubchapter(s: Store, docId: string, ch: number, sub: number,
     carryFolds(s, docId, [[olds[0], blocks[0]]]);
     if (!from.length) b.delete(ch, 1);
     normalizeChapters(b);
-    s.docs.get(docId)!.set("updatedAt", Date.now());
+    docMap(s, docId)!.set("updatedAt", Date.now());
   });
 }
 
@@ -235,11 +238,11 @@ export function chapterKeys(s: Store, docId: string): { key: string; subs: strin
   });
 }
 
-const foldList = (s: Store, docId: string) => (s.docs.get(docId)?.get("folds") as string[] | undefined) ?? [];
+const foldList = (s: Store, docId: string) => (docMap(s, docId)?.get("folds") as string[] | undefined) ?? [];
 
 /** 收起或展開這些章、子章節；可以復原 */
 export function setFolds(s: Store, docId: string, keys: string[], folded: boolean) {
-  const m = s.docs.get(docId);
+  const m = docMap(s, docId);
   if (!m || !keys.length) return;
   const now = new Set(foldList(s, docId));
   keys.forEach((k) => (folded ? now.add(k) : now.delete(k)));
@@ -252,7 +255,7 @@ export function setFolds(s: Store, docId: string, keys: string[], folded: boolea
 function carryFolds(s: Store, docId: string, pairs: [from: unknown, to: unknown][]) {
   const list = foldList(s, docId);
   const map = new Map(pairs.map(([a, b]) => [yKey(a), yKey(b)]));
-  if (list.some((k) => map.has(k))) s.docs.get(docId)!.set("folds", list.map((k) => map.get(k) ?? k));
+  if (list.some((k) => map.has(k))) docMap(s, docId)!.set("folds", list.map((k) => map.get(k) ?? k));
 }
 
 /** 文件在哪個白板的哪個物件 */
@@ -265,8 +268,9 @@ export function findDoc(s: Store, docId: string): { boardId: string; itemId: str
 /** 字數：中文一個字算一個，英文一個詞算一個 */
 export function wordCount(s: Store, docId: string): number {
   const b = docBody(s, docId);
-  return b ? (fragmentText(b).match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[\p{L}\p{N}]+?(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[^\p{L}\p{N}]|$)/gu)?.length ?? 0) : 0;
+  return b ? countWords(fragmentText(b)) : 0;
 }
+export const countWords = (text: string) => text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[\p{L}\p{N}]+?(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[^\p{L}\p{N}]|$)/gu)?.length ?? 0;
 
 // ---------- 把卡片放進文件 ----------
 
@@ -318,7 +322,7 @@ export function insertCards(s: Store, docId: string, chapter: number, index: num
       frag.insert(0, [c]);
     } else el.insert(at, blocksFromJSON(blocks));
     normalizeChapters(frag);
-    s.docs.get(docId)!.set("updatedAt", Date.now());
+    docMap(s, docId)!.set("updatedAt", Date.now());
   });
 }
 

@@ -193,6 +193,11 @@ export function deleteBoard(s: Store, id: string) {
     const gone = new Set([id, ...descendantsOf(s, id)]);
     const sources = new Set<string>();
     const docs: string[] = [];
+    // 刪掉之前先記進本地歷史
+    gone.forEach((b) => {
+      docIdsOf(s, b, [...(itemsOf(s, b)?.keys() ?? [])]).forEach((d) => s.history?.noteDelete("doc", d));
+      s.history?.noteDelete("board", b);
+    });
     gone.forEach((b) => {
       const dbs = itemIdsWhere(s, b, (m) => m.get("type") === "database");
       purgeValues(s, dbs.flatMap((d) => propIdsOf(s, b, d)));
@@ -480,6 +485,7 @@ export function cardCount(s: Store, boardId: string): number {
 /** 刪除卡片：所有白板上的引用和相連的線一起刪除。 */
 export function deleteCard(s: Store, id: string) {
   s.transact(() => {
+    s.history?.noteDelete("card", id);
     s.cards.delete(id);
     s.boards.forEach((_, bid) => {
       const ids = itemIdsWhere(s, bid, (m) => m.get("type") === "card" && m.get("cardId") === id);
@@ -682,7 +688,7 @@ export function setCollapsed(s: Store, boardId: string, ids: string[], collapsed
   const items = itemsOf(s, boardId);
   if (!items) return;
   const patches: Record<string, Partial<Item>> = {};
-  for (const id of ids) if (["card", "doc"].includes(items.get(id)?.get("type") as string)) patches[id] = { collapsed };
+  for (const id of ids) if (["card", "doc", "image"].includes(items.get(id)?.get("type") as string)) patches[id] = { collapsed };
   s.undo.stopCapturing();
   updateItems(s, boardId, patches);
 }
@@ -721,6 +727,7 @@ function removeItemsRaw(s: Store, boardId: string, ids: string[], keepDocs = fal
   }
   const sources = new Set(ids.filter((id) => items.get(id)?.get("type") === "database"));
   const docs = docIdsOf(s, boardId, gone);
+  if (!keepDocs) docs.forEach((d) => s.history?.noteDelete("doc", d));
   gone.forEach((id) => items.delete(id));
   if (!keepDocs) purgeDocs(s, docs);
   touchBoard(s, boardId);

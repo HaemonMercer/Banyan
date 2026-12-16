@@ -4,12 +4,12 @@
 import { useEffect, useSyncExternalStore } from "react";
 import * as Y from "yjs";
 import type { Store } from "../store/doc";
-import { addMedia } from "../store/media";
+import { addMedia, contentIds, contentOf, officeKind, setContent } from "../store/media";
 import type { Media } from "../store/model";
 import { isDesktop, tokenOf, type Ws } from "../sync/server";
 import type { Sync } from "../sync/session";
 import { FileStore, type StoredFile } from "./files";
-import { prepare, prepareSvg, thumbOf, type Prepared } from "./ingest";
+import { prepare, prepareSvg, sha256, thumbOf, type Prepared } from "./ingest";
 import { SVG } from "./kinds";
 import { normalizeUrl, PROVIDER_NAME, unfurl, videoOf, NoFetch } from "./links";
 import { sha256Text } from "./sha256";
@@ -190,9 +190,43 @@ export class MediaHub {
 
   /** 原檔（播放、閱讀、下載用）；拿不到是 null */
   async blobOf(id: string): Promise<Blob | null> {
+    const c = contentOf(this.store, id);
+    if (c !== id) return this.contentBlob(c);
     let f = await this.files.get(id).catch(() => undefined);
     if (!f?.blob && this.remote) f = await this.fetchFile(id, false);
     return f?.blob ? this.typed(id, f.blob) : null;
+  }
+
+  /** Office 檔某個版本的內容 */
+  async contentBlob(hash: string): Promise<Blob | null> {
+    const had = await this.files.get(hash).catch(() => undefined);
+    if (had?.blob || !this.remote) return had?.blob ?? null;
+    const b = await this.get(hash, false).catch(() => null);
+    if (b) await this.files.put(hash, { blob: b, thumb: null, mime: b.type, uploaded: true }).catch(() => {});
+    return b;
+  }
+
+  /** Office 檔編輯完：存成新的內容並上傳，回傳內容的雜湊 */
+  async saveContent(id: string, blob: Blob): Promise<string> {
+    const hash = await sha256(blob);
+    const had = await this.files.get(hash);
+    if (!had?.blob) await this.files.put(hash, { blob, thumb: null, mime: blob.type, uploaded: false });
+    this.store.undo.stopCapturing();
+    setContent(this.store, id, hash, blob.size, this.sync?.userId ?? "");
+    this.store.undo.stopCapturing();
+    void this.pump();
+    return hash;
+  }
+
+  /** 另外存一份：內容一樣，但之後各改各的 */
+  async duplicate(id: string): Promise<Media | null> {
+    const m = this.store.getSnapshot().media[id];
+    const blob = m && !this.store.readOnly ? await this.blobOf(id) : null;
+    if (!m || !blob) return null;
+    const { content: _, ...rest } = m;
+    const copy: Media = { ...rest, id: newId(), content: contentOf(this.store, id), name: `${m.name} 副本`, createdAt: Date.now(), createdBy: this.sync?.userId ?? "", size: blob.size };
+    addMedia(this.store, copy);
+    return copy;
   }
 
   /** 原檔照媒體資料的類型（伺服器把 SVG 當下載送出，類型是 octet-stream） */
@@ -288,7 +322,14 @@ export class MediaHub {
         out.errors.push("這台裝置的空間不夠，檔案沒有存下來");
         continue;
       }
-      const old = this.store.getSnapshot().media[p.id];
+      let old: Media | undefined = this.store.getSnapshot().media[p.id];
+      // 媒體庫裡那份已經改過：當成新的一份，不蓋掉改過的（Design/office-spec.md「邊界情況」）
+      const again = officeKind(old) && contentOf(this.store, p.id) !== p.id;
+      const file = p.id;
+      if (again) {
+        old = undefined;
+        p.id = newId();
+      }
       const m: Media = old ?? {
         id: p.id,
         kind: p.kind,
@@ -300,6 +341,7 @@ export class MediaHub {
         createdAt: Date.now(),
         createdBy: this.sync?.userId ?? "",
         ...(p.ext ? { ext: p.ext } : {}),
+        ...(again ? { content: file } : {}),
         ...(p.duration ? { duration: Math.round(p.duration * 10) / 10 } : {}),
         ...(p.pages !== undefined ? { pages: p.pages } : {}),
         ...(p.thumb && p.kind !== "image" ? { cover: true } : {}),
@@ -433,7 +475,8 @@ export class MediaHub {
     try {
       const ids = await this.files.pending().catch(() => [] as string[]);
       // 已經從媒體庫刪掉的不用傳
-      const todo = ids.filter((id) => this.store.media.has(id));
+      const live = contentIds(this.store);
+      const todo = ids.filter((id) => live.has(id));
       todo.forEach((id) => this.uploading.set(id, this.uploading.get(id) ?? null));
       if (todo.length) this.emit();
       for (const id of todo) {
@@ -538,14 +581,15 @@ export class MediaHub {
     for (const [id, y] of this.store.media) {
       const kind = (y.get("kind") as string) ?? "image";
       const link = kind === "web" || kind === "embed";
-      const f = await this.files.get(id).catch(() => undefined);
+      const f = await this.files.get(contentOf(this.store, id)).catch(() => undefined);
       if (link ? !!y.get("cover") && !f?.thumb : !f?.blob) todo.push(id);
     }
     let done = 0;
     let failed = 0;
     for (const id of todo) {
       if (this.closed) break;
-      const f = await this.fetchFile(id, false);
+      const c = contentOf(this.store, id);
+      const f = c === id ? await this.fetchFile(id, false) : { blob: await this.contentBlob(c), thumb: null };
       if (f?.blob || f?.thumb) done++;
       else failed++;
       onProgress?.(done + failed, todo.length);
@@ -566,6 +610,8 @@ export class MediaHub {
   }
 }
 
+/** 內容不是 id 的媒體（Office 檔的副本）：隨機的 id，長得和雜湊一樣 */
+const newId = () => [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
 const key = (id: string, thumb: boolean) => `${id}${thumb ? ":t" : ""}`;
 const extFromMime = (mime: string) =>
   (
