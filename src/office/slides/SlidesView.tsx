@@ -13,10 +13,12 @@ import { ContextMenu, type CtxItem } from "../../ui/ContextMenu";
 import { Icon } from "../../ui/Icon";
 import { snapMove, type Guide } from "../../ui/snap";
 import { offer, setActive, type TextChange, type TextState, type Things } from "../ui";
-import { asPicture, mediaPicture, pickImage, type Doc } from "../use";
+import { asPicture, mediaPicture, pickImage, type Doc, type Picture } from "../use";
 import { attr, child, el, els, parseBit as parse, path as down, setChild, textOf, withKids, type El } from "../xml";
 import { addRelTo, addShape, boxOf, editShape, figure, isHidden, moveLayer, picture, placeholder, setBox, setHidden, shapeAt, shapesOf, textBox, type Box, type Deck, type Slide, type SlideFile } from "./file";
 import { addPictureTo, toSlide } from "./cards";
+import { endsOf, inside, isLine, line, lineAt, resized, setEnds, sizeAt, sizeOf, squared, table, type Pt, type Rect, type Tool } from "./insert";
+import InsertBar, { TOOLS, type MenuKind } from "./InsertBar";
 import { inner, SlideArt } from "./SlideArt";
 import { ctxOf, lineOf, shapeFill } from "./style";
 import { bullets, changeSlidePara, changeSlideRun, readText, TextStyle, textSchema, writeText } from "./text";
@@ -50,7 +52,9 @@ interface Props {
   full?: SlidesFull;
 }
 type Typing = { id: string; cell?: string; at: { x: number; y: number } | null };
-type Drag = { kind: "move" | "size"; ids: string[]; dx: number; dy: number; corner?: string; guides: Guide[] };
+type Drag = { kind: "move" | "size" | "ends" | "new"; ids: string[]; dx: number; dy: number; corner?: string; guides: Guide[]; ends?: [Pt, Pt]; make?: (id: number) => El; box?: Rect };
+/** 上次用的圖形、線條 */
+const last: { shape: Tool; line: Tool } = { shape: { kind: "shape", prst: "rect" }, line: { kind: "line", arrows: 0 } };
 
 const movable = (e: El | undefined) => !!e && e.name !== "mc:AlternateContent" && e.name !== "p:contentPart";
 
@@ -70,6 +74,9 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
   /** 拖投影片：會放到第幾張前面 */
   const [over, setOver] = useState<number | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: CtxItem[] } | null>(null);
+  /** 新增列：選著的工具、打開的選單 */
+  const [tool, setTool] = useState<Tool | null>(null);
+  const [tools, setTools] = useState<MenuKind | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const live = useRef({ doc, editing });
   live.current = { doc, editing };
@@ -129,6 +136,8 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     if (!isFull) setPick(null);
     setSel([]);
     setTyping(null);
+    setTool(null);
+    setTools(null);
     setActive(null, itemId);
     past.current = { undo: [], redo: [] };
     save();
@@ -217,12 +226,13 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     const l = file.layoutOf(s);
     edit({ ...s, root: sel.reduce((r, id) => editShape(r, id, (e) => (movable(e) ? setBox(e, shift(boxOf(e, l), dx, dy)) : e)), s.root) }, merge);
   };
-  const add = (make: (id: number) => El, type = false) => {
+  /** type：放好就開始打字；字串是表格的哪一格 */
+  const add = (make: (id: number) => El, type: boolean | string = false) => {
     const s = now();
     const r = addShape(s.root, make);
     edit({ ...s, root: r.root });
     setSel([r.id]);
-    setTyping(type ? { id: r.id, at: null } : null);
+    setTyping(type ? { id: r.id, cell: type === true ? undefined : type, at: null } : null);
     if (!type) root.current?.focus({ preventScroll: true });
   };
   const addPicture = async (p: { x: number; y: number }) => {
@@ -230,17 +240,90 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     const size = blob && (await asPicture(blob));
     if (!blob) return;
     if (!size) return toast("這張圖片打不開", undefined, { icon: "error" });
-    const k = Math.min(1, (file.w * 0.5) / size.w, (file.h * 0.5) / size.h);
-    const name = await file.pkg.addImage("ppt", size.blob);
+    await placePicture(size, sizeAt({ kind: "image", pic: size }, p, file.w, file.h));
+  };
+  const placePicture = async (pic: Picture, b: Rect) => {
+    const name = await file.pkg.addImage("ppt", pic.blob);
     const { slide: s, id } = addRelTo(now(), "image", name);
-    const r = addShape(s.root, picture({ x: p.x - (size.w * k) / 2, y: p.y - (size.h * k) / 2, w: size.w * k, h: size.h * k }, id));
+    const r = addShape(s.root, picture(b, id));
     edit({ ...s, root: r.root });
     setSel([r.id]);
   };
 
+  // ---------- 新增列（設計圖 93m、93m2） ----------
+  const rest = () => {
+    setTool(null);
+    setTools(null);
+  };
+  const press = (kind: (typeof TOOLS)[number]["kind"]) => {
+    setSel([]);
+    setTyping(null);
+    root.current?.focus({ preventScroll: true });
+    if (kind === "select" || tools === kind) return rest();
+    setTools(kind === "text" ? null : kind);
+    setTool(kind === "text" ? { kind } : kind === "shape" || kind === "line" ? last[kind] : null);
+  };
+  const choose = (t: Tool) => {
+    if (t.kind === "shape" || t.kind === "line") last[t.kind] = t;
+    setTool(t);
+    setTools(null);
+    root.current?.focus({ preventScroll: true });
+  };
+  const chooseImage = async (id: string | null) => {
+    setTools(null);
+    root.current?.focus({ preventScroll: true });
+    const blob = id ? null : await pickImage();
+    if (!id && !blob) return;
+    const pic = id ? await mediaPicture(id) : await asPicture(blob!);
+    if (!live.current.editing) return;
+    if (pic) choose({ kind: "image", pic });
+    else toast("這張圖片打不開", undefined, { icon: "error" });
+  };
+  /** 按下去到放開：點一下用預設的大小，拖曳畫出大小 */
+  const place = (t: Tool, card: HTMLElement, e: React.PointerEvent) => {
+    const r = card.getBoundingClientRect();
+    const k = r.width / file.w;
+    const at = (m: { clientX: number; clientY: number }): Pt => ({ x: (m.clientX - r.left) / k, y: (m.clientY - r.top) / k });
+    const s = now();
+    const l = file.layoutOf(s);
+    const others = [{ x: 0, y: 0, w: file.w, h: file.h }, ...shapesOf(s.root).map((x) => boxOf(inner(x.e), l))];
+    const a = at(e);
+    const make = (b: Rect) => (t.kind === "text" ? textBox(b) : t.kind === "shape" ? figure(b, t.prst) : t.kind === "table" ? table(b, t.cols, t.rows) : undefined);
+    const done = (d: { make?: (id: number) => El; box?: Rect }) => {
+      rest();
+      if (t.kind === "image") void placePicture(t.pic, d.box!);
+      else add(d.make!, t.kind === "text" || (t.kind === "table" && "0,0"));
+    };
+    track(
+      (m) => {
+        if (Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) < 4) return null;
+        let b = at(m);
+        let guides: Guide[] = [];
+        if (m.shiftKey && (t.kind === "shape" || t.kind === "line")) b = squared(a, b, t.kind === "line");
+        else if (!(m.metaKey || m.ctrlKey)) {
+          const p = snapMove({ ...b, w: 0, h: 0 }, others, { zoom: k, gaps: false });
+          b = { x: b.x + p.dx, y: b.y + p.dy };
+          guides = p.guides;
+        }
+        b = inside(a, b, file.w, file.h);
+        const base = { kind: "new" as const, ids: [], dx: 0, dy: 0, guides };
+        if (t.kind === "line") return { ...base, make: line(a, b, t.arrows) };
+        const box = sizeOf(t, a, b, file.w, file.h);
+        return { ...base, box, make: make(box) };
+      },
+      done,
+      (up) => {
+        if (up.type !== "pointerup") return rest();
+        if (t.kind === "line") return done({ make: line(...lineAt(a, file.w, file.h), t.arrows) });
+        const box = sizeAt(t, a, file.w, file.h);
+        done({ box, make: make(box) });
+      },
+    );
+  };
+
   // ---------- 滑鼠 ----------
   const down_ = (e: React.PointerEvent) => {
-    if (e.button !== 0 || (readOnly && !isFull) || (e.target as Element).closest("button, .menu, textarea")) return;
+    if (e.button !== 0 || (readOnly && !isFull) || (e.target as Element).closest("button, .menu, .ins-bar, textarea")) return;
     const start = { x: e.clientX, y: e.clientY };
     const multi = e.shiftKey;
     if (!editing && isFull) {
@@ -261,6 +344,15 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
       };
       window.addEventListener("pointerup", up, true);
       return;
+    }
+    setTools(null);
+    if (tool) {
+      const h = hit(e.clientX, e.clientY);
+      e.stopPropagation();
+      e.preventDefault();
+      root.current?.focus({ preventScroll: true });
+      if (!h.key || !h.card) return rest();
+      return h.thumb ? setPick(h.key) : place(tool, h.card, e);
     }
     if ((e.target as Element).closest(".ProseMirror")) return e.stopPropagation();
     const h = hit(e.clientX, e.clientY);
@@ -305,7 +397,8 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
       (d) => edit({ ...s, root: go.reduce((r, id) => editShape(r, id, (x) => setBox(x, shift(boxOf(x, l), d.dx, d.dy))), s.root) }),
     );
   };
-  const track = (step: (e: PointerEvent) => Drag | null, done: (d: Drag) => void) => {
+  /** none：沒有拖動就放開，或按 Esc 取消 */
+  const track = (step: (e: PointerEvent) => Drag | null, done: (d: Drag) => void, none?: (e: Event) => void) => {
     let last: Drag | null = null;
     const mv = (e: PointerEvent) => setDrag((last = step(e) ?? last));
     const end = (e: Event) => {
@@ -314,6 +407,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
       window.removeEventListener("keydown", esc, true);
       setDrag(null);
       if (last && e.type === "pointerup") done(last);
+      else none?.(e);
     };
     const esc = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
@@ -359,6 +453,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     const start = { x: e.clientX, y: e.clientY };
     const b = boxOf(shapeAt(s.root, id)!, file.layoutOf(s));
     const pic = shapeAt(s.root, id)!.name === "p:pic";
+    if (isLine(shapeAt(s.root, id), b)) return pull(s, id, b, corner === "a" ? 0 : 1, start, k);
     track(
       (m) => {
         const a = (-b.rot * Math.PI) / 180;
@@ -375,15 +470,27 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
         }
         return { kind: "size", ids: [id], dx, dy, corner, guides: [] };
       },
-      (d) => edit({ ...s, root: editShape(s.root, id, (x) => setBox(x, sized(b, d))) }),
+      (d) => edit({ ...s, root: editShape(s.root, id, (x) => resized(x, sized(b, d))) }),
     );
   };
+  /** 拉線的一端 */
+  const pull = (s: Slide, id: string, b: Box, n: 0 | 1, start: Pt, k: number) =>
+    track(
+      (m) => {
+        const ends = endsOf(b);
+        const p = { x: ends[n].x + (m.clientX - start.x) / k, y: ends[n].y + (m.clientY - start.y) / k };
+        ends[n] = m.shiftKey ? squared(ends[1 - n], p, true) : p;
+        return { kind: "ends", ids: [id], dx: 0, dy: 0, ends, guides: [] };
+      },
+      (d) => edit({ ...s, root: editShape(s.root, id, (x) => setEnds(x, ...d.ends!)) }),
+    );
 
   // ---------- 右鍵 ----------
   const onMenu = (e: React.MouseEvent) => {
     if (readOnly || typingRef.current) return typingRef.current ? e.stopPropagation() : undefined;
     const h = hit(e.clientX, e.clientY);
     if (!h.key || !h.card || (isFull && !editing)) return;
+    rest();
     e.preventDefault();
     e.stopPropagation();
     const r = h.card.getBoundingClientRect();
@@ -441,6 +548,11 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
 
   // ---------- 鍵盤 ----------
   const onKey = (e: React.KeyboardEvent) => {
+    // 新增列的搜尋框：只有 Esc 往外
+    if ((e.target as Element).closest(".ins-bar input")) {
+      if (e.key === "Escape" && !e.nativeEvent.isComposing) (rest(), root.current?.focus({ preventScroll: true }));
+      return e.stopPropagation();
+    }
     if ((e.target as Element).closest(".ProseMirror, textarea")) {
       // 講稿：Esc 先離開打字
       if (e.key === "Escape" && (e.target as Element).tagName === "TEXTAREA" && !e.nativeEvent.isComposing) root.current?.focus({ preventScroll: true });
@@ -463,8 +575,10 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     } else if (mod && key === "a") setSel(slide ? shapesOf(slide.root).map((s) => s.id) : []);
     else if (mod && key === "s") void 0;
     else if (mod) return;
+    else if (isFull && !e.altKey && !e.nativeEvent.isComposing && TOOLS.some((t) => t.code === e.code)) press(TOOLS.find((t) => t.code === e.code)!.kind);
     else if (e.key === "Escape") {
-      if (sel.length) setSel([]);
+      if (tool || tools) rest();
+      else if (sel.length) setSel([]);
       else onExit();
     } else if (e.key === "Backspace" || e.key === "Delete") sel.length ? removeShapes() : removeSlide();
     else if (e.key === "Enter" && sel.length === 1 && canType(slide, sel[0])) setTyping({ id: sel[0], at: null });
@@ -619,11 +733,12 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
               if (!e) return null;
               const b = boxOf(inner(e), file.layoutOf(s));
               return (
-                <div key={id} className={`sl-sel${typing ? " typing" : ""}`} style={{ left: b.x, top: b.y, width: b.w, height: b.h, transform: b.rot ? `rotate(${b.rot}deg)` : undefined }}>
-                  {sel.length === 1 && !typing && movable(e) && ["nw", "ne", "sw", "se"].map((c) => <i key={c} className={`sl-h ${c}`} onPointerDown={(ev) => resize(ev, id, c)} />)}
+                <div key={id} className={`sl-sel${typing ? " typing" : ""}${isLine(e, b) ? " line" : ""}`} style={{ left: b.x, top: b.y, width: b.w, height: b.h, transform: b.rot ? `rotate(${b.rot}deg)` : undefined }}>
+                  {sel.length === 1 && !typing && movable(e) && (isLine(e, b) ? endsOf(b).map((p, n) => <i key={n} className="sl-h" style={{ left: p.x - b.x, top: p.y - b.y, cursor: "move" }} onPointerDown={(ev) => resize(ev, id, n ? "b" : "a")} />) : ["nw", "ne", "sw", "se"].map((c) => <i key={c} className={`sl-h ${c}`} onPointerDown={(ev) => resize(ev, id, c)} />))}
                 </div>
               );
             })}
+            {drag?.box && <div className="sl-ghost" style={{ left: drag.box.x, top: drag.box.y, width: drag.box.w, height: drag.box.h }} />}
             {drag?.guides.map((g, n) => ("a" in g ? <b key={n} className="sl-guide" style={{ left: Math.min(g.a.x, g.b.x), top: Math.min(g.a.y, g.b.y), width: Math.abs(g.a.x - g.b.x) || undefined, height: Math.abs(g.a.y - g.b.y) || undefined }} /> : null))}
           </div>
         )}
@@ -641,18 +756,18 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
   );
   if (full) {
     const thumb = 180 / file.w;
-    const k = Math.max(0.1, Math.min((area.w - 96) / file.w, (area.h - 28 - 20 - 120 - 84) / file.h));
+    const k = Math.max(0.1, Math.min((area.w - 144) / file.w, (area.h - 28 - 20 - 120 - 84) / file.h));
     return (
       <div
         ref={root}
-        className={`sl-view sl-full${editing ? " on" : ""}`}
+        className={`sl-view sl-full${editing ? " on" : ""}${tool ? " placing" : ""}`}
         data-office={itemId}
         tabIndex={-1}
         onPointerDown={down_}
         onContextMenu={onMenu}
         onKeyDown={onKey}
         onDoubleClick={(e) => {
-          if (!editing || (e.target as Element).closest(".ProseMirror, .sl-thumbs, textarea")) return;
+          if (!editing || (e.target as Element).closest(".ProseMirror, .sl-thumbs, .ins-bar, textarea")) return;
           enter(e.clientX, e.clientY, true);
         }}
       >
@@ -689,6 +804,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
               />
             </label>
           )}
+          {editing && slide && <InsertBar tool={tool} menu={tools} close={() => setTools(null)} press={press} choose={choose} image={(id) => void chooseImage(id)} addSlide={() => (rest(), addSlide(index))} />}
         </div>
         {over_}
       </div>
@@ -744,7 +860,8 @@ function union(list: Box[]) {
 /** 拖曳中的樣子 */
 const preview = (s: Slide, d: Drag, file: SlideFile): Slide => {
   const l = file.layoutOf(s);
-  return { ...s, root: d.ids.reduce((r, id) => editShape(r, id, (e) => setBox(e, d.kind === "move" ? shift(boxOf(e, l), d.dx, d.dy) : sized(boxOf(e, l), d))), s.root) };
+  if (d.kind === "new") return d.make ? { ...s, root: addShape(s.root, d.make).root } : s;
+  return { ...s, root: d.ids.reduce((r, id) => editShape(r, id, (e) => (d.ends ? setEnds(e, ...d.ends) : d.kind === "move" ? setBox(e, shift(boxOf(e, l), d.dx, d.dy)) : resized(e, sized(boxOf(e, l), d)))), s.root) };
 };
 
 const SP = ["a:xfrm", "a:custGeom", "a:prstGeom", "a:noFill", "a:solidFill", "a:gradFill", "a:blipFill", "a:pattFill", "a:grpFill", "a:ln", "a:effectLst", "a:effectDag", "a:scene3d", "a:sp3d", "a:extLst"];
@@ -820,6 +937,12 @@ function Typist({ file, slide, typing, itemId, current, onText, onExit }: { file
     };
     const toggle = (k: "b" | "i" | "u"): Command => (s, d) => runs({ [k]: !text(s)[k] })(s, d);
     const marks = new Plugin({
+      // 空的段落：打的第一個字用段落記住的格式（圖形、表格標題列的白字）
+      appendTransaction: (_, __, s) => {
+        const { $from, empty } = s.selection;
+        const end = $from.parent.attrs.end as string | null;
+        return empty && end && !$from.parent.childCount && !s.storedMarks ? s.tr.setStoredMarks([schema.marks.r.create({ rpr: end })]) : null;
+      },
       props: {
         decorations: (s) => {
           const list: { node: typeof s.doc; pos: number }[] = [];
@@ -856,12 +979,22 @@ function Typist({ file, slide, typing, itemId, current, onText, onExit }: { file
         if (tr.docChanged) {
           const s = cb.current.current();
           const next = writeText(tx, v.state.doc, from);
-          cb.current.onText({ ...s, root: editShape(s.root, typing.id, (e) => putText(e, typing.cell, next)) }, first);
+          cb.current.onText({ ...s, root: editShape(s.root, typing.id, (e) => grown(putText(e, typing.cell, next), s)) }, first);
           first = false;
         }
         report();
       },
     });
+    /** 「配合文字調整大小」的文字方塊：高度跟著字 */
+    const grown = (e: El, s: Slide): El => {
+      const body = down(e, "p:txBody", "a:bodyPr");
+      const pad = v.dom.closest(".sl-text");
+      if (typing.cell || !child(body, "a:spAutoFit") || attr(body, "vert") || !pad) return e;
+      const css = getComputedStyle(pad);
+      const b = boxOf(e, file.layoutOf(s));
+      const h = Math.ceil(v.dom.offsetHeight + parseFloat(css.paddingTop) + parseFloat(css.paddingBottom));
+      return Math.abs(h - b.h) < 2 ? e : setBox(e, { ...b, h });
+    };
     const report = () =>
       setActive({
         kind: "slides",

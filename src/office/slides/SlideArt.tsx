@@ -121,14 +121,15 @@ function Shape({ id, e: outer, env }: { id: string; e: El; env: Env }) {
     <div className="sl-shape" style={{ ...boxCss(b), filter: shadow(pr, env.c) }} {...data}>
       <div className="sl-geo" style={{ transform: flip }}>
         {(paint.css !== "none" || paint.image) && <Fill env={env} paint={paint} target={env.target(paint.image)} style={{ inset: 0, clipPath: `path(evenodd, "${d}")` }} />}
-        {line && <Stroke d={d} w={b.w} h={b.h} line={line} />}
+        {line && <Stroke d={d} w={b.w} h={b.h} line={line} wide={isOpen(geo)} />}
       </div>
       <Text id={id} e={e} tx={child(e, "p:txBody")} env={env} />
     </div>
   );
 }
 
-const Stroke = ({ d, w, h, line }: { d: string; w: number; h: number; line: NonNullable<ReturnType<typeof lineOf>> }) => {
+/** wide：細線旁邊也點得到 */
+const Stroke = ({ d, w, h, line, wide }: { d: string; w: number; h: number; wide?: boolean; line: NonNullable<ReturnType<typeof lineOf>> }) => {
   const s = Math.max(3, line.width * 3);
   // 箭頭：照路徑頭尾的方向
   const nums = d.match(/-?[\d.]+(?:e-?\d+)?/g)?.map(Number) ?? [];
@@ -137,6 +138,7 @@ const Stroke = ({ d, w, h, line }: { d: string; w: number; h: number; line: NonN
   const tip = `M0 0L${-s} ${-s / 2}V${s / 2}Z`;
   return (
     <svg className="sl-line" width={Math.max(1, w)} height={Math.max(1, h)}>
+      {wide && <path d={d} fill="none" stroke="transparent" strokeWidth={Math.max(16, line.width)} />}
       <path d={d} fill="none" stroke={line.color} strokeWidth={line.width} strokeDasharray={line.dash} />
       {line.tail && <path d={tip} fill={line.color} transform={`translate(${w},${h}) rotate(${a})`} />}
       {line.head && <path d={tip} fill={line.color} transform={`rotate(${a + 180})`} />}

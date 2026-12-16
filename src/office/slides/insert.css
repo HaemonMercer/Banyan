@@ -1,0 +1,37 @@
+/* PowerPoint 全螢幕右邊的新增列（設計圖 93m、93m2） */
+.sl-stage { position: relative; }
+.ins-bar { position: absolute; right: 12px; top: max(8px, calc((100% - 84px) / 2 - 150px)); z-index: 6; width: 48px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 0; -webkit-user-select: none; user-select: none; }
+.ins-bar .tool { width: 40px; height: 40px; border-radius: 10px; }
+.ins-sep { width: 24px; height: 1px; margin: 2px 0; background: var(--line); }
+/* 名稱在左邊，才不會蓋到旁邊的工具 */
+.ins-bar .tip { bottom: auto; left: auto; right: calc(100% + 12px); top: 50%; transform: translateY(-50%); }
+.ins-bar:has(.ins-menu) .tip { display: none; }
+
+.ins-slot { position: relative; display: flex; }
+.ins-menu { position: absolute; right: calc(100% + 12px); top: 0; padding: 4px; background: var(--panel); border-radius: var(--radius-md); box-shadow: var(--shadow-float); font-size: 14px; }
+.ins-menu button:hover, .ins-menu button.on { background: var(--hover); }
+.ins-shapes { display: grid; grid-template-columns: repeat(4, 44px); }
+.ins-shapes button { height: 44px; display: flex; align-items: center; justify-content: center; color: var(--text-2); border-radius: var(--radius-sm); }
+.ins-lines { width: 160px; }
+.ins-lines button, .ins-up { width: 100%; height: 32px; display: flex; align-items: center; gap: 10px; padding: 0 10px; border-radius: var(--radius-sm); }
+.ins-lines svg, .ins-up svg { color: var(--text-2); }
+/* 高的選單對齊新增列的底部，矮的視窗也放得下 */
+.ins-images { top: auto; bottom: -104px; }
+.ins-grid { top: auto; bottom: -60px; padding: 12px; text-align: center; font-size: 13px; color: var(--text-2); }
+.ins-grid > div { display: grid; grid-template-columns: repeat(8, 22px); gap: 4px; margin-bottom: 8px; }
+.ins-grid button { height: 22px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--panel); }
+.ins-grid button.on { border-color: var(--accent); background: var(--accent-soft); }
+.ins-images { width: 284px; box-sizing: border-box; }
+.ins-search { display: flex; align-items: center; gap: 8px; height: 32px; margin: 6px; padding: 0 10px; border-radius: var(--radius-sm); background: var(--hover); color: var(--muted); }
+.ins-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font: inherit; }
+.ins-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; max-height: 160px; overflow: auto; padding: 2px 6px 6px; }
+.ins-tiles button { position: relative; height: 70px; overflow: hidden; border-radius: var(--radius-sm); background: var(--hover); }
+.ins-tiles button:hover { outline: 2px solid var(--accent); }
+.ins-tiles img { width: 100%; height: 100%; object-fit: cover; }
+.ins-tiles p { grid-column: 1 / -1; margin: 8px 0; text-align: center; font-size: 13px; color: var(--muted); }
+
+/* 選著工具：十字游標，原有的東西不會被選到 */
+.sl-view.placing .sl-stage > .sl-card, .sl-view.placing .sl-stage > .sl-card * { cursor: crosshair !important; }
+.sl-ghost { position: absolute; outline: calc(1.5px / var(--z) / var(--s)) dashed var(--accent); }
+/* 線條只顯示兩端，不畫外框 */
+.sl-sel.line { outline: none; }

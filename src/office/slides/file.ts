@@ -404,8 +404,8 @@ export function moveLayer(root: El, id: string, by: 1 | -1): { root: El; id: str
   return { root: withTree(root, (t) => withKids(t, next)), id: String(to) };
 }
 
-const nv = (tag: string, id: number, name: string, more: El | null = null) => el(tag, {}, [el("p:cNvPr", { id, name }), more ?? el(`${tag.replace("p:nv", "p:cNv")}`), el("p:nvPr")]);
-const geom = (b: Pick<Box, "x" | "y" | "w" | "h">, prst: string, more: El[] = []) =>
+export const nv = (tag: string, id: number, name: string, more: El | null = null) => el(tag, {}, [el("p:cNvPr", { id, name }), more ?? el(`${tag.replace("p:nv", "p:cNv")}`), el("p:nvPr")]);
+export const geom = (b: Pick<Box, "x" | "y" | "w" | "h">, prst: string, more: El[] = []) =>
   el("p:spPr", {}, [el("a:xfrm", {}, [el("a:off", { x: Math.round(b.x * PX), y: Math.round(b.y * PX) }), el("a:ext", { cx: Math.round(b.w * PX), cy: Math.round(b.h * PX) })]), el("a:prstGeom", { prst }, [el("a:avLst")]), ...more]);
 
 export const textBox = (b: Pick<Box, "x" | "y" | "w" | "h">) => (id: number) =>
