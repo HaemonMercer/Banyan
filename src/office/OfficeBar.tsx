@@ -6,6 +6,7 @@ import { PaperControls } from "../ui/FloatingBar";
 import { Popover, Tip } from "../ui/Menu";
 import { GAPS } from "./word/gaps";
 import { BgPanel, ColorRows, Panel, ShapeTools, ThemeBar, ThemeMenu, ThemePanel } from "./slides/StyleMenus";
+import { TableButtons } from "./TableMenus";
 import { ColorPanel, FontPanel } from "./slides/ThemeEditor";
 import { LayoutGrid } from "./slides/LayoutMenu";
 import { AnimPanel, TurnPanel } from "./slides/PlayMenus";
@@ -205,7 +206,7 @@ export default function OfficeBar({ itemId, fallback = null }: { itemId: string;
   if (a.kind === "word" && !a.typing) return <div className="fbar float"><PaperControls {...a.paper} set={a.setPaper} /><div className="fbar-group"><ColsMenu a={a} named /></div><div className="fbar-group"><CiteStyleMenu a={a} /></div></div>;
   if (a.kind === "word")
     return (
-      <div className="fbar of-bar long float">
+      <div className={`fbar of-bar long float${a.table ? " tabled" : ""}`}>
         <div className="fbar-group">
           <Pick label="段落樣式" button={<span className="of-style">{a.styles.find((s) => s.id === a.style)?.name ?? "內文"}</span>}>
             {(close) => <List close={close} items={a.styles.map((s) => ({ key: s.id, label: s.name, on: s.id === a.style, run: () => a.set({ style: s.id }) }))} />}
@@ -220,6 +221,7 @@ export default function OfficeBar({ itemId, fallback = null }: { itemId: string;
         <div className="fbar-group">
           <ColsMenu a={a} />
         </div>
+        {a.table && <div className="fbar-group"><TableButtons t={a.table} /></div>}
       </div>
     );
   if (a.frame) return <FrameBar f={a.frame} t={a.text} set={a.set} palette={a.palette} />;

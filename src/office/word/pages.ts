@@ -19,6 +19,8 @@ export interface Cut {
   cols: number;
   /** 離內文上緣多少 */
   y: number;
+  /** 這一頁的開頭重複標題列 */
+  head?: boolean;
 }
 export interface Flow {
   page: PageSetup;
@@ -138,7 +140,9 @@ export class Mirror {
         const c = find(s, offset + 1, n);
         if (!c || cuts.some((x) => x.pos === c.pos)) continue;
         const y = c.at ?? topOf(v, c);
-        if (y !== null) cuts.push({ pos: c.pos, kind: c.kind, cols: c.cols, page: n, y: y - box.top });
+        const first = c.kind === "row" ? v.nodeDOM(v.state.doc.resolve(c.pos).start()) : null;
+        const head = first instanceof HTMLElement && first.classList.contains("wd-rep-head") && first.getClientRects().length > 1;
+        if (y !== null) cuts.push({ pos: c.pos, kind: c.kind, cols: c.cols, page: n, y: y - box.top, ...(head && { head }) });
       }
       out.push({ page, pages, top, start: offset + 1, cuts });
       top += pages * (page.h + PAGE_GAP);
@@ -404,7 +408,7 @@ export const gapPlugin = () =>
     props: { decorations: (s) => gapKey.getState(s) },
   });
 
-function gap(c: Cut): HTMLElement {
+function gap(c: Cut, v: EditorView): HTMLElement {
   const e = document.createElement(c.kind === "row" ? "tr" : c.kind === "inline" ? "span" : "div");
   e.className = "wd-gap";
   e.contentEditable = "false";
@@ -415,12 +419,26 @@ function gap(c: Cut): HTMLElement {
     e.append(td);
     tall = document.createElement("div");
     td.append(tall);
+    const first = c.head && v.nodeDOM(v.state.doc.resolve(c.pos).start());
+    if (first instanceof HTMLElement) {
+      const t = document.createElement("table");
+      t.className = "wd-rep";
+      t.style.width = "100%";
+      t.append(document.createElement("tbody"));
+      t.firstChild!.appendChild(first.cloneNode(true));
+      td.append(t);
+    }
   }
   tall.dataset.gap = "";
   tall.style.height = "40px";
   return e;
 }
 
+/** 標題列改了就重畫 */
+function headKey(doc: PMNode, pos: number): string {
+  const t = doc.resolve(pos).parent;
+  return `${t.attrs.pr}${JSON.stringify(t.firstChild!.toJSON())}`;
+}
 /** 把空白插進畫面上的編輯器 */
 export function placeGaps(v: EditorView, flows: Flow[]) {
   const width = Math.max(...flows.map((f) => f.page.w));
@@ -430,7 +448,7 @@ export function placeGaps(v: EditorView, flows: Flow[]) {
     const tall = f.pages * (f.page.h + PAGE_GAP) - PAGE_GAP - f.page.top - f.page.bottom;
     return [
       Decoration.node(f.start - 1, f.start - 1 + s.nodeSize, { style: `--mh:${Math.max(bodyH(f.page), tall)}px;--dx:${(width - f.page.w) / 2}px` }),
-      ...f.cuts.map((c) => Decoration.widget(c.pos, () => gap(c), { side: -1, key: `${i}/${c.page}/${c.kind}/${c.cols}`, ignoreSelection: true })),
+      ...f.cuts.map((c) => Decoration.widget(c.pos, () => gap(c, v), { side: -1, key: `${i}/${c.page}/${c.kind}/${c.cols}${c.head ? headKey(doc, c.pos) : ""}`, ignoreSelection: true })),
     ];
   });
   v.dispatch(v.state.tr.setMeta(gapKey, DecorationSet.create(doc, list)).setMeta("addToHistory", false));

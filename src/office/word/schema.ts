@@ -35,15 +35,15 @@ export function wordSchema(look: Look) {
           { tag: "div" },
         ],
       },
-      table: { group: "block", content: "table_row+", tableRole: "table", isolating: true, attrs: { src: { default: null }, pr: { default: "" } }, toDOM: () => ["table", ["tbody", 0]], parseDOM: [{ tag: "table" }] },
+      table: { group: "block", content: "table_row+", tableRole: "table", isolating: true, attrs: { src: { default: null }, pr: { default: "" } }, toDOM: (n) => ["table", { "data-pr": n.attrs.pr || null }, ["tbody", 0]], parseDOM: [{ tag: "table", getAttrs: (d) => ({ pr: (d as HTMLElement).dataset.pr ?? "" }) }] },
       table_row: { content: "table_cell+", tableRole: "row", attrs: { pr: { default: "" } }, toDOM: () => ["tr", 0], parseDOM: [{ tag: "tr" }] },
       table_cell: {
         content: "block+",
         tableRole: "cell",
         isolating: true,
         attrs: { colspan: { default: 1 }, rowspan: { default: 1 }, colwidth: { default: null }, pr: { default: "" } },
-        toDOM: (n) => ["td", { colspan: n.attrs.colspan, rowspan: n.attrs.rowspan }, 0],
-        parseDOM: [{ tag: "td,th", getAttrs: (d) => ({ colspan: Number((d as HTMLElement).getAttribute("colspan") ?? 1), rowspan: Number((d as HTMLElement).getAttribute("rowspan") ?? 1) }) }],
+        toDOM: (n) => ["td", { colspan: n.attrs.colspan, rowspan: n.attrs.rowspan, "data-pr": n.attrs.pr || null }, 0],
+        parseDOM: [{ tag: "td,th", getAttrs: (d) => ({ colspan: Number((d as HTMLElement).getAttribute("colspan") ?? 1), rowspan: Number((d as HTMLElement).getAttribute("rowspan") ?? 1), pr: (d as HTMLElement).dataset.pr ?? cellPrOf(d as HTMLElement) }) }],
       },
       /** 看得到但不能改的區塊（目錄、內容控制項）：存檔寫回 xml */
       frame: { group: "block", content: "block+", atom: true, isolating: true, selectable: true, attrs: { xml: {}, label: { default: "" } }, toDOM: (n) => ["div", { class: "wd-frame", contenteditable: "false", title: n.attrs.label || "這個內容只能看" }, ["div", 0]] },
@@ -157,3 +157,21 @@ export const bodyW = (p: PageSetup) => Math.max(60, p.w - p.left - p.right);
 const pageVars = (p: PageSetup) => `width:${bodyW(p)}px;height:${bodyH(p)}px;column-width:${bodyW(p)}px;column-gap:${p.left + p.right + PAGE_GAP}px;margin:${p.top}px 0 ${p.bottom}px ${p.left}px`;
 
 export type WordDoc = PMNode;
+
+/** 從網頁貼進來的格子：底色和框線變成格子的設定 */
+function cellPrOf(d: HTMLElement): string {
+  const hex = (css: string) => {
+    const m = /^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/.exec(css);
+    return m && m[4] !== "0" ? m.slice(1, 4).map((n) => Number(n).toString(16).padStart(2, "0")).join("").toUpperCase() : /^#[0-9a-f]{6}$/i.test(css) ? css.slice(1).toUpperCase() : "";
+  };
+  const s = d.style;
+  const sides = (["top", "left", "bottom", "right"] as const).flatMap((k) => {
+    const w = parseFloat(s.getPropertyValue(`border-${k}-width`));
+    const kind = s.getPropertyValue(`border-${k}-style`);
+    if (!w || !kind || kind === "none" || kind === "hidden") return [];
+    return [`<w:${k} w:val="${{ dashed: "dashed", dotted: "dotted", double: "double" }[kind] ?? "single"}" w:sz="${Math.max(2, Math.round((s.getPropertyValue(`border-${k}-width`).endsWith("pt") ? w : w * 0.75) * 8))}" w:space="0" w:color="${hex(s.getPropertyValue(`border-${k}-color`)) || "auto"}"/>`];
+  });
+  const fill = hex(s.backgroundColor);
+  if (!sides.length && !fill) return "";
+  return `<w:tcPr>${sides.length ? `<w:tcBorders>${sides.join("")}</w:tcBorders>` : ""}${fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${fill}"/>` : ""}</w:tcPr>`;
+}

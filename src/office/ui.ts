@@ -1,4 +1,5 @@
 // 正在編輯的 Word 或 PowerPoint：Floating Bar 從這裡讀目前的格式、送出修改。一次只有一份在編輯。
+import type { TableTools } from "./TableMenus";
 import type { JSONContent } from "@tiptap/core";
 import { useSyncExternalStore } from "react";
 import type { CiteStyle } from "../refs/cite/engine";
@@ -41,6 +42,8 @@ export interface WordActive {
   line: number;
   set(c: TextChange & { style?: string; line?: number }): void;
   insert(what: "table" | "image" | "break"): void;
+  /** 游標在表格裡 */
+  table: TableTools | null;
 }
 export interface SlidesActive {
   kind: "slides";

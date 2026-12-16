@@ -9,6 +9,7 @@ import { blobCites } from "../../store/media";
 import { countCites, prefsOf, withPrefs } from "./cite";
 import { leafText, NEW_LINK, pageOfSection, wordSchema, type Look, type PageSetup } from "./schema";
 import { Numbering, Styles } from "./styles";
+import { usedStyles } from "./tableStyle";
 import { paperSect, Writer } from "./write";
 
 export class WordFile {
@@ -152,6 +153,13 @@ export class WordFile {
       await this.pkg.addRel(this.pkg.main, "numbering", had);
       if (!this.pkg.has(had)) await this.pkg.addType(had, "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml");
       extra.set(had, writeXml(this.numbering.file!));
+    }
+    const styles = this.look.styles.with(usedStyles(this, doc));
+    if (styles) {
+      const had = (await this.pkg.rels(this.pkg.main)).find((r) => r.type === "styles")?.target ?? "word/styles.xml";
+      await this.pkg.addRel(this.pkg.main, "styles", had);
+      if (!this.pkg.has(had)) await this.pkg.addType(had, "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml");
+      extra.set(had, writeXml(styles));
     }
     const blob = await this.pkg.save(DOCX, extra);
     // 存檔前再讀一次：打得開、區塊的數量對，才算數

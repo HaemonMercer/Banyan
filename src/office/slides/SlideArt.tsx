@@ -269,7 +269,7 @@ function Table({ id, tbl, env }: { id: string; tbl: El; env: Env }) {
               const edge = (k: string) => {
                 const ln = child(cp, k);
                 const l = ln ? lineOf(ln, env.c) : null;
-                return l ? `${l.width}px solid ${l.color}` : ln ? "none" : styled ? "1.3px solid #fff" : grid ? "1.3px solid #000" : "none";
+                return l ? `${l.width}px ${!l.dash ? "solid" : Number(l.dash.split(" ")[0]) <= l.width ? "dotted" : "dashed"} ${l.color}` : ln ? "none" : styled ? "1.3px solid #fff" : grid ? "1.3px solid #000" : "none";
               };
               return (
                 <td
@@ -279,6 +279,8 @@ function Table({ id, tbl, env }: { id: string; tbl: El; env: Env }) {
                   rowSpan={Number(attr(t, "rowSpan") ?? 1)}
                   style={{
                     background: bg === "none" ? undefined : bg,
+                    // 縮放後相鄰兩格的底色中間會露出一條縫
+                    boxShadow: bg.endsWith(",1)") && edge("a:lnR") === "none" && x + Number(attr(t, "gridSpan") ?? 1) < cols.length ? `0.6px 0 0 ${bg}` : undefined,
                     borderLeft: edge("a:lnL"), borderRight: edge("a:lnR"), borderTop: edge("a:lnT"), borderBottom: edge("a:lnB"),
                     verticalAlign: { ctr: "middle", b: "bottom" }[attr(cp, "anchor") ?? ""] ?? "top",
                     padding: `${px(attr(cp, "marT"), 4.8)}px ${px(attr(cp, "marR"), 9.6)}px ${px(attr(cp, "marB"), 4.8)}px ${px(attr(cp, "marL"), 9.6)}px`,

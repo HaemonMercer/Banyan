@@ -57,10 +57,12 @@ export const listOf = (f: WordFile, ppr: string | null): "bullet" | "number" | n
 /** 選到的段落 */
 export const paras = (s: EditorState) => {
   const out: { n: PMNode; pos: number }[] = [];
-  s.doc.nodesBetween(s.selection.from, s.selection.to, (n, pos) => {
-    if (n.type.name === "paragraph") out.push({ n, pos });
-    return n.type.name !== "frame";
-  });
+  // 選了好幾格時，一格是一個範圍
+  for (const { $from, $to } of s.selection.ranges)
+    s.doc.nodesBetween($from.pos, $to.pos, (n, pos) => {
+      if (n.type.name === "paragraph") out.push({ n, pos });
+      return n.type.name !== "frame";
+    });
   return out;
 };
 

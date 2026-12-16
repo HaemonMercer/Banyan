@@ -129,7 +129,7 @@ describe("表格", () => {
     expect(styleNow([restyle(off, { head: true }, c)], c).head).toBe(true);
     const n = cells(restyle(off, { line: null }, c, { axis: "col", at: 1 }));
     expect([child(path(n[0][0], "a:tcPr", "a:lnR"), "a:noFill"), child(path(n[0][0], "a:tcPr", "a:lnL"), "a:noFill")].map(Boolean)).toEqual([true, false]);
-    expect(els(child(n[0][1], "a:tcPr")).map((k) => k.name)).toEqual(["a:lnL", "a:lnR", "a:lnT", "a:lnB", "a:noFill"]);
+    expect(els(child(n[0][1], "a:tcPr")).map((k) => k.name)).toEqual(["a:lnL", "a:lnR", "a:lnT", "a:lnB"]);
     expect(textOf(n[0][0])).toBe("");
   });
 });

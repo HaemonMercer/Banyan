@@ -18,7 +18,8 @@ import { enterMark, isMono, leaveBlock, monoPlugin, rules, undoRule } from "./ma
 import { colW, keepSect, pageAt, regionsOf } from "./cols";
 import { bodyW, pageOfSection, rprOf } from "./schema";
 import { border, changePara, changeRun, formatNumber, runCss, shadeOf, withoutSect, type ParaChange, type RunChange } from "./styles";
-import { hasSect, NEW_TABLE } from "./write";
+import { cellPlugin, freshPr, repeats } from "./tableStyle";
+import { hasSect } from "./write";
 
 
 // ---------- 清單編號、表格的樣子 ----------
@@ -44,9 +45,12 @@ export function looks(doc: PMNode, f: WordFile): Decoration[] {
   let prev: { style?: string; contextual?: boolean; pos: number; node: PMNode } | null = null;
   doc.descendants((n, pos) => {
     if (n.type.name === "table") {
-      tableLook(n, f).forEach((style, at) => style && out.push(Decoration.node(pos + 1 + at, pos + 1 + at + n.nodeAt(at)!.nodeSize, { style })));
+      tableLook(n, f).forEach(({ style }, at) => style && out.push(Decoration.node(pos + 1 + at, pos + 1 + at + n.nodeAt(at)!.nodeSize, { style })));
       const w = tableCss(n, f);
-      out.push(Decoration.node(pos, pos + n.nodeSize, { style: w }));
+      // 每頁重複標題列：瀏覽器分欄時會自己重複表頭
+      const rep = n.childCount > 1 && repeats(n.firstChild!);
+      out.push(Decoration.node(pos, pos + n.nodeSize, { style: w, ...(rep && { class: "wd-rep" }) }));
+      if (rep) out.push(Decoration.node(pos + 1, pos + 1 + n.firstChild!.nodeSize, { class: "wd-rep-head" }));
       prev = null;
       return true;
     }
@@ -122,12 +126,18 @@ function colWidths(n: PMNode): number[] {
   return out;
 }
 
-const looked = new WeakMap<PMNode, Map<number, string>>();
-/** 每一格的 CSS；key 是格子在表格裡的位置 */
-function tableLook(n: PMNode, f: WordFile): Map<number, string> {
+/** 一格的 CSS，和框線、底色 */
+interface CellStyle {
+  style: string;
+  b: Record<string, string | undefined>;
+  shade?: string;
+}
+const looked = new WeakMap<PMNode, Map<number, CellStyle>>();
+/** 每一格的樣子；key 是格子在表格裡的位置 */
+export function tableLook(n: PMNode, f: WordFile): Map<number, CellStyle> {
   const had = looked.get(n);
   if (had) return had;
-  const out = new Map<number, string>();
+  const out = new Map<number, CellStyle>();
   const { pr, chain } = tableStyles(n, f);
   const look = child(pr, "w:tblLook");
   const bits = parseInt(attr(look, "w:val") ?? "04A0", 16);
@@ -168,7 +178,9 @@ function tableLook(n: PMNode, f: WordFile): Map<number, string> {
       const cw = c.attrs.colwidth as number[] | null;
       out.set(
         ro + 1 + co,
-        [padding, cw && `width:${cw.reduce((p, q) => p + q, 0)}px`, ...Object.entries(b).map(([k, v]) => v && `border-${k}:${v}`), shade && `background:${shade}`, va && `vertical-align:${va === "center" ? "middle" : va}`, text.slice(1)].filter(Boolean).join(";"),
+        { b, shade, style: [padding, cw && `width:${cw.reduce((p, q) => p + q, 0)}px`, ...Object.entries(b).map(([k, v]) => v && `border-${k}:${v}`), shade && `background:${shade}`,
+        // 縮放後相鄰兩格的底色中間會露出一條縫
+        shade && !lastCol && (b.right ?? "none") === "none" && `box-shadow:0.6px 0 0 ${shade}`, va && `vertical-align:${va === "center" ? "middle" : va}`, text.slice(1)].filter(Boolean).join(";") },
       );
     });
   });
@@ -194,7 +206,7 @@ export const setRun = (f: WordFile, c: RunChange): Command => (state, dispatch) 
   if (!dispatch) return true;
   const { r } = state.schema.marks;
   const tr = state.tr;
-  const { from, to, empty } = state.selection;
+  const { empty, ranges } = state.selection;
   if (empty) {
     const marks = state.storedMarks ?? state.selection.$from.marks();
     const next = changeRun(f.look.styles, rprOf(marks), c);
@@ -202,7 +214,7 @@ export const setRun = (f: WordFile, c: RunChange): Command => (state, dispatch) 
     dispatch(tr.setStoredMarks(next ? r.create({ rpr: next }).addToSet(rest) : rest));
     return true;
   }
-  paint(tr, f, from, to, c);
+  for (const { $from, $to } of ranges) paint(tr, f, $from.pos, $to.pos, c);
   dispatch(tr);
   return true;
 };
@@ -298,7 +310,7 @@ export function insertTable(f: WordFile): Command {
     if (!dispatch) return true;
     const page = pageAt(state.doc, $from.pos);
     const w = Math.floor(bodyW(page) / 3);
-    const t = table.create({ pr: NEW_TABLE }, [0, 1, 2].map(() => table_row.create(null, [0, 1, 2].map(() => table_cell.create({ colwidth: [w] }, paragraph.create())))));
+    const t = table.create({ pr: freshPr(f, state.doc) }, [0, 1, 2].map(() => table_row.create(null, [0, 1, 2].map(() => table_cell.create({ colwidth: [w] }, paragraph.create())))));
     const empty = !$from.parent.content.size;
     const at = empty ? $from.before() : $from.after();
     const tr = state.tr;
@@ -427,6 +439,7 @@ export function plugins(f: WordFile, exit: () => void): Plugin[] {
       Escape: () => (exit(), true),
     }),
     keymap({ ...baseKeymap, Enter: chainCommands(newlineInCode, createParagraphNear) }),
+    cellPlugin(),
     history(),
     sectPlugin(),
     monoPlugin(f),

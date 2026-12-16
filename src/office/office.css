@@ -53,6 +53,15 @@
 .wd-body table, .wd-part table { border-collapse: collapse; table-layout: fixed; max-width: none; }
 .wd-body td, .wd-part td { vertical-align: top; overflow: hidden; position: relative; }
 .wd-body tr { break-inside: avoid; }
+/* 每頁重複標題列 */
+.wd-rep > tbody { display: contents; }
+.wd-rep > tbody > tr.wd-rep-head { display: table-header-group; }
+/* 自己一層的（relative）瀏覽器不會跟著重複畫 */
+.wd-body tr.wd-rep-head > td:not(.selectedCell), .wd-body tr.wd-rep-head > td:not(.selectedCell) p { position: static; overflow: visible; }
+/* 拖曳選了幾格 */
+.wd-body td.selectedCell::after { content: ""; position: absolute; inset: 0; background: var(--accent); opacity: 0.14; pointer-events: none; }
+.wd-body.ProseMirror-hideselection *::selection { background: transparent; }
+.wd-body.ProseMirror-hideselection { caret-color: transparent; }
 .wd-body img, .wd-part img { vertical-align: baseline; max-width: 100%; object-fit: fill; }
 .wd-body img.ProseMirror-selectednode, .wd-frame.ProseMirror-selectednode, .wd-opaque.ProseMirror-selectednode { outline: 2px solid var(--accent); }
 .wd-page-br { display: block; height: 0; -webkit-column-break-after: always; break-after: column; }
@@ -136,6 +145,14 @@ td .sl-text { position: static; }
 @container (max-width: 690px) { .canvas-ui > .of-bar { margin: 0 auto; } }
 /* Word 打字時最長：更早就把縮放控制移到上面一排 */
 @container (max-width: 880px) { .canvas-ui > .of-bar.long { margin: 0 auto; } .canvas-ui:has(> .of-bar.long) .zoom { bottom: 60px; } }
+/* 游標在表格裡又多三個按鈕：放不下就排成兩排 */
+@container (max-width: 1120px) { .canvas-ui > .of-bar.tabled { margin: 0 auto; } .canvas-ui:has(> .of-bar.tabled) .zoom { bottom: 60px; } }
+@container (max-width: 920px) {
+  .canvas-ui > .of-bar.tabled { flex-wrap: wrap; justify-content: center; row-gap: 4px; width: max-content; max-width: 700px; height: auto; padding: 8px; }
+  .canvas-ui > .of-bar.tabled .fbar-group { height: 32px; }
+  .canvas-ui > .of-bar.tabled .fbar-group:last-child { border-left: 0; }
+  .canvas-ui:has(> .of-bar.tabled) .zoom { bottom: 100px; }
+}
 .of-btn { gap: 6px; font-size: 13px; width: auto; padding: 0 8px; }
 .of-btn > span { white-space: nowrap; }
 .of-font { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
@@ -187,7 +204,7 @@ td .sl-text { position: static; }
 .wd-gap { -webkit-user-select: none; user-select: none; pointer-events: none; text-indent: 0; }
 span.wd-gap { display: inline-block; width: 100%; vertical-align: top; }
 div.wd-gap { display: flow-root; }
-tr.wd-gap td { padding: 0; border: none; }
+tr.wd-gap > td { padding: 0; border: none; }
 .wd-ghost { color: #000; background: #fff; }
 .wd-ghost > * { margin: 0 !important; }
 
@@ -208,6 +225,9 @@ tr.wd-gap td { padding: 0; border: none; }
 .of-full:focus { outline: none; }
 .of-full .of-state { position: relative; inset: auto; flex: 1; background: none; box-shadow: none; }
 .of-full .of-bar { position: static; transform: none; }
+.of-full .doc-focus-bar:has(> .tabled) { left: 16px; right: 16px; transform: none; display: flex; justify-content: center; pointer-events: none; }
+.of-full .of-bar.tabled { flex-wrap: wrap; justify-content: center; row-gap: 4px; height: auto; min-height: 48px; box-sizing: border-box; pointer-events: auto; }
+.of-full .of-bar.tabled .fbar-group { min-height: 32px; }
 .of-full .of-other { color: var(--accent); }
 .doc-drop-box { position: absolute; z-index: 30; pointer-events: none; border: 3px solid var(--accent); border-radius: 4px; box-sizing: border-box; }
 

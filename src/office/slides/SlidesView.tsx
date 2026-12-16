@@ -27,7 +27,8 @@ import { endsOf, inside, isLine, line as lineShape, lineAt, setEnds, sizeAt, siz
 import InsertBar, { PLAN_TOOLS, TOOLS, type MenuKind } from "./InsertBar";
 import { anchored, changeFrame, changeTop, copyPlan, emptyPic, filled, follow, frame, frameKind, frameText, freshPlan, hasTitle, isNum, lookers, named, numbered, numOn, planNumbered, prompted, relayout, restore, sameLooks, setNumbers, setShared, settle, sharedOn, usedBy } from "./plan";
 import PlanList from "./PlanList";
-import { countOf, insertLine, nextCell, removeLine, sizeLine, tableOf, type Axis } from "./table";
+import { countOf, nextCell, sizeLine, tableOf, type Axis } from "./table";
+import { addLineTo, dropLineFrom, markOf, rowSpot } from "./tableStyle";
 import TableMarks, { type Line } from "./TableMarks";
 import { inner, SlideArt } from "./SlideArt";
 import { bgNow, bgToAll, gradients, paletteOf, restyle, setBg, setBgImage, styleNow } from "./paint";
@@ -125,6 +126,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
   const [tools, setTools] = useState<MenuKind | null>(null);
   const shut = useRef(0);
   /** 選了表格的一欄、一列 */
+  const tableLook = useRef<ReturnType<typeof markOf>>(null);
   const [line_, setLine] = useState<(Line & { key: string; id: string }) | null>(null);
   const line = line_ && line_.key === pick && sel.length === 1 && sel[0] === line_.id ? line_ : null;
   /** 「出現」的選單開著：顯示號碼 */
@@ -503,15 +505,16 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     setLine(kept && next ? { ...next, id, key: s.key } : null);
     root.current?.focus({ preventScroll: true });
   };
-  const addLine = (id: string, axis: Axis, at: number, like?: number, copy = false) => {
+  const addLine = (id: string, axis: Axis, spot: number, like?: number, copy = false) => {
     const s = now();
     const e = shapeAt(s.root, id)!;
+    const at = rowSpot(e, axis, spot);
     const b = boxOf(e, undefined);
     // 標題列下面的新列照內容的樣式
     const by = like ?? (axis === "row" && at === 1 && countOf(e, "row") > 1 ? 1 : Math.max(0, at - 1));
-    inTable(id, (x) => insertLine(x, axis, at, by, copy, parentOf(id) ? undefined : Math.max(b.w, file.w - Math.max(0, b.x))), { axis, at });
+    inTable(id, (x) => addLineTo(x, axis, at, by, copy, parentOf(id) ? undefined : Math.max(b.w, file.w - Math.max(0, b.x))), { axis, at });
   };
-  const dropLine = (id: string, axis: Axis, at: number) => inTable(id, (e) => removeLine(e, axis, at), null);
+  const dropLine = (id: string, axis: Axis, at: number) => inTable(id, (e) => dropLineFrom(e, axis, at), null);
   const tab = (by: 1 | -1) => {
     const t = typingRef.current;
     const s = now();
@@ -520,8 +523,8 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     const cell = nextCell(e, t.cell, by);
     if (cell) return setTyping({ id: t.id, cell, at: null });
     if (by < 0) return;
-    const n = countOf(e, "row");
-    edit({ ...s, root: editAt(s.root, t.id, (x) => insertLine(x, "row", n, n - 1)) });
+    const n = rowSpot(e, "row", countOf(e, "row"));
+    edit({ ...s, root: editAt(s.root, t.id, (x) => addLineTo(x, "row", n, n - 1)) });
     setTyping({ id: t.id, cell: `${n},0`, at: null });
   };
   const lineMenu = (id: string, l: Line): CtxItem[] => {
@@ -606,6 +609,12 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     if (pic) choose({ kind: "image", pic });
     else toast("這張圖片打不開", undefined, { icon: "error" });
   };
+  /** 新的表格照這份簡報最後一次選的樣式；還沒選過就照最後面的表格 */
+  const lastTable = () => {
+    if (tableLook.current) return tableLook.current;
+    for (const s of [...deckRef.current.slides].reverse()) for (const x of shapesOf(s.root).reverse()) if (tableOf(x.e) && markOf(x.e)) return markOf(x.e);
+    return null;
+  };
   /** 按下去到放開：點一下用預設的大小，拖曳畫出大小 */
   const place = (t: Tool, card: HTMLElement, e: React.PointerEvent) => {
     const r = card.getBoundingClientRect();
@@ -615,7 +624,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     const l = file.layoutOf(s);
     const others = [{ x: 0, y: 0, w: file.w, h: file.h }, ...shapesOf(s.root).map((x) => bounds(boxOf(inner(x.e), l)))];
     const a = at(e);
-    const make = (b: Rect) => (t.kind === "text" ? textBox(b) : t.kind === "shape" ? figure(b, t.prst) : t.kind === "table" ? table(b, t.cols, t.rows) : t.kind === "frame" ? frame(t.frame, b, s.root) : undefined);
+    const make = (b: Rect) => (t.kind === "text" ? textBox(b) : t.kind === "shape" ? figure(b, t.prst) : t.kind === "table" ? table(b, t.cols, t.rows, lastTable()) : t.kind === "frame" ? frame(t.frame, b, s.root) : undefined);
     const done = (d: { make?: (id: number) => El; box?: Rect }) => {
       rest();
       if (t.kind === "image") void placePicture(t.pic, d.box!);
@@ -1258,6 +1267,8 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
       paint: (p, more) => {
         const s = now();
         edit({ ...s, root: sel.reduce((r, id) => editShape(r, id, (e) => restyle(e, p, c, at)), s.root) }, more);
+        const t = (p.table?.style || p.table?.color) && shapeAt(now().root, sel[0]);
+        if (t) tableLook.current = markOf(t);
       },
       bg: picked.length ? null : { now: bgNow(slide, l, c), gradients: gradients(c), set: (ch, more) => edit(setBg(now(), ch), more), image: (id) => void bgImage(id), base: !!top, all: plan ? undefined : () => put({ slides: bgToAll(deckRef.current.slides, now()) }) },
       shared: plan && !top && !picked.length ? { on: sharedOn(slide.root), set: (on) => edit({ ...now(), root: setShared(now().root, on) }) } : null,

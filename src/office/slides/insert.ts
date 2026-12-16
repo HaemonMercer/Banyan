@@ -1,4 +1,5 @@
 // 新增列放到投影片上的東西：大小、線條、表格（Design/office-spec.md「新增列：快速放東西到投影片」）。座標是投影片自己的。
+import { freshTable } from "./tableStyle";
 import type { Picture } from "../use";
 import { attr, child, el, path as down, setChild, withAttrs, withKids, type El } from "../xml";
 import { geom, nv, PX, readBox, setBox, type Box } from "./file";
@@ -110,12 +111,12 @@ const TABLE = "http://schemas.openxmlformats.org/drawingml/2006/table";
 /** 「沒有樣式」：標題列的底色和框線直接寫在格子裡，每個軟體看到的都一樣 */
 const PLAIN = "{2D5ABB26-0587-4C30-8999-92F81FD0307C}";
 
-export const table = (b: Rect, cols: number, rows: number) => (id: number): El => {
-  const edge = (k: string) => el(k, { w: 9525 }, [solid("accent1", [el("a:lumMod", { val: 40000 }), el("a:lumOff", { val: 60000 })])]);
-  const cell = (head: boolean) =>
+/** like：照哪一個表格的樣式；沒有是「彩色標題」 */
+export const table = (b: Rect, cols: number, rows: number, like: Parameters<typeof freshTable>[1] = null) => (id: number): El => {
+  const cell = () =>
     el("a:tc", {}, [
-      el("a:txBody", {}, [el("a:bodyPr"), el("a:lstStyle"), el("a:p", {}, [el("a:endParaRPr", { b: head ? 1 : undefined }, [solid(head ? "bg1" : "tx1")])])]),
-      el("a:tcPr", { anchor: "ctr" }, [edge("a:lnL"), edge("a:lnR"), edge("a:lnT"), edge("a:lnB"), head ? solid("accent1") : el("a:noFill")]),
+      el("a:txBody", {}, [el("a:bodyPr"), el("a:lstStyle"), el("a:p", {}, [el("a:endParaRPr")])]),
+      el("a:tcPr", { anchor: "ctr" }),
     ]);
   const frame = el("p:graphicFrame", {}, [
     nv("p:nvGraphicFramePr", id, `表格 ${id}`, el("p:cNvGraphicFramePr", {}, [el("a:graphicFrameLocks", { noGrp: 1 })])),
@@ -125,12 +126,12 @@ export const table = (b: Rect, cols: number, rows: number) => (id: number): El =
         el("a:tbl", {}, [
           el("a:tblPr", { firstRow: 1 }, [el("a:tableStyleId", {}, [PLAIN])]),
           el("a:tblGrid", {}, Array.from({ length: cols }, () => el("a:gridCol", { w: Math.round((b.w / cols) * PX) }))),
-          ...Array.from({ length: rows }, (_, y) => el("a:tr", { h: Math.round((b.h / rows) * PX) }, Array.from({ length: cols }, () => cell(y === 0)))),
+          ...Array.from({ length: rows }, () => el("a:tr", { h: Math.round((b.h / rows) * PX) }, Array.from({ length: cols }, cell))),
         ]),
       ]),
     ]),
   ]);
-  return setBox(frame, b);
+  return freshTable(setBox(frame, b), like);
 };
 
 /** 改大小：表格的欄寬、列高一起照比例改 */

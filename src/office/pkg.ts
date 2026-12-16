@@ -182,6 +182,8 @@ export class Package {
 export interface Theme {
   colors: Record<string, string>;
   fonts: Record<"major" | "minor", { latin: string; ea: string }>;
+  /** 檔案裡沒有主題，這些是預設的 */
+  none?: true;
 }
 
 export function readTheme(x: Xml | null): Theme {
@@ -197,7 +199,7 @@ export function readTheme(x: Xml | null): Theme {
     const hant = els(f, "a:font").find((k) => attr(k, "script") === "Hant");
     return { latin: attr(child(f, "a:latin"), "typeface") ?? "", ea: attr(child(f, "a:ea"), "typeface") || attr(hant, "typeface") || "" };
   };
-  return { colors, fonts: { major: font("major"), minor: font("minor") } };
+  return { colors, fonts: { major: font("major"), minor: font("minor") }, ...(!parts && { none: true }) };
 }
 
 const SERIF = /ming|song|宋|明體|times|garamond|georgia|cambria|serif|palatino|book|roman/i;

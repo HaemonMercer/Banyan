@@ -7,7 +7,7 @@ import { BIB_CODE, citeXml, fieldEnd, fieldStart } from "./cite";
 import { NEW_LINK, pageOfSection, rprOf, type PageSetup } from "./schema";
 import type { Styles } from "./styles";
 
-const TCPR = "w:cnfStyle w:tcW w:gridSpan w:hMerge w:vMerge w:tcBorders w:shd w:noWrap w:tcMar w:textDirection w:tcFitText w:vAlign w:hideMark".split(" ");
+export const TCPR = "w:cnfStyle w:tcW w:gridSpan w:hMerge w:vMerge w:tcBorders w:shd w:noWrap w:tcMar w:textDirection w:tcFitText w:vAlign w:hideMark".split(" ");
 
 /** 只剩一半的功能變數（刪掉了開頭或結尾），寫出去 Word 會讀錯，一起拿掉 */
 function brokenFields(doc: PMNode): Set<PMNode> {
@@ -286,5 +286,5 @@ export class Writer {
 /** 這一段是一節的最後一段 */
 export const hasSect = (n: PMNode) => n.type.name === "paragraph" && ((n.attrs.ppr as string | null) ?? "").includes("<w:sectPr");
 
-/** 新的表格：細的黑框線、佔滿內文寬度 */
+/** 沒有屬性的表格：細的黑框線、佔滿內文寬度 */
 export const NEW_TABLE = `<w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders>${["top", "left", "bottom", "right", "insideH", "insideV"].map((s) => `<w:${s} w:val="single" w:sz="4" w:space="0" w:color="auto"/>`).join("")}</w:tblBorders><w:tblLook w:val="04A0"/></w:tblPr>`;

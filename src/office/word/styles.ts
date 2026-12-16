@@ -97,17 +97,29 @@ export class Styles {
   private run = new Map<string, RunProps>();
   private bits = new Map<string, El>();
 
-  constructor(x: Xml | null, theme: Theme) {
+  constructor(private xml: Xml | null, theme: Theme) {
+    const x = xml;
     this.theme = theme;
-    for (const s of els(x?.root, "w:style")) {
-      const id = attr(s, "w:styleId") ?? "";
-      const st: Style = { id, name: attr(child(s, "w:name"), "w:val") ?? id, type: attr(s, "w:type") ?? "", based: attr(child(s, "w:basedOn"), "w:val"), next: attr(child(s, "w:next"), "w:val"), ppr: child(s, "w:pPr"), rpr: child(s, "w:rPr"), el: s };
-      this.list.set(id, st);
-      if (st.type === "paragraph" && ["1", "true"].includes(attr(s, "w:default") ?? "")) this.defaultPara = id;
-    }
+    for (const s of els(x?.root, "w:style")) this.add(s);
     const d = child(x?.root, "w:docDefaults");
     this.baseRun = this.readRun(child(child(d, "w:rPrDefault"), "w:rPr"));
     this.basePara = this.readPara(child(child(d, "w:pPrDefault"), "w:pPr"));
+  }
+
+  /** 加一個樣式；存檔時用到的才寫進去（with） */
+  add(s: El) {
+    const id = attr(s, "w:styleId") ?? "";
+    const st: Style = { id, name: attr(child(s, "w:name"), "w:val") ?? id, type: attr(s, "w:type") ?? "", based: attr(child(s, "w:basedOn"), "w:val"), next: attr(child(s, "w:next"), "w:val"), ppr: child(s, "w:pPr"), rpr: child(s, "w:rPr"), el: s };
+    this.list.set(id, st);
+    if (st.type === "paragraph" && ["1", "true"].includes(attr(s, "w:default") ?? "")) this.defaultPara = id;
+  }
+  /** 加上這些樣式的 styles.xml；本來就都有是 null */
+  with(more: El[]): Xml | null {
+    const had = new Set(els(this.xml?.root, "w:style").map((s) => attr(s, "w:styleId")));
+    const fresh = more.filter((s) => !had.has(attr(s, "w:styleId")));
+    if (!fresh.length) return null;
+    const x = this.xml ?? { head: "", root: el("w:styles", { "xmlns:w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main" }) };
+    return { ...x, root: withKids(x.root, [...x.root.kids, ...fresh]) };
   }
 
   bit(raw: string | null | undefined): El | undefined {

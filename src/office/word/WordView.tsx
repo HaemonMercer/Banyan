@@ -24,6 +24,8 @@ import { refIds } from "../../store/refs";
 import { changePlugin, changesOf, track } from "./changes";
 import { talkKey, talkPlugin, type Range } from "./comments";
 import { boxOf, isCode, quoteId, tick, turn } from "./blocks";
+import type { TableTools } from "../TableMenus";
+import { baseOf, changeTable, dressSlice, tableColors, tableNow } from "./tableStyle";
 import { insertTable, pageBreak, plugins, setList, setPara, setRun, textState, wordAt } from "./editor";
 import { copyText, makeRule, pasteText } from "./markdown";
 import { plain, type WordFile } from "./file";
@@ -160,6 +162,28 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
     [file],
   );
 
+  /** 游標在表格裡：Floating Bar 的表格樣式、底色、框線 */
+  const tools = useCallback(
+    (v: EditorView, typing: boolean): TableTools | null => {
+      const now = typing ? tableNow(v.state, file) : null;
+      if (!now) return null;
+      const colors = tableColors(file);
+      return {
+        now,
+        colors,
+        base: baseOf(file),
+        palette: [{ key: "#ffffff", css: "#ffffff" }, ...colors.slice(0, 5)],
+        set: (c, more) => {
+          const tr = changeTable(v.state, file, c);
+          if (!tr) return;
+          // 接著上一步：⌘Z 一起復原
+          v.dispatch(more ? tr.setMeta("appendedTransaction", tr) : closeHistory(tr));
+        },
+      };
+    },
+    [file],
+  );
+
   /** 告訴 Floating Bar 現在的格式 */
   const report = useCallback(() => {
     const v = view.current;
@@ -169,7 +193,7 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
     // 全螢幕改正在看的那一節；白板上選了整份就全部改
     const [a, z] = live.current.full ? sameSection(doc, Math.min(seen.current, doc.childCount - 1)) : [0, doc.childCount - 1];
     const which = Array.from({ length: z - a + 1 }, (_, k) => a + k);
-    const typing = live.current.editing && (!live.current.full || document.activeElement === v.dom);
+    const typing = live.current.editing && (!live.current.full || document.activeElement === v.dom || !!document.activeElement?.closest(".st-panel"));
     const { from, to, empty } = v.state.selection;
     const where: Where = !typing ? (live.current.full ? { sect: Math.min(seenSect.current, sectStarts(doc).length - 1) } : "all") : empty ? { sect: sectAt(doc, from) } : { from, to };
     const run = (c: Parameters<typeof setPara>[1] | null, r: RunChange | null, list?: "bullet" | "number" | null) => {
@@ -203,6 +227,7 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
         const p = { ...(style !== undefined && { style }), ...(line !== undefined && { line }), ...(align !== undefined && { align: align === "justify" ? "both" : align }) };
         run(Object.keys(p).length ? p : null, Object.keys(r).length ? r : null, list);
       },
+      table: tools(v, typing),
       cite: doc.attrs.cite as string,
       setCite: (id) => void loadCiter(id).then(() => !v.isDestroyed && doIt(v.state.tr.setDocAttribute("cite", id)), () => toast("引用格式載入失敗，請再試一次", undefined, { icon: "error" })),
       insert: (what) => {
@@ -212,7 +237,7 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
         if (what !== "image") v.focus();
       },
     });
-  }, [file, itemId, addImage, doIt, toast]);
+  }, [file, itemId, addImage, doIt, toast, tools]);
 
   useLayoutEffect(() => {
     const root = host.current!;
@@ -281,6 +306,7 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
         return true;
       },
       clipboardTextSerializer: (slice) => copyText(file, slice),
+      transformPasted: (slice, v) => dressSlice(file, v.state.doc, slice),
     });
     view.current = v;
     changed.current = false;

@@ -4,6 +4,8 @@ import { addRelTo, isShape, type Layout, type Slide } from "./file";
 import { background, colorOf, fillOf, isOpen, lineOf, shapeFill, type Ctx } from "./style";
 import { tableOf } from "./table";
 import type { Line as Pick } from "./TableMarks";
+import type { TableChange, TableNow } from "../tables";
+import { changeStyle, changeTableStyle, markOf, TABLE_COLORS, tableNow as styleOfTable } from "./tableStyle";
 
 /** key：主題色的名字、"#rrggbb"、"none"；清單以外的（例如調過深淺）是空的 */
 export interface Swatch {
@@ -25,6 +27,8 @@ export interface StyleNow {
   radius?: number | null;
   arrows?: 0 | 1 | 2 | null;
   head?: boolean | null;
+  /** 只選了一個表格 */
+  table?: TableNow & { colors: Swatch[] };
   /** 全部都是線條、表格 */
   only?: "line" | "table";
 }
@@ -36,6 +40,7 @@ export interface StyleChange {
   radius?: number;
   arrows?: 0 | 1 | 2;
   head?: boolean;
+  table?: TableChange;
 }
 
 export const PALETTE = ["bg1", "tx1", "accent1", "accent2", "accent3", "accent5"];
@@ -52,21 +57,21 @@ function keyOf(fill: El | undefined): string {
   return k.name === "a:schemeClr" ? (ALIAS[v] ?? v) : k.name === "a:srgbClr" ? `#${v.toLowerCase()}` : "";
 }
 const FILLS = ["a:noFill", "a:solidFill", "a:gradFill", "a:blipFill", "a:pattFill", "a:grpFill"];
-const fillEl = (e: El | undefined) => els(e).find((k) => FILLS.includes(k.name));
-const swatch = (e: El | undefined, css: string): Swatch => (css === "none" ? { key: "none", css } : { key: keyOf(fillEl(e)), css });
-const setFill = (e: El, key: string, order: string[]) => {
+export const fillEl = (e: El | undefined) => els(e).find((k) => FILLS.includes(k.name));
+export const swatch = (e: El | undefined, css: string): Swatch => (css === "none" ? { key: "none", css } : { key: keyOf(fillEl(e)), css });
+export const setFill = (e: El, key: string, order: string[]) => {
   const f = solid(key);
   return setChild(FILLS.reduce((x, n) => setChild(x, n, null), e), f.name, f, order);
 };
 
 const SP = ["a:xfrm", "a:custGeom", "a:prstGeom", ...FILLS, "a:ln", "a:effectLst", "a:effectDag", "a:scene3d", "a:sp3d", "a:extLst"];
-const LN = [...FILLS, "a:prstDash", "a:custDash", "a:round", "a:bevel", "a:miter", "a:headEnd", "a:tailEnd", "a:extLst"];
+export const LN = [...FILLS, "a:prstDash", "a:custDash", "a:round", "a:bevel", "a:miter", "a:headEnd", "a:tailEnd", "a:extLst"];
 const FX = ["a:blur", "a:fillOverlay", "a:glow", "a:innerShdw", "a:outerShdw", "a:prstShdw", "a:reflection", "a:softEdge"];
-const TC = ["a:lnL", "a:lnR", "a:lnT", "a:lnB", "a:lnTlToBr", "a:lnBlToTr", "a:cell3D", ...FILLS, "a:headers", "a:extLst"];
+export const TC = ["a:lnL", "a:lnR", "a:lnT", "a:lnB", "a:lnTlToBr", "a:lnBlToTr", "a:cell3D", ...FILLS, "a:headers", "a:extLst"];
 
 // ---------- 線 ----------
 
-function lineNow(ln: El | undefined, c: Ctx, ref?: El): LineNow {
+export function lineNow(ln: El | undefined, c: Ctx, ref?: El): LineNow {
   const l = lineOf(ln, c, ref);
   const d = attr(child(ln, "a:prstDash"), "val") ?? (child(ln, "a:custDash") ? "" : "solid");
   return {
@@ -76,7 +81,7 @@ function lineNow(ln: El | undefined, c: Ctx, ref?: El): LineNow {
   };
 }
 /** seen：現在看得到線（顏色可能來自圖形的樣式）；看不到時改粗細、線型就補上顏色 */
-function changeLine(ln: El, ch: NonNullable<StyleChange["line"]>, seen: boolean): El {
+export function changeLine(ln: El, ch: NonNullable<StyleChange["line"]>, seen: boolean): El {
   let next = ln;
   if (ch.width !== undefined) next = withAttrs(next, { w: Math.round(ch.width * PT) });
   else if (!attr(next, "w") && !seen) next = withAttrs(next, { w: PT });
@@ -118,13 +123,14 @@ const hasEnd = (ln: El | undefined, k: string) => !["none", undefined].includes(
 
 const on = (e: El | undefined, k: string) => ["1", "true"].includes(attr(e, k) ?? "");
 /** 「沒有樣式」的兩種：標題列的樣子寫在格子裡 */
-const PLAIN = ["{2D5ABB26-0587-4C30-8999-92F81FD0307C}", "{5940675A-B579-460E-94D1-54222C63F5DA}"];
+export const PLAIN = ["{2D5ABB26-0587-4C30-8999-92F81FD0307C}", "{5940675A-B579-460E-94D1-54222C63F5DA}"];
 const styleId = (t: El) => String(child(child(t, "a:tblPr"), "a:tableStyleId")?.kids[0] ?? PLAIN[0]);
+export const isPlain = (e: El) => PLAIN.includes(styleId(tableOf(e)!));
 /** 選了欄、列就是那幾格；沒有的話是全部，底色不含標題列 */
 const chosen = (t: El, line: Pick | null, skipHead: boolean) => (y: number, x: number) => (line ? (line.axis === "col" ? x : y) === line.at : !(skipHead && y === 0 && on(child(t, "a:tblPr"), "firstRow") && els(t, "a:tr").length > 1));
 const EDGES = [["a:lnL", 0, -1], ["a:lnR", 0, 1], ["a:lnT", -1, 0], ["a:lnB", 1, 0]] as const;
 
-function mapCells(e: El, f: (tc: El, y: number, x: number) => El, pr?: (p: El) => El): El {
+export function mapCells(e: El, f: (tc: El, y: number, x: number) => El, pr?: (p: El) => El): El {
   const graphic = child(e, "a:graphic")!;
   const data = child(graphic, "a:graphicData")!;
   const t = child(data, "a:tbl")!;
@@ -139,8 +145,8 @@ function mapCells(e: El, f: (tc: El, y: number, x: number) => El, pr?: (p: El) =
   }));
   return setChild(e, "a:graphic", setChild(graphic, "a:graphicData", setChild(data, "a:tbl", next)));
 }
-const tcPr = (tc: El, f: (p: El) => El) => setChild(tc, "a:tcPr", f(child(tc, "a:tcPr") ?? el("a:tcPr")), ["a:txBody", "a:tcPr", "a:extLst"]);
-const RPR = ["a:ln", ...FILLS, "a:effectLst", "a:effectDag", "a:highlight", "a:latin", "a:ea", "a:cs", "a:sym", "a:hlinkClick"];
+export const tcPr = (tc: El, f: (p: El) => El) => setChild(tc, "a:tcPr", f(child(tc, "a:tcPr") ?? el("a:tcPr")), ["a:txBody", "a:tcPr", "a:extLst"]);
+export const RPR = ["a:ln", ...FILLS, "a:effectLst", "a:effectDag", "a:highlight", "a:latin", "a:ea", "a:cs", "a:sym", "a:hlinkClick"];
 /** 一格裡所有字的顏色與粗細 */
 function inked(tc: El, color: string, b: boolean): El {
   const rpr = (r: El) => setFill(withAttrs(r, { b: b ? 1 : null }), color, RPR);
@@ -165,8 +171,10 @@ function tableNow(e: El, c: Ctx, line: Pick | null): StyleNow {
 }
 function changeTable(e: El, ch: StyleChange, line: Pick | null): El {
   const t = tableOf(e)!;
+  if (ch.table) return changeTable(changeTableStyle(e, ch.table, line), { ...(ch.table.flags?.head !== undefined && !markOf(e) && !ch.table.style && { head: ch.table.flags.head }) }, line);
   let next = e;
-  if (ch.head !== undefined) {
+  if (ch.head !== undefined && markOf(e)) next = changeStyle(e, { flags: { head: ch.head } })!;
+  else if (ch.head !== undefined) {
     const plain = PLAIN.includes(styleId(t));
     next = mapCells(next, (tc, y) => (y || !plain ? tc : inked(tcPr(tc, (p) => setFill(p, ch.head ? "accent1" : "none", TC)), ch.head ? "bg1" : "tx1", !!ch.head)), (p) => withAttrs(p, { firstRow: ch.head ? 1 : null }));
   }
@@ -223,7 +231,7 @@ function merged(list: StyleNow[]): StyleNow {
   };
 }
 /** 選的東西現在的樣子；群組看裡面的 */
-export const styleNow = (list: El[], c: Ctx, line: Pick | null = null): StyleNow => merged(list.flatMap((e) => leafNow(e, c, line)));
+export const styleNow = (list: El[], c: Ctx, line: Pick | null = null): StyleNow => ({ ...merged(list.flatMap((e) => leafNow(e, c, line))), ...(list.length === 1 && tableOf(list[0]) && { table: { ...styleOfTable(list[0], c, line), colors: TABLE_COLORS.map((k) => ({ key: k, css: colorOf(solid(k), c) ?? "#000" })) } }) });
 
 export function restyle(e: El, ch: StyleChange, c: Ctx, line: Pick | null = null): El {
   if (e.name === "p:grpSp") return withKids(e, e.kids.map((k) => (isShape(k) ? restyle(k, ch, c) : k)));

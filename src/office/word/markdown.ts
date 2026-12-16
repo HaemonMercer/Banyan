@@ -217,6 +217,8 @@ export function copyText(f: WordFile, slice: Slice): string {
     if (list.firstChild?.isInline) return void blocks.push(f.schema.nodes.paragraph.create(null, list));
     list.forEach((n) => (n.type.name === "section" || n.type.name === "frame" ? walk(n.content) : blocks.push(n)));
   };
-  walk(slice.content);
+  // 選了幾格：複製出來的是表格的列
+  const rows = slice.content.firstChild?.type.name === "table_row";
+  walk(rows ? Fragment.from(f.schema.nodes.table.create(null, slice.content)) : slice.content);
   return jsonToMarkdown({ type: "doc", content: nested(f, blocks) }).trim();
 }

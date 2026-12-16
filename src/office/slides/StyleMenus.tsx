@@ -10,6 +10,8 @@ import { Images } from "./InsertBar";
 import { SheetThumb } from "./SheetArt";
 import type { Drift } from "./sheet";
 import type { BgChange, BgNow, Dash, LineNow, StyleChange, StyleNow, Swatch } from "./paint";
+import { TableButtons } from "../TableMenus";
+import { BASE } from "./tableStyle";
 import { isEdited, THEMES, type Look } from "./theme";
 import "./style-menus.css";
 
@@ -125,7 +127,13 @@ export function Slider({ name, value, min = 0, max, step, unit = "", show, off, 
 }
 
 const FIXED = ["#ffffff", "#f1f1ef", "#37352f", "#448361", "#337ea9", "#d9730d", "#cb912f", "#9065b0", "#c14c8a", "#c00000"];
-const NAMES: Record<string, string> = { bg1: "主題底色", tx1: "主題文字色", accent1: "主色", accent2: "主題色 2", accent3: "主題色 3", accent5: "主題色 4" };
+const NAMES: Record<string, string> = { bg1: "主題底色", tx1: "主題文字色", accent1: "主色", accent2: "主題色 2", accent3: "主題色 3", accent4: "主題色 4", accent5: "主題色 5" };
+/** 一排顏色 */
+export const Dots = ({ list, now, onPick }: { list: Swatch[]; now: string | null; onPick(key: string): void }) => (
+  <div className="st-dots">
+    {list.map((c) => <button key={c.key} aria-label={NAMES[c.key] ?? c.key} title={NAMES[c.key]} aria-pressed={c.key === now} className={c.key === now ? "on" : ""} style={{ background: c.css }} onClick={() => onPick(c.key)} />)}
+  </div>
+);
 export function ColorRows({ palette, now, plain = true, onPick }: { palette: Swatch[]; now: Swatch | null; plain?: boolean; onPick(key: string, more?: boolean): void }) {
   const more = useRef(false);
   const key = now?.key;
@@ -363,16 +371,17 @@ export function BgPanel({ bg, palette, focus }: { bg: BgTools; palette: Swatch[]
 
 const WIDTHS = [0.5, 1, 2, 3, 6];
 const DASHES: [Dash, string, string | undefined][] = [["solid", "實線", undefined], ["dash", "虛線", "6 4"], ["sysDot", "點線", "1.5 3.5"]];
-function LinePanel({ now, palette, none, paint }: { now: LineNow; palette: Swatch[]; none?: string; paint(c: StyleChange, more?: boolean): void }) {
+/** 線的顏色、粗細、線型 */
+export function LineOptions({ now, palette, set }: { now: LineNow; palette: Swatch[]; set(c: { color?: string; width?: number; dash?: Dash }, more?: boolean): void }) {
   const gone = now.color?.key === "none";
   const widths = gone || now.width === null || WIDTHS.includes(now.width) ? WIDTHS : [...WIDTHS, now.width].sort((a, b) => a - b);
   return (
     <div className="st-line">
-      <ColorRows palette={palette} now={now.color} onPick={(color, more) => paint({ line: { color } }, more)} />
+      <ColorRows palette={palette} now={now.color} onPick={(color, more) => set({ color }, more)} />
       <Row name="粗細">
         <div className="st-opts">
           {widths.map((w) => (
-            <button key={w} aria-label={`${w} pt`} className={!gone && w === now.width ? "on" : ""} onClick={() => paint({ line: { width: w } })}>
+            <button key={w} aria-label={`${w} pt`} className={!gone && w === now.width ? "on" : ""} onClick={() => set({ width: w })}>
               <i style={{ height: Math.max(1, w) }} />
               {w}
             </button>
@@ -382,21 +391,35 @@ function LinePanel({ now, palette, none, paint }: { now: LineNow; palette: Swatc
       <Row name="線型">
         <div className="st-opts">
           {DASHES.map(([d, name, gap]) => (
-            <button key={d} aria-label={name} title={name} className={!gone && d === now.dash ? "on" : ""} onClick={() => paint({ line: { dash: d } })}>
+            <button key={d} aria-label={name} title={name} className={!gone && d === now.dash ? "on" : ""} onClick={() => set({ dash: d })}>
               <svg width="60" height="4"><path d="M0 2H60" stroke="currentColor" strokeWidth="2" strokeDasharray={gap} /></svg>
             </button>
           ))}
         </div>
       </Row>
-      {none && <button className="st-act" disabled={gone} onClick={() => paint({ line: null })}>{none}</button>}
     </div>
   );
 }
+const LinePanel = ({ now, palette, none, paint }: { now: LineNow; palette: Swatch[]; none?: string; paint(c: StyleChange, more?: boolean): void }) => (
+  <div>
+    <LineOptions now={now} palette={palette} set={(line, more) => paint({ line }, more)} />
+    {none && <button className="st-act" disabled={now.color?.key === "none"} onClick={() => paint({ line: null })}>{none}</button>}
+  </div>
+);
 
 const SHADOWS = ["無", "淡", "中", "強"];
 const ARROWS = ["沒有箭頭", "單箭頭", "雙箭頭"];
 export function ShapeTools({ s, palette, anim, paint, focus }: { s: StyleNow; palette: Swatch[]; anim?: ReactNode; paint(c: StyleChange, more?: boolean): void; focus(): void }) {
   const table = s.only === "table";
+  if (s.table)
+    return (
+      <>
+        <div className="fbar-group">
+          <TableButtons t={{ now: s.table, colors: s.table.colors, base: BASE, palette, set: (table, more) => paint({ table }, more) }} />
+        </div>
+        {anim && <div className="fbar-group">{anim}</div>}
+      </>
+    );
   return (
     <div className="fbar-group">
       {s.fill !== undefined && (
@@ -408,12 +431,6 @@ export function ShapeTools({ s, palette, anim, paint, focus }: { s: StyleNow; pa
             </div>
           )}
         </Panel>
-      )}
-      {table && s.head !== undefined && (
-        <button className="color-btn of-btn" role="switch" aria-checked={!!s.head} onPointerDown={keep} onClick={() => paint({ head: !s.head })}>
-          <span>標題列</span>
-          <span className={`switch${s.head ? " on" : ""}`} />
-        </button>
       )}
       {s.line && <Panel label={table ? "框線" : s.only === "line" ? "線" : "外框"}>{() => <LinePanel now={s.line!} palette={palette} none={s.only === "line" ? undefined : table ? "沒有框線" : "沒有外框"} paint={paint} />}</Panel>}
       {s.arrows !== undefined && (
