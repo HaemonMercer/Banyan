@@ -1,12 +1,12 @@
 // Yjs 文件的結構與快照。
 //
 //   cards  : Y.Map<cardId, Y.Map{ body: Y.XmlFragment（編輯器的文件；第一個標題是名字）, createdAt, updatedAt, idea?: true（想法標籤）,
-//                                 ref?: Y.Map<CSL-JSON 欄位, 值>（文獻的書目資料；文獻的名字是書目的標題）, notDup?: 卡片 id 的陣列 }>
+//                                 ref?: Y.Map<CSL-JSON 欄位, 值>（文獻的書目資料；文獻的名字是書目的標題）, notDup?: 卡片 id 的陣列, merged?: 合併進來的卡片 id }>
 //   boards : Y.Map<boardId, Y.Map{ title, parent, order, createdAt, updatedAt, items: Y.Map<itemId, Y.Map<欄位>> }>
 //
 //   projects: Y.Map<projectId, Y.Map{ name, order, archived, createdAt }>（資料庫的專案；資料庫物件的 project 是專案 id）
 //
-//   media  : Y.Map<mediaId, Y.Map{ kind, name, mime, size, w, h, createdAt, createdBy, duration?, pages?, url?, desc?, site?, icon?, cover?, frame?, fetchedAt?, content?, revs? }>
+//   media  : Y.Map<mediaId, Y.Map{ kind, name, mime, size, w, h, createdAt, createdBy, duration?, pages?, url?, desc?, site?, icon?, cover?, frame?, fetchedAt?, content?, revs?, cites? }>
 //            （媒體庫；id 是內容或網址的 SHA-256，檔案另外存）
 //
 //   collections: Y.Map<collectionId, Y.Map{ name, parent, order, createdAt }>（文獻庫的收藏集；文獻的收藏集存在卡片的值 p:ref-coll）
@@ -379,6 +379,7 @@ function cardOf(m: Y.Map<unknown>, id: string, media: Y.Map<Y.Map<unknown>>): Ca
   const attach = ref && at instanceof Y.Array ? [...new Set(at.toArray() as string[])] : [];
   const body = plain(m.get("body"));
   const notDup = m.get("notDup");
+  const merged = m.get("merged");
   return {
     id,
     // 文獻的名字是書目的標題，內容全部是筆記（spec 待確認 2）
@@ -391,6 +392,7 @@ function cardOf(m: Y.Map<unknown>, id: string, media: Y.Map<Y.Map<unknown>>): Ca
     ...(attach.length && { attach }),
     ...(attach.some((x) => media.get(x)?.get("kind") === "pdf") && { attachPdf: true as const }),
     ...(Array.isArray(notDup) && notDup.length && { notDup: notDup as string[] }),
+    ...(ref && Array.isArray(merged) && merged.length && { merged: merged as string[] }),
     props: propsOf(m),
   };
 }
@@ -410,7 +412,7 @@ export function collectionOptions(all: Record<string, Collection>): PropOption[]
   return out;
 }
 
-const MEDIA_OPTIONAL = ["duration", "pages", "url", "desc", "site", "icon", "cover", "frame", "fetchedAt", "fetchError", "ext", "content"] as const;
+const MEDIA_OPTIONAL = ["duration", "pages", "url", "desc", "site", "icon", "cover", "frame", "fetchedAt", "fetchError", "ext", "content", "cites"] as const;
 
 function mediaOf(m: Y.Map<unknown>, id: string): Media {
   const num = (k: string) => (m.get(k) as number | undefined) ?? 0;

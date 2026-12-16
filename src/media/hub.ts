@@ -4,7 +4,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import * as Y from "yjs";
 import type { Store } from "../store/doc";
-import { addMedia, contentIds, contentOf, officeKind, setContent } from "../store/media";
+import { addMedia, blobCites, contentIds, contentOf, officeKind, setContent } from "../store/media";
 import type { Media } from "../store/model";
 import { isDesktop, tokenOf, type Ws } from "../sync/server";
 import type { Sync } from "../sync/session";
@@ -212,7 +212,7 @@ export class MediaHub {
     const had = await this.files.get(hash);
     if (!had?.blob) await this.files.put(hash, { blob, thumb: null, mime: blob.type, uploaded: false });
     this.store.undo.stopCapturing();
-    setContent(this.store, id, hash, blob.size, this.sync?.userId ?? "");
+    setContent(this.store, id, hash, blob.size, this.sync?.userId ?? "", undefined, blobCites.get(blob));
     this.store.undo.stopCapturing();
     void this.pump();
     return hash;

@@ -6,7 +6,9 @@ import { P, REFS_BOARD } from "../../refs/ids";
 import { openUrl } from "../../editor/openUrl";
 import * as A from "../../store/actions";
 import * as D from "../../store/dbActions";
+import { citedIn } from "../../store/media";
 import * as R from "../../store/refs";
+import { askCite } from "../../office/ui";
 import { useApp, useSnapshot } from "../app-state";
 import { Pop, Row, Sep, type At } from "../database/Pop";
 import { TypeMenu } from "./TypeMenu";
@@ -367,6 +369,48 @@ export function RelatedIdeas({ cardId, links }: { cardId: string; links: A.Backl
           <span className="bl-text">{l.text}</span>
         </button>
       ))}
+    </section>
+  );
+}
+
+/** 引用這篇文獻的 Word 檔（設計圖 99c）；點了跳到第一個引用 */
+export function CitedIn({ cardId }: { cardId: string }) {
+  const { store, boardId, openBoard } = useApp();
+  const snap = useSnapshot(store);
+  const list = useMemo(() => (snap.cards[cardId]?.ref ? citedIn(snap, [cardId]) : []), [snap, cardId]);
+  if (!list.length) return null;
+  /** 放在哪個白板上；現在這個白板優先 */
+  const spot = (media: string) => {
+    for (const b of [boardId, ...Object.keys(snap.items).filter((x) => x !== boardId && snap.boards[x])]) {
+      const it = Object.values(snap.items[b] ?? {}).find((i) => i.type === "image" && i.media === media);
+      if (it) return { board: b, item: it.id };
+    }
+    return null;
+  };
+  return (
+    <section className="backlinks ref-cited">
+      <h4>
+        被引用在<span>{list.length}</span>
+      </h4>
+      {list.map(({ media, n }) => {
+        const at = spot(media.id);
+        return (
+          <button
+            key={media.id}
+            disabled={!at}
+            title={at ? undefined : "這份檔案不在白板上"}
+            onClick={() => {
+              if (!at) return;
+              askCite(at.item, [cardId, ...(snap.cards[cardId]?.merged ?? [])]);
+              openBoard(at.board, { focusItem: at.item });
+            }}
+          >
+            <span className="of-mark W">W</span>
+            <span className="bl-name">{media.name || "未命名文件"}</span>
+            <span className="cited-n">{n} 處</span>
+          </button>
+        );
+      })}
     </section>
   );
 }

@@ -25,6 +25,11 @@ export function ConfirmDialog({ opts, onClose: close }: { opts: ConfirmOpts; onC
         <div className="dialog-title">{opts.title}</div>
         {opts.body && <div className="dialog-body">{opts.body}</div>}
         {opts.detail && <div className="dialog-detail">{opts.detail}</div>}
+        {opts.choice && (
+          <select className="dialog-choice" aria-label={opts.choice.label} defaultValue={opts.choice.value} onChange={(e) => opts.choice!.set(e.target.value)}>
+            {opts.choice.options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+          </select>
+        )}
         {opts.note && <div className="dialog-note">{opts.note}</div>}
         <div className="dialog-actions">
           {opts.dontAsk && (

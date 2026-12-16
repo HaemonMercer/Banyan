@@ -2,7 +2,7 @@
 // 檔案本身不在這裡（media/files.ts、media/hub.ts）；這裡只動 Yjs 裡的資料，可以復原。
 import * as Y from "yjs";
 import { mediaIds } from "../editor/markdown";
-import type { Store } from "./doc";
+import { UNTRACKED, type Snapshot, type Store } from "./doc";
 import type { Media, MediaRev } from "./model";
 import { templateMedia } from "./templates";
 
@@ -44,8 +44,33 @@ export function mediaRevs(s: Store, id: string): MediaRev[] {
   return [...(revs as Y.Map<Omit<MediaRev, "id">>).entries()].map(([k, r]) => ({ ...r, id: k })).sort((a, b) => b.at - a.at);
 }
 
+/** 存檔時一起算好的：Word 檔引用了哪些文獻、各幾處 */
+export const blobCites = new WeakMap<Blob, Record<string, number>>();
+const sameCites = (a: Record<string, number> = {}, b: Record<string, number> = {}) => Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([k, n]) => b[k] === n);
+/** 打開檔案後補上（還原、從別處加進來的檔案沒有記）。不進復原紀錄 */
+export function setCites(s: Store, id: string, cites: Record<string, number>) {
+  const m = s.media.get(id);
+  if (!m || s.readOnly || sameCites(m.get("cites") as Record<string, number> | undefined, cites)) return;
+  s.doc.transact(() => writeCites(m, cites), UNTRACKED);
+}
+const writeCites = (m: Y.Map<unknown>, cites: Record<string, number>) => (Object.keys(cites).length ? m.set("cites", cites) : m.delete("cites"));
+
+export interface CitedIn {
+  media: Media;
+  /** 幾處 */
+  n: number;
+}
+/** 引用這幾篇文獻的 Word 檔；合併過的文獻連原本那幾篇一起算 */
+export function citedIn(snap: Snapshot, cardIds: string[]): CitedIn[] {
+  const ids = new Set(cardIds.flatMap((id) => [id, ...(snap.cards[id]?.merged ?? [])]));
+  return Object.values(snap.media)
+    .map((media) => ({ media, n: officeKind(media) === "word" ? Object.entries(media.cites ?? {}).reduce((a, [id, n]) => a + (ids.has(id) ? n : 0), 0) : 0 }))
+    .filter((x) => x.n)
+    .sort((a, b) => b.n - a.n || a.media.name.localeCompare(b.media.name, "zh-Hant"));
+}
+
 /** 換成新的內容（編輯完存檔、還原），記一個版本 */
-export function setContent(s: Store, id: string, content: string, size: number, by: string, now = Date.now()) {
+export function setContent(s: Store, id: string, content: string, size: number, by: string, now = Date.now(), cites?: Record<string, number>) {
   const m = s.media.get(id);
   const base = contentOf(s, id);
   if (!m || base === content) return;
@@ -61,6 +86,7 @@ export function setContent(s: Store, id: string, content: string, size: number, 
     for (const old of list.slice(merge ? KEEP_REVS : KEEP_REVS - 1)) revs.delete(old.id);
     m.set("content", content);
     m.set("size", size);
+    if (cites && !sameCites(m.get("cites") as Record<string, number> | undefined, cites)) writeCites(m, cites);
   });
 }
 

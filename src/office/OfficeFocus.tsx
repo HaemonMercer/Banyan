@@ -8,7 +8,7 @@ import { useApp, useSnapshot, type DocPageAt } from "../ui/app-state";
 import { Icon } from "../ui/Icon";
 import { MoreMenu, Popover, Tip } from "../ui/Menu";
 import OfficeBar from "./OfficeBar";
-import { History, keyOf, openSlides, openWord, State, useGate } from "./OfficeItem";
+import { History, keyOf, openSlides, openWord, State, useCites, useGate } from "./OfficeItem";
 import { openCrowd } from "./slides/crowd";
 import SlidesView, { type Play } from "./slides/SlidesView";
 import { officeHandle, openSide } from "./ui";
@@ -62,6 +62,7 @@ function Full({ itemId, media, kind, at, backLabel, onPage, onClose }: Props & {
   const [want, setWant] = useState(() => window.innerWidth >= 768);
   const gate = { media, editing: want, setEditing: () => setWant(false) };
   const wordDoc = useOffice(media, openWord, word && want, word);
+  useCites(media.id, wordDoc.file);
   const slideDoc = useOffice(media, openSlides, !word && want, !word);
   const doc = word ? wordDoc : slideDoc;
   const { on, other } = useGate(gate, !!wordDoc.file?.locked);

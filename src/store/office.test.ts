@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { Store } from "./doc";
-import { addMedia, contentIds, contentOf, mediaRevs, officeKind, setContent } from "./media";
+import { addMedia, citedIn, contentIds, contentOf, mediaRevs, officeKind, setCites, setContent } from "./media";
+import { addRefs, mergeRefs } from "./refs";
 
 function make() {
   const s = new Store(new Y.Doc());
@@ -45,5 +46,26 @@ describe("Office 檔的內容與版本", () => {
     expect(mediaRevs(s, "a")).toEqual([]);
     s.undo.redo();
     expect(contentOf(s, "a")).toBe("v1");
+  });
+});
+
+describe("文獻的「被引用在」", () => {
+  const ref = (title: string) => ({ csl: { type: "book" as const, title } });
+  it("存檔時記下來；合併之後算在留下的那一篇；打開後補記不進復原紀錄", () => {
+    const s = make();
+    const [a, b, c] = addRefs(s, [ref("甲"), ref("乙"), ref("丙")]);
+    setContent(s, "a", "v1", 1, "me", 0, { [a]: 3, [b]: 1 });
+    const list = (id: string) => citedIn(s.getSnapshot(), [id]).map((x) => [x.media.id, x.n]);
+    expect([list(a), list(b), list(c)]).toEqual([[["a", 3]], [["a", 1]], []]);
+    mergeRefs(s, a, b, []);
+    expect(s.getSnapshot().cards[a].merged).toEqual([b]);
+    expect(list(a)).toEqual([["a", 4]]);
+    setCites(s, "a", {});
+    expect(list(a)).toEqual([]);
+    expect(s.getSnapshot().media.a.cites).toBeUndefined();
+    // 復原的是合併，不是補記
+    s.undo.undo();
+    expect(s.getSnapshot().cards[b]).toBeDefined();
+    expect(s.getSnapshot().cards[a].merged).toBeUndefined();
   });
 });

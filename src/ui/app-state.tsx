@@ -34,6 +34,8 @@ export interface ConfirmOpts {
   /** 列在說明下面的小字 */
   detail?: string;
   note?: string;
+  /** 說明下面的下拉選單 */
+  choice?: { label: string; value: string; options: { id: string; name: string }[]; set(id: string): void };
   confirmLabel: string;
   cancelLabel?: string;
   /** 一定要選一個，不能按 Esc 或點外面關掉 */

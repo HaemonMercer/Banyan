@@ -6,7 +6,8 @@ import * as R from "../../store/refs";
 import { useApp, useSnapshot } from "../../ui/app-state";
 import { Icon } from "../../ui/Icon";
 import { useFetcher } from "../../ui/refs/io";
-import { cardOf, cleanPage, cslOf, itemOf, keyOf, type Item } from "./cite";
+import type { CiteStyle } from "../../refs/cite/engine";
+import { cardOf, cleanPage, cslOf, isOurs, itemOf, keyOf, type Item } from "./cite";
 
 export interface Spot {
   x: number;
@@ -244,7 +245,9 @@ function Field({ label, value, hint, onChange }: { label: string; value: string;
 }
 
 /** 點引用：改這一個引用 */
-export function CitePopover({ at, items, cited, foreign, onChange, onOpen, onRestyle, onClose }: { at: Spot; items: Item[]; cited: Item[]; foreign: boolean; onChange(l: Item[]): void; onOpen(cardId: string, key: string): void; onRestyle(): void; onClose(): void }) {
+export function CitePopover({ at, items, cited, style, onChange, onOpen, onRestyle, onClose }: { at: Spot; items: Item[]; cited: Item[]; /** null：檔案用的是別的格式，要先重排才能改 */ style: CiteStyle | null; onChange(l: Item[]): void; onOpen(cardId: string, key: string): void; onRestyle(): void; onClose(): void }) {
+  const foreign = !style;
+  const dated = style !== "ieee" && style !== "mla";
   const { store } = useApp();
   const snap = useSnapshot(store);
   const refs = useMemo(() => R.refIds(snap).map((id) => snap.cards[id]), [snap]);
@@ -272,7 +275,7 @@ export function CitePopover({ at, items, cited, foreign, onChange, onOpen, onRes
       <div ref={root}>
         {foreign && (
           <div className="wc-foreign">
-            <span>這份檔案用的是別的引用格式，換成 APA 才能修改</span>
+            <span>這份檔案用的是別的引用格式，選一種重排之後才能修改</span>
             <button className="wc-link" onClick={onRestyle}>重排</button>
           </div>
         )}
@@ -293,15 +296,16 @@ export function CitePopover({ at, items, cited, foreign, onChange, onOpen, onRes
               {lack.length > 0 && (
                 <div className="wc-line">
                   <small className="bad">
-                    少了{lack.join("、")}，紙上{lack.map((l) => (l === "年份" ? "寫「無日期」" : "用標題代替")).join("、")}
+                    少了{lack.join("、")}，紙上{lack.map((l) => (l === "作者" ? "用標題代替" : dated ? "寫「無日期」" : "不會有年份")).join("、")}
                   </small>
                   {card && <button className="wc-link end" onClick={() => onOpen(card, keyOf(x))}>補上</button>}
                 </div>
               )}
               <div className="wc-line">
-                {!foreign && (
+                {/* IEEE 只有號碼；MLA 沒有年份，拿掉作者之後要有頁碼 */}
+                {!foreign && style !== "ieee" && (style !== "mla" || !!x.locator) && (
                   <button className="wc-year" role="switch" aria-checked={!!x["suppress-author"]} onClick={() => set(i, { "suppress-author": !x["suppress-author"] })}>
-                    只顯示年份
+                    {style === "mla" ? "只顯示頁碼" : "只顯示年份"}
                     <span className={`switch${x["suppress-author"] ? " on" : ""}`} />
                   </button>
                 )}
@@ -310,8 +314,8 @@ export function CitePopover({ at, items, cited, foreign, onChange, onOpen, onRes
                   <button className="wc-link" onClick={() => onOpen(card, keyOf(x))}>打開文獻</button>
                 ) : (
                   <>
-                    <small className="bad">不在文獻庫</small>
-                    <button className="wc-link" onClick={() => R.addRefs(store, [{ csl: c }])}>加入文獻庫</button>
+                    <small className="bad">{isOurs(x) ? "已不在文獻庫" : "不在文獻庫，照樣能用"}</small>
+                    <button className="wc-link" onClick={() => R.addRefs(store, [{ csl: c, ...(isOurs(x) && { merged: [String(x.id)] }) }])}>{isOurs(x) ? "加回文獻庫" : "加入文獻庫"}</button>
                   </>
                 )}
                 {!foreign && <button className="wc-cut" onClick={() => (onChange(items.filter((_, k) => k !== i)), items.length === 1 && onClose())}>移除</button>}
@@ -341,5 +345,14 @@ export const BibTools = ({ at, onFree }: { at: { x: number; y: number }; onFree(
     <span>自動產生</span>
     <i />
     <button onClick={onFree}>變成一般文字</button>
+  </div>
+);
+
+/** 文獻庫的資料改過（設計圖 99c）：先問，不自動改 */
+export const StaleNote = ({ n, full, onLater, onUpdate }: { n: number; full: boolean; onLater(): void; onUpdate(): void }) => (
+  <div className={`wd-stale${full ? " full" : ""}`} role="status" onPointerDown={(e) => (e.preventDefault(), e.stopPropagation())} onMouseDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+    <span>{n} 篇文獻的資料改過，這份檔案還是舊的。</span>
+    <button className="btn small" onClick={onLater}>先不要</button>
+    <button className="btn small primary" onClick={onUpdate}>更新</button>
   </div>
 );

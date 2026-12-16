@@ -5,7 +5,8 @@ import * as A from "../store/actions";
 import { ASK_DELETE_CARD, loadLocal, saveLocal, useApp, useSnapshot, type AppState } from "./app-state";
 import { RichEditor } from "../editor/RichEditor";
 import { CardProps } from "./database/props";
-import { BUILTIN_PROPS, RefHead, RelatedIdeas } from "./refs/RefPanel";
+import { BUILTIN_PROPS, CitedIn, RefHead, RelatedIdeas } from "./refs/RefPanel";
+import { citedIn } from "../store/media";
 import { unmakeRefs } from "../store/refs";
 import { CalendarRow } from "./CalendarPage";
 import { Icon } from "./Icon";
@@ -29,12 +30,14 @@ export async function confirmDeleteCards(app: DeleteApp, ids: string[]): Promise
     const n = new Set(ids.flatMap((id) => A.boardsWithCard(store, id))).size;
     // 一起刪掉的卡片之間的連結不算
     const links = new Set(ids.flatMap((id) => A.backlinksOf(store, id).filter((l) => l.boardId || !ids.includes(l.id)).map((l) => l.id))).size;
+    const cited = citedIn(store.getSnapshot(), ids).length;
+    const where = [links && `有 ${links} 個地方連到${one ? "它" : "它們"}。`, cited && `有 ${cited} 份 Word 檔引用${one ? "它" : "它們"}，檔案裡的引用會留著。`].filter(Boolean).join("");
     const ok = await app.confirm({
       title: one ? `永久刪除卡片「${title}」？` : `永久刪除 ${ids.length} 張卡片？`,
       body: one
         ? n ? `它出現在 ${n} 個白板上，會從這些白板一起移除。` : "它不在任何白板上。"
         : n ? `它們出現在 ${n} 個白板上，會從這些白板一起移除。` : "它們不在任何白板上。",
-      detail: links ? `有 ${links} 個地方連到${one ? "它" : "它們"}。` : undefined,
+      detail: where || undefined,
       // 文獻的附件留在媒體庫（spec「文獻的附件」）
       note: ids.some((id) => store.getSnapshot().cards[id]?.attach) ? "附件會留在媒體庫。刪除後可以用 ⌘Z 復原。" : "刪除後可以用 ⌘Z 復原。",
       confirmLabel: "刪除",
@@ -125,6 +128,7 @@ function CardBody({ cardId, autoFocus }: { cardId: string; autoFocus?: boolean }
         </div>
       )}
       <RelatedIdeas cardId={cardId} links={links} />
+      <CitedIn cardId={cardId} />
       {links.length > 0 && <Backlinks links={links} />}
       <EdgeLinks cardId={cardId} />
     </>

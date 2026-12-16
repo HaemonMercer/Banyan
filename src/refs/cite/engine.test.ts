@@ -9,7 +9,7 @@ const book: Csl = { type: "book", title: "How to take smart notes", author: [{ f
 const paper: Csl = { type: "article-journal", title: "The pen is mightier than the keyboard", author: [{ family: "Mueller", given: "Pam A." }, { family: "Oppenheimer", given: "Daniel M." }], issued: { "date-parts": [[2014]] }, "container-title": "Psychological Science", volume: "25", issue: "6", page: "1159-1168", DOI: "10.1177/0956797614524581" };
 const it_ = (csl: Csl, more: Partial<CiteItem> = {}): CiteItem => ({ key: csl.title!, csl, ...more });
 const lay = async (list: CiteItem[][], style: CiteStyle = "apa") => {
-  const l = (await loadCiter()).lay(style, list);
+  const l = (await loadCiter(style)).lay(style, list);
   return { cites: l.cites.map(segText), bib: l.bib.map((b) => segText(b.segs)), raw: l };
 };
 
@@ -62,5 +62,47 @@ describe("引用排版", () => {
     expect((await lay([[it_(book)], [it_(paper)]])).raw).toEqual(a.raw);
     expect((await lay([[it_(paper)]])).bib).toHaveLength(1);
     expect(await lay([])).toMatchObject({ cites: [], bib: [] });
+  });
+  const mixed = () => [[it_(zhPaper)], [it_(book, { locator: "12-15" })], [it_(zhBook, { locator: "12" }), it_(paper)], [it_(zhBook, { yearOnly: true, locator: "3" })], [it_(zhPaper), it_(book, { locator: "3", label: "chapter", prefix: "see" })]];
+  it("Chicago：作者和年份中間是空格，頁碼不寫「頁」", async () => {
+    const l = await lay(mixed(), "chicago");
+    expect(l.cites).toEqual(["（陳大文、李小華 2021）", "(Ahrens 2017, 12–15)", "（王小明 2020，12；Mueller and Oppenheimer 2014）", "（2020，3）", "（陳大文、李小華 2021；see Ahrens 2017, chap. 3）"]);
+    expect(l.bib).toEqual([
+      "Ahrens, Sönke. 2017. How to Take Smart Notes. CreateSpace.",
+      "Mueller, Pam A., and Daniel M. Oppenheimer. 2014. “The Pen Is Mightier than the Keyboard.” Psychological Science 25 (6): 1159–68. https://doi.org/10.1177/0956797614524581.",
+      "王小明。2020。《卡片筆記法的實踐》。寫作出版社。",
+      "陳大文、李小華。2021。〈卡片式寫作與論文的組織〉。《教育研究學刊》14（1）：1–22。",
+    ]);
+  });
+  it("Chicago 的書章節：卷數只印一次", async () => {
+    const l = await lay([[it_({ type: "chapter", title: "Working memory", author: [{ family: "Baddeley", given: "Alan" }], issued: { "date-parts": [[1974]] }, "container-title": "The psychology", volume: "8", page: "47-89", publisher: "Academic Press" })]], "chicago");
+    expect(l.bib).toEqual(["Baddeley, Alan. 1974. “Working Memory.” In The Psychology, vol. 8. Academic Press."]);
+  });
+  it("IEEE：中英文一起編號，照出現的順序；中間插一篇後面跟著變", async () => {
+    const l = await lay(mixed(), "ieee");
+    expect(l.cites).toEqual(["[1]", "[2, pp. 12–15]", "[3, 頁 12], [4]", "[3, 頁 3]", "[1], see [2, Ch. 3]"]);
+    expect(l.bib).toEqual([
+      "[1]\t陳大文、李小華，「卡片式寫作與論文的組織」，《教育研究學刊》，第 14 卷第 1 期，頁 1–22，2021。",
+      "[2]\tS. Ahrens, How to take smart notes. CreateSpace, 2017.",
+      "[3]\t王小明，《卡片筆記法的實踐》，寫作出版社，2020。",
+      "[4]\tP. A. Mueller and D. M. Oppenheimer, “The pen is mightier than the keyboard,” Psychological Science, vol. 25, no. 6, pp. 1159–1168, 2014, doi: 10.1177/0956797614524581.",
+    ]);
+    const more = await lay([[it_(zhThree)], ...mixed()], "ieee");
+    expect(more.cites.slice(0, 4)).toEqual(["[1]", "[2]", "[3, pp. 12–15]", "[4, 頁 12], [5]"]);
+    // 一個引用裡照號碼排
+    expect((await lay([[it_(book)], [it_(zhBook)], [it_(zhBook), it_(book)]], "ieee")).cites[2]).toBe("[1], [2]");
+  });
+  it("MLA：沒有年份；同作者好幾篇加標題；沒有頁碼時作者一定要寫", async () => {
+    const l = await lay(mixed(), "mla");
+    expect(l.cites).toEqual(["（陳大文、李小華）", "(Ahrens 12–15)", "（王小明 12；Mueller and Oppenheimer）", "（3）", "（陳大文、李小華；see Ahrens, ch. 3）"]);
+    expect(l.bib[3]).toBe("陳大文、李小華。〈卡片式寫作與論文的組織〉。《教育研究學刊》，14 卷 1 期，2021，頁 1–22。");
+    const two = await lay([[it_(zhBook, { yearOnly: true })], [it_({ ...zhBook, title: "續集" }, { locator: "5" })], [it_(book, { yearOnly: true })]], "mla");
+    expect([...two.cites].sort()).toEqual(["(Ahrens)", "（王小明，《卡片筆記法的實踐》）", "（王小明，《續集》5）"].sort());
+    expect(two.bib.filter((b) => b.startsWith("———。"))).toHaveLength(1);
+  });
+  it("換來換去再換回 APA，和原本一樣", async () => {
+    const before = (await lay(mixed())).raw;
+    for (const s of ["chicago", "ieee", "mla", "apa-zh"] as const) await lay(mixed(), s);
+    expect((await lay(mixed())).raw).toEqual(before);
   });
 });

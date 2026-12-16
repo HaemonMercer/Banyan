@@ -32,7 +32,7 @@ const LIST: [Csl, string, string][] = [
 ];
 
 it("20 篇中英文文獻和手排的一樣", async () => {
-  const c = await loadCiter();
+  const c = await loadCiter("apa");
   const cites = LIST.map(([csl], i) => [{ key: String(i), csl }]);
   const l = c.lay("apa", cites);
   expect(l.cites.map(segText)).toEqual(LIST.map((x) => x[1]));

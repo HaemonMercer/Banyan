@@ -6,7 +6,7 @@ import type { Csl } from "../../refs/csl";
 import { DOCX, Package } from "../pkg";
 import { Zip } from "../zip";
 import { changesOf, setTracking, track } from "./changes";
-import { bibAt, cardOf, citeOf, citesIn, editCite, freeBib, insertBib, insertCite, itemOf, refreshItem } from "./cite";
+import { bibAt, cardOf, citeOf, citesIn, countCites, editCite, freeBib, insertBib, insertCite, isOurs, itemOf, refreshAll, refreshItem, staleIn } from "./cite";
 import { changeCols } from "./cols";
 import { plugins } from "./editor";
 import { blankWord, plain, WordFile } from "./file";
@@ -45,7 +45,7 @@ async function open(src?: Blob) {
 }
 const textOf = (n: PMNode): string => (n.isText ? n.text! : n.isLeaf ? leafText(n) : n.content.content.map(textOf).join(""));
 const withBody = async (body: string) => new Blob([await Zip.read(await (await blankWord()).arrayBuffer()).write(new Map([["word/document.xml", `<w:document ${W}><w:body>${body}</w:body></w:document>`]]), DOCX)]);
-beforeAll(async () => void (await loadCiter()));
+beforeAll(async () => void (await Promise.all((["apa", "chicago", "ieee", "mla"] as const).map(loadCiter))));
 
 describe("Word 的文獻引用", () => {
   it("插入、參考文獻跟著變、一次復原", async () => {
@@ -190,5 +190,59 @@ describe("Word 的文獻引用", () => {
     w.go(w.state.tr.setDocAttribute("cite", "apa"));
     expect(w.text()[0]).toBe("字前(X, n.d.)");
     expect(w.text()[2]).toBe("X. (n.d.).");
+  });
+
+  it("換格式：全部一起變、一次復原；換來換去再換回 APA 存出來一樣；每種格式存檔再打開都一樣", async () => {
+    const w = await open();
+    w.type("甲").cite({ ...A, locator: "12" }, B).type("乙").cite(B).bib();
+    w.go(w.state.tr.setDocAttribute("cite", "apa"));
+    const apa = await w.xml();
+    const want = {
+      chicago: ["甲（王小明 2020，12；Ahrens 2017）乙(Ahrens 2017)", "Ahrens, Sönke. 2017. How to Take Smart Notes. CreateSpace."],
+      ieee: ["甲[1, 頁 12], [2]乙[2]", "[1]\t王小明，《卡片筆記法的實踐》，寫作出版社，2020。"],
+      mla: ["甲（王小明 12；Ahrens）乙(Ahrens)", "Ahrens, Sönke. How to Take Smart Notes. CreateSpace, 2017."],
+    };
+    for (const [id, [line, first]] of Object.entries(want)) {
+      const was = w.text();
+      w.go(w.state.tr.setDocAttribute("cite", id));
+      expect([w.text()[0], w.text()[2]]).toEqual([line, first]);
+      const b = await w.again();
+      expect(b.state.doc.attrs.cite).toBe(id);
+      expect(b.text()).toEqual(w.text());
+      // 打開後打字：沒有東西要重排
+      b.type("字");
+      expect(b.text()[2]).toBe(first);
+      w.undo();
+      expect(w.text()).toEqual(was);
+      w.go(w.state.tr.setDocAttribute("cite", id));
+    }
+    w.go(w.state.tr.setDocAttribute("cite", "apa"));
+    expect(await w.xml()).toBe(apa);
+  });
+
+  it("文獻改過、合併過：找出來、全部更新；別人用 Zotero 放的不動", async () => {
+    const w = await open();
+    const z = { id: 7, uris: ["http://zotero.org/users/1/items/Z"], itemData: { ...en, title: "Other" } };
+    w.cite(A).cite(A, B).cite(z).bib();
+    expect(countCites(w.state.doc)).toEqual({ "card-a": 2, "card-b": 1 });
+    expect([A, B].every(isOurs) && !isOurs(z)).toBe(true);
+    const lib = [{ id: "card-a", ref: book }, { id: "card-b", ref: en }, { id: "card-z", ref: { ...en, title: "Other", publisher: "改過" } }];
+    expect(staleIn(w.state.doc, lib).size).toBe(0);
+    expect(refreshAll(w.state, lib)).toBeNull();
+    lib[0] = { id: "card-a", ref: { ...book, title: "新書名" } };
+    expect([...staleIn(w.state.doc, lib).values()].map((c) => c.id)).toEqual(["card-a"]);
+    w.go(refreshAll(w.state, lib));
+    expect(w.text().join()).toContain("新書名");
+    expect(staleIn(w.state.doc, lib).size).toBe(0);
+    // card-b 合併到另一篇，書名也不同
+    const merged = [lib[0], lib[2], { id: "card-c", ref: { ...en, title: "Smart notes" }, merged: ["card-b"] }];
+    expect(cardOf(B, merged)).toBe("card-c");
+    expect(staleIn(w.state.doc, merged).size).toBe(1);
+    w.go(refreshAll(w.state, merged));
+    expect(countCites(w.state.doc)).toEqual({ "card-a": 2, "card-c": 1 });
+    expect(w.text().join()).toContain("Smart notes");
+    // 從文獻庫刪掉：不算改過，也不動
+    expect(staleIn(w.state.doc, []).size).toBe(0);
+    expect(refreshAll(w.state, [])).toBeNull();
   });
 });

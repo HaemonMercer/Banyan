@@ -30,6 +30,8 @@ export interface Card {
   attachPdf?: true;
   /** 文獻：按過「不是重複」的另一篇文獻（卡片 id） */
   notDup?: string[];
+  /** 合併到這一篇的文獻（原本的卡片 id） */
+  merged?: string[];
   /** 在資料庫裡填的屬性的值：屬性 id → 值。彙總、公式算出來的值也放在這裡（只在算過的快照副本裡） */
   props?: Record<string, PropValue>;
   /** 彙總、公式算出來的結果（compute.ts） */
@@ -430,6 +432,8 @@ export interface Media {
   ext?: string;
   /** Word、PowerPoint 改過之後，目前內容的 SHA-256；沒有時等於 id */
   content?: string;
+  /** Word 檔引用的文獻：卡片 id → 幾處 */
+  cites?: Record<string, number>;
 }
 
 /** Office 檔的一個版本；id 是版本的 key */

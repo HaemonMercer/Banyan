@@ -14,12 +14,13 @@ import { Outline, type Heading } from "../../ui/DocFocus";
 import { Icon, type IconName } from "../../ui/Icon";
 import { servers } from "../../sync/server";
 import { useSyncApi } from "../../sync/ctx";
-import { offer, openSide, setActive, useSide, type Things } from "../ui";
+import { offer, openSide, setActive, useSide, type Things, onAskCite, takeCite } from "../ui";
 import { asPicture, mediaPicture, pickImage, type Doc } from "../use";
 import { pictureParagraph, toWord } from "./cards";
-import { bibAt, citeOf, citesIn, editCite, findCite, freeBib, inBib, insertBib, insertCite, refreshItem, type Item } from "./cite";
-import { BibTools, CitePicker, CitePopover, type Spot } from "./CiteMenus";
-import { loadCiter } from "../../refs/cite/engine";
+import { bibAt, citeOf, citesIn, editCite, findCite, freeBib, inBib, insertBib, insertCite, refreshAll, refreshItem, staleIn, type Item } from "./cite";
+import { BibTools, CitePicker, CitePopover, StaleNote, type Spot } from "./CiteMenus";
+import { isStyle, loadCiter, STYLES, type CiteStyle } from "../../refs/cite/engine";
+import { refIds } from "../../store/refs";
 import { changePlugin, changesOf, track } from "./changes";
 import { talkKey, talkPlugin, type Range } from "./comments";
 import { boxOf, isCode, quoteId, tick, turn } from "./blocks";
@@ -37,6 +38,9 @@ import { hasSect } from "./write";
 
 /** 從引用打開、正在改的文獻：關掉之後把新的資料放進檔案。全螢幕時這個畫面會先關掉，所以放外面 */
 let watching: { itemId: string; cardId: string; key: string } | null = null;
+
+/** 按過「先不要」的：哪一份檔案、那時候差在哪裡。文獻再改過才會再問 */
+const later = new Map<string, string>();
 
 /** 兩列之間的距離 */
 const ROW_GAP = 72;
@@ -98,12 +102,16 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
   /** 選到參考文獻：工具放哪裡 */
   const [bib, setBib] = useState<Box[] | null>(null);
   const isFull = !!full;
+  /** 文獻庫改過、檔案裡還是舊的 */
+  const [stale, setStale] = useState<{ n: number; sign: string } | null>(null);
   /** 白板上選了整份，沒有在打字 */
   const picked = !isFull && !editing && free && selection.size === 1 && selection.has(itemId);
   // 右欄的註解與修訂
   const side = useSide();
   const talking = side.id === itemId;
-  const [, setTick] = useState(0);
+  const [beat, setTick] = useState(0);
+  /** 白板上和全螢幕是同一份 */
+  const fileKey = itemId.replace(/:full$/, "");
   const ws = useSyncApi()?.ws;
   const me = (ws?.kind === "remote" && servers().find((s) => s.url === ws.server)?.user.name) || "我";
   const meRef = useRef(me);
@@ -196,7 +204,7 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
         run(Object.keys(p).length ? p : null, Object.keys(r).length ? r : null, list);
       },
       cite: doc.attrs.cite as string,
-      setCite: (id) => void loadCiter().then(() => !v.isDestroyed && doIt(v.state.tr.setDocAttribute("cite", id)), () => toast("引用格式載入失敗，請再試一次", undefined, { icon: "error" })),
+      setCite: (id) => void loadCiter(id).then(() => !v.isDestroyed && doIt(v.state.tr.setDocAttribute("cite", id)), () => toast("引用格式載入失敗，請再試一次", undefined, { icon: "error" })),
       insert: (what) => {
         if (what === "table") insertTable(file)(v.state, v.dispatch);
         else if (what === "break") pageBreak(file)(v.state, v.dispatch, v);
@@ -778,10 +786,11 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
   const restyle = async () => {
     const v = view.current;
     if (!v || !(v.state.doc.attrs.cite as string).startsWith("x:")) return true;
-    if (!(await confirm({ title: "這份檔案用的是別的引用格式", body: "換成 APA 第 7 版之後，全部的引用和參考文獻會重新排。", confirmLabel: "重排" }))) return false;
-    await loadCiter();
+    let to: CiteStyle = "apa";
+    if (!(await confirm({ title: "這份檔案用的是別的引用格式", body: "選一種格式後，全部引用和參考文獻會重新排。", choice: { label: "引用格式", value: to, options: STYLES, set: (id) => isStyle(id) && (to = id) }, confirmLabel: "重排" }))) return false;
+    await loadCiter(to);
     if (v.isDestroyed) return false;
-    doIt(v.state.tr.setDocAttribute("cite", "apa"));
+    doIt(v.state.tr.setDocAttribute("cite", to));
     return true;
   };
   const putCite = async (items: Item[]) => {
@@ -794,7 +803,7 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
     shutPick.current = p.from;
     try {
       if (!(await restyle())) return v.focus();
-      await loadCiter();
+      await loadCiter(styleNow(v));
     } catch {
       return toast("引用格式載入失敗，請再試一次", undefined, { icon: "error" });
     }
@@ -814,15 +823,60 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
   useEffect(() => {
     const w = watching;
     if (!w || w.itemId !== itemId || !free || (!isFull && openCard === w.cardId)) return;
-    void loadCiter().then(() => {
+    void loadCiter(styleNow(view.current)).then(() => {
       const v = view.current;
       if (!v || watching !== w) return;
       watching = null;
+      setTick((n) => n + 1);
       const c = snapRef.current.cards[w.cardId]?.ref;
       const tr = c && refreshItem(v.state, w.key, c);
       if (tr) doIt(tr);
     }, () => {});
   }, [openCard, isFull, itemId, free, doIt]);
+  // 打開來編輯時，和文獻庫現在的資料比一比。用別的格式的檔案不問：更新了字也不會變
+  const libRefs = () => refIds(snapRef.current).map((id) => snapRef.current.cards[id]);
+  useEffect(() => {
+    const v = view.current;
+    if (!editing || !free || !v || watching?.itemId === itemId || !isStyle(v.state.doc.attrs.cite as string)) return setStale(null);
+    const now = staleIn(v.state.doc, libRefs());
+    const sign = JSON.stringify([...now].map(([key, c]) => [key, c.ref]));
+    setStale(now.size && later.get(fileKey) !== sign ? { n: new Set([...now.values()].map((c) => c.id)).size, sign } : null);
+  }, [editing, free, snap, file, openCard, beat]);
+  const update = () =>
+    void loadCiter(styleNow(view.current)).then(
+      () => {
+        const v = view.current;
+        const tr = v && refreshAll(v.state, libRefs());
+        if (tr) doIt(tr);
+        setStale(null);
+        v?.focus();
+      },
+      () => toast("引用格式載入失敗，請再試一次", undefined, { icon: "error" }),
+    );
+  const note = stale && editing && <StaleNote n={stale.n} full={isFull} onLater={() => (later.set(fileKey, stale.sign), setStale(null))} onUpdate={update} />;
+
+  // 從文獻的「被引用在」過來：移到第一個引用
+  const drawn = rows.length > 0;
+  useEffect(() => {
+    if (isFull || !drawn) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const go = () => {
+      const ids = takeCite(itemId);
+      if (!ids) return;
+      // 等白板先移到這份檔案
+      timer = setTimeout(() => {
+        const v = view.current;
+        const at = v && citesIn(v.state.doc).find((c) => citeOf(c.node).citationItems.some((x) => ids.includes(String(x.id))));
+        const chip = at && v.nodeDOM(at.pos);
+        if (!(chip instanceof HTMLElement)) return;
+        canvas.current?.reveal(chip.getBoundingClientRect());
+        chip.animate([{ background: "rgba(68, 131, 97, 0.45)" }, { background: "transparent" }], { duration: 1600, easing: "ease-in" });
+      }, 300);
+    };
+    go();
+    const off = onAskCite(go);
+    return () => (off(), clearTimeout(timer));
+  }, [isFull, drawn, itemId, canvas]);
   const closeCited = useCallback(() => setCited(null), []);
   const allItems = () => citesIn(view.current!.state.doc).flatMap((c) => citeOf(c.node).citationItems);
   const now = cited && alive(view.current) ? findCite(view.current!.state.doc, cited.id) : null;
@@ -848,7 +902,7 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
           at={cited}
           items={citeOf(now.node).citationItems}
           cited={allItems()}
-          foreign={docCite.startsWith("x:")}
+          style={docCite.startsWith("x:") ? null : isStyle(docCite) ? docCite : "apa"}
           onChange={(l) => {
             const v = view.current!;
             const tr = editCite(v.state, cited.id, l);
@@ -924,6 +978,7 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
           </button>
         ))}
       {tip}
+      {!isFull && note}
       {menus}
       {slash && editing && <Slash key={slash.from} at={slash} view={view.current!} file={file} addImage={addImage} onClose={() => setSlash(null)} />}
       {editing && alive(view.current) && <Grip root={host.current!.parentElement!} view={view.current!} file={file} onNote={addNoteAt} onOut={isFull ? undefined : (blocks, x, y) => void canvas.current?.dropBlock(blocks, x, y)} />}
@@ -935,6 +990,7 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
     <>
       {full.outline && <Outline heads={heads} here={here} shut={shut} setShut={setShut} onJump={jump} />}
       <div className="focus-scroll wd-scroll" ref={scroller} onScroll={onScroll}>
+        {note}
         <div style={{ position: "relative", width: w * scale, height: h * scale, margin: "0 auto" }}>{pages}</div>
       </div>
       {talk}
@@ -963,6 +1019,11 @@ function bibBoxes(v: EditorView, root: HTMLElement, at: { from: number; to: numb
   });
   return out;
 }
+/** 這份檔案用的格式；還沒用過、別的格式都當成 APA */
+const styleNow = (v: EditorView | null): CiteStyle => {
+  const s = (alive(v) ? (v!.state.doc.attrs.cite as string) : "") || "apa";
+  return isStyle(s) ? s : "apa";
+};
 const alive = (v: EditorView | null) => !!v && !v.isDestroyed;
 
 /** 頁首、頁尾 */

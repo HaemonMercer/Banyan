@@ -306,3 +306,7 @@ tr.wd-gap td { padding: 0; border: none; }
 .of-cite { display: flex; justify-content: space-between; gap: 24px; flex: 1; }
 .of-cite small { color: var(--muted); font-size: inherit; }
 .of-list button:not(.on) .of-cite { margin-right: 24px; }
+/* 文獻庫的資料改過的提示（設計圖 99c）；白板上的大小不跟著縮放 */
+.wd-stale { position: absolute; left: 0; bottom: calc(100% + 58px / var(--z, 1)); z-index: 5; display: flex; align-items: center; gap: 8px; width: max-content; padding: 8px 8px 8px 18px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); box-shadow: var(--shadow-float); color: var(--text); font-size: 14px; line-height: 1.5; white-space: nowrap; transform: scale(calc(1 / var(--z, 1))); transform-origin: left bottom; }
+.wd-stale span { margin-right: 12px; }
+.wd-stale.full { position: sticky; left: auto; bottom: auto; top: 8px; margin: 0 auto -48px; height: 48px; transform: none; }

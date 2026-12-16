@@ -169,3 +169,20 @@ export const useSide = () =>
     (l) => (sideSubs.add(l), () => void sideSubs.delete(l)),
     () => side,
   );
+
+// ---------- 從文獻的「被引用在」跳到檔案裡的引用 ----------
+
+let wanted: { itemId: string; refs: string[]; at: number } | null = null;
+const wantSubs = new Set<() => void>();
+export function askCite(itemId: string, refs: string[]) {
+  wanted = { itemId, refs, at: Date.now() };
+  wantSubs.forEach((s) => s());
+}
+/** 檔案可能還沒打開：打開之後再來問一次 */
+export function takeCite(itemId: string) {
+  if (wanted?.itemId !== itemId) return null;
+  const a = wanted;
+  wanted = null;
+  return Date.now() - a.at < 20000 ? a.refs : null;
+}
+export const onAskCite = (l: () => void) => (wantSubs.add(l), () => void wantSubs.delete(l));

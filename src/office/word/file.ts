@@ -5,7 +5,8 @@ import { attr, child, el, els, parseBit, setChild, textOf, withKids, writeXml, x
 import { BadFile, Zip } from "../zip";
 import { pageOf, Reader } from "./read";
 import { Comments, notesOf, rangesOf } from "./comments";
-import { prefsOf, withPrefs } from "./cite";
+import { blobCites } from "../../store/media";
+import { countCites, prefsOf, withPrefs } from "./cite";
 import { leafText, NEW_LINK, pageOfSection, wordSchema, type Look, type PageSetup } from "./schema";
 import { Numbering, Styles } from "./styles";
 import { paperSect, Writer } from "./write";
@@ -159,6 +160,7 @@ export class WordFile {
     const count = (b: El | undefined) => els(b).length;
     const made = child(x?.root, "w:body");
     if (!made || (doc.childCount && !count(made))) throw new Error("存檔後打不開");
+    blobCites.set(blob, countCites(doc));
     return blob;
   }
 

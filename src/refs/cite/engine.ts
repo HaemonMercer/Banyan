@@ -1,7 +1,7 @@
-// 引用排版：一份檔案裡全部的引用 → 內文的字和參考文獻。外文交給 citeproc（apa.csl），中文照 zh.ts。
+// 引用排版：一份檔案裡全部的引用 → 內文的字和參考文獻。外文交給 citeproc（csl/ 裡的格式檔），中文照 zh.ts。
 // 只在第一次用到時載入 citeproc（Word 的引用用，之後文件和卡片共用）。
 import type { Csl } from "../csl";
-import { byStroke, isZh, zhCite, zhEntry, zhLabels } from "./zh";
+import { byStroke, isZh, zhCite, zhEntry, zhLabels, zhPlace, type ZhStyle } from "./zh";
 
 /** 一小段同樣格式的字 */
 export interface Seg {
@@ -26,11 +26,16 @@ export interface CiteItem {
   yearOnly?: boolean;
 }
 
-export type CiteStyle = "apa" | "apa-zh";
-export const STYLES: { id: CiteStyle; name: string; sample: string }[] = [
-  { id: "apa", name: "APA 第 7 版", sample: "（王小明，2020）" },
-  { id: "apa-zh", name: "APA 第 7 版（中文在前）", sample: "（王小明，2020）" },
+export type CiteStyle = "apa" | "apa-zh" | "chicago" | "ieee" | "mla";
+/** csl：Zotero 認格式的代號，也是格式檔的名字 */
+export const STYLES: { id: CiteStyle; name: string; sample: string; csl: string }[] = [
+  { id: "apa", name: "APA 第 7 版", sample: "（王小明，2020）", csl: "apa" },
+  { id: "apa-zh", name: "APA 第 7 版（中文在前）", sample: "（王小明，2020）", csl: "apa" },
+  { id: "chicago", name: "Chicago（作者－年份）", sample: "（王小明 2020）", csl: "chicago-author-date" },
+  { id: "ieee", name: "IEEE", sample: "[1]", csl: "ieee" },
+  { id: "mla", name: "MLA 第 9 版", sample: "（王小明 12）", csl: "modern-language-association" },
 ];
+const cslName = (s: CiteStyle) => STYLES.find((x) => x.id === s)!.csl;
 export const isStyle = (s: string): s is CiteStyle => STYLES.some((x) => x.id === s);
 
 export interface Laid {
@@ -71,37 +76,86 @@ function bare(l: Seg[]): Seg[] {
   return out.filter((s) => s.t);
 }
 
-let ready: Citer | null = null;
-let loading: Promise<Citer> | null = null;
-export const citer = () => ready;
-export const loadCiter = () =>
-  (loading ??= make().then(
-    (c) => (ready = c),
-    (e) => {
-      loading = null;
-      throw e;
-    },
-  ));
+const FILES: Record<string, () => Promise<{ default: string }>> = {
+  apa: () => import("./csl/apa.csl?raw"),
+  "chicago-author-date": () => import("./csl/chicago-author-date.csl?raw"),
+  ieee: () => import("./csl/ieee.csl?raw"),
+  "modern-language-association": () => import("./csl/modern-language-association.csl?raw"),
+};
+const ready = new Map<string, Citer>();
+const loading = new Map<string, Promise<Citer>>();
+/** 這種格式的排版；還沒載入是 null */
+export const citer = (style: string) => (isStyle(style) ? (ready.get(cslName(style)) ?? null) : null);
+export function loadCiter(style: CiteStyle): Promise<Citer> {
+  const name = cslName(style);
+  const had = loading.get(name);
+  if (had) return had;
+  const job = make(name);
+  loading.set(name, job);
+  job.then(
+    (c) => ready.set(name, c),
+    () => loading.delete(name),
+  );
+  return job;
+}
 
-async function make(): Promise<Citer> {
-  const [{ default: CSL }, { default: style }, { default: locale }] = await Promise.all([import("citeproc"), import("./csl/apa.csl?raw"), import("./csl/locales-en-US.xml?raw")]);
+/** Chicago 的格式檔沒檢查有沒有頁碼，citeproc 又把沒寫單位的當成頁：參考文獻裡的卷數會多印一次（vol. 8, 8） */
+const NO_PAGE = /<else-if is-numeric="volume" locator="page"(?=>)/g;
+
+async function make(name: string): Promise<Citer> {
+  const [{ default: CSL }, { default: file }, { default: locale }] = await Promise.all([import("citeproc"), FILES[name](), import("./csl/locales-en-US.xml?raw")]);
   let data = new Map<string, Csl>();
-  const engine = new CSL.Engine({ retrieveLocale: () => locale, retrieveItem: (key) => ({ ...data.get(key), id: key }) }, style, "en-US", true);
+  const engine = new CSL.Engine({ retrieveLocale: () => locale, retrieveItem: (key) => ({ ...data.get(key), id: key }) }, file.replace(NO_PAGE, '$& variable="locator"'), "en-US", true);
+  type Cluster = Parameters<typeof engine.rebuildProcessorState>[0][number];
+  const toCsl = (x: CiteItem) => ({ id: x.key, locator: x.locator, label: x.locator ? (x.label ?? "page") : undefined, prefix: x.prefix && `${x.prefix.trim()} `, suffix: x.suffix, "suppress-author": x.yearOnly || undefined });
+  const run = (clusters: Cluster[]) => new Map(engine.rebuildProcessorState(clusters, "html").map(([id, , html]) => [id, segsOf(html)]));
+  const entries = () => {
+    const made = data.size ? engine.makeBibliography() : false;
+    return made ? made[1].map((html, i) => ({ key: made[0].entry_ids[i][0], segs: merge(trim(segsOf(html))) })) : [];
+  };
+
+  /** 照號碼的（IEEE）：中文、外文一起編號，順序是第一次引用的先後 */
+  const numbered = (all: Map<string, Csl>, list: CiteItem[][]): Laid => {
+    data = all;
+    engine.updateItems([...all.keys()]);
+    const keys = [...all.keys()];
+    const no = (x: CiteItem) => keys.indexOf(x.key) + 1;
+    const plan = list.map((c) => (c.some((x) => x.prefix) ? c : [...c].sort((a, b) => no(a) - no(b))));
+    const texts = run(plan.flatMap((c, n) => c.map((x, i) => ({ citationID: `${n}-${i}`, citationItems: [toCsl({ ...x, yearOnly: false })], properties: { noteIndex: 0 } }))));
+    const cites = plan.map((c, n) => {
+      const out: Seg[] = [];
+      c.forEach((x, i) => {
+        if (i) out.push({ t: ", " });
+        const zh = isZh(all.get(x.key)!);
+        out.push(...(zh ? [{ t: `${x.prefix ? `${x.prefix} ` : ""}[${no(x)}${x.locator ? `, ${zhPlace(x)}` : ""}]${x.suffix ?? ""}` }] : (texts.get(`${n}-${i}`) ?? [])));
+      });
+      return merge(out);
+    });
+    const bib = entries().map((b) => {
+      const c = all.get(b.key)!;
+      const body = isZh(c) ? zhEntry(c, "ieee") : numberOff(b.segs);
+      return { key: b.key, segs: merge([{ t: `[${keys.indexOf(b.key) + 1}]\t` }, ...body]) };
+    });
+    return { cites, bib };
+  };
 
   return {
-    lay(order, list) {
+    lay(style, list) {
       const all = new Map<string, Csl>();
       for (const c of list) for (const x of c) if (!all.has(x.key)) all.set(x.key, x.csl);
+      if (style === "ieee") return numbered(all, list);
+      const how: ZhStyle = style === "apa-zh" ? "apa" : style;
       const zhKeys = [...all.keys()].filter((k) => isZh(all.get(k)!)).sort((a, b) => byStroke(all.get(a)!, all.get(b)!));
       const zh = new Set(zhKeys);
-      const labels = zhLabels(zhKeys.map((k) => all.get(k)!));
+      const labels = zhLabels(zhKeys.map((k) => all.get(k)!), how);
       data = new Map([...all].filter(([k]) => !zh.has(k)));
       engine.updateItems([...data.keys()]);
 
       // 一個括號裡：中文照筆畫在前、外文照字母在後；有前綴的照選的順序，不然「參見」會跑位
-      const clusters: Parameters<typeof engine.rebuildProcessorState>[0] = [];
+      const clusters: Cluster[] = [];
       const plan = list.map((c, n) => {
-        const items = c.map((x) => ({ ...x, csl: all.get(x.key)! }));
+        // MLA 沒有年份：作者拿掉又沒有頁碼就什麼都不剩，所以照樣寫作者
+        const items = c.map((x) => ({ ...x, csl: all.get(x.key)!, yearOnly: x.yearOnly && (style !== "mla" || !!x.locator) }));
         const keep = items.some((x) => x.prefix);
         const at = (x: CiteItem) => zhKeys.indexOf(x.key);
         if (!keep) items.sort((a, b) => (zh.has(a.key) && zh.has(b.key) ? at(a) - at(b) : Number(zh.has(b.key)) - Number(zh.has(a.key))));
@@ -111,32 +165,38 @@ async function make(): Promise<Citer> {
           if (last?.zh === zh.has(x.key)) last.items.push(x);
           else runs.push({ zh: zh.has(x.key), items: [x], id: `${n}-${runs.length}` });
         }
-        for (const r of runs)
-          if (!r.zh)
-            clusters.push({
-              citationID: r.id,
-              citationItems: r.items.map((x) => ({ id: x.key, locator: x.locator, label: x.locator ? (x.label ?? "page") : undefined, prefix: x.prefix && `${x.prefix.trim()} `, suffix: x.suffix, "suppress-author": x.yearOnly || undefined })),
-              properties: { noteIndex: 0, unsorted: keep },
-            });
+        for (const r of runs) if (!r.zh) clusters.push({ citationID: r.id, citationItems: r.items.map(toCsl), properties: { noteIndex: 0, unsorted: keep } });
         return runs;
       });
-      const texts = new Map(engine.rebuildProcessorState(clusters, "html").map(([id, , html]) => [id, html]));
+      const texts = run(clusters);
       const cites = plan.map((runs) => {
         const wide = runs.some((r) => r.zh);
         const out: Seg[] = [{ t: wide ? "（" : "(" }];
         runs.forEach((r, i) => {
           if (i) out.push({ t: "；" });
-          out.push(...(r.zh ? [{ t: zhCite(r.items, labels) }] : bare(segsOf(texts.get(r.id) ?? ""))));
+          out.push(...(r.zh ? [{ t: zhCite(r.items, labels, how) }] : bare(texts.get(r.id) ?? [])));
         });
         return merge([...out, { t: wide ? "）" : ")" }]);
       });
 
-      const made = data.size ? engine.makeBibliography() : false;
-      const foreign = made ? made[1].map((html, i) => ({ key: made[0].entry_ids[i][0], segs: merge(trim(segsOf(html))) })) : [];
-      const native = zhKeys.map((key) => ({ key, segs: merge(zhEntry(all.get(key)!, labels.get(all.get(key)!)!)) }));
-      return { cites, bib: order === "apa-zh" ? [...native, ...foreign] : [...foreign, ...native] };
+      const foreign = entries();
+      let last = "";
+      const native = zhKeys.map((key) => {
+        const c = all.get(key)!;
+        const segs = merge(zhEntry(c, how, labels.get(c)!, last));
+        last = labels.get(c)!.all;
+        return { key, segs };
+      });
+      return { cites, bib: style === "apa-zh" ? [...native, ...foreign] : [...foreign, ...native] };
     },
   };
+}
+
+/** 拿掉 citeproc 放在最前面的號碼 */
+function numberOff(l: Seg[]): Seg[] {
+  const out = l.map((s) => ({ ...s }));
+  if (out[0]) out[0].t = out[0].t.replace(/^\[\d+\]\s*/, "");
+  return out.filter((s) => s.t);
 }
 
 /** citeproc 的每一篇前後有換行和空白 */

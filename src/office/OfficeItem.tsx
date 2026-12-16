@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { mediaHub } from "../media/hub";
-import { mediaRevs, officeKind, renameMedia, setContent } from "../store/media";
+import { mediaRevs, officeKind, renameMedia, setCites, setContent } from "../store/media";
 import type { ImageItem, Media } from "../store/model";
 import { usePeers, useSync } from "../sync/ctx";
 import type { Sync } from "../sync/session";
@@ -15,6 +15,7 @@ import { SlideFile } from "./slides/file";
 import SlidesView, { type Play } from "./slides/SlidesView";
 import { offer, officeHandle } from "./ui";
 import { useOffice } from "./use";
+import { countCites } from "./word/cite";
 import { WordFile } from "./word/file";
 import WordView from "./word/WordView";
 
@@ -68,6 +69,7 @@ export function useGate(p: { media: Media; editing: boolean; setEditing(id: null
 function Word(p: Props & { media: Media }) {
   const { store } = useApp();
   const doc = useOffice(p.media, openWord, p.editing);
+  useCites(p.media.id, doc.file);
   const { on, other } = useGate(p, !!doc.file?.locked);
   const { onMeasure, item, setEditing } = p;
   const size = useCallback((w: number, h: number) => onMeasure(item.id, h, w), [onMeasure, item.id]);
@@ -108,6 +110,14 @@ function Slides(p: Props & { media: Media }) {
       <Asks {...p} onPlay={() => setPlay({})} />
     </>
   );
+}
+
+/** 打開檔案後補記它引用了哪些文獻（存檔時會記，別處加進來、還原的沒有） */
+export function useCites(id: string, file: WordFile | null) {
+  const { store } = useApp();
+  useEffect(() => {
+    if (file) setCites(store, id, countCites(file.doc));
+  }, [store, id, file]);
 }
 
 const keys = new WeakMap<object, number>();

@@ -6,7 +6,7 @@ import { Slice, type Mark, type Node as PMNode, type Schema } from "@tiptap/pm/m
 import { NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Command, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { findDup, normalize, type Csl } from "../../refs/csl";
-import { citer, isStyle, loadCiter, segText, type CiteItem, type CiteStyle, type Seg } from "../../refs/cite/engine";
+import { citer, isStyle, loadCiter, segText, STYLES, type CiteItem, type CiteStyle, type Seg } from "../../refs/cite/engine";
 import { attr, child, el, els, esc, isEl, parseBit, textOf, withKids, type El, type Xml } from "../xml";
 import type { WordFile } from "./file";
 import { PLAIN } from "./changes";
@@ -166,7 +166,7 @@ export function bibRange(list: El[]): Map<El, Bib> {
 
 // ---------- 檔案的引用格式 ----------
 
-const APA = "http://www.zotero.org/styles/apa";
+const ZOTERO = "http://www.zotero.org/styles/";
 const ORDER = "citationOrder";
 const props = (x: Xml | null) => els(x?.root, "property");
 const pref = (x: Xml | null) =>
@@ -179,7 +179,9 @@ const pref = (x: Xml | null) =>
 /** 檔案用哪一種格式；不在 STYLES 裡的前面加 x:。沒有引用過是空的 */
 export function prefsOf(x: Xml | null, doc: PMNode): string {
   const id = /<style\b[^>]*\bid="([^"]*)"/.exec(pref(x))?.[1];
-  if (id === APA) return props(x).some((p) => attr(p, "name") === ORDER && textOf(p).trim() === "zh-first") ? "apa-zh" : "apa";
+  const own = STYLES.find((s) => id === ZOTERO + s.csl)?.id;
+  if (own && own !== "apa") return own;
+  if (own) return props(x).some((p) => attr(p, "name") === ORDER && textOf(p).trim() === "zh-first") ? "apa-zh" : "apa";
   return id || citesIn(doc).length ? `x:${id ?? ""}` : "";
 }
 
@@ -187,7 +189,7 @@ export function prefsOf(x: Xml | null, doc: PMNode): string {
 export function withPrefs(x: Xml | null, style: string): Xml {
   const root = x?.root ?? el("Properties", { xmlns: "http://schemas.openxmlformats.org/officeDocument/2006/custom-properties", "xmlns:vt": "http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes" });
   const old = pref(x);
-  const tag = `<style id="${APA}" locale="en-US" hasBibliography="1" bibliographyStyleHasBeenSet="1"/>`;
+  const tag = `<style id="${ZOTERO}${STYLES.find((s) => s.id === style)?.csl}" locale="en-US" hasBibliography="1" bibliographyStyleHasBeenSet="1"/>`;
   const data = !isStyle(style) ? old : /<style\b[^>]*\/>/.test(old) ? old.replace(/<style\b[^>]*\/>/, tag) : `<data data-version="3" zotero-version="7.0.0"><session id="${newId()}"/>${tag}<prefs><pref name="fieldType" value="Field"/></prefs></data>`;
   const keep = els(root).filter((p) => !/^ZOTERO_PREF_\d+$/.test(attr(p, "name") ?? "") && attr(p, "name") !== ORDER);
   let pid = keep.reduce((n, p) => Math.max(n, Number(attr(p, "pid")) || 1), 1);
@@ -205,21 +207,33 @@ const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (n) =>
 const PRIVATE = ["abstract", "note", "citation-key"];
 const dataOf = (id: string, c: Csl) => ({ id, ...Object.fromEntries(Object.entries(c).filter(([k, v]) => !PRIVATE.includes(k) && v !== undefined)) });
 
-/** 文獻庫的一篇。uris 是 Zotero 認文獻的代號：照卡片的 id 算，同一篇永遠一樣 */
-export function itemOf(cardId: string, c: Csl): Item {
+/** Zotero 認文獻的代號：照卡片的 id 算，同一篇永遠一樣 */
+function uriOf(cardId: string): string {
   let [a, b] = [0x811c9dc5, 0x1000193];
   for (const ch of cardId) {
     a = Math.imul(a ^ ch.codePointAt(0)!, 0x01000193) >>> 0;
     b = (Math.imul(b, 31) + ch.codePointAt(0)!) >>> 0;
   }
   const part = (n: number) => Array.from({ length: 4 }, (_, i) => ALPHABET[(n >>> (i * 8)) % 33]).join("");
-  return { id: cardId, uris: [`http://zotero.org/users/local/${part(b)}${part(a ^ b)}/items/${part(a)}${part(b)}`], itemData: dataOf(cardId, c) };
+  return `http://zotero.org/users/local/${part(b)}${part(a ^ b)}/items/${part(a)}${part(b)}`;
 }
+/** 文獻庫的一篇 */
+export const itemOf = (cardId: string, c: Csl): Item => ({ id: cardId, uris: [uriOf(cardId)], itemData: dataOf(cardId, c) });
+/** Banyan 放進去的（不是別人用 Zotero 插入的） */
+export const isOurs = (x: Item) => keyOf(x) === uriOf(String(x.id));
 export const cslOf = (x: Item): Csl => normalize(x.itemData ?? {});
 
+/** 文獻庫的一張卡片；merged 是合併到它身上的那幾張 */
+export interface LibRef {
+  id: string;
+  ref?: Csl;
+  merged?: string[];
+}
 /** 這一篇是文獻庫的哪一張卡片 */
-export function cardOf(x: Item, refs: { id: string; ref?: Csl }[]): string | null {
-  if (refs.some((r) => r.id === String(x.id))) return String(x.id);
+export function cardOf(x: Item, refs: LibRef[]): string | null {
+  const id = String(x.id);
+  const own = refs.find((r) => r.id === id) ?? refs.find((r) => r.merged?.includes(id));
+  if (own) return own.id;
   const at = findDup(cslOf(x), refs, (r) => r.ref)?.at;
   return at === undefined ? null : refs[at].id;
 }
@@ -310,6 +324,38 @@ export function refreshItem(state: EditorState, id: string, c: Csl): Transaction
     tr.setNodeAttribute(pos, "data", JSON.stringify({ ...d, citationItems: d.citationItems.map((x) => (keyOf(x) === id ? { ...x, itemData: { ...dataOf(String(x.id), c), id: x.id } } : x)) }));
   }
   return tr.docChanged ? tr : null;
+}
+
+/** 和文獻庫現在的資料不一樣的：檔案裡的 key → 文獻庫的那一張。只看 Banyan 放的 */
+export function staleIn(doc: PMNode, refs: LibRef[]): Map<string, LibRef> {
+  const out = new Map<string, LibRef>();
+  for (const { node } of citesIn(doc))
+    for (const x of citeOf(node).citationItems) {
+      if (out.has(keyOf(x)) || !isOurs(x)) continue;
+      const card = refs.find((r) => r.id === cardOf(x, refs));
+      if (card?.ref && stale(x, card.ref)) out.set(keyOf(x), card);
+    }
+  return out;
+}
+/** 全部換成文獻庫現在的資料；合併過的改指向留下的那一篇 */
+export function refreshAll(state: EditorState, refs: LibRef[]): Transaction | null {
+  const tr = state.tr;
+  for (const { node, pos } of citesIn(state.doc)) {
+    const d = citeOf(node);
+    const next = d.citationItems.map((x) => {
+      const card = isOurs(x) ? refs.find((r) => r.id === cardOf(x, refs)) : undefined;
+      return card?.ref && (card.id !== String(x.id) || stale(x, card.ref)) ? { ...x, ...itemOf(card.id, card.ref) } : x;
+    });
+    if (next.some((x, i) => x !== d.citationItems[i])) tr.setNodeAttribute(pos, "data", JSON.stringify({ ...d, citationItems: next }));
+  }
+  return tr.docChanged ? tr : null;
+}
+
+/** 每一篇引用了幾處（卡片 id → 幾處）：記在媒體的資料裡，文獻的「被引用在」用 */
+export function countCites(doc: PMNode): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const { node } of citesIn(doc)) for (const id of new Set(citeOf(node).citationItems.filter(isOurs).map((x) => String(x.id)))) out[id] = (out[id] ?? 0) + 1;
+  return out;
 }
 
 /** 插入參考文獻；已經有了就跳過去 */
@@ -419,7 +465,7 @@ export function relay(state: EditorState, f: WordFile, old?: PMNode): Transactio
   // 選了整份刪掉，編輯器會留一段空的：也是刪掉
   const wiped = !!g && g.length === 1 && !g[0].node.content.size && !!old && bibText(old).some(Boolean) && cites.length > 0;
   if (wiped) tr.setNodeMarkup(g[0].pos, undefined, { ...g[0].node.attrs, bib: null, ppr: keepSect(g[0].node) });
-  const c = citer();
+  const c = citer(style);
   if (!c || !isStyle(style)) return tr.docChanged ? tr : null;
 
   const laid = c.lay(style as CiteStyle, data.map((d) => d.citationItems.map(toItem)));
@@ -435,7 +481,7 @@ export function relay(state: EditorState, f: WordFile, old?: PMNode): Transactio
       n.forEach((k) => {
         const r = styles.runOf(rprOf(k.marks));
         const last = out[out.length - 1];
-        const s: Seg = { t: k.text ?? "", ...(r.b && { b: true }), ...(r.i && { i: true }) };
+        const s: Seg = { t: k.type.name === "tab" ? "\t" : (k.text ?? ""), ...(r.b && { b: true }), ...(r.i && { i: true }) };
         if (last && !last.b === !s.b && !last.i === !s.i) last.t += s.t;
         else out.push(s);
       });
@@ -450,9 +496,10 @@ export function relay(state: EditorState, f: WordFile, old?: PMNode): Transactio
       const plainRpr = base && changeBack(base);
       const ppr = hasSect(first) ? bibPpr(styles) : (first.attrs.ppr as string | null);
       const nodes = rows.map((r, i) => {
-        const text = r.map((s) => {
+        const text = r.flatMap((s) => {
           const rpr = segRpr(styles, plainRpr, s);
-          return state.schema.text(s.t, rpr ? [state.schema.marks.r.create({ rpr })] : []);
+          const marks = rpr ? [state.schema.marks.r.create({ rpr })] : [];
+          return s.t.split(/(\t)/).filter(Boolean).map((t) => (t === "\t" ? state.schema.nodes.tab.create(null, undefined, marks) : state.schema.text(t, marks)));
         });
         return paragraph.create({ ppr: i === rows.length - 1 ? keepSect(last, ppr) : ppr, bib: first.attrs.bib }, text);
       });
@@ -508,8 +555,9 @@ export const citePlugin = (f: WordFile) =>
     view: (v) => {
       const start = sign(v.state.doc);
       const want = () => {
-        if (citer() || sign(v.state.doc) === start) return;
-        void loadCiter().then(
+        const style = v.state.doc.attrs.cite as string;
+        if (!isStyle(style) || citer(style) || sign(v.state.doc) === start) return;
+        void loadCiter(style).then(
           () => !v.isDestroyed && v.dispatch(v.state.tr.setMeta(REDO, true).setMeta("addToHistory", false)),
           () => {},
         );

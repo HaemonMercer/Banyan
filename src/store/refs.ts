@@ -153,6 +153,8 @@ export interface NewRef {
   tags?: string[];
   /** 筆記（Markdown） */
   notes?: string;
+  /** 取代哪幾張已經刪掉的文獻：檔案裡的引用才接得回來 */
+  merged?: string[];
 }
 
 /** 書目資料寫進 Y.Map；值是一般的 JSON（作者是陣列） */
@@ -185,7 +187,7 @@ export function addRefs(s: Store, list: NewRef[], opts: { collection?: string | 
       return o.id;
     };
     const t = Date.now();
-    for (const { csl, tags = [], notes } of list) {
+    for (const { csl, tags = [], notes, merged } of list) {
       const id = uid();
       const c = { ...csl };
       if (!c["citation-key"] || keys.has(c["citation-key"])) c["citation-key"] = makeCitekey(c, keys);
@@ -195,6 +197,7 @@ export function addRefs(s: Store, list: NewRef[], opts: { collection?: string | 
       m.set("createdAt", t);
       m.set("updatedAt", t);
       m.set("ref", refMap(c));
+      if (merged) m.set("merged", merged);
       if (opts.collection) m.set(PROP_KEY + P.coll, [opts.collection]);
       const tagIds = [...new Set(tags.map((x) => x.trim()).filter(Boolean).map(tagId))];
       if (tagIds.length) m.set(PROP_KEY + P.tags, tagIds);
@@ -257,6 +260,7 @@ export function unmakeRefs(s: Store, cardIds: string[]) {
       }
       m.delete("ref");
       m.delete("notDup");
+      m.delete("merged");
       // 附件清單一起拿掉，媒體還在媒體庫
       m.delete("attach");
       // 只在文獻庫填的屬性一起拿掉
@@ -483,6 +487,8 @@ export function mergeRefs(s: Store, keep: string, drop: string, picks: CslKey[])
     const nd = [...new Set([...((km.get("notDup") as string[] | undefined) ?? []), ...((dm.get("notDup") as string[] | undefined) ?? [])])].filter((x) => x !== keep && x !== drop);
     if (nd.length) km.set("notDup", nd);
     else km.delete("notDup");
+    // 檔案裡的引用記的是卡片 id：記下來才找得到留下的這一張
+    km.set("merged", [...new Set([...((km.get("merged") as string[] | undefined) ?? []), ...((dm.get("merged") as string[] | undefined) ?? []), drop])]);
     // 白板上的位置：那個白板已經有留下的那一張就把線接過去，沒有就換成留下的那一張
     s.boards.forEach((_, bid) => {
       const items = itemsOf(s, bid);
