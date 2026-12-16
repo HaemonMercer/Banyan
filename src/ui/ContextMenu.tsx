@@ -22,6 +22,12 @@ export interface CtxItem {
   onSelect?(): void;
 }
 
+const DECK_ICON = (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M3 5h18M5 5v10h14V5M12 15v3M8.5 20.5L12 18l3.5 2.5" />
+  </svg>
+);
+
 type Align = "left" | "hcenter" | "right" | "top" | "vcenter" | "bottom";
 export const ALIGNS: { how: Align; label: string; icon: IconName }[] = [
   { how: "left", label: "靠左對齊", icon: "alignLeft" },
@@ -85,6 +91,8 @@ export function itemMenu(opts: {
   deleteCards(): void;
   /** 選的東西可以寫成文件時才有 */
   writeUp?(): void;
+  /** 選取裡有卡片時才有 */
+  makeDeck?(): void;
   /** 用區塊包住選取的物件 */
   wrap(): void;
   /** 心智圖的下層：位置是排出來的，不能對齊 */
@@ -141,6 +149,7 @@ export function itemMenu(opts: {
   if (opts.chapters?.fold) out.push({ label: "摺疊全部章節", icon: "chevD", onSelect: opts.chapters.fold });
   if (opts.chapters?.unfold) out.push({ label: "展開全部章節", icon: "chevR", onSelect: opts.chapters.unfold });
   if (opts.writeUp) out.push({ label: "寫成文件", icon: "doc", onSelect: opts.writeUp });
+  if (opts.makeDeck) out.push({ label: "做成簡報", icon: DECK_ICON, onSelect: opts.makeDeck });
   if (picked.some(isBox) && (single?.type !== "image" || opts.office)) out.push({ label: "建立區塊", icon: "section", onSelect: opts.wrap });
   const cards = picked.filter((i) => i.type === "card" || i.type === "doc" || (i.type === "image" && !!officeKind(store.getSnapshot().media[i.media])));
   if (cards.length) {

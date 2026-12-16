@@ -146,18 +146,21 @@ const Mini = ({ bg, text, accent }: { bg: string; text: string; accent: string }
     <em style={{ background: `#${accent}` }} />
   </span>
 );
+export const ThemeCards = ({ id, onPick }: { id: string; onPick(id: string): void }) => (
+  <div className="st-cards">
+    {THEMES.map((k) => (
+      <button key={k.id} type="button" className={k.id === id ? "on" : ""} aria-pressed={k.id === id} onClick={() => onPick(k.id)}>
+        <Mini bg={k.bg} text={k.text} accent={k.accents[0]} />
+        {k.name}
+      </button>
+    ))}
+  </div>
+);
 export function ThemePanel({ t }: { t: ThemeNow }) {
   const look = (c: Partial<Look>) => t.set({ id: t.look?.id ?? "", accent: t.look?.accent, font: t.look?.font, ...c });
   return (
     <div className="st-theme">
-      <div className="st-cards">
-        {THEMES.map((k) => (
-          <button key={k.id} className={k.id === t.id ? "on" : ""} aria-pressed={k.id === t.id} onClick={() => look({ id: k.id, accent: undefined })}>
-            <Mini bg={k.bg} text={k.text} accent={k.accents[0]} />
-            {k.name}
-          </button>
-        ))}
-      </div>
+      <ThemeCards id={t.id} onPick={(id) => look({ id, accent: undefined })} />
       <Row name="主色">
         <div className="st-dots">
           {ACCENTS.map((c) => (

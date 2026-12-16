@@ -5,8 +5,10 @@ import { attr, el, els, setChild, textOf, withKids, child, type El } from "../xm
 import type { CardEnv } from "../word/cards";
 import { addRelTo, addShape, boxOf, editShape, fillText, picture, placeholder, shapeAt, shapesOf, type Layout, type Slide, type SlideFile } from "./file";
 
-interface Line {
+export interface Line {
   lvl: number;
+  /** 從哪裡來的：清單的一項、標題、一般段落 */
+  from: "list" | "head" | "text";
   runs: El[];
   text: string;
 }
@@ -15,10 +17,11 @@ const run = (text: string, marks: JSONContent["marks"] = [], b = false) => {
   return el("a:r", {}, [el("a:rPr", { lang: "zh-TW", b: b || has("bold") ? 1 : undefined, i: has("italic") ? 1 : undefined, u: has("underline") ? "sng" : undefined, strike: has("strike") ? "sngStrike" : undefined }), el("a:t", {}, [text])]);
 };
 
-function linesOf(blocks: JSONContent[], env: CardEnv, images: string[]): Line[] {
+export function linesOf(blocks: JSONContent[], env: CardEnv, images: string[]): Line[] {
   const out: Line[] = [];
-  const line = (n: JSONContent, lvl: number, bold = false, before = "") => {
-    const line: Line = { lvl, runs: before ? [run(before)] : [], text: before };
+  const line = (n: JSONContent, lvl: number, from: Line["from"], before = "") => {
+    const bold = from === "head";
+    const line: Line = { lvl, from, runs: before ? [run(before)] : [], text: before };
     const push = () => void (line.text.trim() && out.push({ ...line }));
     for (const k of n.content ?? []) {
       if (k.type === "hardBreak") {
@@ -34,13 +37,13 @@ function linesOf(blocks: JSONContent[], env: CardEnv, images: string[]): Line[] 
     }
     push();
   };
-  const walk = (b: JSONContent, lvl: number, before = "") => {
+  const walk = (b: JSONContent, lvl: number, before = "", from: Line["from"] = "text") => {
     if (b.type === "image") images.push((b.attrs?.media as string) ?? "");
     else if (b.type?.endsWith("List")) {
-      for (const item of b.content ?? []) (item.content ?? []).forEach((k, i) => walk(k, k.type?.endsWith("List") ? Math.min(8, lvl + 1) : lvl, i || b.type !== "taskList" ? "" : item.attrs?.checked ? "☑ " : "☐ "));
-    } else if (b.type === "blockquote") (b.content ?? []).forEach((k) => walk(k, lvl));
-    else if (b.type === "codeBlock") (b.content ?? []).map((k) => k.text ?? "").join("").split("\n").forEach((t) => t.trim() && out.push({ lvl, runs: [run(t)], text: t }));
-    else if (b.type !== "horizontalRule") line(b, lvl, b.type === "heading", before);
+      for (const item of b.content ?? []) (item.content ?? []).forEach((k, i) => walk(k, k.type?.endsWith("List") ? Math.min(8, lvl + 1) : lvl, i || b.type !== "taskList" ? "" : item.attrs?.checked ? "☑ " : "☐ ", "list"));
+    } else if (b.type === "blockquote") (b.content ?? []).forEach((k) => walk(k, lvl, "", from));
+    else if (b.type === "codeBlock") (b.content ?? []).map((k) => k.text ?? "").join("").split("\n").forEach((t) => t.trim() && out.push({ lvl, from, runs: [run(t)], text: t }));
+    else if (b.type !== "horizontalRule") line(b, lvl, b.type === "heading" ? "head" : from, before);
   };
   blocks.forEach((b) => walk(b, 0));
   return out;
@@ -54,13 +57,18 @@ export async function toSlide(f: SlideFile, prev: Slide | undefined, name: strin
   const title = name.trim() || lines[0]?.text.trim() || "";
   if (lines[0]?.text.trim() === title) lines.shift();
   const pics = (await Promise.all(ids.map((id) => env.picture(id)))).filter((p): p is Picture => !!p);
+  return layOut(f, prev, title, lines, pics);
+}
 
+/** 標題、重點、圖片排成一張投影片；cover 是封面、章節頁 */
+export async function layOut(f: SlideFile, prev: Slide | undefined, title: string, lines: Line[], pics: Picture[], cover = false): Promise<Slide> {
   const master = prev && f.layoutOf(prev)?.master;
   const all = [...f.layouts.values()];
   const list = all.some((l) => l.master === master) ? all.filter((l) => l.master === master) : all;
   const kind = (l: Layout) => attr(l.root, "type");
   const bodies = (l: Layout) => shapesOf(l.root).filter(({ e }) => isBody(e)).length;
   const layout =
+    (cover ? list.find((l) => kind(l) === "title") : undefined) ??
     (pics.length && lines.length ? list.find((l) => kind(l) === "twoObj") : pics.length ? list.find((l) => kind(l) === "titleOnly") : undefined) ??
     list.find((l) => kind(l) === "obj" || kind(l) === "tx") ??
     list.find((l) => bodies(l) > 0) ??
@@ -76,7 +84,11 @@ export async function toSlide(f: SlideFile, prev: Slide | undefined, name: strin
       }),
     });
   const t = find((e) => /title/i.test(attr(placeholder(e), "type") ?? ""))[0];
-  if (t && title) set(t.id, [el("a:p", {}, [run(title)])]);
+  if (t && title) {
+    // 名字太長（沒有標題的卡片，名字是第一段）：縮小到兩行左右
+    const k = Math.sqrt(38 / [...title].reduce((n, c) => n + (c.charCodeAt(0) < 256 ? 0.5 : 1), 0));
+    set(t.id, [el("a:p", {}, [run(title)])], k < 1 ? el("a:bodyPr", {}, [el("a:normAutofit", { fontScale: Math.max(10, Math.round(k * 40)) * 2500 })]) : undefined);
+  }
   const body = find(isBody);
   if (body[0] && lines.length) {
     const box = boxOf(body[0].e, f.layoutOf(s));

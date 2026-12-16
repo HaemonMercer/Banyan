@@ -1,0 +1,29 @@
+/* 「做成簡報」的視窗（設計圖 96） */
+.dialog.mk { display: flex; flex-direction: column; width: min(900px, calc(100vw - 32px)); height: min(690px, calc(100vh - 48px)); padding: 0; outline: none; }
+.mk header { display: flex; align-items: center; justify-content: space-between; height: 57px; padding: 0 20px 0 24px; border-bottom: 1px solid var(--line); box-sizing: border-box; font-size: 16px; }
+.mk-body { display: flex; flex: 1; min-height: 0; }
+.mk-slides { flex: 1; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); }
+.mk-top { display: flex; justify-content: space-between; padding: 14px 20px 12px 24px; font-size: 13px; color: var(--text-2); }
+.mk-top button { color: var(--accent); }
+.mk-grid { flex: 1; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, 180px); gap: 22px 14px; align-content: start; padding: 4px 20px 24px 24px; }
+.mk-cell { position: relative; cursor: grab; touch-action: none; user-select: none; }
+.mk-art { position: relative; width: 180px; height: 101px; overflow: hidden; border-radius: 4px; background: #fff; box-shadow: 0 0 0 1px var(--line-strong), 0 1px 4px rgba(0, 0, 0, 0.08); pointer-events: none; }
+.mk-cell.off .mk-art { opacity: 0.35; }
+.mk-cell.held { cursor: grabbing; }
+.mk-cell.held .mk-art { opacity: 0.6; box-shadow: 0 0 0 2px var(--accent); }
+.mk-check { position: absolute; top: 6px; right: 6px; width: 18px; height: 18px; display: flex; align-items: center; justify-content: center; border-radius: 4px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.mk-check[aria-checked="true"] { background: var(--accent); color: #fff; box-shadow: none; }
+.mk-cell small { display: flex; justify-content: space-between; margin-top: 6px; padding: 0 2px; font-size: 12px; color: var(--muted); }
+.mk aside { flex: none; width: 282px; box-sizing: border-box; overflow: auto; padding: 14px 24px 20px 21px; }
+.mk aside h5 { margin: 18px 0 8px; font: inherit; font-size: 12px; color: var(--muted); }
+.mk aside label:first-child h5 { margin-top: 0; }
+.mk aside label:first-child input { width: 100%; height: 34px; box-sizing: border-box; padding: 0 11px; border: 0; outline: none; border-radius: var(--radius-sm); box-shadow: inset 0 0 0 1px var(--line-strong); background: var(--panel); font: inherit; color: var(--text); }
+.mk aside label:first-child input:focus { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 2px var(--accent-soft); }
+.mk-radio { display: flex; align-items: center; gap: 10px; height: 30px; font-size: 14px; cursor: pointer; }
+.mk-radio input { width: 17px; height: 17px; margin: 0; accent-color: var(--accent); }
+.mk-radio.no { opacity: 0.45; cursor: default; }
+.mk .st-cards { grid-template-columns: 1fr 1fr; }
+.mk aside p { margin: 18px 0 0; font-size: 12px; color: var(--muted); }
+.mk footer { display: flex; align-items: center; gap: 10px; height: 65px; box-sizing: border-box; padding: 0 24px; border-top: 1px solid var(--line); }
+.mk footer span { flex: 1; min-width: 0; font-size: 13px; color: var(--muted); }
+.mk footer .btn { height: 32px; min-width: 0; }

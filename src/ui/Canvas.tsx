@@ -1,5 +1,5 @@
 // 白板畫布：平移縮放、新增、選取、拖曳、調整大小、連線、拖放、複製貼上。
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import * as A from "../store/actions";
 import type { BoardItem, BoxItem, EdgeItem, Item, Rect, Side, CardItem, DatabaseItem, DbRef, DocItem, ImageItem, ViewKind } from "../store/model";
@@ -65,6 +65,9 @@ import OfficeBar from "../office/OfficeBar";
 import { newOffice, OfficePick } from "../office/OfficePick";
 import { officeHandle, openSide, type Spot } from "../office/ui";
 import "../office/office.css";
+import { collect, hasCards, type Part, type Picked } from "../office/slides/parts";
+
+const MakeDeck = lazy(() => import("../office/slides/MakeDeck"));
 
 /** 拖卡片：內容是卡片 id，好幾張用逗號隔開 */
 export const CARD_DRAG = "application/x-banyan-card";
@@ -291,6 +294,8 @@ export function Canvas() {
   const [ctx, setCtx] = useState<{ x: number; y: number; alignRight?: boolean; items?: CtxItem[]; /** 在空白處按的 */ blank?: boolean } | null>(null);
   /** 正在選要放哪個資料庫；白板上的位置 */
   const [officePick, setOfficePick] = useState<{ at: Point; x: number; y: number } | null>(null);
+  /** 正在把選取的卡片做成簡報；at 是新的簡報的左上角 */
+  const [deck, setDeck] = useState<(Picked & { name: string; at: Point }) | null>(null);
   const [dbPick, setDbPick] = useState<{ at: Point; x: number; y: number } | null>(null);
   const closeCtx = useCallback(() => {
     setCtx(null);
@@ -645,6 +650,9 @@ export function Canvas() {
     gliding.current = requestAnimationFrame(step);
   };
 
+  const jumpRef = useRef(jumpTo);
+  jumpRef.current = jumpTo;
+
   // 歷史的預覽：量好大小之後縮放到全部，之前先不顯示
   const [fitted, setFitted] = useState(!app.preview);
   const fitRef = useRef(fitAll);
@@ -751,6 +759,21 @@ export function Canvas() {
     const id = Docs.createDoc(store, boardId, { x: r.x + r.w + 80, y: r.y, w: Docs.DOC_W, h: null }, content);
     store.undo.stopCapturing();
     setSelection(new Set([id]));
+  };
+
+  const deckParts = () =>
+    collect(items, [...selection], {
+      rectOf: (id) => rectOf(items[id] as BoxItem),
+      // 區塊裡的心智圖整棵都算
+      inside: (id) => Docs.withMind(store, boardId, contentsOf(items[id] as BoxItem).map((b) => b.id)),
+      media: snap.media,
+    });
+  const makeDeck = () => {
+    const p = deckParts();
+    const r = bounds([...selection].map((id) => items[id]).filter((i): i is BoxItem => !!i && isBox(i)).map(rectOf))!;
+    const only: Part | undefined = p.parts.length === 1 ? p.parts[0] : undefined;
+    const name = (only?.kind === "section" ? only.title : only ? snap.cards[only.cardId]?.name : "") || snap.boards[boardId]?.title || "未命名簡報";
+    setDeck({ ...p, name, at: { x: r.x + r.w + 80, y: r.y } });
   };
 
   /** 用區塊包住選取的物件：四周留 24，上面留 56 放標題 */
@@ -2644,6 +2667,21 @@ export function Canvas() {
           )}
         </div>
       </div>
+      {deck && (
+        <Suspense fallback={null}>
+          <MakeDeck
+            {...deck}
+            onClose={() => setDeck(null)}
+            onDone={(m) => {
+              const at = { x: deck.at.x + boardSize(m).w / 2, y: deck.at.y + 60 };
+              setDeck(null);
+              const id = placeMedia([m], at)?.[0];
+              // 選的東西佔滿畫面時，新的簡報在畫面外
+              if (id && deck.at.x * camRef.current.z + camRef.current.x > viewSize().w - 80) showToast(`「${m.name}」放在右邊了`, { label: "過去看", run: () => jumpRef.current(id) });
+            }}
+          />
+        </Suspense>
+      )}
       {officePick && (
         <Pop at={officePick} onClose={() => setOfficePick(null)}>
           <OfficePick
@@ -2696,6 +2734,7 @@ export function Canvas() {
             deleteCards: () => void deleteForever([...selection]),
             wrap: wrapSelected,
             writeUp: Docs.canWriteUp([...selection].map((id) => items[id]).filter((i): i is BoxItem => !!i && isBox(i))) ? writeUp : undefined,
+            makeDeck: innerWidth >= 768 && hasCards(deckParts().parts) ? makeDeck : undefined,
             isFixed: isMindChild,
             toCard: (id) => {
               store.undo.stopCapturing();
