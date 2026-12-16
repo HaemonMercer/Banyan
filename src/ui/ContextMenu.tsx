@@ -1,6 +1,6 @@
 // 白板物件的右鍵選單（spec「Floating Bar 只放樣式」）：打開、進入、改名、對齊與平均分布、從白板移除。
 import { officeKind } from "../store/media";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { isValidElement, useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react";
 import * as A from "../store/actions";
 import { isBox, type BoxItem, type Item, type Rect } from "../store/model";
 import type { Store } from "../store/doc";
@@ -8,14 +8,18 @@ import { Icon, type IconName } from "./Icon";
 
 export interface CtxItem {
   label: string;
-  icon?: IconName;
+  icon?: IconName | ReactElement;
   shortcut?: string;
   danger?: boolean;
   /** 這一項前面畫一條分隔線 */
   sep?: boolean;
+  disabled?: boolean;
+  /** 下一層：滑過或點了打開 */
+  sub?: CtxItem[];
   /** 滑過、離開 */
   onHover?(on: boolean): void;
-  onSelect(): void;
+  /** 有下一層的不用 */
+  onSelect?(): void;
 }
 
 type Align = "left" | "hcenter" | "right" | "top" | "vcenter" | "bottom";
@@ -204,6 +208,7 @@ export function ContextMenu({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ x, y });
+  const [open, setOpen] = useState<string | null>(null);
   // 靠近視窗邊緣時往內移，不要被切掉
   useLayoutEffect(() => {
     const r = ref.current!.getBoundingClientRect();
@@ -238,24 +243,45 @@ export function ContextMenu({
       }}
     >
       {items.map((it) => (
-        <div key={it.label} className="ctx-row">
+        <div key={it.label} className="ctx-row" onPointerEnter={() => setOpen(it.sub && !it.disabled ? it.label : null)}>
           {it.sep && <div className="menu-sep" />}
-          <button
-            role="menuitem"
-            className={it.danger ? "danger" : ""}
-            onPointerEnter={() => it.onHover?.(true)}
-            onPointerLeave={() => it.onHover?.(false)}
-            onClick={() => {
-              onClose();
-              it.onSelect();
-            }}
-          >
-            {it.icon && <Icon name={it.icon} size={16} />}
-            <span className="ctx-label">{it.label}</span>
-            {it.shortcut && <kbd>{it.shortcut}</kbd>}
-          </button>
+          <Row it={it} onClose={onClose} onOpen={() => setOpen(it.label)} open={open === it.label} />
+          {it.sub && open === it.label && (
+            <div className={`menu ctx-sub${pos.x + 380 > innerWidth ? " flip" : ""}`} role="menu">
+              {it.sub.map((k) => (
+                <div key={k.label} className="ctx-row">
+                  {k.sep && <div className="menu-sep" />}
+                  <Row it={k} onClose={onClose} />
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       ))}
     </div>
+  );
+}
+
+function Row({ it, onClose, onOpen, open }: { it: CtxItem; onClose(): void; onOpen?(): void; open?: boolean }) {
+  return (
+    <button
+      role="menuitem"
+      className={it.danger ? "danger" : ""}
+      disabled={it.disabled}
+      aria-haspopup={it.sub ? "menu" : undefined}
+      aria-expanded={it.sub ? !!open : undefined}
+      onPointerEnter={() => it.onHover?.(true)}
+      onPointerLeave={() => it.onHover?.(false)}
+      onClick={() => {
+        if (it.sub) return onOpen?.();
+        onClose();
+        it.onSelect?.();
+      }}
+    >
+      {it.icon && (isValidElement(it.icon) ? it.icon : <Icon name={it.icon as IconName} size={16} />)}
+      <span className="ctx-label">{it.label}</span>
+      {it.shortcut && <kbd>{it.shortcut}</kbd>}
+      {it.sub && <Icon name="chevR" size={12} />}
+    </button>
   );
 }

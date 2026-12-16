@@ -129,6 +129,14 @@ export class Package {
     return name;
   }
 
+  /** 圖片的內容（貼到別份簡報用） */
+  async imageBlob(name: string): Promise<Blob | null> {
+    const mime = IMAGE_MIME[name.split(".").pop()!.toLowerCase()];
+    const c = this.changes.get(name);
+    const data = mime && this.has(name) ? (c && typeof c !== "string" ? c : await this.zip.bytes(name)) : null;
+    return data ? new Blob([data], { type: mime }) : null;
+  }
+
   /** 圖片的網址；瀏覽器畫不出來的（EMF、WMF）是 null */
   async image(name: string): Promise<string | null> {
     const had = this.urls.get(name);

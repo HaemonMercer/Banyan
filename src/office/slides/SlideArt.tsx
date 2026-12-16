@@ -91,7 +91,7 @@ function Shape({ id, e: outer, env }: { id: string; e: El; env: Env }) {
     return (
       <div className="sl-shape" style={boxCss(b)} {...data}>
         <div className="sl-group" style={{ transform: `${b.flipH || b.flipV ? `translate(${b.flipH ? b.w : 0}px,${b.flipV ? b.h : 0}px) scale(${b.flipH ? -1 : 1},${b.flipV ? -1 : 1}) ` : ""}scale(${sx},${sy}) translate(${-n(off, "x")}px,${-n(off, "y")}px)` }}>
-          {e.kids.map((k, i) => (isShape(k) ? <Shape key={i} id="" e={k} env={env} /> : null))}
+          {e.kids.map((k, i) => (isShape(k) ? <Shape key={i} id={id && e === outer ? `${id}.${i}` : ""} e={k} env={env} /> : null))}
         </div>
       </div>
     );

@@ -336,7 +336,7 @@ export function editShape(root: El, id: string, f: (e: El) => El | null): El {
 
 export interface Box { x: number; y: number; w: number; h: number; rot: number; flipH: boolean; flipV: boolean }
 
-const xfrmOf = (e: El): El | undefined => (e.name === "p:graphicFrame" ? child(e, "p:xfrm") : e.name === "p:grpSp" ? down(e, "p:grpSpPr", "a:xfrm") : down(e, "p:spPr", "a:xfrm"));
+export const xfrmOf = (e: El): El | undefined => (e.name === "p:graphicFrame" ? child(e, "p:xfrm") : e.name === "p:grpSp" ? down(e, "p:grpSpPr", "a:xfrm") : down(e, "p:spPr", "a:xfrm"));
 export function readBox(x: El | undefined): Box | undefined {
   const off = child(x, "a:off");
   const ext = child(x, "a:ext");
@@ -374,7 +374,7 @@ export function setBox(e: El, b: Pick<Box, "x" | "y" | "w" | "h">): El {
   return setChild(e, pr, child(p, "a:xfrm") ? setChild(p, "a:xfrm", x) : withKids(p, [x, ...p.kids]));
 }
 
-const nextId = (root: El) => {
+export const nextId = (root: El) => {
   let n = 1;
   walk(root, (e) => void (e.name === "p:cNvPr" && (n = Math.max(n, Number(attr(e, "id")) || 0))));
   return n + 1;
@@ -393,15 +393,15 @@ export function addShape(root: El, make: (id: number) => El): { root: El; id: st
 
 /** 上移、下移一層 */
 export function moveLayer(root: El, id: string, by: 1 | -1): { root: El; id: string } {
-  if (id.includes(".")) return { root, id };
-  const at = Number(id);
-  const kids = tree(root)!.kids;
+  const up = id.includes(".") ? id.slice(0, id.lastIndexOf(".")) : "";
+  const at = Number(id.slice(up ? up.length + 1 : 0));
+  const kids = (up ? shapeAt(root, up) : tree(root))!.kids;
   let to = at + by;
   while (kids[to] && !isShape(kids[to])) to += by;
   if (!kids[to]) return { root, id };
   const next = [...kids];
   [next[at], next[to]] = [next[to], next[at]];
-  return { root: withTree(root, (t) => withKids(t, next)), id: String(to) };
+  return { root: up ? editShape(root, up, (g) => withKids(g, next)) : withTree(root, (t) => withKids(t, next)), id: up ? `${up}.${to}` : String(to) };
 }
 
 export const nv = (tag: string, id: number, name: string, more: El | null = null) => el(tag, {}, [el("p:cNvPr", { id, name }), more ?? el(`${tag.replace("p:nv", "p:cNv")}`), el("p:nvPr")]);
