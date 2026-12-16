@@ -3,7 +3,8 @@ import type { ReactNode } from "react";
 import { Icon, type IconName } from "../ui/Icon";
 import { PaperControls } from "../ui/FloatingBar";
 import { Popover, Tip } from "../ui/Menu";
-import { useActive, type TextChange, type TextState } from "./ui";
+import { GAPS } from "./word/gaps";
+import { useActive, type TextChange, type TextState, type WordActive } from "./ui";
 
 const FONTS = ["新細明體", "標楷體", "微軟正黑體", "思源黑體", "Arial", "Calibri", "Times New Roman"];
 const SIZES = [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 60, 72];
@@ -97,10 +98,53 @@ function TextTools({ t, set }: { t: TextState; set(c: TextChange): void }) {
   );
 }
 
+const COUNTS = ["一欄", "兩欄", "三欄"];
+/** 多欄（設計圖 93k）：欄數、欄距、分隔線 */
+function ColsMenu({ a, named }: { a: WordActive; named?: boolean }) {
+  const { n, space, sep, fits } = a.cols;
+  const icon = (k: number) => `cols${k}` as IconName;
+  return (
+    <Pick label="欄" button={named ? <span className="of-cols">{n === null ? "多種欄" : n === "" ? "自訂欄" : COUNTS[n - 1]}</span> : <Icon name={icon(n || 2)} size={16} />}>
+      {(close) => (
+        <div className="menu-list of-cols-menu">
+          {COUNTS.map((name, i) => (
+            <button key={name} className={n === i + 1 ? "on" : ""} disabled={!fits.includes(i + 1)} onClick={() => (a.setCols({ n: i + 1 }), close())}>
+              <Icon name={icon(i + 1)} size={16} />
+              <span>{name}</span>
+              {n === i + 1 && <Icon name="check" size={14} />}
+            </button>
+          ))}
+          {n !== 1 && (
+            <>
+              <div className="menu-sep" />
+              <div className="of-cols-head">欄距</div>
+              {GAPS.map((g) => {
+                const on = space !== null && Math.abs(space - g.space) <= 15;
+                return (
+                  <button key={g.name} onClick={() => a.setCols({ space: g.space })}>
+                    <span>{g.name}</span>
+                    <span className="note">{g.cm} 公分</span>
+                    <span className="of-tick">{on && <Icon name="check" size={14} />}</span>
+                  </button>
+                );
+              })}
+              <div className="menu-sep" />
+              <button role="switch" aria-checked={!!sep} onClick={() => a.setCols({ sep: !sep })}>
+                <span>分隔線</span>
+                <span className={`switch${sep ? " on" : ""}`} />
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </Pick>
+  );
+}
+
 export default function OfficeBar({ itemId, fallback = null }: { itemId: string; fallback?: ReactNode }) {
   const a = useActive();
   if (!a || a.itemId !== itemId) return fallback;
-  if (a.kind === "word" && !a.typing) return <div className="fbar float"><PaperControls {...a.paper} set={a.setPaper} /></div>;
+  if (a.kind === "word" && !a.typing) return <div className="fbar float"><PaperControls {...a.paper} set={a.setPaper} /><div className="fbar-group"><ColsMenu a={a} named /></div></div>;
   if (a.kind === "word")
     return (
       <div className="fbar of-bar float">
@@ -114,6 +158,9 @@ export default function OfficeBar({ itemId, fallback = null }: { itemId: string;
           <Pick label="行距" button={<Icon name="lineHeight" size={16} />}>
             {(close) => <List close={close} items={LINES.map((n) => ({ key: String(n), label: String(n), on: Math.abs(n - a.line) < 0.01, run: () => a.set({ line: n }) }))} />}
           </Pick>
+        </div>
+        <div className="fbar-group">
+          <ColsMenu a={a} />
         </div>
       </div>
     );

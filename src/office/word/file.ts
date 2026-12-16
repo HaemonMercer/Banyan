@@ -1,7 +1,7 @@
 // 一份打開的 Word 檔：讀進來、給編輯器用的文件、寫回檔案。
 import { DOMSerializer, type Node as PMNode, type Schema } from "@tiptap/pm/model";
 import { DOCX, Package, readTheme } from "../pkg";
-import { attr, child, el, els, setChild, textOf, withKids, writeXml, type El, type Xml } from "../xml";
+import { attr, child, el, els, parseBit, setChild, textOf, withKids, writeXml, xmlText, type El, type Xml } from "../xml";
 import { BadFile, Zip } from "../zip";
 import { pageOf, Reader } from "./read";
 import { Comments, notesOf, rangesOf } from "./comments";
@@ -31,8 +31,14 @@ export class WordFile {
   ) {
     this.schema = reader.schema;
     const doc = reader.document(child(xml.root, "w:body")!);
-    this.doc = doc.type.create({ notes: JSON.stringify(comments.list), track: forced || onOff(settings.xml, "w:trackRevisions") }, doc.content);
+    this.doc = doc.type.create({ notes: JSON.stringify(comments.list), track: forced || onOff(settings.xml, "w:trackRevisions"), tail: this.tail }, doc.content);
     this.locked = locked;
+  }
+
+  /** 最後一節的設定（原檔的） */
+  private get tail() {
+    const last = els(child(this.xml.root, "w:body")).pop();
+    return last?.name === "w:sectPr" ? xmlText(last) : "";
   }
 
   static async open(data: Blob | ArrayBuffer): Promise<WordFile> {
@@ -101,10 +107,13 @@ export class WordFile {
   async save(doc: PMNode): Promise<Blob> {
     const { root, head } = this.xml;
     const body = child(root, "w:body")!;
-    const tail = els(body).pop();
+    const old = els(body).pop();
+    const kept = old?.name === "w:sectPr";
+    const changed = doc.attrs.tail !== this.tail && !!doc.attrs.tail;
+    const tail = changed ? parseBit(doc.attrs.tail as string) : kept ? old : undefined;
     const raw: El = { name: "w:x", attrs: {}, kids: [], raw: new Writer(this.reader.origins, this.doc).body(doc) };
     const last = pageOfSection(doc.lastChild);
-    const next = setChild(root, "w:body", withKids(body, tail?.name === "w:sectPr" ? [raw, paperSect(tail, last)] : last.own ? [raw, paperSect(el("w:sectPr"), last)] : [raw]));
+    const next = setChild(root, "w:body", withKids(body, tail ? [raw, paperSect(tail, last)] : last.own ? [raw, paperSect(el("w:sectPr"), last)] : [raw]));
     const extra = new Map<string, string>([[this.pkg.main, writeXml({ head, root: next })]]);
     // 框到的字都刪掉的註解，一起刪掉
     const [before, now] = [rangesOf(this.doc), rangesOf(doc)];

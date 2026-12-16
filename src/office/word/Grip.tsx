@@ -11,6 +11,7 @@ import { Icon } from "../../ui/Icon";
 import { fromWord } from "./cards";
 import { setList, setPara } from "./editor";
 import type { WordFile } from "./file";
+import { plans } from "./pages";
 import { withoutSect } from "./styles";
 
 export interface BlockAt {
@@ -38,6 +39,20 @@ export function blocksOn(root: HTMLElement, v: EditorView, x: number, y: number)
   let start = 1;
   for (let k = 0; k < i; k++) start += v.state.doc.child(k).nodeSize;
   const list: BlockAt[] = [];
+  const plan = plans.get(v)?.[i]?.plan;
+  if (plan) {
+    const z = page.width / paper.offsetWidth || 1;
+    const no = Number(paper.dataset.at!.split("/")[1]);
+    const at = (p: (typeof plan.pieces)[number]) => ({ left: page.left + p.x * z, right: page.left + (p.x + p.w) * z, top: page.top + p.y * z, bottom: page.top + (p.y + p.h) * z });
+    const here = plan.pieces.filter((p) => p.page === no && p.k < s.childCount).map((p) => ({ k: p.k, r: at(p) }));
+    // 先看左右：同一欄的空白處算那一欄
+    const far = (r: BlockAt["r"]) => Math.max(r.top - y, y - r.bottom, 0) + Math.max(r.left - x, x - r.right, 0) * 4;
+    const near = here.reduce<(typeof here)[number] | null>((a, b) => (!a || far(b.r) < far(a.r) ? b : a), null);
+    for (const b of here) {
+      if (near && Math.abs(b.r.left - near.r.left) < 2 && Math.abs(b.r.right - near.r.right) < 2) list.push({ pos: start + offsetOf(s, b.k), node: s.child(b.k), r: b.r });
+    }
+    return { list, section: i };
+  }
   s.forEach((node, offset) => {
     const d = v.nodeDOM(start + offset);
     if (!(d instanceof HTMLElement)) return;
@@ -50,7 +65,36 @@ export function blocksOn(root: HTMLElement, v: EditorView, x: number, y: number)
   });
   return { list, section: i };
 }
+const offsetOf = (s: PMNode, k: number) => {
+  let n = 0;
+  for (let i = 0; i < k; i++) n += s.child(i).nodeSize;
+  return n;
+};
 const hasSect = (f: WordFile, n: PMNode) => withoutSect(f.look.styles, n.attrs.ppr ?? null) !== (n.attrs.ppr ?? null);
+
+/** 多欄的列點在空白處：游標放到那一欄最近的字。不是多欄、或點在字上的是 null */
+export function nearText(root: HTMLElement, v: EditorView, x: number, y: number): number | null {
+  const t = document.elementFromPoint(x, y);
+  if (t && v.dom.contains(t) && !t.matches("section, .wd-body")) return null;
+  const on = blocksOn(root, v, x, y);
+  if (!on?.list.length || !plans.get(v)?.[on.section]?.plan) return null;
+  const far = (b: BlockAt) => Math.max(b.r.top - y, y - b.r.bottom, 0);
+  const { pos, node, r } = on.list.reduce((a, b) => (far(b) < far(a) ? b : a));
+  if (!node.isTextblock) return v.posAtCoords({ left: Math.min(r.right - 2, Math.max(r.left + 2, x)), top: Math.min(r.bottom - 2, Math.max(r.top + 2, y)) })?.pos ?? pos;
+  // 這一部分裡，同一行離 x 最近的
+  const line = Math.min(r.bottom - 1, Math.max(r.top + 1, y));
+  let best = pos + 1;
+  let least = Infinity;
+  // 最後是換欄、換頁：放在它前面，打的字才留在這一欄
+  const end = pos + node.nodeSize - (node.lastChild?.type.name === "br" && node.lastChild.attrs.kind ? 2 : 1);
+  for (let p = pos + 1; p <= end; p++) {
+    const c = v.coordsAtPos(p, p === end ? -1 : 1);
+    if (c.left < r.left - 2 || c.left > r.right + 2) continue;
+    const d = Math.max(c.top - line, line - c.bottom, 0) * 1000 + Math.abs(c.left - x);
+    if (d < least) [best, least] = [p, d];
+  }
+  return best;
+}
 
 /** 放在這裡的話插在哪個位置，線畫在哪裡 */
 export function dropSpot(root: HTMLElement, v: EditorView, f: WordFile, x: number, y: number): DropAt | null {

@@ -18,12 +18,14 @@ import { changePlugin, changesOf, track } from "./changes";
 import { talkKey, talkPlugin, type Range } from "./comments";
 import { insertTable, pageBreak, plugins, setList, setPara, setRun, textState } from "./editor";
 import { plain, type WordFile } from "./file";
-import { dropSpot, Grip } from "./Grip";
+import { dropSpot, Grip, nearText } from "./Grip";
 import { changePaper, paperNow, sameSection } from "./paper";
 import { Talk } from "./Talk";
-import { fitGaps, gapPlugin, mapFlows, Mirror, placeGaps, type Flow } from "./pages";
+import { changeCols, colsNow, keepSect, manyCols, pageAt, regionsOf, sectAt, sectStarts, type Where } from "./cols";
+import { fitGaps, gapPlugin, mapFlows, Mirror, movePlugin, pageIn, placeGaps, placeMoves, type Flow, type Plan } from "./pages";
 import { bodyH, bodyW, PAGE_GAP, pageOfSection, type PageSetup } from "./schema";
-import type { RunChange } from "./styles";
+import { withoutSect, type RunChange } from "./styles";
+import { hasSect } from "./write";
 
 /** 兩列之間的距離 */
 const ROW_GAP = 72;
@@ -33,6 +35,9 @@ interface Row {
   pages: number;
   top: number;
   name: string;
+  /** 多欄的分隔線 */
+  lines?: Plan["lines"];
+  boxes?: Plan["boxes"];
 }
 
 /** 全螢幕：紙往下排，左邊是大綱（設計圖 93f） */
@@ -84,12 +89,14 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
   meRef.current = me;
   /** 全螢幕現在看到第幾列 */
   const seen = useRef(0);
+  /** 全螢幕現在看到第幾節 */
+  const seenSect = useRef(0);
   const live = useRef({ editing, onExit, doc, full, picked, talking });
   live.current = { editing, onExit, doc, full, picked, talking };
   const scroller = useRef<HTMLDivElement>(null);
   const flows = useRef<Flow[]>([]);
   /** 內容改了：重新分頁 */
-  const reflow = useRef<() => void>(() => {});
+  const reflow = useRef<(now?: boolean) => void>(() => {});
   const zoom = useRef(1);
   const [ready, setReady] = useState(false);
   const changed = useRef(false);
@@ -100,7 +107,7 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
       const p = blob && (await asPicture(blob));
       if (!v || !blob) return;
       if (!p) return toast("這張圖片打不開", undefined, { icon: "error" });
-      const page = pageOfSection(v.state.selection.$from.node(1));
+      const page = pageAt(v.state.doc, v.state.selection.from);
       const s = Math.min(1, bodyW(page) / p.w, bodyH(page) / p.h);
       const node = await file.image(p.blob, Math.round(p.w * s), Math.round(p.h * s));
       if (v.isDestroyed) return;
@@ -133,6 +140,9 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
     // 全螢幕改正在看的那一節；白板上選了整份就全部改
     const [a, z] = live.current.full ? sameSection(doc, Math.min(seen.current, doc.childCount - 1)) : [0, doc.childCount - 1];
     const which = Array.from({ length: z - a + 1 }, (_, k) => a + k);
+    const typing = live.current.editing && (!live.current.full || document.activeElement === v.dom);
+    const { from, to, empty } = v.state.selection;
+    const where: Where = !typing ? (live.current.full ? { sect: Math.min(seenSect.current, sectStarts(doc).length - 1) } : "all") : empty ? { sect: sectAt(doc, from) } : { from, to };
     const run = (c: Parameters<typeof setPara>[1] | null, r: RunChange | null, list?: "bullet" | "number" | null) => {
       if (r) setRun(file, r)(v.state, v.dispatch, v);
       if (c) setPara(file, c)(v.state, v.dispatch, v);
@@ -142,12 +152,17 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
     setActive({
       kind: "word",
       itemId,
-      typing: live.current.editing && (!live.current.full || document.activeElement === v.dom),
+      typing,
       paper: paperNow(which.map((i) => pageOfSection(doc.child(i)))),
       setPaper: (c) => {
         const tr = v.state.tr;
         v.state.doc.forEach((n, pos, i) => void (i >= a && i <= z && tr.setNodeAttribute(pos, "page", JSON.stringify(changePaper(pageOfSection(n), c)))));
         doIt(tr);
+      },
+      cols: colsNow(doc, where),
+      setCols: (c) => {
+        doIt(changeCols(v.state, where, c));
+        if (typing) v.focus();
       },
       text: s,
       style: s.style,
@@ -171,7 +186,7 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
   useLayoutEffect(() => {
     const root = host.current!;
     const v = new EditorView(root, {
-      state: EditorState.create({ doc: file.doc, plugins: [...plugins(file, () => live.current.onExit()), talkPlugin(), changePlugin(() => meRef.current), ...(isFull ? [gapPlugin()] : [])] }),
+      state: EditorState.create({ doc: file.doc, plugins: [...plugins(file, () => live.current.onExit()), talkPlugin(), changePlugin(() => meRef.current), movePlugin(), ...(isFull ? [gapPlugin()] : [])] }),
       editable: () => live.current.editing,
       attributes: { class: "wd-body", spellcheck: "false" },
       dispatchTransaction: (raw) => {
@@ -180,11 +195,11 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
         if (tr.docChanged) {
           changed.current = true;
           live.current.doc.touch(() => file.save(v.state.doc));
-          if (isFull) {
-            flows.current = mapFlows(flows.current, tr.mapping);
-            fitGaps(v, flows.current, zoom.current);
-            reflow.current();
-          }
+          flows.current = mapFlows(flows.current, tr.mapping);
+          if (isFull) fitGaps(v, flows.current, zoom.current);
+          // 多欄的段落多了、少了：馬上重排，不然新的段落會先跑到別的地方
+          const shape = (d: typeof tr.doc) => JSON.stringify([regionsOf(d), d.content.content.map((s) => s.childCount)]);
+          reflow.current((regionsOf(tr.doc).some(Boolean) || regionsOf(tr.before).some(Boolean)) && shape(tr.before) !== shape(tr.doc));
         }
         report();
         if (live.current.talking) setTick((n) => n + 1);
@@ -201,11 +216,12 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
       handleDOMEvents: { focus: () => void setTimeout(report), blur: () => void setTimeout(report) },
       // 游標跑到畫面外就移動白板
       handleScrollToSelection: () => {
-        if (isFull) {
-          showCursor(v);
-          return true;
-        }
-        canvas.current?.reveal(v.coordsAtPos(v.state.selection.head));
+        // 多欄的新段落要等重排才在對的位置，排好再捲
+        queueMicrotask(() => {
+          if (v.isDestroyed) return;
+          if (isFull) showCursor(v);
+          else canvas.current?.reveal(v.coordsAtPos(v.state.selection.head));
+        });
         return true;
       },
       handlePaste: (_, e) => {
@@ -217,6 +233,8 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
     });
     view.current = v;
     changed.current = false;
+    // 編輯器重建時，分頁要重新放上去
+    reflow.current();
     return () => {
       // 換白板、關掉時還在編輯：先存起來
       if (changed.current) {
@@ -243,18 +261,21 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
   const [shut, setShut] = useState<Set<string>>(() => new Set());
   useLayoutEffect(() => {
     if (!isFull) return;
-    const mirror = new Mirror(file);
+    const mirror = new Mirror(file, true);
     let timer: ReturnType<typeof setTimeout>;
     let alive = true;
     const run = () => {
       const v = view.current;
       if (!v || !alive) return;
+      // 輸入法還在選字：等它選完
+      if (v.composing) return reflow.current();
       const doc = v.state.doc;
       flows.current = mirror.measure(doc);
+      placeMoves(v, flows.current);
       placeGaps(v, flows.current);
       fitGaps(v, flows.current, zoom.current);
       setRows((old) => {
-        const now = flows.current.map((f): Row => ({ page: f.page, pages: f.pages, top: f.top, name: "" }));
+        const now = flows.current.map((f): Row => ({ page: f.page, pages: f.pages, top: f.top, name: "", lines: f.plan?.lines, boxes: f.plan?.boxes }));
         return JSON.stringify(old) === JSON.stringify(now) ? old : now;
       });
       // 大綱：檔案裡最大的標題當第一層
@@ -263,7 +284,7 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
       flows.current.forEach((f, i) => {
         doc.child(i).forEach((n, o) => {
           const level = n.type.name === "paragraph" ? file.look.styles.heading(n.attrs.ppr) : 0;
-          if (level) found.push({ level, text: plain(n).trim(), pos: f.start + o, page: before + 1 + f.cuts.filter((c) => c.pos <= f.start + o).reduce((a, c) => Math.max(a, c.page), 0) });
+          if (level) found.push({ level, text: plain(n).trim(), pos: f.start + o, page: before + 1 + pageIn(f, f.start + o) });
         });
         before += f.pages;
       });
@@ -281,9 +302,10 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
       live.current.full?.onWords(countWords(plain(doc)));
       setReady(true);
     };
-    reflow.current = () => {
+    reflow.current = (now) => {
       clearTimeout(timer);
-      timer = setTimeout(run, 150);
+      if (now) run();
+      else timer = setTimeout(run, 150);
     };
     run();
     void document.fonts?.ready.then(() => reflow.current());
@@ -323,11 +345,12 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
     let pos = 2;
     if (to && paper) {
       const f = flows.current[to.ch];
-      pos = (f?.cuts.find((c) => c.page === to.page)?.pos ?? f?.start ?? 1) + 1;
+      pos = ([...(f?.cuts ?? []), ...(f?.plan?.turns ?? [])].find((c) => c.page === to.page)?.pos ?? f?.start ?? 1) + 1;
       el.scrollTo({ top: el.scrollTop + paper.top - el.getBoundingClientRect().top - 20 });
       if (to.x !== undefined && to.y !== undefined) {
         const r = paperAt(to.ch, to.page)!.getBoundingClientRect();
-        pos = v.posAtCoords({ left: r.left + to.x * zoom.current, top: r.top + to.y * zoom.current })?.pos ?? pos;
+        const [x, y] = [r.left + to.x * zoom.current, r.top + to.y * zoom.current];
+        pos = nearText(host.current!.parentElement!, v, x, y) ?? v.posAtCoords({ left: x, top: y })?.pos ?? pos;
       }
     }
     v.dispatch(v.state.tr.setSelection(TextSelection.near(v.state.doc.resolve(Math.min(pos, v.state.doc.content.size)))));
@@ -346,8 +369,14 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
       at = { ch, page };
     }
     full?.onPage(at);
-    if (seen.current !== at.ch) {
+    let sect = 0;
+    sectStarts(v.state.doc).forEach((pos, i) => {
+      const d = v.nodeDOM(pos);
+      if (i && d instanceof HTMLElement && d.getBoundingClientRect().top <= line) sect = i;
+    });
+    if (seen.current !== at.ch || seenSect.current !== sect) {
       seen.current = at.ch;
+      seenSect.current = sect;
       report();
     }
     let n = -1;
@@ -382,7 +411,7 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
       let pos = at as number;
       const before = v.state.doc;
       const s = before.resolve(pos).node(1);
-      const page = pageOfSection(s);
+      const page = pageAt(before, pos);
       const from = before.resolve(pos).start(1);
       let above = 0;
       s.forEach((n, o) => void (from + o < pos && n.type.name === "paragraph" && n.content.size && (above = file.look.styles.heading(n.attrs.ppr) || above)));
@@ -423,6 +452,27 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
   useLayoutEffect(() => {
     if (isFull) return;
     const el = host.current!;
+    let mirror: Mirror | null = null;
+    let timer: ReturnType<typeof setTimeout>;
+    /** 有多欄的列：先排好 */
+    const run = () => {
+      const v = view.current;
+      if (!v) return;
+      if (v.composing) return reflow.current();
+      if (regionsOf(v.state.doc).some(Boolean)) flows.current = (mirror ??= new Mirror(file, false)).measure(v.state.doc);
+      else {
+        flows.current = [];
+        mirror?.destroy();
+        mirror = null;
+      }
+      placeMoves(v, flows.current);
+      measure();
+    };
+    reflow.current = (now) => {
+      clearTimeout(timer);
+      if (now) run();
+      else if (mirror || regionsOf(view.current!.state.doc).some(Boolean)) timer = setTimeout(run, 60);
+    };
     const measure = () => {
       let top = 0;
       const now = [...el.querySelectorAll<HTMLElement>(":scope > .wd-body > section")].map((s, i): Row => {
@@ -430,21 +480,25 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
         const page = JSON.parse((n?.attrs.page as string) || "{}") as PageSetup;
         const step = page.w + PAGE_GAP;
         const first = n?.firstChild;
-        const row = { page, top, pages: Math.max(1, Math.round((s.scrollWidth + step - bodyW(page)) / step)), name: first?.type.name === "paragraph" && file.look.styles.heading(first.attrs.ppr) === 1 ? plain(first).trim() : "" };
+        const flow = flows.current[i];
+        const row = { page, top, lines: flow?.plan?.lines, boxes: flow?.plan?.boxes, pages: flow?.plan ? flow.pages : Math.max(1, Math.round((s.scrollWidth + step - bodyW(page)) / step)), name: first?.type.name === "paragraph" && file.look.styles.heading(first.attrs.ppr) === 1 ? plain(first).trim() : "" };
         top += page.h + ROW_GAP;
         return row;
       });
       setRows((old) => (JSON.stringify(old) === JSON.stringify(now) ? old : now));
     };
-    measure();
+    run();
     const mo = new MutationObserver(measure);
     mo.observe(el, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ["style"] });
     let alive = true;
-    void document.fonts?.ready.then(() => alive && measure());
+    void document.fonts?.ready.then(() => alive && run());
     // 圖片有寫死大小，不用等它載入
     return () => {
       alive = false;
+      clearTimeout(timer);
+      reflow.current = () => {};
       mo.disconnect();
+      mirror?.destroy();
     };
   }, [file, isFull]);
 
@@ -481,8 +535,8 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
       report();
       return () => setActive(null, itemId);
     }
-    const hit = at && v.posAtCoords({ left: at.x, top: at.y });
-    const sel = hit ? TextSelection.near(v.state.doc.resolve(hit.pos)) : TextSelection.atEnd(v.state.doc);
+    const hit = at && (nearText(host.current!.parentElement!, v, at.x, at.y) ?? v.posAtCoords({ left: at.x, top: at.y })?.pos);
+    const sel = typeof hit === "number" ? TextSelection.near(v.state.doc.resolve(hit)) : TextSelection.atEnd(v.state.doc);
     v.dispatch(v.state.tr.setSelection(sel));
     v.focus();
     return () => setActive(null, itemId);
@@ -535,6 +589,33 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
       },
       { once: true, capture: true },
     );
+  };
+  /** 編輯中點多欄的空白處：游標放到那一欄最近的字 */
+  const pressBlank = (e: React.MouseEvent) => {
+    const v = view.current;
+    const t = e.target as Element;
+    if (!editing || !v || e.button !== 0 || !t.closest(".wd-paper, .wd-host")) return;
+    const pos = nearText(host.current!.parentElement!, v, e.clientX, e.clientY);
+    if (pos === null) return;
+    e.preventDefault();
+    const { doc, selection } = v.state;
+    const sel = TextSelection.near(doc.resolve(pos));
+    const anchor = e.shiftKey ? selection.anchor : sel.head;
+    const to = (head: number) => v.dispatch(v.state.tr.setSelection(TextSelection.between(doc.resolve(anchor), doc.resolve(head))));
+    to(sel.head);
+    v.focus();
+    // 瀏覽器不會從空白處開始選字：按著拖的時候自己選
+    const stop = () => {
+      window.removeEventListener("mousemove", drag);
+      window.removeEventListener("mouseup", stop);
+    };
+    const drag = (m: MouseEvent) => {
+      if (!(m.buttons & 1) || v.isDestroyed || v.state.doc !== doc || !host.current) return stop();
+      const at = nearText(host.current.parentElement!, v, m.clientX, m.clientY) ?? v.posAtCoords({ left: m.clientX, top: m.clientY })?.pos;
+      if (at !== undefined) to(at);
+    };
+    window.addEventListener("mousemove", drag);
+    window.addEventListener("mouseup", stop);
   };
   const showNote = (to: Range | undefined) => {
     const v = view.current;
@@ -593,7 +674,10 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
     let end = 0;
     for (let k = 0; k <= i; k++) end += v.state.doc.child(k).nodeSize;
     const { paragraph, br } = v.state.schema.nodes;
-    const tr = v.state.tr.insert(end - 1, [paragraph.create(null, br.create({ kind: "page" })), paragraph.create()]);
+    const last = v.state.doc.child(i).lastChild!;
+    // 分節的記號在最後一段上：移到新的最後一段，新的一頁才屬於這一節
+    const tr = v.state.tr.insert(end - 1, [paragraph.create(null, br.create({ kind: "page" })), paragraph.create({ ppr: keepSect(last) })]);
+    if (hasSect(last)) tr.setNodeAttribute(end - 1 - last.nodeSize, "ppr", withoutSect(file.look.styles, last.attrs.ppr));
     v.dispatch(tr.setSelection(TextSelection.near(tr.doc.resolve(end + 3), 1)));
     at = null;
     onEdit();
@@ -602,13 +686,15 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
   let no = 0;
   const total = rows.reduce((a, x) => a + x.pages, 0);
   const pages = (
-    <div className={`${isFull ? "wd-full" : "doc-view"} wd-view${editing ? " on" : ""}`} data-office={itemId} style={isFull ? ({ width: w, height: h, transform: scale < 1 ? `scale(${scale})` : undefined, "--z": scale } as React.CSSProperties) : undefined}>
+    <div className={`${isFull ? "wd-full" : "doc-view"} wd-view${editing ? " on" : ""}`} data-office={itemId} onMouseDownCapture={pressBlank} style={isFull ? ({ width: w, height: h, transform: scale < 1 ? `scale(${scale})` : undefined, "--z": scale } as React.CSSProperties) : undefined}>
       {rows.map((r, i) =>
         Array.from({ length: r.pages }, (_, k) => {
           no++;
           return (
             <div key={`${i}/${k}`} data-at={`${i}/${k}`} className={`wd-paper${cursor === `${i}/${k}` ? " picked" : ""}`} style={{ left: isFull ? (w - r.page.w) / 2 : k * (r.page.w + PAGE_GAP), top: isFull ? r.top + k * (r.page.h + PAGE_GAP) : r.top, width: r.page.w, height: r.page.h }}>
               <Part file={file} rid={r.page.head} page={no} pages={total} style={{ top: r.page.header, left: r.page.left, right: r.page.right }} />
+              {r.boxes?.map((b, n) => b.page === k && <div key={`b${n}`} className="wd-skin" style={{ left: b.x, top: b.y, width: b.w, height: b.h, ...b.css }} />)}
+              {r.lines?.map((l, n) => l.page === k && <div key={n} className="wd-col-line" style={{ left: l.x, top: l.y, height: l.h }} />)}
               <Part file={file} rid={r.page.foot} page={no} pages={total} style={{ bottom: r.page.footer, left: r.page.left, right: r.page.right }} />
             </div>
           );
@@ -690,6 +776,7 @@ function Slash({ at, view, file, addImage, onClose }: { at: { x: number; y: numb
     { label: "表格", keys: "table", icon: "tableGrid" as const, run: run(insertTable(file)) },
     { label: "圖片", keys: "image", icon: "image" as const, run: () => void pickImage().then(addImage) },
     { label: "換頁", keys: "page break", icon: "pageBreak" as const, run: run(pageBreak(file)) },
+    ...(manyCols(view.state.doc, view.state.selection.from) ? [{ label: "換欄", keys: "column break", icon: "cols2" as const, run: run(pageBreak(file, "column")) }] : []),
   ];
   const list = all.filter((x) => `${x.label} ${x.keys}`.toLowerCase().includes(at.q.toLowerCase()));
   const [cur, setCur] = useState(0);

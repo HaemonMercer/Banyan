@@ -374,7 +374,8 @@ export const changePlugin = (me: () => string) =>
     },
   });
 
-function looks(doc: PMNode): DecorationSet {
+/** 段落記號與表格列的樣子（「¶」會佔位置，量分頁時也要有） */
+export function looks(doc: PMNode): DecorationSet {
   const out: Decoration[] = [];
   doc.descendants((n, pos) => {
     if (n.type.name === "frame") return false;

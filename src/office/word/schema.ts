@@ -13,8 +13,8 @@ export interface Look {
 export function wordSchema(look: Look) {
   return new Schema({
     nodes: {
-      /** notes：註解（comments.ts）；track：追蹤修訂（changes.ts） */
-      doc: { content: "section+", attrs: { notes: { default: "" }, track: { default: false } } },
+      /** notes：註解（comments.ts）；track：追蹤修訂（changes.ts）；tail：最後一節的設定（cols.ts） */
+      doc: { content: "section+", attrs: { notes: { default: "" }, track: { default: false }, tail: { default: "" } } },
       /** 一列：一章或紙張不同的一節。page 是這一列的紙張（JSON） */
       section: { content: "block+", attrs: { page: { default: "" } }, isolating: true, toDOM: (n) => ["section", { style: n.attrs.page ? pageVars(JSON.parse(n.attrs.page as string)) : "" }, 0], parseDOM: [{ tag: "section" }] },
       paragraph: {
@@ -50,8 +50,8 @@ export function wordSchema(look: Look) {
       opaque: { group: "block", atom: true, attrs: { xml: {}, label: { default: "" } }, toDOM: (n) => ["div", { class: `wd-opaque${n.attrs.label ? "" : " none"}`, contenteditable: "false" }, n.attrs.label as string] },
       text: { group: "inline" },
       tab: { group: "inline", inline: true, toDOM: () => ["span", { class: "wd-tab" }, "\t"], parseDOM: [{ tag: "span.wd-tab" }] },
-      /** 換行；page 是換頁 */
-      br: { group: "inline", inline: true, selectable: false, attrs: { kind: { default: "" } }, toDOM: (n) => (n.attrs.kind ? ["span", { class: "wd-page-br" }] : ["br"]), parseDOM: [{ tag: "br" }] },
+      /** 換行；page 是換頁，column 是換欄 */
+      br: { group: "inline", inline: true, selectable: false, attrs: { kind: { default: "" } }, toDOM: (n) => (n.attrs.kind ? ["span", { class: `wd-page-br${n.attrs.kind === "column" ? " col" : ""}` }] : ["br"]), parseDOM: [{ tag: "br" }] },
       image: {
         group: "inline",
         inline: true,

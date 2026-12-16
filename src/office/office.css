@@ -26,6 +26,23 @@
 .wd-host { position: absolute; left: 0; top: 0; pointer-events: none; }
 .wd-body { display: flex; flex-direction: column; align-items: flex-start; gap: 72px; outline: none; color: #000; white-space: pre-wrap; word-wrap: break-word; overflow-wrap: anywhere; font-variant-ligatures: none; }
 .wd-body > section { flex: none; column-fill: auto; pointer-events: auto; orphans: 1; widows: 1; }
+/* 多欄：內容是一長條，每一段由 pages.ts 移到自己那一欄 */
+.wd-body > section.wd-flow { display: flow-root; columns: auto !important; pointer-events: none; }
+.wd-flow > * { position: relative; pointer-events: auto; }
+.wd-flow > .wd-frame, .wd-flow > .wd-opaque { margin-right: var(--out, 0px); }
+.wd-flow td, .wd-flow .wd-frame > div { --out: 0px; }
+.wd-flow .wd-page-br { break-after: auto; -webkit-column-break-after: auto; }
+/* 跨欄的段落：框還留在第一欄，只有字可以點 */
+.wd-flow > .wd-split { pointer-events: none; }
+/* 底色和框線改畫在紙上（.wd-skin），一欄一塊 */
+.wd-flow > p.wd-split { background: none !important; border-color: transparent !important; }
+.wd-flow > p.wd-split::after { position: relative; left: var(--ex); top: var(--ey); }
+.wd-skin { position: absolute; box-sizing: border-box; }
+.wd-flow > p.wd-split > *, .wd-flow > table.wd-split tr { pointer-events: auto; }
+.wd-flow > table.wd-split { border-collapse: separate; border-spacing: 0; }
+.wd-flow > table.wd-split td:not(:first-child) { border-left-width: 0 !important; }
+.wd-flow > table.wd-split tr:not(:first-child):not(.wd-top) > td { border-top-width: 0 !important; }
+.wd-col-line { position: absolute; width: 1px; background: #000; opacity: 0.6; }
 .wd-view.on .wd-body { cursor: text; }
 .wd-view:not(.on) .wd-body { -webkit-user-select: none; user-select: none; cursor: default; }
 .wd-body p, .wd-part p { position: relative; min-height: 1em; tab-size: 48px; }
@@ -123,6 +140,17 @@ td .sl-text { position: static; }
 .of-list { max-height: 300px; overflow: auto; min-width: 130px; }
 .of-list button { white-space: nowrap; border-radius: var(--radius-sm); }
 .of-row { display: inline-flex; align-items: center; gap: 8px; }
+.of-cols { font-size: 14px; color: var(--text); }
+.of-cols-menu { width: 208px; }
+.menu-list.of-cols-menu button { width: 100%; justify-content: flex-start; gap: 10px; white-space: nowrap; border-radius: var(--radius-sm); }
+.of-cols-menu button:disabled { opacity: 0.4; pointer-events: none; }
+.of-cols-menu button.on > svg:last-child, .of-cols-menu .switch, .of-cols-menu .note { margin-left: auto; }
+
+.of-cols-menu button > svg:first-child { color: var(--text-2) !important; }
+.of-cols-menu button.on { background: var(--hover); }
+.of-cols-menu .note { font-size: 12px; color: var(--muted); }
+.of-cols-menu .of-tick { width: 14px; display: inline-flex; color: var(--accent); }
+.of-cols-head { padding: 4px 10px 2px; font-size: 12px; color: var(--muted); }
 .of-colors { display: grid; grid-template-columns: repeat(5, 24px); gap: 8px; padding: 8px; }
 .of-colors button { width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--line-strong); }
 .of-colors button.on { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -141,10 +169,11 @@ td .sl-text { position: static; }
 
 /* ---------- 全螢幕 ---------- */
 .wd-mirror { position: fixed; left: -100000px; top: 0; visibility: hidden; pointer-events: none; --z: 1; }
-.wd-scroll { padding: 28px 0 140px; }
+.wd-scroll { padding: 28px 0 140px; overflow-anchor: none; }
 .wd-full { position: relative; transform-origin: 0 0; }
 .wd-full .wd-body { gap: 24px; }
 .wd-full .wd-body > section { display: flow-root; height: auto !important; columns: auto !important; position: relative; left: var(--dx, 0); min-height: var(--mh); }
+.wd-full .wd-body > section.wd-flow { height: var(--mh) !important; }
 .wd-full .wd-host { pointer-events: auto; }
 .wd-full .wd-page-br { break-after: auto; -webkit-column-break-after: auto; }
 .wd-gap { -webkit-user-select: none; user-select: none; pointer-events: none; text-indent: 0; }

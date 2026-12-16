@@ -2,6 +2,7 @@
 import type { JSONContent } from "@tiptap/core";
 import { useSyncExternalStore } from "react";
 import type { PageSetup } from "../store/paper";
+import type { ColsChange, ColsNow } from "./word/cols";
 import type { PaperNow } from "./word/paper";
 
 export interface TextState {
@@ -23,6 +24,9 @@ export interface WordActive {
   typing: boolean;
   paper: PaperNow;
   setPaper(c: Partial<PageSetup>): void;
+  /** 多欄：現在的設定、改成什麼 */
+  cols: ColsNow;
+  setCols(c: ColsChange): void;
   text: TextState;
   style: string;
   styles: { id: string; name: string }[];

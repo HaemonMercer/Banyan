@@ -1,20 +1,21 @@
 // Word 的編輯器：按鍵、清單編號與表格的樣子、改格式的動作。
 import { baseKeymap, chainCommands, createParagraphNear, deleteSelection, joinBackward, joinForward, newlineInCode, selectNodeBackward, selectNodeForward } from "@tiptap/pm/commands";
-import { history, redo, undo } from "@tiptap/pm/history";
+import { history, isHistoryTransaction, redo, undo } from "@tiptap/pm/history";
 import { InputRule, inputRules } from "@tiptap/pm/inputrules";
 import { keymap } from "@tiptap/pm/keymap";
 import type { Node as PMNode } from "@tiptap/pm/model";
-import { Plugin, PluginKey, TextSelection, type Command, type EditorState, type Transaction } from "@tiptap/pm/state";
-import { canSplit } from "@tiptap/pm/transform";
+import { Plugin, PluginKey, Selection, TextSelection, type Command, type EditorState, type Transaction } from "@tiptap/pm/state";
+import { canSplit, ReplaceStep } from "@tiptap/pm/transform";
 import { goToNextCell } from "@tiptap/pm/tables";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import type { TextState } from "../ui";
 import { attr, child, els } from "../xml";
-import { trackedJoin } from "./changes";
+import { PLAIN, trackedJoin } from "./changes";
 import type { WordFile } from "./file";
-import { bodyW, rprOf, type PageSetup } from "./schema";
+import { colW, keepSect, pageAt, regionsOf } from "./cols";
+import { bodyW, pageOfSection, rprOf } from "./schema";
 import { border, changePara, changeRun, formatNumber, runCss, shadeOf, withoutSect, type ParaChange, type RunChange } from "./styles";
-import { NEW_TABLE } from "./write";
+import { hasSect, NEW_TABLE } from "./write";
 
 
 // ---------- 清單編號、表格的樣子 ----------
@@ -23,6 +24,19 @@ import { NEW_TABLE } from "./write";
 export function looks(doc: PMNode, f: WordFile): Decoration[] {
   const out: Decoration[] = [];
   const { styles } = f.look;
+  // 多欄的列：排成一長條，每一段只有一欄寬（flow.ts 算好再移過去）
+  regionsOf(doc).forEach((list, row) => {
+    if (!list) return;
+    const s = doc.child(row);
+    const page = pageOfSection(s);
+    let pos = doc.resolve(0).posAtIndex(row);
+    out.push(Decoration.node(pos, pos + s.nodeSize, { class: "wd-flow" }));
+    pos++;
+    s.forEach((n, o, k) => {
+      const r = list.find((x) => k >= x.from && k < x.to)!;
+      if (r.cols.n > 1) out.push(Decoration.node(pos + o, pos + o + n.nodeSize, { style: `--out:${bodyW(page) - colW(page, r.cols)}px` }));
+    });
+  });
   const counts = new Map<string, number[]>();
   let prev: { style?: string; contextual?: boolean; pos: number; node: PMNode } | null = null;
   doc.descendants((n, pos) => {
@@ -92,7 +106,10 @@ function tableCss(n: PMNode, f: WordFile): string {
   const pct = attr(tw, "w:type") === "pct" ? Number(attr(tw, "w:w")?.replace("%", "")) / (attr(tw, "w:w")?.includes("%") ? 1 : 50) : 0;
   const jc = attr(child(pr, "w:jc"), "w:val");
   const ind = Number(attr(child(pr, "w:tblInd"), "w:w") ?? 0) / 15;
-  return `width:${pct ? `${pct}%` : `${widths.reduce((a, b) => a + b, 0)}px`};${jc === "center" ? "margin-left:auto;margin-right:auto" : jc === "right" || jc === "end" ? "margin-left:auto" : `margin-left:${ind}px`}`;
+  const all = "(100% - var(--out, 0px))";
+  const w = pct ? `${all} * ${pct / 100}` : `${widths.reduce((a, b) => a + b, 0)}px`;
+  const left = jc === "center" ? `max(0px, calc((${all} - ${w}) / 2))` : jc === "right" || jc === "end" ? `max(0px, calc(${all} - ${w}))` : `${ind}px`;
+  return `width:calc(${w});margin-left:${left}`;
 }
 function colWidths(n: PMNode): number[] {
   const out: number[] = [];
@@ -272,11 +289,11 @@ const split = (f: WordFile): Command => (state, dispatch, view) => {
 };
 const withoutBreak = (ppr: string | null, f: WordFile) => (f.look.styles.readPara(f.look.styles.bit(ppr)).breakBefore ? changePara(f.look.styles, ppr, { breakBefore: false }) : ppr);
 
-/** 換頁：從游標的地方開始新的一頁 */
-export const pageBreak = (f: WordFile): Command => (state, dispatch, view) => {
+/** 換頁、換欄：從游標的地方開始新的一頁或一欄 */
+export const pageBreak = (f: WordFile, kind: "page" | "column" = "page"): Command => (state, dispatch, view) => {
   for (let d = state.selection.$from.depth; d > 0; d--) if (state.selection.$from.node(d).type.name === "table") return false;
   if (!dispatch || !view) return true;
-  dispatch(state.tr.replaceSelectionWith(state.schema.nodes.br.create({ kind: "page" }), false));
+  dispatch(state.tr.replaceSelectionWith(state.schema.nodes.br.create({ kind }), false));
   return split(f)(view.state, view.dispatch, view);
 };
 
@@ -286,16 +303,21 @@ export function insertTable(f: WordFile): Command {
     const { paragraph, table, table_row, table_cell } = state.schema.nodes;
     if ($from.depth !== 2) return false; // 表格裡不再放表格
     if (!dispatch) return true;
-    const page = JSON.parse($from.node(1).attrs.page as string) as PageSetup;
+    const page = pageAt(state.doc, $from.pos);
     const w = Math.floor(bodyW(page) / 3);
     const t = table.create({ pr: NEW_TABLE }, [0, 1, 2].map(() => table_row.create(null, [0, 1, 2].map(() => table_cell.create({ colwidth: [w] }, paragraph.create())))));
     const empty = !$from.parent.content.size;
     const at = empty ? $from.before() : $from.after();
     const tr = state.tr;
-    if (empty) tr.delete(at, $from.after());
-    tr.insert(at, [t, paragraph.create()]);
+    // 分節的記號要在表格後面：空的段落留著當後面那一段，有字的就把記號移過去
+    const sect = hasSect($from.parent);
+    if (empty && sect) tr.insert(at, t);
+    else {
+      if (empty) tr.delete(at, $from.after());
+      tr.insert(at, [t, paragraph.create({ ppr: keepSect($from.parent) })]);
+      if (sect) tr.setNodeAttribute($from.before(), "ppr", withoutSect(f.look.styles, $from.parent.attrs.ppr));
+    }
     dispatch(tr.setSelection(TextSelection.near(tr.doc.resolve(at + 3))).scrollIntoView());
-    void f;
     return true;
   };
 }
@@ -305,6 +327,37 @@ const leaveList = (f: WordFile): Command => (state, dispatch, view) => {
   const { empty, $from } = state.selection;
   return empty && $from.parentOffset === 0 && !!listOf(f, $from.parent.attrs.ppr) && setList(f, null)(state, dispatch, view);
 };
+
+/** 表格後面空的段落有分節的記號：⌫ 不刪掉它，游標回到表格裡 */
+const keepBreak: Command = (state, dispatch) => {
+  const { empty, $from } = state.selection;
+  if (!empty || $from.depth !== 2 || $from.parent.content.size || !hasSect($from.parent)) return false;
+  const before = state.doc.resolve($from.before());
+  if (!before.nodeBefore || before.nodeBefore.type.name === "paragraph") return false;
+  dispatch?.(state.tr.setSelection(Selection.near(before, -1)).scrollIntoView());
+  return true;
+};
+
+/** 兩段接成一段（⌫、刪掉或換掉跨段的字）時，編輯器只留前一段的設定：後一段的分節記號要補回來 */
+const sectPlugin = () =>
+  new Plugin({
+    appendTransaction: (trs, _, state) => {
+      const tr = state.tr;
+      trs.forEach((t, n) => {
+        if (!t.docChanged || t.getMeta(PLAIN) || isHistoryTransaction(t)) return;
+        t.steps.forEach((step, i) => {
+          if (!(step instanceof ReplaceStep) || step.from === step.to) return;
+          const [$a, $b] = [t.docs[i].resolve(step.from), t.docs[i].resolve(step.to)];
+          if ($a.parent === $b.parent || $a.parent.type.name !== "paragraph" || !hasSect($b.parent)) return;
+          let pos = t.mapping.slice(i).map(step.to);
+          for (const later of trs.slice(n + 1)) pos = later.mapping.map(pos);
+          const $p = tr.doc.resolve(pos);
+          if ($p.depth === 2 && $p.parent.type.name === "paragraph" && !hasSect($p.parent)) tr.setNodeAttribute($p.before(), "ppr", keepSect($b.parent, $p.parent.attrs.ppr));
+        });
+      });
+      return tr.docChanged ? tr : null;
+    },
+  });
 
 const toggle = (f: WordFile, k: "b" | "i" | "u"): Command => (s, d, v) => setRun(f, { [k]: !textState(s, f)[k] })(s, d, v);
 
@@ -344,13 +397,14 @@ export function plugins(f: WordFile, exit: () => void): Plugin[] {
       "Mod-Enter": pageBreak(f),
       Tab: chainCommands(goToNextCell(1), shiftLevel(f, 1), (s, d) => (d?.(s.tr.replaceSelectionWith(s.schema.nodes.tab.create(), true).scrollIntoView()), true)),
       "Shift-Tab": chainCommands(goToNextCell(-1), shiftLevel(f, -1), () => true),
-      Backspace: chainCommands(leaveList(f), deleteSelection, trackedJoin(-1), joinBackward, selectNodeBackward),
+      Backspace: chainCommands(leaveList(f), deleteSelection, trackedJoin(-1), keepBreak, joinBackward, selectNodeBackward),
       Delete: chainCommands(deleteSelection, trackedJoin(1), joinForward, selectNodeForward),
       "Mod-s": () => true,
       Escape: () => (exit(), true),
     }),
     keymap({ ...baseKeymap, Enter: chainCommands(newlineInCode, createParagraphNear) }),
     history(),
+    sectPlugin(),
     lookPlugin(f),
   ];
 }

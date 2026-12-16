@@ -2,7 +2,7 @@
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { MARGINS, PAPERS, type PageSetup as Paper, type PaperMargin, type PaperSize } from "../../store/paper";
 import type { PageSetup } from "./schema";
-import { hasSect } from "./write";
+import { endsPaper } from "./cols";
 
 /** 現在的設定；空字串是不在選單裡的，null 是好幾種 */
 export interface PaperNow {
@@ -47,13 +47,9 @@ export function changePaper(p: PageSetup, c: Partial<Paper>): PageSetup {
   return out;
 }
 
-/** 第 i 列所在的那一節：從第幾列到第幾列。分節的記號在一節最後一段上 */
+/** 第 i 列所在的那一節：從第幾列到第幾列。同一頁接著排的分節（多欄）紙張一樣，算同一節 */
 export function sameSection(doc: PMNode, i: number): [from: number, to: number] {
-  const ends = (k: number) => {
-    let hit = false;
-    doc.child(k).forEach((n) => void (hit ||= hasSect(n)));
-    return hit;
-  };
+  const ends = (k: number) => endsPaper(doc, k);
   let a = i;
   let b = i;
   while (a > 0 && !ends(a - 1)) a--;

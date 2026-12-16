@@ -269,7 +269,7 @@ export function lineCss(p: ParaProps, size: number, grid = 0): string {
 }
 
 export function paraCss(p: ParaProps, r: RunProps, grid = 0): string {
-  const out = [`margin:${p.before ?? 0}pt ${p.right ?? 0}pt ${p.after ?? 0}pt ${p.left ?? 0}pt`, `line-height:${lineCss(p, r.size ?? 10, grid)}`, runCss({ ...r, size: r.size ?? 10, hidden: undefined })];
+  const out = [`margin:${p.before ?? 0}pt calc(${p.right ?? 0}pt + var(--out, 0px)) ${p.after ?? 0}pt ${p.left ?? 0}pt`, `line-height:${lineCss(p, r.size ?? 10, grid)}`, runCss({ ...r, size: r.size ?? 10, hidden: undefined })];
   if (p.first) out.push(`text-indent:${p.first}pt`);
   if (p.align && ALIGN[p.align]) out.push(`text-align:${ALIGN[p.align]}`);
   if (p.align === "distribute") out.push("text-align-last:justify");

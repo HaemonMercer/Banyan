@@ -69,7 +69,7 @@ function edgeKey(n: PMNode, edges: Edges): string {
   return out.join(" ");
 }
 
-const SECT = "w:headerReference w:footerReference w:footnotePr w:endnotePr w:type w:pgSz w:pgMar w:paperSrc w:pgBorders w:lnNumType w:pgNumType w:cols w:formProt w:vAlign w:noEndnote w:titlePg w:textDirection w:bidi w:rtlGutter w:docGrid w:printerSettings w:sectPrChange".split(" ");
+export const SECT = "w:headerReference w:footerReference w:footnotePr w:endnotePr w:type w:pgSz w:pgMar w:paperSrc w:pgBorders w:lnNumType w:pgNumType w:cols w:formProt w:vAlign w:noEndnote w:titlePg w:textDirection w:bidi w:rtlGutter w:docGrid w:printerSettings w:sectPrChange".split(" ");
 /** 改過的紙張寫回分節的設定 */
 export function paperSect(sect: El, page: PageSetup): El {
   const { own } = page;
