@@ -17,7 +17,6 @@ import { officeKind } from "../store/media";
 import { AttachClip } from "./refs/Attachments";
 
 const OfficeItem = lazy(() => import("../office/OfficeItem"));
-const SketchView = lazy(() => import("../sketch/SketchItem"));
 
 export type Corner = "nw" | "ne" | "sw" | "se";
 
@@ -64,8 +63,6 @@ interface Props {
   /** 文件：雙擊時看要不要打開全螢幕；打開了回傳 true */
   onDocDouble(e: React.MouseEvent, id: string): boolean;
   lod: boolean;
-  /** 縮到 30% 以下：互動畫布不播放 */
-  tiny: boolean;
   dragging: boolean;
   onDown(e: React.PointerEvent, id: string): void;
   onResizeDown(e: React.PointerEvent, id: string, corner: Corner): void;
@@ -134,7 +131,7 @@ export const ItemView = memo(function ItemView(p: Props) {
     p.mind && (p.mind.both || p.mind.side === "right") && "out-right",
     p.mind && (p.mind.both || p.mind.side === "left") && "out-left",
     p.anchor && "anchoring",
-    lod && !paper && !open && item.type !== "sketch" && "lod",
+    lod && !paper && !open && "lod",
     collapsed && "collapsed",
     paper && "paper",
     p.page && "one-page",
@@ -164,8 +161,6 @@ export const ItemView = memo(function ItemView(p: Props) {
         if (item.type === "doc" && p.onDocDouble(e, item.id)) return;
         // 文獻：白板上是書目卡，雙擊打開文獻面板（spec「白板上的文獻卡片」）
         if (item.type === "card" && store.getSnapshot().cards[item.cardId]?.ref) return setOpenCard(item.cardId);
-        // 互動畫布：進去操作，檢視者也可以
-        if (item.type === "sketch") return p.setEditing(item.id);
         // 檢視者：雙擊卡片打開來看
         if (store.readOnly) return item.type === "card" ? openFocus(item.cardId) : undefined;
         // 摺疊或縮小時看不到內文，游標放在最後
@@ -338,13 +333,6 @@ function Body(p: Props & { caretAt: CaretAt | null }) {
         />
     );
   }
-
-  if (item.type === "sketch")
-    return (
-      <Suspense fallback={null}>
-        <SketchView item={item} inside={p.editing} width={p.rect.w} height={p.rect.h} small={p.tiny} setEditing={p.setEditing} />
-      </Suspense>
-    );
 
   if (item.type === "database") return <DatabaseView item={item} lod={p.lod} editing={p.editing} onEdit={(v) => p.setEditing(v ? item.id : null)} />;
 

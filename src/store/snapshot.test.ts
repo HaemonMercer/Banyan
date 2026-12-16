@@ -111,3 +111,20 @@ describe("快照", () => {
     expect(times[10]).toBeLessThan(16);
   });
 });
+
+it("不認得的物件（例如拿掉的互動畫布）：畫面上略過，資料留著，連到它的線不會出錯", () => {
+  const s = new Store();
+  const b = A.createBoard(s, "板");
+  const cardId = A.createCard(s, "# 卡");
+  const { id } = A.addItem(s, b, { type: "card", cardId, x: 0, y: 0, w: 200, h: null });
+  const old = () => A.toYMap({ type: "sketch", engine: "p5", code: "x", x: 0, y: 0, w: 480, h: 320, z: 9 });
+  s.transact(() => A.itemsOf(s, b)!.set("old", old()));
+  A.addItem(s, b, { type: "edge", from: id, to: "old", arrow: "end" } as never);
+  expect(s.getSnapshot().items[b].old).toBeUndefined();
+  expect(s.getSnapshot()).toEqual(fresh(s));
+  // 只有這一個物件變了，走部分更新
+  s.transact(() => A.itemsOf(s, b)!.get("old")!.set("x", 5));
+  expect(s.getSnapshot().items[b].old).toBeUndefined();
+  expect(A.edgeLinksOf(s, cardId)).toEqual([]);
+  expect(A.itemsOf(s, b)!.get("old")!.get("code")).toBe("x");
+});

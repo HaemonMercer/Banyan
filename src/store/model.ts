@@ -443,22 +443,7 @@ export interface MediaRev {
   by: string;
 }
 
-/** 互動畫布：p5.js 或 Three.js 的作品（spec「互動畫布」） */
-export interface SketchItem extends Box {
-  type: "sketch";
-  engine: "p5" | "three";
-  name: string;
-  /** 純文字（快照用）；程式本身存在 Yjs 的 Y.Text */
-  code: string;
-  /** none 是透明，其他是顏色；沒有就是白 */
-  background?: string;
-  /** false：沒有外框和陰影 */
-  frame?: boolean;
-  /** 從哪個內建範本來的；參數的「還原」用 */
-  from?: string;
-}
-
-export type BoxItem = SketchItem | ImageItem | CardItem | TextItem | SectionItem | NodeItem | BoardItem | DatabaseItem | TableItem | DocItem;
+export type BoxItem = ImageItem | CardItem | TextItem | SectionItem | NodeItem | BoardItem | DatabaseItem | TableItem | DocItem;
 export type Item = BoxItem | EdgeItem;
 
 export const isBox = (i: Item): i is BoxItem => i.type !== "edge";

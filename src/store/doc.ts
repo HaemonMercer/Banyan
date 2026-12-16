@@ -289,6 +289,7 @@ export class Store {
       }
       const list: Record<string, Item> = {};
       (m.get("items") as Y.Map<Y.Map<unknown>> | undefined)?.forEach((im, iid) => {
+        if (!known(im)) return;
         list[iid] = itemOf(im, iid);
         this.track(id, iid, im);
       });
@@ -299,7 +300,8 @@ export class Store {
       const list = { ...items[id] };
       const ms = this.boards.get(id)!.get("items") as Y.Map<Y.Map<unknown>> | undefined;
       for (const iid of ids) {
-        const im = ms?.get(iid);
+        const raw = ms?.get(iid);
+        const im = raw && known(raw) ? raw : undefined;
         if (im) list[iid] = itemOf(im, iid);
         else delete list[iid];
         this.track(id, iid, im);
@@ -470,6 +472,10 @@ function tableOf(im: Y.Map<unknown>, id: string): Item {
   it.h = null;
   return it as unknown as Item;
 }
+
+const TYPES: Record<Item["type"], true> = { card: true, text: true, section: true, node: true, board: true, database: true, table: true, doc: true, image: true, edge: true };
+/** 不認得的物件（較新的版本做的，或已經拿掉的功能，例如互動畫布）：畫面上略過，資料留著 */
+const known = (im: Y.Map<unknown>) => (im.get("type") as string) in TYPES;
 
 function itemOf(im: Y.Map<unknown>, id: string): Item {
   if (im.get("type") === "table") return tableOf(im, id);

@@ -118,8 +118,6 @@ export function itemMenu(opts: {
   /** 網頁書籤、嵌入影片：網址（有才顯示「用瀏覽器開啟」「複製網址」） */
   mediaUrl?(mediaId: string): string | undefined;
   /** Word、PowerPoint：播放、註解與修訂、歷史、存成另一份 */
-  /** 互動畫布 */
-  sketch?: { restart(): void; swap(): void; image(): void; download(): void };
   office?: { full(): void; play?(): void; notes?(): void; history?(): void; copy(): void };
   openUrl?(url: string): void;
 }): CtxItem[] {
@@ -139,12 +137,6 @@ export function itemMenu(opts: {
     } else if (opts.downloadMedia) out.push({ label: "下載", icon: "download", onSelect: () => opts.downloadMedia!(single.media) });
   }
   if (opts.office) out.push({ label: "存成另一份", icon: "copy", onSelect: opts.office.copy });
-  if (opts.sketch) {
-    out.push({ label: "重新開始", icon: "reload", onSelect: opts.sketch.restart });
-    out.push({ label: "換成別的範本", icon: "sketch", onSelect: opts.sketch.swap });
-    out.push({ label: "存成圖片", icon: "image", onSelect: opts.sketch.image });
-    out.push({ label: "下載", icon: "download", onSelect: opts.sketch.download });
-  }
   if (single?.type === "card") out.push({ label: "打開", icon: "expand", shortcut: "⌘↵", onSelect: () => opts.open(single.cardId) });
   if (single?.type === "card" && opts.showInRefs && store.getSnapshot().cards[single.cardId]?.ref)
     out.push({ label: "在文獻庫顯示", icon: "ref", onSelect: () => opts.showInRefs!(single.cardId) });

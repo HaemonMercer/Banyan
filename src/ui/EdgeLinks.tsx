@@ -15,7 +15,6 @@ const KIND: Record<BoxItem["type"], { icon: IconName; label: string }> = {
   board: { icon: "board", label: "子白板" },
   doc: { icon: "doc", label: "文件" },
   image: { icon: "image", label: "圖片" },
-  sketch: { icon: "sketch", label: "互動畫布" },
   database: { icon: "database", label: "資料庫" },
   table: { icon: "table", label: "表格" },
 };
@@ -44,8 +43,6 @@ function nameOf(snap: Snapshot, l: A.EdgeLink): string | null {
       return snap.boards[it.boardId]?.title || null;
     case "doc":
       return snap.docs[it.docId]?.name || null;
-    case "sketch":
-      return it.name || null;
     case "image":
       return snap.media[it.media]?.name || null;
     default:
