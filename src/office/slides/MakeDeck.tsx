@@ -11,7 +11,7 @@ import { blankSlides, SlideFile, type Slide } from "./file";
 import { build, MAX_SLIDES, plan, type MakeEnv, type Mode } from "./make";
 import type { Part } from "./parts";
 import { SlideArt } from "./SlideArt";
-import { ThemeCards } from "./StyleMenus";
+import { MyThemes, myLook, ThemeCards } from "./StyleMenus";
 import type { Look } from "./theme";
 import "./make-deck.css";
 
@@ -28,8 +28,7 @@ export default function MakeDeck({ parts, skipped, name: firstName, onClose, onD
   const { store, toast } = useApp();
   const [mode, setMode] = useState<Mode>("card");
   const [name, setName] = useState(firstName);
-  const [themeId, setTheme] = useState("white");
-  const look = useMemo<Look | null>(() => (themeId === "white" ? null : { id: themeId }), [themeId]);
+  const [look, setLook] = useState<Look | null>(null);
   const [busy, setBusy] = useState(false);
   const [off, setOff] = useState<ReadonlySet<string>>(new Set());
   const [order, setOrder] = useState<string[] | null>(null);
@@ -239,7 +238,8 @@ export default function MakeDeck({ parts, skipped, name: firstName, onClose, onD
               </label>
             ))}
             <h5>主題</h5>
-            <ThemeCards id={themeId} onPick={setTheme} />
+            <ThemeCards id={look?.custom ? "" : (look?.id ?? "white")} onPick={(id) => setLook(id === "white" ? null : { id })} />
+            <MyThemes id={look?.custom ? look.id : ""} onPick={(t) => setLook(myLook(t))} />
             <p>沒有變成重點的段落會放進講稿。</p>
           </aside>
         </div>

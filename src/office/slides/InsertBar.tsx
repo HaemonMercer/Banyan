@@ -61,9 +61,11 @@ interface Props {
   /** 圖片要先讀進來；null 是從電腦選 */
   image(id: string | null): void;
   addSlide(): void;
+  /** 選版面再新增；at 是按鈕的位置 */
+  addWith(at: DOMRect): void;
 }
 
-export default function InsertBar({ tool, menu, close, press, choose, image, addSlide }: Props) {
+export default function InsertBar({ tool, menu, close, press, choose, image, addSlide, addWith }: Props) {
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!menu) return;
@@ -113,6 +115,11 @@ export default function InsertBar({ tool, menu, close, press, choose, image, add
       <Tip label="新增投影片">
         <button className="tool" aria-label="新增投影片" onClick={addSlide}>
           <Art d={ART.add} />
+        </button>
+      </Tip>
+      <Tip label="選版面新增">
+        <button className="ins-which" aria-label="選版面新增投影片" onClick={(e) => addWith(e.currentTarget.getBoundingClientRect())}>
+          <Icon name="chevD" size={12} />
         </button>
       </Tip>
     </div>

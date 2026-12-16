@@ -27,3 +27,4 @@
 .mk footer { display: flex; align-items: center; gap: 10px; height: 65px; box-sizing: border-box; padding: 0 24px; border-top: 1px solid var(--line); }
 .mk footer span { flex: 1; min-width: 0; font-size: 13px; color: var(--muted); }
 .mk footer .btn { height: 32px; min-width: 0; }
+.mk .st-mine { max-height: none; overflow: visible; }

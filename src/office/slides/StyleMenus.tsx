@@ -1,7 +1,11 @@
 // PowerPoint 的外觀選單（設計圖 96d）：主題、背景、外框、陰影、圓角、箭頭、表格。都從 Floating Bar 往上彈出。
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type { SlideTheme, SlideThemeData } from "../../store/model";
+import { deleteSlideTheme, freshName, renameSlideTheme, saveSlideTheme, slideThemeList } from "../../store/slideThemes";
+import { sameLook, THEME_NAME_MAX } from "../../store/themeData";
+import { useApp, useSnapshot } from "../../ui/app-state";
 import { Icon } from "../../ui/Icon";
-import { Popover } from "../../ui/Menu";
+import { MoreMenu, Popover } from "../../ui/Menu";
 import { Images } from "./InsertBar";
 import type { BgChange, BgNow, Dash, LineNow, StyleChange, StyleNow, Swatch } from "./paint";
 import { ACCENTS, THEMES, type Look } from "./theme";
@@ -16,7 +20,11 @@ export interface ThemeNow {
   look: Look | null;
   /** 檔案原本的樣子（hex） */
   original: { bg: string; text: string; accent: string };
+  /** 現在的樣子整理成一個主題，給「從現在的複製」 */
+  copy(name: string): SlideThemeData;
   set(l: Look | null): void;
+  /** 打開自訂主題的面板；沒有 id 是新的 */
+  edit(from: SlideThemeData, id?: string): void;
 }
 export interface BgTools {
   now: BgNow;
@@ -148,8 +156,8 @@ const Mini = ({ bg, text, accent }: { bg: string; text: string; accent: string }
     <em style={{ background: `#${accent}` }} />
   </span>
 );
-export const ThemeCards = ({ id, onPick }: { id: string; onPick(id: string): void }) => (
-  <div className="st-cards">
+export const ThemeCards = ({ id, wide, onPick }: { id: string; wide?: boolean; onPick(id: string): void }) => (
+  <div className={`st-cards${wide ? " six" : ""}`}>
     {THEMES.map((k) => (
       <button key={k.id} type="button" className={k.id === id ? "on" : ""} aria-pressed={k.id === id} onClick={() => onPick(k.id)}>
         <Mini bg={k.bg} text={k.text} accent={k.accents[0]} />
@@ -158,24 +166,110 @@ export const ThemeCards = ({ id, onPick }: { id: string; onPick(id: string): voi
     ))}
   </div>
 );
-export function ThemePanel({ t }: { t: ThemeNow }) {
-  const look = (c: Partial<Look>) => t.set({ id: t.look?.id ?? "", accent: t.look?.accent, font: t.look?.font, ...c });
+/** 「我的主題」；edit 有給才能新增、修改 */
+export function MyThemes({ id, onPick, edit }: { id: string; onPick(t: SlideTheme): void; edit?: { open(t: SlideTheme): void; add(): void } }) {
+  const { store, toast } = useApp();
+  const snap = useSnapshot(store);
+  const list = slideThemeList(snap);
+  const [naming, setNaming] = useState<string | null>(null);
+  const can = !!edit && !store.readOnly;
+  if (!list.length && !can) return null;
+  return (
+    <>
+      <h5>我的主題</h5>
+      <div className="st-cards st-mine">
+        {list.map((t, i) => (
+          <div key={t.id} className={`st-own${t.id === id ? " on" : ""}`}>
+            <button type="button" className={t.id === id ? "on" : ""} aria-pressed={t.id === id} aria-label={t.name} title={t.name} onClick={() => onPick(t)}>
+              <Mini bg={t.bg} text={t.text} accent={t.accents[0]} />
+            </button>
+            {naming === t.id ? (
+              <input
+                autoFocus
+                aria-label="主題的名稱"
+                defaultValue={t.name}
+                maxLength={THEME_NAME_MAX}
+                onFocus={(e) => e.target.select()}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.nativeEvent.isComposing) return;
+                  if (e.key === "Escape") e.currentTarget.value = t.name;
+                  if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+                }}
+                onBlur={(e) => (renameSlideTheme(store, t.id, e.target.value), setNaming(null))}
+              />
+            ) : (
+              <span>{t.name}</span>
+            )}
+            {can && (
+              <div className="st-tools">
+                <button className="icon-btn" aria-label={`修改「${t.name}」`} title="修改" onClick={() => edit.open(t)}><Icon name="pencil" size={14} /></button>
+                <MoreMenu
+                  align={i % 4 === 3 ? "right" : "left"}
+                  items={[
+                    { label: "再製", icon: "copy", onSelect: () => void saveSlideTheme(store, { ...t, name: freshName(snap, t.name) }) },
+                    { label: "改名", icon: "pencil", onSelect: () => setNaming(t.id) },
+                    { label: "刪除", icon: "trash", danger: true, sep: true, onSelect: () => dropTheme(store, toast, t) },
+                  ]}
+                />
+              </div>
+            )}
+          </div>
+        ))}
+        {can && (
+          <button type="button" className="st-new" onClick={edit.add}>
+            <span className="st-mini"><Icon name="plus" size={16} /></span>
+            從現在的複製
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+export function dropTheme(store: ReturnType<typeof useApp>["store"], toast: ReturnType<typeof useApp>["toast"], t: { id: string; name: string }) {
+  deleteSlideTheme(store, t.id);
+  toast(`已刪除主題「${t.name}」，用過的簡報不會變`, { label: "復原", run: () => void store.undo.undo() });
+}
+export const myLook = ({ id, createdAt: _, ...custom }: SlideTheme): Look => ({ id, custom });
+
+export function ThemePanel({ t, close }: { t: ThemeNow; close(): void }) {
+  const { store } = useApp();
+  const snap = useSnapshot(store);
+  const mine = t.look?.custom;
+  const look = (c: Partial<Look>) => t.set({ id: t.look?.id ?? "", accent: t.look?.accent, font: t.look?.font, ...(mine && { custom: mine }), ...c });
+  const latest = mine && snap.slideThemes[t.look!.id];
   return (
     <div className="st-theme">
-      <ThemeCards id={t.id} onPick={(id) => look({ id, accent: undefined })} />
+      <ThemeCards wide id={t.id} onPick={(id) => t.set({ id, font: t.look?.font })} />
+      <MyThemes
+        id={mine ? t.look!.id : ""}
+        onPick={(x) => t.set(myLook(x))}
+        edit={{
+          open: ({ id, createdAt: _, ...x }) => (close(), t.edit(x, id)),
+          add: () => (close(), t.edit(t.copy(freshName(snap)))),
+        }}
+      />
+      {latest && !sameLook(latest, mine) && (
+        <div className="st-old">
+          <span>「{latest.name}」改過了，這份簡報還是舊的樣子</span>
+          <button onClick={() => t.set(myLook(latest))}>更新</button>
+        </div>
+      )}
       <Row name="主色">
         <div className="st-dots">
-          {ACCENTS.map((c) => (
+          {(mine ? [...new Set(mine.accents)] : ACCENTS).map((c) => (
             <button key={c} aria-label={`主色 #${c}`} className={c === t.accent ? "on" : ""} style={{ background: `#${c}` }} onClick={() => look({ accent: c })} />
           ))}
         </div>
       </Row>
-      <Row name="字型">
-        <div className="st-pair">
-          <button className={t.font === "sans" ? "on" : ""} onClick={() => look({ font: "sans" })}>黑體</button>
-          <button className={t.font === "serif" ? "on" : ""} style={{ fontFamily: '"PMingLiU", "Songti TC", serif' }} onClick={() => look({ font: "serif" })}>明體</button>
-        </div>
-      </Row>
+      {!mine && (
+        <Row name="字型">
+          <div className="st-pair">
+            <button className={t.font === "sans" ? "on" : ""} onClick={() => look({ font: "sans" })}>黑體</button>
+            <button className={t.font === "serif" ? "on" : ""} style={{ fontFamily: '"PMingLiU", "Songti TC", serif' }} onClick={() => look({ font: "serif" })}>明體</button>
+          </div>
+        </Row>
+      )}
       <hr />
       <button className="st-act st-back" disabled={!t.look} onClick={() => t.set(null)}><Mini {...t.original} />換回原本的主題</button>
     </div>
@@ -205,7 +299,7 @@ export function BgPanel({ bg, palette, focus }: { bg: BgTools; palette: Swatch[]
       {media && <Images pick={(id) => (setMedia(false), bg.image(id))} />}
       {now.fade !== null && <Slider name="變淡" value={now.fade} max={100} unit="%" done={focus} onChange={(v, more) => bg.set({ fade: v }, more)} />}
       <hr />
-      <button className="st-act" disabled={!now.own} onClick={() => bg.set(null)}>跟著版面配置</button>
+      <button className="st-act" disabled={!now.own} onClick={() => bg.set(null)}>跟著版面</button>
       <button className="st-act" onClick={bg.all}>套用到全部</button>
     </div>
   );
@@ -309,7 +403,7 @@ export function ThemeBar({ theme }: { theme(): ThemeNow }) {
   return (
     <div className="fbar of-bar float">
       <div className="fbar-group">
-        <Panel label="主題">{() => <ThemePanel t={{ ...t, set: (l) => (t.set(l), again((n) => n + 1)) }} />}</Panel>
+        <Panel label="主題">{(close) => <ThemePanel close={close} t={{ ...t, set: (l) => (t.set(l), again((n) => n + 1)) }} />}</Panel>
       </div>
     </div>
   );

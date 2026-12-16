@@ -7,7 +7,7 @@ import { bgNow, bgToAll, restyle, setBg, setBgImage, styleNow } from "./paint";
 import { colorOf, ctxOf, type Ctx } from "./style";
 import { tableOf } from "./table";
 import { changeSlideRun } from "./text";
-import { THEMES, themeId } from "./theme";
+import { asTheme, contrast, THEMES, themeId } from "./theme";
 
 const open = async () => SlideFile.open(await blankSlides());
 const ctx = (f: SlideFile, s: Slide): Ctx => ctxOf(f.layoutOf(s)!.master, { colors: {}, fonts: { major: { latin: "", ea: "" }, minor: { latin: "", ea: "" } } });
@@ -33,6 +33,22 @@ describe("主題", () => {
     const back = await again(h, { slides: h.deck.slides, look: null });
     expect(back.deck.look).toBeUndefined();
     expect(back.layoutOf(back.deck.slides[0])!.master.theme).toEqual(was);
+  });
+  it("我的主題：顏色和字型整份寫進檔案，重開還在；換主色是對調", async () => {
+    const f = await open();
+    const { slides } = f.deck;
+    const was = f.layoutOf(slides[0])!.master;
+    const custom = { ...asTheme(was.theme.colors, was.map, was.theme.fonts, "論文「紫」"), bg: "F7F5FB", text2: "5B4F78", accents: ["7A5FB0", "337EA9", "7A5FB0", "CB912F", "448361", "C14C8A"], major: ["Arial", "思源黑體"] as [string, string] };
+    const g = await again(f, { slides, look: { id: "x1", custom } });
+    expect(g.deck.look).toEqual({ id: "x1", custom });
+    const { theme, map } = g.layoutOf(g.deck.slides[0])!.master;
+    expect(asTheme(theme.colors, map, theme.fonts, "論文「紫」")).toEqual(custom);
+    const h = await again(g, { slides: g.deck.slides, look: { id: "x1", custom, accent: "448361" } });
+    const c = h.layoutOf(h.deck.slides[0])!.master.theme.colors;
+    expect([1, 2, 3, 4, 5, 6].map((i) => c[`accent${i}`])).toEqual(["448361", "337EA9", "7A5FB0", "CB912F", "7A5FB0", "C14C8A"]);
+    const back = await again(h, { slides: h.deck.slides, look: null });
+    expect(back.layoutOf(back.deck.slides[0])!.master.theme).toEqual(was.theme);
+    expect([contrast("000000", "FFFFFF"), contrast("777777", "777777")]).toEqual([21, 1]);
   });
   it("沒換主題就不動；認得出現在是哪一個", async () => {
     const f = await open();

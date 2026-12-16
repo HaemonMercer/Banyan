@@ -5,6 +5,7 @@ import { PaperControls } from "../ui/FloatingBar";
 import { Popover, Tip } from "../ui/Menu";
 import { GAPS } from "./word/gaps";
 import { BgPanel, ColorRows, Panel, ShapeTools, ThemeBar, ThemePanel } from "./slides/StyleMenus";
+import { LayoutGrid } from "./slides/LayoutMenu";
 import { AnimPanel, TurnPanel } from "./slides/PlayMenus";
 import type { Swatch } from "./slides/paint";
 import { officeHandle, useActive, type TextChange, type TextState, type WordActive } from "./ui";
@@ -178,14 +179,10 @@ export default function OfficeBar({ itemId, fallback = null }: { itemId: string;
     return (
       <div className="fbar of-bar float">
         <div className="fbar-group">
-          {a.layouts.length > 0 && (
-            <Pick label="版面配置" button={<span>{a.layouts.find((l) => l.on)?.name ?? "版面配置"}</span>}>
-              {(close) => <List close={close} items={a.layouts!.map((l) => ({ key: l.id, label: l.name, on: l.on, run: () => a.layout(l.id) }))} />}
-            </Pick>
-          )}
+          {a.layouts.list.length > 0 && <Panel label="版面">{(close) => <LayoutGrid t={a.layouts!} onDone={close} />}</Panel>}
           {a.bg && <Panel label="背景">{() => <BgPanel bg={a.bg!} palette={a.palette} focus={a.focus} />}</Panel>}
           {a.turn && <Panel label="換頁">{() => <TurnPanel t={a.turn!} focus={a.focus} />}</Panel>}
-          {a.theme && <Panel label="主題">{() => <ThemePanel t={a.theme!} />}</Panel>}
+          {a.theme && <Panel label="主題">{(close) => <ThemePanel t={a.theme!} close={close} />}</Panel>}
         </div>
       </div>
     );

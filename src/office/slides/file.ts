@@ -116,6 +116,8 @@ export class SlideFile {
   /** 畫面用哪一個主題；之後的 layouts、layoutOf 都是換過的 */
   show(look: Deck["look"]) {
     this.look = look;
+    // 調顏色時每動一下就是一個新的
+    if (this.views.size > 24) this.views.clear();
   }
   /** 檔案原本的主題顏色，給「換回原本的主題」的縮圖 */
   original(m: Master): Record<string, string> {

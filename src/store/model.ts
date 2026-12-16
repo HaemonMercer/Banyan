@@ -324,6 +324,24 @@ export interface Template {
   page: PageSetup;
 }
 
+/** 簡報的主題：顏色是 6 位的 hex（沒有 #），字型是 [英文, 中文] */
+export interface SlideThemeData {
+  name: string;
+  bg: string;
+  text: string;
+  bg2: string;
+  text2: string;
+  /** 六個，第一個是主色 */
+  accents: string[];
+  major: [string, string];
+  minor: [string, string];
+}
+/** 「我的主題」（Design/office-spec.md 第 7 節「C. 自訂主題」） */
+export interface SlideTheme extends SlideThemeData {
+  id: string;
+  createdAt: number;
+}
+
 export type Arrow = "none" | "end" | "start" | "both";
 /** 走法：直線、曲線、折線 */
 export type EdgeStyle = "straight" | "curve" | "elbow";

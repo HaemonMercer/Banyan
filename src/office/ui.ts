@@ -6,6 +6,7 @@ import type { ColsChange, ColsNow } from "./word/cols";
 import type { PaperNow } from "./word/paper";
 import type { StyleChange, StyleNow, Swatch } from "./slides/paint";
 import type { BgTools, ThemeNow } from "./slides/StyleMenus";
+import type { LayoutTools } from "./slides/LayoutMenu";
 import type { AnimTools, TurnTools } from "./slides/PlayMenus";
 
 export interface TextState {
@@ -58,8 +59,7 @@ export interface SlidesActive {
   /** 用完滑桿，快捷鍵還給投影片 */
   focus(): void;
   /** 只選了投影片 */
-  layouts: { id: string; name: string; on: boolean }[] | null;
-  layout(id: string): void;
+  layouts: LayoutTools | null;
 }
 export type Active = WordActive | SlidesActive;
 

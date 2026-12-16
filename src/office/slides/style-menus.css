@@ -59,3 +59,28 @@
 .st-shadows .s1 { box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28); }
 .st-shadows .s2 { box-shadow: 0 3px 7px rgba(0, 0, 0, 0.38); }
 .st-shadows .s3 { box-shadow: 0 6px 13px rgba(0, 0, 0, 0.5); }
+
+/* 主題選單：內建的六個一排，下面是「我的主題」（設計圖 97d、97d2） */
+.st-panel:has(.st-cards.six) { max-width: none; }
+.st-theme h5 { margin: 14px 2px 8px; }
+.st-cards.six { grid-template-columns: repeat(6, 74px); gap: 8px; }
+.six .st-mini { height: 42px; padding: 5px 7px; }
+.six .st-mini b { font-size: 10px; line-height: 12px; }
+.six .st-mini i { width: 36px; margin-top: 4px; }
+.six .st-mini i + i { width: 24px; }
+.six .st-mini em { right: 6px; bottom: 6px; width: 13px; height: 13px; }
+.st-theme .st-mine { grid-template-columns: repeat(4, 114px); gap: 8px; }
+.st-mine { max-height: 190px; overflow: hidden auto; margin: -3px; padding: 3px; }
+/* ⋯ 的選單不要被裁掉 */
+.st-mine:has(.more.open) { overflow: visible; max-height: none; }
+.st-own { position: relative; font-size: 12px; color: var(--text-2); text-align: center; }
+.st-own.on { color: var(--accent); }
+.st-own > button { display: block; width: 100%; }
+.st-own > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-own > input { width: 100%; box-sizing: border-box; padding: 1px 4px; border: 1px solid var(--accent); border-radius: 4px; outline: none; background: var(--panel); font: inherit; text-align: center; color: var(--text); }
+.st-tools { position: absolute; top: 3px; right: 3px; display: flex; opacity: 0; }
+.st-own:hover .st-tools, .st-tools:focus-within, .st-tools:has(.open) { opacity: 1; }
+.st-tools .icon-btn { width: 22px; height: 22px; padding: 0; border-radius: 5px; background: var(--panel); box-shadow: 0 0 0 1px var(--line); }
+.st-new .st-mini { display: flex; align-items: center; justify-content: center; border-style: dashed; color: var(--text-2); }
+.st-old { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: #fbf3db; color: #7a5d1c; }
+.st-old button { flex: none; font-weight: 600; color: var(--accent); }
