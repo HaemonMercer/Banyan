@@ -3,7 +3,9 @@ import { Fragment, type Mark, type Node as PMNode } from "@tiptap/pm/model";
 import { TableMap } from "@tiptap/pm/tables";
 import { child, el, els, esc, isEl, parseBit, setChild, withAttrs, withKids, xmlText, type El } from "../xml";
 import type { Origin } from "./read";
+import { BIB_CODE, citeXml, fieldEnd, fieldStart } from "./cite";
 import { NEW_LINK, pageOfSection, rprOf, type PageSetup } from "./schema";
+import type { Styles } from "./styles";
 
 const TCPR = "w:cnfStyle w:tcW w:gridSpan w:hMerge w:vMerge w:tcBorders w:shd w:noWrap w:tcMar w:textDirection w:tcFitText w:vAlign w:hideMark".split(" ");
 
@@ -95,6 +97,7 @@ export class Writer {
     first: PMNode,
     /** 自己加的連結：網址 → 關聯 id */
     private links = new Map<string, string>(),
+    private styles: Styles | null = null,
   ) {
     const edges = commentEdges(first, brokenFields(first));
     if (edges.size)
@@ -119,15 +122,34 @@ export class Writer {
 
   private blocks(f: Fragment): string {
     const out: string[] = [];
-    f.forEach((n) => out.push(this.block(n)));
+    for (let i = 0; i < f.childCount; i++) {
+      const n = f.child(i);
+      if (n.attrs.bib === null || n.attrs.bib === undefined) {
+        out.push(this.block(n));
+        continue;
+      }
+      // 參考文獻：整份都沒改才寫原文，因為功能變數的頭尾在第一段和最後一段
+      const list: PMNode[] = [];
+      while (i < f.childCount && f.child(i).attrs.bib != null) list.push(f.child(i++));
+      i--;
+      const src = (k: PMNode) => k.attrs.src as number | null;
+      const at = src(n);
+      const same = at !== null && list.every((k, j) => src(k) === at + j && this.same(k)) && this.origins[at - 1]?.node.attrs.bib == null && this.origins[at + list.length]?.node.attrs.bib == null;
+      out.push(...list.map((k, j) => (same ? this.origins[src(k)!].raw : this.paragraph(k, j ? "" : fieldStart((k.attrs.bib as string) || BIB_CODE, null), j === list.length - 1 ? fieldEnd(null) : ""))));
+    }
     return out.join("");
   }
 
   private block(n: PMNode): string {
     if (n.type.name === "frame" || n.type.name === "opaque") return n.attrs.xml as string;
-    const was = this.origins[n.attrs.src as number];
-    if (was && was.node.eq(n) && !this.hasBad(n) && edgeKey(n, this.edges) === (this.was.get(n.attrs.src as number) ?? "") && !(this.page && hasSect(n))) return was.raw;
+    if (this.same(n)) return this.origins[n.attrs.src as number].raw;
     return n.type.name === "table" ? this.table(n) : this.paragraph(n);
+  }
+
+  /** 和原檔一樣，可以寫原文 */
+  private same(n: PMNode): boolean {
+    const was = this.origins[n.attrs.src as number];
+    return !!was && was.node.eq(n) && !this.hasBad(n) && edgeKey(n, this.edges) === (this.was.get(n.attrs.src as number) ?? "") && !(this.page && hasSect(n));
   }
 
   private hasBad(n: PMNode): boolean {
@@ -137,7 +159,7 @@ export class Writer {
     return hit;
   }
 
-  private paragraph(n: PMNode): string {
+  private paragraph(n: PMNode, before = "", after = ""): string {
     const out: string[] = [];
     let wrap: Mark[] = [];
     let run: { rpr: string | null; text: string } | null = null;
@@ -172,6 +194,12 @@ export class Writer {
         return;
       }
       const rpr = rprOf(k.marks);
+      if (k.type.name === "cite") {
+        flush();
+        out.push(citeXml(this.styles, k, rpr, cut));
+        ends(i);
+        return;
+      }
       if (!run || run.rpr !== rpr) {
         flush();
         run = { rpr, text: "" };
@@ -190,7 +218,7 @@ export class Writer {
     });
     flush();
     close(0);
-    return this.ids(`<w:p>${this.sect((n.attrs.ppr as string | null) ?? "")}${n.attrs.pre}${out.join("")}${n.attrs.post}</w:p>`);
+    return this.ids(`<w:p>${this.sect((n.attrs.ppr as string | null) ?? "")}${n.attrs.pre}${before}${out.join("")}${after}${n.attrs.post}</w:p>`);
   }
 
   /** 自己加的修訂還沒有編號：給檔案裡沒用過的 */

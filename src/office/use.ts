@@ -61,7 +61,8 @@ export function useOffice<T extends { close(): void }>(media: Media, open: (b: B
       if (!alive) return;
       if (draft?.blob) {
         if (draft.mime === content) {
-          blob = draft.blob;
+          // 先讀進記憶體：WebKit 刪掉草稿後，從資料庫拿出來的就讀不到了
+          blob = new Blob([await draft.blob.arrayBuffer()], { type: draft.blob.type });
           at = await sha256(blob);
           // 存了之後內容會變、這裡會再跑一次：還沒打開就不能先記成已經顯示
           await hub.saveContent(id, blob);

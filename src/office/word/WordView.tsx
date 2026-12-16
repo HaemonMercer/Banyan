@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { closeHistory, redo, undo } from "@tiptap/pm/history";
-import { EditorState, TextSelection, type Command, type Transaction } from "@tiptap/pm/state";
+import { EditorState, NodeSelection, TextSelection, type Command, type Transaction } from "@tiptap/pm/state";
 import { EditorView } from "@tiptap/pm/view";
 import { keepBlocks } from "../../editor/keepBlocks";
 import { openUrl } from "../../editor/openUrl";
@@ -17,6 +17,9 @@ import { useSyncApi } from "../../sync/ctx";
 import { offer, openSide, setActive, useSide, type Things } from "../ui";
 import { asPicture, mediaPicture, pickImage, type Doc } from "../use";
 import { pictureParagraph, toWord } from "./cards";
+import { bibAt, citeOf, citesIn, editCite, findCite, freeBib, inBib, insertBib, insertCite, refreshItem, type Item } from "./cite";
+import { BibTools, CitePicker, CitePopover, type Spot } from "./CiteMenus";
+import { loadCiter } from "../../refs/cite/engine";
 import { changePlugin, changesOf, track } from "./changes";
 import { talkKey, talkPlugin, type Range } from "./comments";
 import { boxOf, isCode, quoteId, tick, turn } from "./blocks";
@@ -31,6 +34,9 @@ import { fitGaps, gapPlugin, mapFlows, Mirror, movePlugin, pageIn, placeGaps, pl
 import { bodyH, bodyW, PAGE_GAP, pageOfSection, type PageSetup } from "./schema";
 import { withoutSect, type RunChange } from "./styles";
 import { hasSect } from "./write";
+
+/** 從引用打開、正在改的文獻：關掉之後把新的資料放進檔案。全螢幕時這個畫面會先關掉，所以放外面 */
+let watching: { itemId: string; cardId: string; key: string } | null = null;
 
 /** 兩列之間的距離 */
 const ROW_GAP = 72;
@@ -69,7 +75,7 @@ interface Props {
 }
 
 export default function WordView({ itemId, doc, file, editing, at, onExit, onEdit, onSize, free, full }: Props) {
-  const { store, canvas, toast, selection } = useApp();
+  const { store, canvas, toast, selection, confirm, openCard, setOpenCard, openFocus } = useApp();
   const snap = useSnapshot(store);
   const snapRef = useRef(snap);
   snapRef.current = snap;
@@ -81,6 +87,16 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
   const cursorRef = useRef(cursor);
   cursorRef.current = cursor;
   const [slash, setSlash] = useState<{ x: number; y: number; top: number; q: string; from: number } | null>(null);
+  /** 打了「[@」：從哪裡開始、打了什麼 */
+  const [pick, setPick] = useState<(Spot & { from: number; q: string }) | null>(null);
+  const pickRef = useRef(pick);
+  pickRef.current = pick;
+  /** 按 Esc 關掉的「[@」，同一個不再跳出來 */
+  const shutPick = useRef(-1);
+  /** 點開的引用（citationID） */
+  const [cited, setCited] = useState<(Spot & { id: string }) | null>(null);
+  /** 選到參考文獻：工具放哪裡 */
+  const [bib, setBib] = useState<Box[] | null>(null);
   const isFull = !!full;
   /** 白板上選了整份，沒有在打字 */
   const picked = !isFull && !editing && free && selection.size === 1 && selection.has(itemId);
@@ -179,6 +195,8 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
         const p = { ...(style !== undefined && { style }), ...(line !== undefined && { line }), ...(align !== undefined && { align: align === "justify" ? "both" : align }) };
         run(Object.keys(p).length ? p : null, Object.keys(r).length ? r : null, list);
       },
+      cite: doc.attrs.cite as string,
+      setCite: (id) => void loadCiter().then(() => !v.isDestroyed && doIt(v.state.tr.setDocAttribute("cite", id)), () => toast("引用格式載入失敗，請再試一次", undefined, { icon: "error" })),
       insert: (what) => {
         if (what === "table") insertTable(file)(v.state, v.dispatch);
         else if (what === "break") pageBreak(file)(v.state, v.dispatch, v);
@@ -186,7 +204,7 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
         if (what !== "image") v.focus();
       },
     });
-  }, [file, itemId, addImage, doIt]);
+  }, [file, itemId, addImage, doIt, toast]);
 
   useLayoutEffect(() => {
     const root = host.current!;
@@ -216,6 +234,23 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
           const z = box.width / root.offsetWidth || 1;
           setSlash({ x: (r.left - box.left) / z, y: (r.bottom - box.top) / z, top: (r.top - box.top) / z, q: m[1], from: $from.start() });
         } else setSlash(null);
+        // 打「[@」：搜尋文獻
+        if (tr.docChanged) shutPick.current = shutPick.current < 0 ? -1 : tr.mapping.map(shutPick.current, -1);
+        const spot = (pos: number, side = 1): Spot => {
+          const r = v.coordsAtPos(pos, side);
+          const box = root.getBoundingClientRect();
+          const z = box.width / root.offsetWidth || 1;
+          return { x: (r.left - box.left) / z, y: (r.bottom - box.top) / z, top: (r.top - box.top) / z };
+        };
+        const ask = empty && live.current.editing && $from.parent.isTextblock && !isCode(file.look.styles, $from.parent) && (raw.docChanged || pickRef.current) && /[[［][@＠]([^\]］\ufffc]{0,200})$/.exec($from.parent.textBetween(0, $from.parentOffset, undefined, "\ufffc"));
+        const from = ask ? $from.pos - ask[0].length : -1;
+        if (ask && from !== shutPick.current) setPick({ ...spot(from), from, q: ask[1] });
+        else {
+          if (!ask) shutPick.current = -1;
+          setPick(null);
+        }
+        const b = live.current.editing && inBib(v.state) ? bibAt(v.state.doc) : null;
+        setBib(b ? bibBoxes(v, root, b) : null);
       },
       // 全螢幕：離開打字就換成紙張設定
       handleDOMEvents: { focus: () => void setTimeout(report), blur: () => void setTimeout(report) },
@@ -528,6 +563,9 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
     v.setProps({});
     if (!editing) {
       setSlash(null);
+      setPick(null);
+      setCited(null);
+      setBib(null);
       setCursor("");
       setActive(null, itemId);
       if (changed.current) {
@@ -598,6 +636,13 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
       { once: true, capture: true },
     );
   };
+  /** 引用的小選單放哪裡：開頭的下面，折成兩行就放第二行下面 */
+  const chipSpot = (chip: HTMLElement): Spot => {
+    const box = host.current!.getBoundingClientRect();
+    const z = box.width / host.current!.offsetWidth || 1;
+    const rects = [...chip.getClientRects()];
+    return { x: (rects[0].left - box.left) / z, y: (Math.max(...rects.map((r) => r.bottom)) - box.top) / z, top: (rects[0].top - box.top) / z };
+  };
   /** 編輯中點多欄的列：游標放到那一欄最近的字 */
   const pressBlank = (e: React.MouseEvent) => {
     const v = view.current;
@@ -610,6 +655,25 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
       const $p = v.state.doc.resolve(v.posAtDOM(box, 0));
       const at = boxOf($p.parent);
       if (at) v.dispatch(closeHistory(tick(v.state.tr, file, $p.before(), !at.done)));
+      return v.focus();
+    }
+    // 點引用：選起來、打開小選單
+    const chip = t.closest<HTMLElement>(".wd-cite");
+    if (chip && !chip.closest(".wd-del")) {
+      e.preventDefault();
+      const at = v.posAtDOM(chip, 0) - (v.state.doc.resolve(v.posAtDOM(chip, 0)).nodeAfter?.type.name === "cite" ? 0 : 1);
+      const n = v.state.doc.nodeAt(at);
+      if (n?.type.name !== "cite") return;
+      v.dispatch(v.state.tr.setSelection(NodeSelection.create(v.state.doc, at)));
+      v.focus();
+      return setCited({ id: citeOf(n).citationID, ...chipSpot(chip) });
+    }
+    // 點參考文獻：選整份
+    if (t.closest(".wd-bib")) {
+      const b = bibAt(v.state.doc);
+      if (!b) return;
+      e.preventDefault();
+      v.dispatch(v.state.tr.setSelection(TextSelection.create(v.state.doc, b.from + 1, b.to - 1)));
       return v.focus();
     }
     const pos = nearText(host.current!.parentElement!, v, e.clientX, e.clientY);
@@ -708,6 +772,102 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
     onEdit();
   };
 
+  // ---------- 文獻引用 ----------
+  const docCite = (alive(view.current) ? (view.current!.state.doc.attrs.cite as string) : "") || "";
+  /** 檔案用的是別的格式：要改之前先問，換成我們的 */
+  const restyle = async () => {
+    const v = view.current;
+    if (!v || !(v.state.doc.attrs.cite as string).startsWith("x:")) return true;
+    if (!(await confirm({ title: "這份檔案用的是別的引用格式", body: "換成 APA 第 7 版之後，全部的引用和參考文獻會重新排。", confirmLabel: "重排" }))) return false;
+    await loadCiter();
+    if (v.isDestroyed) return false;
+    doIt(v.state.tr.setDocAttribute("cite", "apa"));
+    return true;
+  };
+  const putCite = async (items: Item[]) => {
+    const p = pickRef.current;
+    const v = view.current;
+    if (!p || !v) return;
+    const to = p.from + 2 + p.q.length;
+    const doc = v.state.doc;
+    setPick(null);
+    shutPick.current = p.from;
+    try {
+      if (!(await restyle())) return v.focus();
+      await loadCiter();
+    } catch {
+      return toast("引用格式載入失敗，請再試一次", undefined, { icon: "error" });
+    }
+    // 等的時候又改了字：位置不對就不插
+    if (v.isDestroyed || (v.state.doc !== doc && !/^[[［][@＠]/.test(v.state.doc.textBetween(p.from, Math.min(to, v.state.doc.content.size))))) return;
+    shutPick.current = -1;
+    doIt(insertCite(v.state, p.from, to, items));
+    v.focus();
+  };
+  const openRef = (cardId: string, key: string) => {
+    watching = { itemId, cardId, key };
+    setCited(null);
+    if (isFull) openFocus(cardId);
+    else setOpenCard(cardId);
+  };
+  // 從這裡打開的文獻關掉了：改過的資料直接放進檔案
+  useEffect(() => {
+    const w = watching;
+    if (!w || w.itemId !== itemId || !free || (!isFull && openCard === w.cardId)) return;
+    void loadCiter().then(() => {
+      const v = view.current;
+      if (!v || watching !== w) return;
+      watching = null;
+      const c = snapRef.current.cards[w.cardId]?.ref;
+      const tr = c && refreshItem(v.state, w.key, c);
+      if (tr) doIt(tr);
+    }, () => {});
+  }, [openCard, isFull, itemId, free, doIt]);
+  const closeCited = useCallback(() => setCited(null), []);
+  const allItems = () => citesIn(view.current!.state.doc).flatMap((c) => citeOf(c.node).citationItems);
+  const now = cited && alive(view.current) ? findCite(view.current!.state.doc, cited.id) : null;
+  const menus = editing && alive(view.current) && (
+    <>
+      {pick && (
+        <CitePicker
+          key={pick.from}
+          at={pick}
+          q={pick.q}
+          cited={allItems()}
+          onInsert={(l) => void putCite(l)}
+          onClear={() => {
+            const v = view.current!;
+            v.dispatch(v.state.tr.delete(pick.from + 2, pick.from + 2 + pick.q.length));
+          }}
+          onClose={() => ((shutPick.current = pick.from), setPick(null))}
+        />
+      )}
+      {cited && now && (
+        <CitePopover
+          key={cited.id}
+          at={cited}
+          items={citeOf(now.node).citationItems}
+          cited={allItems()}
+          foreign={docCite.startsWith("x:")}
+          onChange={(l) => {
+            const v = view.current!;
+            const tr = editCite(v.state, cited.id, l);
+            if (tr) v.dispatch(tr);
+            const at = findCite(v.state.doc, cited.id);
+            const chip = at && v.nodeDOM(at.pos);
+            if (chip instanceof HTMLElement) setCited({ id: cited.id, ...chipSpot(chip) });
+            else v.focus();
+          }}
+          onOpen={openRef}
+          onRestyle={() => void restyle()}
+          onClose={closeCited}
+        />
+      )}
+      {bib?.map((b, i) => <div key={i} className="wd-bib-box" style={{ left: b.x - 8, top: b.y - 4, width: b.w + 16, height: b.h + 8 }} />)}
+      {bib?.[0] && <BibTools at={{ x: bib[0].x + bib[0].w + 8, y: bib[0].y - 4 }} onFree={() => (doIt(freeBib(view.current!.state)), view.current!.focus())} />}
+    </>
+  );
+
   const { over, tip } = useLinkTip();
   /** ⌘＋點連結：用瀏覽器打開 */
   const pressLink = (e: React.MouseEvent) => {
@@ -764,6 +924,7 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
           </button>
         ))}
       {tip}
+      {menus}
       {slash && editing && <Slash key={slash.from} at={slash} view={view.current!} file={file} addImage={addImage} onClose={() => setSlash(null)} />}
       {editing && alive(view.current) && <Grip root={host.current!.parentElement!} view={view.current!} file={file} onNote={addNoteAt} onOut={isFull ? undefined : (blocks, x, y) => void canvas.current?.dropBlock(blocks, x, y)} />}
       {!isFull && talk && side.slot && createPortal(talk, side.slot)}
@@ -779,6 +940,28 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
       {talk}
     </>
   );
+}
+type Box = { x: number; y: number; w: number; h: number };
+/** 參考文獻的外框：同一頁、同一欄的合成一塊 */
+function bibBoxes(v: EditorView, root: HTMLElement, at: { from: number; to: number }): Box[] {
+  const box = root.getBoundingClientRect();
+  const z = box.width / root.offsetWidth || 1;
+  const out: Box[] = [];
+  v.state.doc.nodesBetween(at.from, at.to, (n, pos) => {
+    if (n.type.name !== "paragraph") return;
+    const d = v.nodeDOM(pos);
+    if (!(d instanceof HTMLElement)) return false;
+    // 首行凸出去的部分也框進去
+    const hang = Math.max(0, -parseFloat(getComputedStyle(d).textIndent) || 0);
+    for (const r of d.getClientRects()) {
+      const b = { x: (r.left - box.left) / z - hang, y: (r.top - box.top) / z, w: r.width / z + hang, h: r.height / z };
+      const last = out[out.length - 1];
+      if (last && Math.abs(last.x - b.x) < 1 && b.y >= last.y && b.y - last.y - last.h < 60) last.h = b.y + b.h - last.y;
+      else out.push(b);
+    }
+    return false;
+  });
+  return out;
 }
 const alive = (v: EditorView | null) => !!v && !v.isDestroyed;
 
@@ -803,6 +986,8 @@ function Slash({ at, view, file, addImage, onClose }: { at: { x: number; y: numb
     { label: "編號清單", keys: "number list ol", icon: "listOl", md: "1.", run: run(turn(file, "number")) },
     { label: "待辦清單", keys: "todo task check", icon: "checkbox", md: "[]", run: run(turn(file, "todo")) },
     ...(quoteId(styles) ? [{ label: "引用", keys: "quote", icon: "quote" as const, md: ">", run: run(turn(file, "quote")) }] : []),
+    { label: "文獻引用", keys: "cite citation reference [@", icon: "ref", md: "[@", run: () => view.dispatch(view.state.tr.insertText("[@").scrollIntoView()) },
+    { label: "參考文獻", keys: "bibliography references", icon: "list", run: run(insertBib(file)) },
     { label: "程式碼", keys: "code", icon: "code", md: "```", run: run(turn(file, "code")) },
     { label: "分隔線", keys: "hr divider line", icon: "minus", md: "---", run: run(makeRule(file)) },
     { label: "表格", keys: "table", icon: "tableGrid" as const, run: run(insertTable(file)) },

@@ -5,7 +5,8 @@ import { attr, child, el, els, parseBit, setChild, textOf, withKids, writeXml, x
 import { BadFile, Zip } from "../zip";
 import { pageOf, Reader } from "./read";
 import { Comments, notesOf, rangesOf } from "./comments";
-import { NEW_LINK, pageOfSection, wordSchema, type Look, type PageSetup } from "./schema";
+import { prefsOf, withPrefs } from "./cite";
+import { leafText, NEW_LINK, pageOfSection, wordSchema, type Look, type PageSetup } from "./schema";
 import { Numbering, Styles } from "./styles";
 import { paperSect, Writer } from "./write";
 
@@ -28,10 +29,12 @@ export class WordFile {
     locked: boolean,
     /** 檔案限制「只能追蹤修訂」：不能關掉追蹤，也不能接受、拒絕 */
     readonly forced: boolean,
+    /** 檔案的自訂屬性：引用格式寫在裡面 */
+    private custom: { name: string; xml: Xml | null },
   ) {
     this.schema = reader.schema;
     const doc = reader.document(child(xml.root, "w:body")!);
-    this.doc = doc.type.create({ notes: JSON.stringify(comments.list), track: forced || onOff(settings.xml, "w:trackRevisions"), tail: this.tail }, doc.content);
+    this.doc = doc.type.create({ notes: JSON.stringify(comments.list), track: forced || onOff(settings.xml, "w:trackRevisions"), tail: this.tail, cite: prefsOf(custom.xml, doc) }, doc.content);
     this.locked = locked;
   }
 
@@ -52,6 +55,7 @@ export class WordFile {
     const styles = new Styles(await pkg.xml(part("styles")), theme);
     const numbering = new Numbering(await pkg.xml(part("numbering")), styles);
     const settings = await pkg.xml(part("settings"));
+    const props = (await pkg.rels("")).find((r) => r.type === "custom-properties")?.target;
     const guard = child(settings?.root, "w:documentProtection");
     const sect = els(body, "w:sectPr")[0];
     const dg = child(sect, "w:docGrid");
@@ -65,7 +69,7 @@ export class WordFile {
     const schema = wordSchema(look);
     const guarded = ["1", "true", "on"].includes(attr(guard, "w:enforcement") ?? "") && attr(guard, "w:edit") !== "none";
     const forced = guarded && attr(guard, "w:edit") === "trackedChanges";
-    const f = new WordFile(pkg, look, numbering, xml, new Reader(schema, styles, pkg, pkg.main), await Comments.read(pkg), { name: part("settings") ?? pkg.main.replace(/[^/]*$/, "settings.xml"), xml: settings }, guarded && !forced, forced);
+    const f = new WordFile(pkg, look, numbering, xml, new Reader(schema, styles, pkg, pkg.main), await Comments.read(pkg), { name: part("settings") ?? pkg.main.replace(/[^/]*$/, "settings.xml"), xml: settings }, guarded && !forced, forced, { name: props ?? "docProps/custom.xml", xml: await pkg.xml(props) });
     for (const r of rels) {
       if (r.type !== "header" && r.type !== "footer") continue;
       const x = await pkg.xml(r.target).catch(() => null);
@@ -116,7 +120,7 @@ export class WordFile {
     doc.descendants((n) => n.marks.forEach((m) => m.type.name === "link" && m.attrs.open === NEW_LINK && hrefs.add(m.attrs.href as string)));
     const links = new Map<string, string>();
     for (const h of hrefs) links.set(h, await this.pkg.addRel(this.pkg.main, "hyperlink", h, true));
-    const raw: El = { name: "w:x", attrs: {}, kids: [], raw: new Writer(this.reader.origins, this.doc, links).body(doc) };
+    const raw: El = { name: "w:x", attrs: {}, kids: [], raw: new Writer(this.reader.origins, this.doc, links, this.look.styles).body(doc) };
     const last = pageOfSection(doc.lastChild);
     const next = setChild(root, "w:body", withKids(body, tail ? [raw, paperSect(tail, last)] : last.own ? [raw, paperSect(el("w:sectPr"), last)] : [raw]));
     const extra = new Map<string, string>([[this.pkg.main, writeXml({ head, root: next })]]);
@@ -133,6 +137,14 @@ export class WordFile {
       extra.set(name, writeXml({ head: xml?.head ?? "", root: setChild(root, "w:trackRevisions", doc.attrs.track ? el("w:trackRevisions") : null, SETTINGS) }));
       await this.pkg.addRel(this.pkg.main, "settings", name);
       await this.pkg.addType(name, "application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml");
+    }
+    // 引用格式；改過一次之後每次都寫
+    if (doc.attrs.cite !== this.doc.attrs.cite || this.styled) {
+      this.styled = true;
+      const { name, xml } = this.custom;
+      extra.set(name, writeXml(withPrefs(xml, doc.attrs.cite as string)));
+      await this.pkg.addRel("", "custom-properties", name);
+      await this.pkg.addType(name, "application/vnd.openxmlformats-officedocument.custom-properties+xml");
     }
     if (this.numbering.dirty) {
       const had = (await this.pkg.rels(this.pkg.main)).find((r) => r.type === "numbering")?.target ?? "word/numbering.xml";
@@ -151,6 +163,7 @@ export class WordFile {
   }
 
   private flipped = false;
+  private styled = false;
 
   close() {
     this.pkg.close();
@@ -224,9 +237,11 @@ export function plain(n: PMNode): string {
   let out = "";
   let first = true;
   n.nodesBetween(0, n.content.size, (k) => {
+    // 參考文獻是自動產生的，不算在整份的字裡
+    if (k.type.name === "paragraph" && k.attrs.bib !== null) return false;
     if (k.isTextblock) first ? (first = false) : (out += "\n");
     if (k.marks.some((m) => m.type.name === "del")) return false;
-    out += k.isText ? k.text : k.type.name === "raw" ? (k.attrs.text as string) : k.type.name === "tab" ? "\t" : "";
+    out += k.isText ? k.text : leafText(k);
     return true;
   });
   return out;

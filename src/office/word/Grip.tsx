@@ -203,7 +203,8 @@ export function Grip({ root, view, file, onOut, onNote }: { root: HTMLElement; v
       const t = e.target as Element;
       if (t.closest?.(".wd-grip")) return;
       if (!root.contains(t)) return setHover(null);
-      const b = blocksOn(root, view, e.clientX, e.clientY)?.list.find(({ r }) => e.clientY >= r.top - 2 && e.clientY <= r.bottom + 2) ?? null;
+      // 參考文獻是自動產生的，不能一篇一篇搬
+      const b = blocksOn(root, view, e.clientX, e.clientY)?.list.find(({ node, r }) => (node.attrs.bib ?? null) === null && e.clientY >= r.top - 2 && e.clientY <= r.bottom + 2) ?? null;
       setHover((h) => (h && b && h.node === b.node && h.pos === b.pos && h.r.top === b.r.top && h.r.left === b.r.left ? h : b));
     };
     const hide = () => !busy.current && setHover(null);

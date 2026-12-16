@@ -1,5 +1,6 @@
 // 編輯 Word、PowerPoint 時的 Floating Bar：只放樣式（Design/office-spec.md「Floating Bar：只放樣式」，設計圖 93b、93c）。
 import type { ReactNode } from "react";
+import { STYLES } from "../refs/cite/engine";
 import { Icon, type IconName } from "../ui/Icon";
 import { PaperControls } from "../ui/FloatingBar";
 import { Popover, Tip } from "../ui/Menu";
@@ -185,13 +186,23 @@ function FrameBar({ f, t, set, palette }: { f: FrameTools; t: TextState | null; 
   );
 }
 
+/** 引用格式（設計圖 99c） */
+function CiteStyleMenu({ a }: { a: WordActive }) {
+  const now = a.cite || "apa";
+  return (
+    <Pick label="引用格式" button={<span className="of-cols">{STYLES.find((s) => s.id === now)?.name ?? "檔案的格式"}</span>}>
+      {(close) => <List close={close} items={STYLES.map((s) => ({ key: s.id, label: <span className="of-cite"><span>{s.name}</span><small>{s.sample}</small></span>, on: s.id === now, run: () => a.setCite(s.id) }))} />}
+    </Pick>
+  );
+}
+
 export default function OfficeBar({ itemId, fallback = null }: { itemId: string; fallback?: ReactNode }) {
   const a = useActive();
   if (!a || a.itemId !== itemId) {
     const theme = fallback ? officeHandle(itemId)?.theme : undefined;
     return theme ? <ThemeBar key={itemId} theme={theme} /> : fallback;
   }
-  if (a.kind === "word" && !a.typing) return <div className="fbar float"><PaperControls {...a.paper} set={a.setPaper} /><div className="fbar-group"><ColsMenu a={a} named /></div></div>;
+  if (a.kind === "word" && !a.typing) return <div className="fbar float"><PaperControls {...a.paper} set={a.setPaper} /><div className="fbar-group"><ColsMenu a={a} named /></div><div className="fbar-group"><CiteStyleMenu a={a} /></div></div>;
   if (a.kind === "word")
     return (
       <div className="fbar of-bar long float">

@@ -23,7 +23,7 @@ export const isMono = (f: WordFile, rpr: string | null) => {
 /** 這個範圍裡有看不懂的東西、或修訂刪掉的字：不轉換 */
 function fixed(doc: PMNode, from: number, to: number): boolean {
   let hit = false;
-  doc.nodesBetween(from, to, (n) => void (hit ||= n.type.name === "raw" || n.type.name === "image" || n.marks.some((m) => m.type.name === "del")));
+  doc.nodesBetween(from, to, (n) => void (hit ||= ["raw", "cite", "image"].includes(n.type.name) || n.marks.some((m) => m.type.name === "del")));
   return hit;
 }
 

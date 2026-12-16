@@ -98,7 +98,7 @@ export class Mirror {
       const box = dom.getBoundingClientRect();
       const pages = Math.max(1, Math.round((dom.scrollWidth + step - bodyW(page)) / step));
       const at = (r: { left: number }) => Math.floor((r.left - box.left + step / 4) / step);
-      const find = (parent: PMNode, start: number, n: number): Omit<Cut, "page" | "y"> | null => {
+      const find = (parent: PMNode, start: number, n: number): (Omit<Cut, "page" | "y"> & { at?: number }) | null => {
         let pos = start;
         for (let k = 0; k < parent.childCount; k++) {
           const node = parent.child(k);
@@ -118,6 +118,10 @@ export class Mirror {
                   if (at(v.coordsAtPos(mid, 1)) >= n) z = mid;
                   else a = mid + 1;
                 }
+                // 引用跨到下一頁：整個引用移過去，不能從中間切
+                const whole = a > pos + 1 && v.state.doc.resolve(a).nodeBefore?.type.name === "cite" ? v.nodeDOM(a - 1) : null;
+                const next = whole instanceof HTMLElement ? [...whole.getClientRects()].find((r) => at(r) >= n) : null;
+                if (next) return a - 1 === pos + 1 ? { ...here, at: next.top } : { pos: a - 1, kind: "inline", cols: 1, at: next.top };
                 if (a < end || at(v.coordsAtPos(a, 1)) >= n) return { pos: a, kind: "inline", cols: 1 };
               } else if (node.type.name === "table") {
                 const r = find(node, pos + 1, n);
@@ -133,8 +137,8 @@ export class Mirror {
       for (let n = 1; n < pages; n++) {
         const c = find(s, offset + 1, n);
         if (!c || cuts.some((x) => x.pos === c.pos)) continue;
-        const y = topOf(v, c);
-        if (y !== null) cuts.push({ ...c, page: n, y: y - box.top });
+        const y = c.at ?? topOf(v, c);
+        if (y !== null) cuts.push({ pos: c.pos, kind: c.kind, cols: c.cols, page: n, y: y - box.top });
       }
       out.push({ page, pages, top, start: offset + 1, cuts });
       top += pages * (page.h + PAGE_GAP);

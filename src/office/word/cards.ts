@@ -3,7 +3,7 @@ import type { JSONContent } from "@tiptap/core";
 import type { Mark, Node as PMNode } from "@tiptap/pm/model";
 import type { Picture } from "../use";
 import { plain, type WordFile } from "./file";
-import { bodyH, bodyW, rprOf, type PageSetup } from "./schema";
+import { leafText, bodyH, bodyW, rprOf, type PageSetup } from "./schema";
 import { changePara, changeRun, CODE_BG, type RunChange } from "./styles";
 import { boxOf, CODE_RUN, doneRun, isCode, isRule, LINK_RUN, listOf, MONO, quoteId, todoInd, todoLevel } from "./blocks";
 
@@ -144,7 +144,7 @@ function blocksOf(f: WordFile, n: PMNode, blobs: Map<PMNode, string> = new Map()
       if (k.type.name === "br") return void (k.attrs.kind || kids.push({ type: "hardBreak" }));
       if (k.marks.some((m) => m.type.name === "del")) return; // 修訂裡刪掉的字
       if (k.type.name === "raw" && (k.attrs.kind === "note" || String(k.attrs.kind).startsWith("instr"))) return;
-      let text = k.type.name === "tab" ? "\t" : k.type.name === "raw" ? (k.attrs.text as string) : (k.text ?? "");
+      let text = k.type.name === "tab" ? "\t" : k.isText ? k.text! : leafText(k);
       if (box && at <= box.at + 1) text = at === box.at ? text.slice(2) : at + k.nodeSize > box.at + 1 ? text.slice(box.at + 2 - at) : "";
       if (!text) return;
       if (code) return void kids.push({ type: "text", text });

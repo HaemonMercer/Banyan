@@ -8,7 +8,7 @@ import { removeRow, TableMap } from "@tiptap/pm/tables";
 import { AddMarkStep, AttrStep, RemoveMarkStep, ReplaceAroundStep, ReplaceStep } from "@tiptap/pm/transform";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { child, el, els, isEl, parseBit, setChild, withKids, xmlText, type El } from "../xml";
-import { rprOf } from "./schema";
+import { leafText, rprOf } from "./schema";
 import { PPR_ORDER, RPR_ORDER, type Styles } from "./styles";
 
 /** 不追蹤這個動作：接受、拒絕、加註解 */
@@ -430,7 +430,7 @@ export function changesOf(doc: PMNode, styles: Styles): Change[] {
     out.push(c);
     return c;
   };
-  const textIn = (n: PMNode) => n.textBetween(0, n.content.size, " ", (k) => (k.attrs.text as string) || "").trim();
+  const textIn = (n: PMNode) => n.textBetween(0, n.content.size, " ", (k) => (k.type.name === "cite" ? leafText(k) : (k.attrs.text as string) || "")).trim();
   doc.descendants((n, pos) => {
     const end = pos + n.nodeSize;
     if (n.type.name === "frame" || n.type.name === "opaque") return (words = look = para = null), false;
@@ -449,7 +449,7 @@ export function changesOf(doc: PMNode, styles: Styles): Change[] {
     n.forEach((k, o) => {
       const from = pos + 1 + o;
       const p = { from, to: from + k.nodeSize };
-      const t = k.isText ? k.text! : k.type.name === "image" ? "［圖片］" : k.type.name === "tab" ? "\t" : k.type.name === "br" ? "\n" : ((k.attrs.text as string) ?? "");
+      const t = k.isText ? k.text! : k.type.name === "image" ? "［圖片］" : k.type.name === "tab" ? "\t" : k.type.name === "br" ? "\n" : k.type.name === "cite" ? leafText(k) : ((k.attrs.text as string) ?? "");
       const [d, i] = [find(k, "del"), find(k, "ins")];
       if (d || i) {
         look = null;

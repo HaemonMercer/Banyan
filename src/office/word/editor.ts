@@ -11,6 +11,7 @@ import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import type { TextState } from "../ui";
 import { bodyPpr, boxOf, CODE_RUN, doneRun, isCode, isQuote, isRule, listOf, paint, paras, splitAt, todoInd, todoLevel, turn } from "./blocks";
 import { attr, child, els } from "../xml";
+import { citePlugin, eraseCite } from "./cite";
 import { PLAIN, trackedJoin } from "./changes";
 import type { WordFile } from "./file";
 import { enterMark, isMono, leaveBlock, monoPlugin, rules, undoRule } from "./markdown";
@@ -402,6 +403,7 @@ const toggle = (f: WordFile, k: "b" | "i" | "u"): Command => (s, d, v) => setRun
 
 export function plugins(f: WordFile, exit: () => void): Plugin[] {
   return [
+    citePlugin(f),
     rules(f),
     keymap({
       "Mod-z": chainCommands(undoRule, undo),
@@ -417,8 +419,8 @@ export function plugins(f: WordFile, exit: () => void): Plugin[] {
       "Mod-Enter": pageBreak(f),
       Tab: chainCommands(goToNextCell(1), shiftLevel(f, 1), (s, d) => (d?.(s.tr.replaceSelectionWith(s.schema.nodes.tab.create(), true).scrollIntoView()), true)),
       "Shift-Tab": chainCommands(goToNextCell(-1), shiftLevel(f, -1), () => true),
-      Backspace: chainCommands(leaveBlock(f), deleteSelection, trackedJoin(-1), keepBreak, joinBackward, selectNodeBackward),
-      Delete: chainCommands(deleteSelection, trackedJoin(1), joinForward, selectNodeForward),
+      Backspace: chainCommands(eraseCite(-1), leaveBlock(f), deleteSelection, trackedJoin(-1), keepBreak, joinBackward, selectNodeBackward),
+      Delete: chainCommands(eraseCite(1), deleteSelection, trackedJoin(1), joinForward, selectNodeForward),
       ArrowDown: rowKey(1),
       ArrowUp: rowKey(-1),
       "Mod-s": () => true,

@@ -29,6 +29,7 @@
     "@tiptap/starter-kit": "^3.35.2",
     "@tiptap/y-tiptap": "^3.3.2",
     "acorn": "^8.19.2",
+    "citeproc": "^2.5.0",
     "p5": "2.4.0",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",

@@ -1,5 +1,6 @@
 // Word 內容在編輯器裡的樣子。格式都存成原檔的 XML（ppr、rpr），顯示時才換算成 CSS。
 import { Schema, type DOMOutputSpec, type Mark, type Node as PMNode } from "@tiptap/pm/model";
+import { segText, type Seg } from "../../refs/cite/engine";
 import { paraCss, runCss, type Styles } from "./styles";
 
 /** 顯示時要用到的東西：樣式、圖片網址、格線 */
@@ -13,21 +14,21 @@ export interface Look {
 export function wordSchema(look: Look) {
   return new Schema({
     nodes: {
-      /** notes：註解（comments.ts）；track：追蹤修訂（changes.ts）；tail：最後一節的設定（cols.ts） */
-      doc: { content: "section+", attrs: { notes: { default: "" }, track: { default: false }, tail: { default: "" } } },
+      /** notes：註解（comments.ts）；track：追蹤修訂（changes.ts）；tail：最後一節的設定（cols.ts）；cite：引用格式（cite.ts） */
+      doc: { content: "section+", attrs: { notes: { default: "" }, track: { default: false }, tail: { default: "" }, cite: { default: "" } } },
       /** 一列：一章或紙張不同的一節。page 是這一列的紙張（JSON） */
       section: { content: "block+", attrs: { page: { default: "" } }, isolating: true, toDOM: (n) => ["section", { style: n.attrs.page ? pageVars(JSON.parse(n.attrs.page as string)) : "" }, 0], parseDOM: [{ tag: "section" }] },
       paragraph: {
         group: "block",
         content: "inline*",
-        // src：原檔的第幾個；pre、post：頭尾看不見的東西（書籤、註解的範圍）
-        attrs: { src: { default: null }, ppr: { default: null }, pre: { default: "" }, post: { default: "" } },
+        // src：原檔的第幾個；pre、post：頭尾看不見的東西（書籤、註解的範圍）；bib：參考文獻清單裡的一段，值是功能變數的代碼（cite.ts）
+        attrs: { src: { default: null }, ppr: { default: null }, pre: { default: "" }, post: { default: "" }, bib: { default: null } },
         toDOM: (n): DOMOutputSpec => {
           const { p, r } = look.styles.paraOf(n.attrs.ppr);
-          return ["p", { style: paraCss(p, r, look.grid), "data-ppr": n.attrs.ppr ?? "", "data-h": look.styles.heading(n.attrs.ppr) || null }, 0];
+          return ["p", { style: paraCss(p, r, look.grid), "data-ppr": n.attrs.ppr ?? "", "data-h": look.styles.heading(n.attrs.ppr) || null, ...(n.attrs.bib !== null && { "data-bib": n.attrs.bib, class: "wd-bib", contenteditable: "false" }) }, 0];
         },
         parseDOM: [
-          { tag: "p[data-ppr]", priority: 60, getAttrs: (d) => ({ ppr: (d as HTMLElement).getAttribute("data-ppr") || null }) },
+          { tag: "p[data-ppr]", priority: 60, getAttrs: (d) => ({ ppr: (d as HTMLElement).getAttribute("data-ppr") || null, bib: (d as HTMLElement).getAttribute("data-bib") }) },
           ...[1, 2, 3, 4, 5, 6].map((h) => ({ tag: `h${h}`, getAttrs: () => ({ ppr: headingPpr(look.styles, h) }) })),
           { tag: "p" },
           { tag: "li" },
@@ -62,6 +63,16 @@ export function wordSchema(look: Look) {
           const size = `width:${n.attrs.w}px;height:${n.attrs.h}px;${n.attrs.place}`;
           return url ? ["img", { src: url, alt: n.attrs.alt, style: size, draggable: "false" }] : ["span", { class: "wd-opaque", style: `${size};display:inline-flex` }, "不支援的圖片"];
         },
+      },
+      /** 文獻引用：data 是書目（CSL_CITATION 的 JSON），segs 是排好的字（Seg[] 的 JSON） */
+      cite: {
+        group: "inline",
+        inline: true,
+        atom: true,
+        draggable: false,
+        attrs: { data: {}, segs: { default: "[]" } },
+        toDOM: (n) => ["span", { class: "wd-cite", contenteditable: "false", "data-cite": n.attrs.data, "data-segs": n.attrs.segs }, ...segsIn(n).map((s): DOMOutputSpec => ["span", { style: `${s.b ? "font-weight:bold;" : ""}${s.i ? "font-style:italic;" : ""}${s.sup ? "vertical-align:super;font-size:0.65em;" : ""}` }, s.t])],
+        parseDOM: [{ tag: "span.wd-cite", priority: 70, getAttrs: (d) => ({ data: (d as HTMLElement).dataset.cite, segs: (d as HTMLElement).dataset.segs }) }],
       },
       /** 看得到但不能改、或看不見的小東西（功能變數的標記、註腳編號、公式…） */
       raw: { group: "inline", inline: true, atom: true, attrs: { xml: {}, text: { default: "" }, kind: { default: "" } }, toDOM: (n) => ["span", { class: `wd-raw ${n.attrs.kind}${n.attrs.text ? "" : " none"}`, contenteditable: "false" }, n.attrs.text as string] },
@@ -102,6 +113,10 @@ export function wordSchema(look: Look) {
     },
   });
 }
+
+export const segsIn = (n: PMNode) => JSON.parse(n.attrs.segs as string) as Seg[];
+/** 不是文字的小東西代表的字 */
+export const leafText = (n: PMNode): string => (n.type.name === "cite" ? segText(segsIn(n)) : n.type.name === "raw" ? (n.attrs.text as string) : n.type.name === "tab" ? "\t" : "");
 
 /** 還沒有關聯 id 的連結：存檔時才給 */
 export const NEW_LINK = "new";

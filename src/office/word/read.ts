@@ -2,6 +2,7 @@
 import type { Mark, Node as PMNode, Schema } from "@tiptap/pm/model";
 import type { Package } from "../pkg";
 import { attr, child, el, els, isEl, textOf, walk, xmlText, type El, type Kid } from "../xml";
+import { bibRange, collapse, type Bib } from "./cite";
 import { commentMark, spans } from "./comments";
 import type { PageSetup } from "./schema";
 import type { Styles } from "./styles";
@@ -104,6 +105,7 @@ export class Reader {
       pages.push({ page: prev, next: attr(child(s, "w:type"), "w:val") !== "continuous" });
     }
 
+    this.bibs = bibRange(list);
     const sections: { page: PageSetup; blocks: PMNode[] }[] = [{ page: pages[0].page, blocks: [] }];
     let at = 0;
     let broke = false;
@@ -151,16 +153,20 @@ export class Reader {
     return nodes.opaque.create({ xml: xmlText(e), label: SILENT.has(e.name) ? "" : "不支援的內容" });
   }
 
+  /** 參考文獻清單：哪幾段、拿掉功能變數的標記之後的樣子 */
+  private bibs = new Map<El, Bib>();
+
   private paragraph(e: El): PMNode {
+    const bib = this.bibs.get(e);
     const ppr = child(e, "w:pPr");
-    const kids = els(e).filter((k) => k !== ppr && k.name !== "w:proofErr");
+    const kids = (bib ? bib.kids : els(e)).filter((k) => k !== ppr && k.name !== "w:proofErr");
     let a = 0;
     let b = kids.length;
     const edge = (k: El) => SILENT.has(k.name) && !(k.name.startsWith("w:commentRange") && this.spans.has(attr(k, "w:id") ?? ""));
     while (a < b && edge(kids[a])) a++;
     while (b > a && edge(kids[b - 1])) b--;
     const text = (l: El[]) => l.map(xmlText).join("");
-    return this.keep("paragraph", { ppr: ppr ? xmlText(ppr) : null, pre: text(kids.slice(0, a)), post: text(kids.slice(b)) }, kids.slice(a, b).flatMap((k) => this.inline(k, [])), e);
+    return this.keep("paragraph", { ppr: ppr ? xmlText(ppr) : null, pre: text(kids.slice(0, a)), post: text(kids.slice(b)), bib: bib?.code ?? null }, collapse(this.schema, this.styles, kids.slice(a, b).flatMap((k) => this.inline(k, []))), e);
   }
 
   private inline(e: El, marks: readonly Mark[]): PMNode[] {

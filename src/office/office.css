@@ -257,3 +257,52 @@ tr.wd-gap td { padding: 0; border: none; }
 @media (max-width: 767px) { .doc-focus-body > .of-talk { position: absolute; inset: 0; width: 100%; z-index: 6; } }
 /* 右欄開著時，這句話會蓋到清單 */
 .of-full:has(.of-talk) .focus-esc { display: none; }
+
+/* Word 的文獻引用（設計圖 99、99b、99c） */
+.wd-cite { border-radius: 2px; text-indent: 0; }
+.wd-view.on .wd-cite { cursor: pointer; }
+.wd-view.on .wd-cite:hover { background: rgba(55, 53, 47, 0.08); }
+.wd-view.on .wd-cite.ProseMirror-selectednode { background: rgba(68, 131, 97, 0.28); outline: none; }
+.wd-view.on .wd-bib { cursor: pointer; }
+.wd-bib-box { position: absolute; border: calc(1px / var(--z, 1)) solid var(--line-strong); border-radius: 4px; background: rgba(55, 53, 47, 0.03); pointer-events: none; }
+.wd-bib.none::before { content: "還沒有引用文獻"; color: #a3a29e; }
+.wd-cite-pop { width: 420px; max-height: none; overflow: visible; padding: 6px; font-size: 14px; white-space: normal; }
+.wd-cite-pop button { text-align: left; }
+.wc-list { max-height: 300px; overflow: auto; }
+.wc-label { padding: 6px 10px 2px; font-size: 12px; color: var(--muted); }
+.wc-none { padding: 10px; color: var(--muted); }
+.wd-cite-pop .wc-row { display: flex; align-items: flex-start; gap: 10px; width: 100%; height: auto; padding: 6px 10px; border-radius: var(--radius-xs); }
+.wc-row > svg { flex: none; margin-top: 2px; color: var(--muted); }
+.wc-row > span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.wc-row b, .wc-row small { font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wd-cite-pop small { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.wd-cite-pop small.bad { color: #b35b22; }
+.wd-cite-pop .wc-ask { margin-top: 6px; border-top: 1px solid var(--line); border-radius: 0; padding-top: 8px; }
+.wc-ask:disabled { opacity: 1; cursor: default; }
+.wc-foot { display: flex; gap: 14px; margin-top: 6px; padding: 8px 10px 4px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.wc-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 6px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
+.wd-cite-pop .wc-chips button { width: auto; height: auto; max-width: 100%; padding: 3px 8px; border-radius: var(--radius-xs); background: var(--accent-soft); color: var(--accent); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wc-found { display: flex; flex-direction: column; gap: 4px; padding: 6px 10px 4px; }
+.wc-found > span { font-size: 13px; }
+.wd-cite-pop .wc-found button { margin: 8px -6px 0; width: auto; }
+.wc-edit { padding: 0; }
+.wc-edit > div { max-height: min(560px, calc(100vh - 160px)); overflow: auto; }
+.wc-edit section { padding: 12px 14px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
+.wc-title { font-weight: 500; }
+.wc-line { display: flex; align-items: center; gap: 14px; margin-top: 4px; min-height: 28px; }
+.wc-line .grow, .wc-line .end { margin-left: auto; }
+.wc-field { display: flex; align-items: center; gap: 8px; flex: 1; font-size: 13px; color: var(--muted); }
+.wc-field span { flex: none; }
+.wc-field input, .wc-adding input { width: 100%; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--radius-xs); background: var(--panel); color: var(--text); font: inherit; outline: none; }
+.wc-field input:focus, .wc-adding input:focus { border-color: var(--accent); }
+.wd-cite-pop .wc-year, .wd-cite-pop .wc-link, .wd-cite-pop .wc-cut { display: inline-flex; align-items: center; gap: 8px; width: auto; height: 24px; padding: 0 4px; font-size: 13px; flex: none; }
+.wd-cite-pop .wc-link { color: var(--accent); }
+.wd-cite-pop .wc-more { display: flex; align-items: center; gap: 6px; width: 100%; height: 40px; padding: 0 14px; }
+.wc-adding { padding: 8px; }
+.wc-foreign { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+.wd-bib-tools { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 6px 12px; border-radius: var(--radius-sm); background: var(--panel); box-shadow: var(--shadow-float); font-size: 13px; color: var(--muted); white-space: nowrap; margin: -6px 0 0; transform: scale(calc(1 / var(--z))) translate(-100%, -100%); overflow: visible; }
+.wd-bib-tools i { width: 1px; height: 14px; background: var(--line); }
+.wd-bib-tools button { color: var(--text); }
+.of-cite { display: flex; justify-content: space-between; gap: 24px; flex: 1; }
+.of-cite small { color: var(--muted); font-size: inherit; }
+.of-list button:not(.on) .of-cite { margin-right: 24px; }

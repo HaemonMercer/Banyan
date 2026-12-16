@@ -1,6 +1,7 @@
 // 正在編輯的 Word 或 PowerPoint：Floating Bar 從這裡讀目前的格式、送出修改。一次只有一份在編輯。
 import type { JSONContent } from "@tiptap/core";
 import { useSyncExternalStore } from "react";
+import type { CiteStyle } from "../refs/cite/engine";
 import type { PageSetup } from "../store/paper";
 import type { ColsChange, ColsNow } from "./word/cols";
 import type { PaperNow } from "./word/paper";
@@ -31,6 +32,9 @@ export interface WordActive {
   /** 多欄：現在的設定、改成什麼 */
   cols: ColsNow;
   setCols(c: ColsChange): void;
+  /** 引用格式：空的是還沒用過（當成 APA），x: 開頭是檔案自己的格式 */
+  cite: string;
+  setCite(id: CiteStyle): void;
   text: TextState;
   style: string;
   styles: { id: string; name: string }[];
