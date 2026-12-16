@@ -70,7 +70,7 @@
 .six .st-mini i + i { width: 24px; }
 .six .st-mini em { right: 6px; bottom: 6px; width: 13px; height: 13px; }
 .st-theme .st-mine { grid-template-columns: repeat(4, 114px); gap: 8px; }
-.st-mine { max-height: 190px; overflow: hidden auto; margin: -3px; padding: 3px; }
+.st-mine { max-height: 206px; overflow: hidden auto; margin: -3px; padding: 3px; }
 /* ⋯ 的選單不要被裁掉 */
 .st-mine:has(.more.open) { overflow: visible; max-height: none; }
 .st-own { position: relative; font-size: 12px; color: var(--text-2); text-align: center; }
@@ -88,3 +88,11 @@
 .st-go small { margin-left: auto; padding-left: 24px; font-size: 12px; color: var(--muted); }
 .st-theme h5:first-child { margin-top: 2px; }
 .st-theme hr + h5 { margin: 8px 6px 2px; }
+.st-own > small { display: block; font-size: 11px; line-height: 16px; color: var(--muted); }
+.st-own .lm-art { margin-bottom: 4px; }
+.st-own > .on .lm-art { outline: 2px solid var(--accent); outline-offset: 1px; }
+.st-whole { margin-top: 10px; border-top: 1px solid var(--line); border-radius: 0; padding-top: 12px; }
+.st-whole em { font-style: normal; font-size: 12px; color: var(--muted); }
+.st-whole .switch { margin-left: auto; }
+.st-old small { display: block; font-size: 12px; }
+.st-back small { margin-left: auto; font-size: 12px; color: var(--muted); }

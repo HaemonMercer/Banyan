@@ -64,7 +64,7 @@ export function setContent(s: Store, id: string, content: string, size: number, 
   });
 }
 
-/** 媒體庫用到的所有檔案：每份的原檔，加上 Office 檔目前的內容與版本 */
+/** 用到的所有檔案：媒體庫每份的原檔、Office 檔目前的內容與版本、「我的主題」的版面 */
 export function contentIds(s: Store): Set<string> {
   const out = new Set<string>();
   s.media.forEach((m, id) => {
@@ -73,6 +73,10 @@ export function contentIds(s: Store): Set<string> {
     if (typeof c === "string") out.add(c);
     const revs = m.get("revs");
     if (revs instanceof Y.Map) revs.forEach((r) => out.add((r as MediaRev).content));
+  });
+  s.slideThemes.forEach((t) => {
+    const c = t.get("sheet");
+    if (typeof c === "string") out.add(c);
   });
   return out;
 }

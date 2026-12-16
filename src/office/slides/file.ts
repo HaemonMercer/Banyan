@@ -342,6 +342,8 @@ export class SlideFile {
         out.set(Package.relsFile(p, [])[0], null);
       }
     }
+    /** 沒有版面的母片：換了主題之後不用了 */
+    const off: string[] = [];
     if (deck.plans || deck.tops) {
       const had = this.base;
       const all = this.allPlans(deck);
@@ -369,6 +371,10 @@ export class SlideFile {
       for (const x of xml.values()) used.push(...els(child(x.root, "p:sldLayoutIdLst")).map((k) => Number(attr(k, "id"))));
       let top = Math.max(2147483648, ...used.filter((n) => n > 0));
       for (const [part, m] of masters) {
+        if (!all.some((p) => p.master === part)) {
+          off.push(part);
+          continue;
+        }
         const mine = deck.tops?.find((t) => t.part === part);
         const x = { head: xml.get(part)!.head, root: mine?.root ?? xml.get(part)!.root };
         const now = mine?.rels ?? m.rels;
@@ -389,16 +395,41 @@ export class SlideFile {
         out.set(...Package.relsFile(part, rels));
       }
     }
+    if (off.length) {
+      const last = new Set([...this.themes].filter(([m]) => !off.includes(m)).map(([, t]) => t.part));
+      for (const m of off) {
+        const theme = this.themes.get(m)?.part;
+        for (const p of [m, ...(theme && !last.has(theme) ? [theme] : [])]) {
+          gone.add(p);
+          out.set(p, null);
+          out.set(Package.relsFile(p, [])[0], null);
+        }
+      }
+      relsChanged = true;
+    }
     if (relsChanged) {
       out.set("[Content_Types].xml", writeXml({ head: types.head, root: withKids(types.root, overrides.filter((k) => !isEl(k) || !gone.has((attr(k, "PartName") ?? "").slice(1)))) }));
       out.set(...Package.relsFile(this.pkg.main, presRels.filter((r) => !gone.has(r.target))));
     }
-    if (masterRef || refs.length !== this.first.slides.length || refs.some((r, i) => r !== this.first.slides[i].ref)) {
+    if (off.length || masterRef || refs.length !== this.first.slides.length || refs.some((r, i) => r !== this.first.slides[i].ref)) {
       const list = child(this.pres.root, "p:sldIdLst") ?? el("p:sldIdLst");
       let root = setChild(this.pres.root, "p:sldIdLst", refs.length ? withKids(list, refs) : null, ["p:sldMasterIdLst", "p:notesMasterIdLst", "p:handoutMasterIdLst", "p:sldIdLst", "p:sldSz", "p:notesSz"]);
+      if (off.length) {
+        const ids = presRels.filter((r) => off.includes(r.target)).map((r) => r.id);
+        const ms = child(root, "p:sldMasterIdLst")!;
+        root = setChild(root, "p:sldMasterIdLst", withKids(ms, ms.kids.filter((k) => !isEl(k) || !ids.includes(attr(k, "r:id") ?? ""))));
+      }
       if (masterRef) root = setChild(root, "p:notesMasterIdLst", el("p:notesMasterIdLst", {}, [el("p:notesMasterId", { "r:id": masterRef })]), ["p:sldMasterIdLst", "p:notesMasterIdLst", "p:handoutMasterIdLst", "p:sldIdLst", "p:sldSz", "p:notesSz"]);
       root = fixSections(root, refs.map((r) => attr(r, "id")!));
       out.set(this.pkg.main, writeXml({ head: this.pres.head, root }));
+    }
+    // 復原掉的、換掉的主題留下的圖片：沒有地方用到就不存。只看 Banyan 加的，和換掉的版面原本用的
+    const maybe = this.pkg.names().filter((n) => /\/media\/banyan\d+\.\w+$/.test(n));
+    if (deck.plans || deck.tops) for (const l of this.base.values()) for (const r of [...l.rels, ...l.master.rels]) if (!r.external && /\/media\//.test(r.target)) maybe.push(r.target);
+    if (maybe.length) {
+      let links = "";
+      for (const n of new Set([...this.pkg.names(), ...out.keys()])) if (n.endsWith(".rels")) links += out.has(n) ? (out.get(n) ?? "") : await this.pkg.text(n);
+      for (const n of maybe) if (!links.includes(`media/${n.split("/").pop()}"`)) out.set(n, null);
     }
     const blob = await this.pkg.save(PPTX, out);
     const again = await SlideFile.open(await blob.arrayBuffer());
@@ -632,7 +663,7 @@ function plainTheme(): string {
 }
 
 /** 一份空白的 PowerPoint：16:9，一張標題投影片 */
-export async function blankSlides(): Promise<Blob> {
+export async function blankSlides(w = 1280, h = 720): Promise<Blob> {
   const top = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
   const ph = (id: number, name: string, type: string, idx: number | null, b: number[] | null, body = "", list = "") =>
     `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="${type}"${idx === null ? "" : ` idx="${idx}"`}/></p:nvPr></p:nvSpPr><p:spPr>${b ? `<a:xfrm><a:off x="${b[0]}" y="${b[1]}"/><a:ext cx="${b[2]}" cy="${b[3]}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>` : ""}</p:spPr><p:txBody><a:bodyPr${body}/><a:lstStyle>${list}</a:lstStyle><a:p><a:r><a:rPr lang="zh-TW"/><a:t>${name}</a:t></a:r></a:p></p:txBody></p:sp>`;
@@ -657,7 +688,7 @@ export async function blankSlides(): Promise<Blob> {
     ["[Content_Types].xml", `${top}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${over("ppt/presentation.xml", `${P}.presentation.main+xml`)}${over("ppt/slideMasters/slideMaster1.xml", `${P}.slideMaster+xml`)}${layouts.map((_, i) => over(`ppt/slideLayouts/slideLayout${i + 1}.xml`, `${P}.slideLayout+xml`)).join("")}${over("ppt/slides/slide1.xml", `${P}.slide+xml`)}${over("ppt/theme/theme1.xml", "application/vnd.openxmlformats-officedocument.theme+xml")}${over("docProps/core.xml", "application/vnd.openxmlformats-package.core-properties+xml")}</Types>`],
     ["_rels/.rels", rels([["officeDocument", "ppt/presentation.xml"], ["http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties", "docProps/core.xml"]])],
     ["docProps/core.xml", coreXml()],
-    ["ppt/presentation.xml", `${top}<p:presentation ${NS}><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`],
+    ["ppt/presentation.xml", `${top}<p:presentation ${NS}><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst><p:sldSz cx="${Math.round(w * PX)}" cy="${Math.round(h * PX)}"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`],
     ["ppt/_rels/presentation.xml.rels", rels([["slideMaster", "slideMasters/slideMaster1.xml"], ["slide", "slides/slide1.xml"], ["theme", "theme/theme1.xml"]])],
     ["ppt/slideMasters/slideMaster1.xml", master],
     ["ppt/slideMasters/_rels/slideMaster1.xml.rels", rels([...layouts.map((_, i): [string, string] => ["slideLayout", `../slideLayouts/slideLayout${i + 1}.xml`]), ["theme", "../theme/theme1.xml"]])],

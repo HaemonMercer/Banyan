@@ -3,6 +3,7 @@ import type { TextChange, TextState } from "../ui";
 import { attr, child, el, els, parseBit, setChild, withAttrs, withKids, xmlText, type El } from "../xml";
 import { addShape, boxOf, editShape, emptyFrame, geom, nv, parents, placeholder, shapeAt, shapesOf, withTree, xfrmOf, type Box, type Deck, type Layout, type Plan, type Slide, type SlideFile } from "./file";
 import type { Rect } from "./insert";
+import { withMark } from "./mark";
 import type { Ctx } from "./style";
 import { changeSlideRun, TextStyle } from "./text";
 
@@ -16,6 +17,9 @@ export const frameKind = (e: El | undefined): FrameKind | null => {
   const t = typeOf(e);
   return /title/i.test(t) && t !== "subTitle" ? "title" : t === "pic" ? "pic" : ["body", "obj", "subTitle"].includes(t) ? "body" : null;
 };
+/** 有哪些框，用來比兩個版面像不像 */
+export const frameKeys = (root: El): string =>
+  shapesOf(root).filter(({ e }) => placeholder(e) && !SMALL.includes(typeOf(e))).map(({ e }) => ({ ctrTitle: "title", obj: "body" })[typeOf(e)] ?? typeOf(e)).sort().join();
 export const hasTitle = (root: El) => shapesOf(root).some(({ e }) => frameKind(e) === "title");
 /** 還沒放圖片的圖片框 */
 export const emptyPic = (e: El | undefined) => e?.name === "p:sp" && frameKind(e) === "pic";
@@ -244,7 +248,7 @@ export function filled(e: El, rid: string, pic: { w: number; h: number }, b: Rec
   ]);
 }
 /** 框的大小變了：重新裁，圖片才不會變形 */
-function recrop(e: El, from: Box, to: Box): El {
+export function recrop(e: El, from: Box, to: Box): El {
   const fill = child(e, "p:blipFill");
   if (!fill || !from.w || !from.h || !to.w || !to.h || Math.abs(from.w / from.h - to.w / to.h) < 1e-4) return e;
   const n = (k: string) => Number(attr(child(fill, "a:srcRect"), k) ?? 0) / 100000;
@@ -444,4 +448,4 @@ export function freshPlan(list: Plan[], master: string, name: string): string {
 }
 /** 複製一份；type 拿掉，才不會被當成原本那一種 */
 export const copyPlan = (f: SlideFile, p: Plan, list: Plan[]): Plan =>
-  named({ ...p, part: f.planName(), root: withAttrs(p.root, { type: null, matchingName: null, preserve: 1, userDrawn: 1 }) }, freshPlan(list, p.master, attr(child(p.root, "p:cSld"), "name") ?? ""));
+  named({ ...p, part: f.planName(), root: withAttrs(withMark(p.root, null), { type: null, matchingName: null, preserve: 1, userDrawn: 1 }) }, freshPlan(list, p.master, attr(child(p.root, "p:cSld"), "name") ?? ""));

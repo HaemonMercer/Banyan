@@ -1,5 +1,8 @@
 // 改這份簡報的主題（設計圖 98、98e）：顏色、字型兩個面板，和「存成我的主題」的視窗。改了直接生效。
 import { useEffect, useRef, useState } from "react";
+import type { Layout, SlideFile } from "./file";
+import { Thumb } from "./LayoutMenu";
+import type { Look } from "./theme";
 import type { SlideThemeData } from "../../store/model";
 import { THEME_NAME_MAX } from "../../store/themeData";
 import { Icon } from "../../ui/Icon";
@@ -137,8 +140,9 @@ export function FontPanel({ t, change }: { t: SlideThemeData; change: Change }) 
 }
 
 /** 「存成我的主題」 */
-export function SaveTheme({ t, name: first, onSave, onClose }: { t: SlideThemeData; name: string; onSave(name: string): void; onClose(): void }) {
+export function SaveTheme({ t, file, look, layouts, images, name: first, onSave, onClose }: { t: SlideThemeData; file: SlideFile; look?: Look | null; layouts: Layout[]; /** 背景、標誌用到幾張圖片 */ images: number; name: string; /** 存好了是 true */ onSave(name: string): Promise<boolean>; onClose(): void }) {
   const [name, setName] = useState(first);
+  const [busy, setBusy] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => box.current?.querySelector("input")?.select(), []);
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();
@@ -147,23 +151,35 @@ export function SaveTheme({ t, name: first, onSave, onClose }: { t: SlideThemeDa
     // 按鍵和滑鼠不傳到底下的投影片
     <div ref={box} onPointerDown={stop} onDoubleClick={stop} onContextMenu={stop} onPaste={stop} onCopy={stop} onKeyDown={stop}>
       <Modal onClose={onClose}>
-        <form onSubmit={(e) => (e.preventDefault(), onSave(name.trim() || first))}>
+        <form onSubmit={async (e) => {
+            e.preventDefault();
+            if (busy) return;
+            setBusy(true);
+            if (!(await onSave(name.trim() || first))) setBusy(false);
+          }}>
           <div className="dialog-title">存成我的主題</div>
           <label className="field">
             <input autoFocus aria-label="主題的名稱" maxLength={THEME_NAME_MAX} value={name} onChange={(e) => setName(e.target.value)} />
           </label>
-          <div className="te-what">
-            <Icon name="card" size={16} />
-            <span>{[t.bg, t.text, t.bg2, t.text2, ...t.accents].map((c, i) => <i key={i} style={{ background: `#${c}` }} />)}</span>
-          </div>
-          <div className="te-what">
-            <Icon name="text" size={16} />
-            <span>{fonts.join("、")}</span>
-          </div>
-          <div className="dialog-note">存在工作區，其他簡報也能用。只存顏色和字型，背景和版面不會存。</div>
+          <div className="te-arts">{layouts.slice(0, 5).map((l) => <Thumb key={l.part} file={file} layout={l} look={look} w={68} />)}</div>
+          {(
+            [
+              ["circle", "顏色和字型", `10 個顏色、${fonts.join("、")}`],
+              ["text", "標題和內文的樣子", "字級、粗體、清單"],
+              ["image", "背景、標誌和裝飾", images ? `${images} 張圖片` : "沒有圖片"],
+              ["template", `${layouts.length} 個版面`, layouts.map((l) => l.name || "未命名版面").join("、")],
+            ] as const
+          ).map(([icon, what, more]) => (
+            <div key={icon} className="te-what">
+              <Icon name={icon} size={16} />
+              {what}
+              <small title={more}>{more}</small>
+            </div>
+          ))}
+          <div className="dialog-note">存在工作區，其他簡報也能用。投影片的內容不會存進去。</div>
           <div className="dialog-actions">
             <button type="button" className="btn" onClick={onClose}>取消</button>
-            <button type="submit" className="btn primary">存起來</button>
+            <button type="submit" className="btn primary" disabled={busy}>{busy ? "正在存…" : "存起來"}</button>
           </div>
         </form>
       </Modal>

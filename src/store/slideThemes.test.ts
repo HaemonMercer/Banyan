@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { Store } from "./doc";
 import { deleteSlideTheme, freshName, renameSlideTheme, saveSlideTheme, slideThemeList } from "./slideThemes";
+import { contentIds } from "./media";
 import { sameLook, toTheme } from "./themeData";
 
 const data = { name: "論文紫", bg: "F7F5FB", text: "2C2440", bg2: "E8E4F1", text2: "5B4F78", accents: ["7A5FB0", "337EA9", "D9730D", "CB912F", "448361", "C14C8A"], major: ["Arial", "思源黑體"] as [string, string], minor: ["Calibri", "微軟正黑體"] as [string, string] };
@@ -41,6 +42,10 @@ describe("我的主題", () => {
     const t = toTheme({ ...data, accents: ["red;x", "337ea9"], bg2: "url(x)", major: null })!;
     expect([t.accents[0], t.accents[1], t.accents.length, t.bg2, t.major[0]]).toEqual(["2C2440", "337EA9", 6, "F7F5FB", "Calibri"]);
     expect(sameLook(data, { ...data, name: "別的" })).toBe(true);
+    expect(toTheme({ ...data, sheet: "../x", layouts: 3 })!.sheet).toBeUndefined();
+    const id = saveSlideTheme(s, { ...data, sheet: "b".repeat(64), layouts: 5 });
+    expect(s.getSnapshot().slideThemes[id]).toMatchObject({ sheet: "b".repeat(64), layouts: 5 });
+    expect(contentIds(s).has("b".repeat(64))).toBe(true);
     expect(sameLook(data, { ...data, bg: "FFFFFF" })).toBe(false);
   });
 });

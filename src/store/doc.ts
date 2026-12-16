@@ -13,7 +13,7 @@
 //
 //   docs   : Y.Map<docId, Y.Map{ title, body: Y.XmlFragment, page, createdAt, updatedAt }>（文件組件的內容，見 docs.ts）
 //
-//   slideThemes: Y.Map<themeId, Y.Map{ name, bg, text, bg2, text2, accents, major, minor, createdAt }>（簡報的「我的主題」，見 slideThemes.ts）
+//   slideThemes: Y.Map<themeId, Y.Map{ name, bg, text, bg2, text2, accents, major, minor, sheet?, layouts?, createdAt }>（簡報的「我的主題」，見 slideThemes.ts）
 //
 // 白板組成一棵樹：parent 是上層白板的 id（最上層是 null），order 是同一層裡的順序。
 //

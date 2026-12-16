@@ -218,6 +218,15 @@ export class MediaHub {
     return hash;
   }
 
+  /** 主題的版面存成檔案，回傳內容的雜湊；工作區記好之後再叫 push 上傳 */
+  async saveSheet(blob: Blob): Promise<string> {
+    const hash = await sha256(blob);
+    const had = await this.files.get(hash);
+    if (!had?.blob) await this.files.put(hash, { blob, thumb: null, mime: blob.type, uploaded: false });
+    return hash;
+  }
+  push = () => void this.pump();
+
   /** 另外存一份：內容一樣，但之後各改各的 */
   async duplicate(id: string): Promise<Media | null> {
     const m = this.store.getSnapshot().media[id];
@@ -584,12 +593,15 @@ export class MediaHub {
       const f = await this.files.get(contentOf(this.store, id)).catch(() => undefined);
       if (link ? !!y.get("cover") && !f?.thumb : !f?.blob) todo.push(id);
     }
+    const sheets = new Set<string>();
+    for (const t of Object.values(this.store.getSnapshot().slideThemes)) if (t.sheet && !(await this.files.get(t.sheet).catch(() => undefined))?.blob) sheets.add(t.sheet);
+    todo.push(...sheets);
     let done = 0;
     let failed = 0;
     for (const id of todo) {
       if (this.closed) break;
       const c = contentOf(this.store, id);
-      const f = c === id ? await this.fetchFile(id, false) : { blob: await this.contentBlob(c), thumb: null };
+      const f = c === id && !sheets.has(id) ? await this.fetchFile(id, false) : { blob: await this.contentBlob(c), thumb: null };
       if (f?.blob || f?.thumb) done++;
       else failed++;
       onProgress?.(done + failed, todo.length);

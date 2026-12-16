@@ -201,6 +201,11 @@ export class MediaFiles {
         const revs = media.get("revs") as { forEach?(f: (r: { content?: unknown }) => void): void } | undefined;
         if (typeof revs?.forEach === "function") revs.forEach((r) => void (typeof r?.content === "string" && live.add(r.content)));
       });
+      // 「我的主題」的版面
+      doc.getMap("slideThemes").forEach((t) => {
+        const sheet = (t as { get?(k: string): unknown }).get?.("sheet");
+        if (typeof sheet === "string") live.add(sheet);
+      });
       doc.destroy();
       const rows = this.db.prepare("SELECT id, unused_since FROM media WHERE workspace_id = ?").all(ws) as { id: string; unused_since: number | null }[];
       for (const r of rows) {

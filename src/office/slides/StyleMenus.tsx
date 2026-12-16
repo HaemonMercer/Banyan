@@ -7,16 +7,20 @@ import { useApp, useSnapshot } from "../../ui/app-state";
 import { Icon } from "../../ui/Icon";
 import { MoreMenu, Popover } from "../../ui/Menu";
 import { Images } from "./InsertBar";
+import { SheetThumb } from "./SheetArt";
+import type { Drift } from "./sheet";
 import type { BgChange, BgNow, Dash, LineNow, StyleChange, StyleNow, Swatch } from "./paint";
-import { THEMES, type Look } from "./theme";
+import { isEdited, THEMES, type Look } from "./theme";
 import "./style-menus.css";
 
 export interface ThemeNow {
   /** 內建的或「我的主題」的 id；空的是檔案自己的 */
   id: string;
   name: string;
-  /** 這份簡報改過顏色或字型 */
+  /** 這份簡報改過顏色、字型或版面 */
   edited: boolean;
+  /** 用了有版面的主題之後改過什麼 */
+  drift: Drift | null;
   /** 換過（可以換回原本的） */
   look: Look | null;
   /** 檔案原本的樣子（hex） */
@@ -24,6 +28,8 @@ export interface ThemeNow {
   /** 現在的顏色和字型 */
   data: SlideThemeData;
   set(l: Look | null): void;
+  /** 換成「我的主題」；whole：連版面一起。update：是更新，拿不到版面就不換 */
+  pick(t: SlideTheme, whole: boolean, update?: boolean): Promise<unknown>;
   /** 只改這份簡報；more：接著上一步，⌘Z 一起復原 */
   change(c: Partial<SlideThemeData>, more?: boolean): void;
   /** 編輯主題和版面；沒有是現在不能編輯 */
@@ -191,7 +197,7 @@ export function MyThemes({ id, onPick, edit }: { id: string; onPick(t: SlideThem
         {list.map((t, i) => (
           <div key={t.id} className={`st-own${t.id === id ? " on" : ""}`}>
             <button type="button" className={t.id === id ? "on" : ""} aria-pressed={t.id === id} aria-label={t.name} title={t.name} onClick={() => onPick(t)}>
-              <Mini bg={t.bg} text={t.text} accent={t.accents[0]} />
+              {t.sheet ? <SheetThumb hash={t.sheet} w={114} fallback={<Mini bg={t.bg} text={t.text} accent={t.accents[0]} />} /> : <Mini bg={t.bg} text={t.text} accent={t.accents[0]} />}
             </button>
             {naming === t.id ? (
               <input
@@ -211,6 +217,7 @@ export function MyThemes({ id, onPick, edit }: { id: string; onPick(t: SlideThem
             ) : (
               <span>{t.name}</span>
             )}
+            <small>{t.sheet ? `${t.layouts} 個版面` : "只有顏色和字型"}</small>
             {can && (
               <div className="st-tools">
                 <MoreMenu
@@ -235,15 +242,37 @@ export function dropTheme(store: ReturnType<typeof useApp>["store"], toast: Retu
 }
 export const myLook = ({ id, createdAt: _, ...custom }: SlideTheme): Look => ({ id, custom });
 
+/** 「連版面一起換」；重新打開 Banyan 又是開著 */
+let whole = true;
+function Mine({ t, edit }: { t: ThemeNow; edit?: boolean }) {
+  const { store } = useApp();
+  const any = slideThemeList(useSnapshot(store)).some((x) => x.sheet);
+  const [on, setOn] = useState(whole);
+  return (
+    <>
+      <MyThemes id={t.id} onPick={(x) => void t.pick(x, on)} edit={edit} />
+      {any && (
+        <button className="st-act st-go st-whole" role="switch" aria-checked={on} onClick={() => setOn((whole = !on))}>
+          連版面一起換
+          <em>關掉就只換顏色和字型</em>
+          <span className={`switch${on ? " on" : ""}`} />
+        </button>
+      )}
+    </>
+  );
+}
+
 /** 用的「我的主題」在別的地方改過：按了才換 */
 function Newer({ t }: { t: ThemeNow }) {
   const { store } = useApp();
   const latest = useSnapshot(store).slideThemes[t.look?.id ?? ""];
-  if (!latest || !t.look?.custom || t.edited || sameLook(latest, t.look.custom)) return null;
+  const now = t.look?.custom;
+  if (!latest || !now || isEdited(t.look) || (sameLook(latest, now) && (!now.sheet || !latest.sheet || now.sheet === latest.sheet))) return null;
+  const lose = now.sheet && latest.sheet ? (t.drift?.changed ?? 0) : 0;
   return (
     <div className="st-old">
-      <span>「{latest.name}」改過了，這份簡報還是舊的樣子</span>
-      <button onClick={() => t.set(myLook(latest))}>更新</button>
+      <span>「{latest.name}」改過了，這份簡報還是舊的樣子{lose > 0 && <small>會換掉這份簡報改過的 {lose} 個版面</small>}</span>
+      <button onClick={() => void t.pick(latest, !!now.sheet, true)}>更新</button>
     </div>
   );
 }
@@ -253,7 +282,7 @@ export function ThemePanel({ t, close }: { t: ThemeNow; close(): void }) {
     <div className="st-theme">
       <h5>內建</h5>
       <ThemeCards wide id={t.id} onPick={(id) => t.set({ id })} />
-      <MyThemes id={t.id} onPick={(x) => t.set(myLook(x))} />
+      <Mine t={t} />
       <Newer t={t} />
       {t.edit && (
         <>
@@ -261,7 +290,7 @@ export function ThemePanel({ t, close }: { t: ThemeNow; close(): void }) {
           <button className="st-act st-go" onClick={() => (close(), t.edit!())}>
             <Icon name="template" size={16} />
             編輯主題和版面
-            <small>顏色、字型、背景、版面</small>
+            <small>顏色、字型、標誌、版面</small>
           </button>
         </>
       )}
@@ -272,32 +301,31 @@ export function ThemePanel({ t, close }: { t: ThemeNow; close(): void }) {
 export function ThemeMenu({ t, close }: { t: ThemeNow; close(): void }) {
   const { store } = useApp();
   const mine = useSnapshot(store).slideThemes[t.look?.id ?? ""];
+  const d = t.drift;
+  const n = d ? d.changed + d.added + d.gone : 0;
+  const what = [isEdited(t.look) && "顏色或字型", d?.top && "共用的東西", n > 0 && `${n} 個版面`].filter(Boolean);
   return (
     <div className="st-theme">
       <h5>內建</h5>
       <ThemeCards wide id={t.id} onPick={(id) => t.set({ id })} />
-      <MyThemes id={t.id} onPick={(x) => t.set(myLook(x))} edit />
+      <Mine t={t} edit />
       <Newer t={t} />
-      {(t.edited || !t.id || (!!t.look?.custom && !mine)) && (
-        <>
-          <hr />
-          {t.edited && <h5>這份簡報的顏色或字型改過了</h5>}
-          {t.edited && mine && (
-            <button className="st-act st-go" onClick={() => (close(), t.update())}>
-              <Icon name="check" size={16} />
-              更新「{mine.name}」
-              <small>用過它的其他簡報不會自己變</small>
-            </button>
-          )}
-          <button className="st-act st-go" onClick={() => (close(), t.save())}>
-            <Icon name="plus" size={16} />
-            存成我的主題⋯
-            <small>其他簡報也能用</small>
-          </button>
-        </>
-      )}
       <hr />
-      <button className="st-act st-back" disabled={!t.look} onClick={() => t.set(null)}><Mini {...t.original} />換回原本的主題</button>
+      {t.edited && <h5>這份簡報改過{/^\d/.test(String(what[0])) && " "}{what.join("、")}</h5>}
+      {mine && (t.edited || !mine.sheet) && (
+        <button className="st-act st-go" onClick={() => (close(), t.update())}>
+          <Icon name="check" size={16} />
+          更新「{mine.name}」
+          <small>{mine.sheet ? "用過它的其他簡報不會自己變" : "把版面也存進去"}</small>
+        </button>
+      )}
+      <button className="st-act st-go" onClick={() => (close(), t.save())}>
+        <Icon name="plus" size={16} />
+        存成我的主題⋯
+        <small>其他簡報也能用</small>
+      </button>
+      <hr />
+      <button className="st-act st-back" disabled={!t.look} onClick={() => t.set(null)}><Mini {...t.original} />換回原本的主題<small>只換回顏色和字型</small></button>
     </div>
   );
 }
@@ -429,7 +457,7 @@ export function ThemeBar({ theme }: { theme(): ThemeNow }) {
   return (
     <div className="fbar of-bar float">
       <div className="fbar-group">
-        <Panel label="主題">{(close) => <ThemePanel close={close} t={{ ...t, set: (l) => (t.set(l), again((n) => n + 1)) }} />}</Panel>
+        <Panel label="主題">{(close) => <ThemePanel close={close} t={{ ...t, set: (l) => (t.set(l), again((n) => n + 1)), pick: (...a) => t.pick(...a).then(() => again((n) => n + 1)) }} />}</Panel>
       </div>
     </div>
   );

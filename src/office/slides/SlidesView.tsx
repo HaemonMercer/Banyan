@@ -8,6 +8,8 @@ import { keymap } from "@tiptap/pm/keymap";
 import { EditorState, TextSelection, type Command } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, EditorView } from "@tiptap/pm/view";
 import { Plugin } from "@tiptap/pm/state";
+import { mediaHub } from "../../media/hub";
+import type { SlideTheme } from "../../store/model";
 import { freshName, saveSlideTheme } from "../../store/slideThemes";
 import { useApp, useSnapshot } from "../../ui/app-state";
 import { ALIGNS, ContextMenu, type CtxItem } from "../../ui/ContextMenu";
@@ -36,7 +38,9 @@ import { asTheme, isEdited, themeId, THEMES, type Look } from "./theme";
 import { LayoutPop } from "./LayoutMenu";
 import { SaveTheme } from "./ThemeEditor";
 import type { AnimTools } from "./PlayMenus";
-import type { ThemeNow } from "./StyleMenus";
+import { myLook, type ThemeNow } from "./StyleMenus";
+import { openSheet } from "./SheetArt";
+import { dress, drifted, driftOf, MAX_SHEET, pack, pictures } from "./sheet";
 import { ctxOf } from "./style";
 import { bullets, changeSlidePara, changeSlideRun, readText, TextStyle, textSchema, writeText } from "./text";
 
@@ -1020,7 +1024,9 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     const t = m?.theme ?? { colors: {}, fonts: { major: { latin: "", ea: "" }, minor: { latin: "", ea: "" } } };
     const id = look?.id || (m ? themeId(t.colors, m.map) : "");
     const name = look?.custom ? snapRef.current.slideThemes[id]?.name || look.custom.name : THEMES.find((x) => x.id === id)?.name ?? "原本的主題";
-    const data = asTheme(t.colors, m?.map ?? {}, t.fonts, name);
+    const { sheet, layouts } = look?.custom ?? {};
+    const data = { ...asTheme(t.colors, m?.map ?? {}, t.fonts, name), ...(sheet && { sheet, layouts }) };
+    const drift = driftOf(file, deckRef.current);
     const set = (next: Look | null, more?: boolean) => {
       put({ look: next }, more);
       // 只選了整份：馬上存，白板的 ⌘Z 就能復原
@@ -1029,7 +1035,8 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     return {
       id,
       name,
-      edited: isEdited(look),
+      edited: isEdited(look) || drifted(drift),
+      drift,
       look: look ?? null,
       original: { bg: was[m?.map.bg1 ?? "lt1"], text: was[m?.map.tx1 ?? "dk1"], accent: was.accent1 },
       data,
@@ -1040,19 +1047,89 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
         openPlan(m.part);
       },
       save: () => setSaving(true),
-      update: () => {
-        const old = deckRef.current.look;
-        saveSlideTheme(store, data, id);
-        set({ id, custom: data });
-        toast(`已更新主題「${name}」`, {
-          label: "復原",
-          run: () => {
-            store.undo.undo();
-            if (live.current.editing && old) set(old);
-          },
-        });
+      pick: wear,
+      update: async () => {
+        const { look, plans, tops } = deckRef.current;
+        if (await keepTheme(name, id))
+          toast(`已更新主題「${name}」`, {
+            label: "復原",
+            run: () => {
+              store.undo.undo();
+              if (live.current.editing && root.current) put({ look, plans, tops });
+            },
+          });
       },
     };
+  };
+  /** 現在的顏色、字型和版面存成「我的主題」；id 有給是更新那一個 */
+  const keepTheme = async (name: string, id?: string): Promise<boolean> => {
+    const was = deckRef.current;
+    const part = topOf();
+    const hub = mediaHub();
+    if (!part || !hub) return false;
+    try {
+      const { sheet: _, layouts: _n, ...colors } = theme().data;
+      const p = await pack(file, was, part, { ...colors, name });
+      if (p.blob.size > MAX_SHEET) return toast("主題太大（上限 20 MB），請換小一點的背景或標誌圖片", undefined, { icon: "error" }), false;
+      const custom = { ...colors, name, sheet: await hub.saveSheet(p.blob), layouts: p.layouts };
+      const at = saveSlideTheme(store, custom, id);
+      hub.push();
+      // 存的時候又改了顏色：這份簡報的照新的
+      if (root.current && live.current.editing && deckRef.current.look === was.look) put({ look: { id: at, custom }, ...p.mark(deckRef.current) });
+      return true;
+    } catch (e) {
+      console.error(e);
+      toast("主題沒有存成，請再試一次", undefined, { icon: "error" });
+      return false;
+    }
+  };
+  const back = useRef(travel);
+  back.current = travel;
+  /** 換成「我的主題」，舊的投影片照規則對到新的版面 */
+  const wear = async (t: SlideTheme, whole: boolean, update = false) => {
+    const look = myLook(t);
+    const { sheet: _, layouts: _n, ...colors } = look.custom!;
+    const keep = () => {
+      // 只選了整份：馬上存，白板的 ⌘Z 就能復原
+      if (!live.current.editing) (save(), (past.current = { undo: [], redo: [] }));
+    };
+    const plain = () => (put({ look: { ...look, custom: colors } }), keep());
+    if (!t.sheet || !whole) return plain();
+    let use: Awaited<ReturnType<typeof dress>> | null = null;
+    try {
+      const sheet = await openSheet(t.sheet);
+      use = sheet && (await dress(file, sheet));
+    } catch (e) {
+      console.error(e);
+    }
+    // 等的時候關掉了
+    if (!root.current) return;
+    if (!use) {
+      if (!update) plain();
+      return toast(update ? "新的版面還沒下載到這台裝置，連上網路後再更新" : "版面還沒下載到這台裝置，先只換了顏色和字型", undefined, { icon: "error" });
+    }
+    const part = topOf();
+    if (!part) return;
+    const was = deckRef.current;
+    const r = use(was, look, part);
+    setSel([]);
+    setTyping(null);
+    put(r.change);
+    const now = deckRef.current;
+    if (planRef.current) setPick(part);
+    keep();
+    const n = now.slides.length;
+    if (!n) return;
+    toast(r.kept ? `${n} 張投影片裡，${r.moved} 張換了版面，${r.kept} 張留著原本的版面` : `${n} 張投影片都換了版面`, {
+      label: "復原",
+      run: () => {
+        if (!root.current) return;
+        if (deckRef.current !== now) return toast("之後又改過了，請用 ⌘Z 一步一步復原");
+        if (live.current.editing) return back.current("undo");
+        put({ slides: was.slides, look: was.look, plans: was.plans, tops: was.tops });
+        keep();
+      },
+    });
   };
   /** 在白板上：打開全螢幕，那邊接著進入編輯主題和版面 */
   const openPlan = (part: string, add = false) => {
@@ -1426,14 +1503,18 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
       {saving && (
         <SaveTheme
           t={theme().data}
+          file={file}
+          look={look}
+          layouts={[...file.layouts.values()].filter((l) => l.master.part === topOf())}
+          images={pictures(file, topOf() ?? "")}
           name={freshName(snap, look?.custom && snap.slideThemes[look.id] ? theme().name : undefined)}
           onClose={() => (setSaving(false), root.current?.focus({ preventScroll: true }))}
-          onSave={(name) => {
-            const custom = { ...theme().data, name };
-            theme().set({ id: saveSlideTheme(store, custom), custom });
+          onSave={async (name) => {
+            if (!(await keepTheme(name))) return false;
             setSaving(false);
             root.current?.focus({ preventScroll: true });
             toast(`已存成我的主題「${name}」`);
+            return true;
           }}
         />
       )}

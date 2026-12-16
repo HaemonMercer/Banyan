@@ -12,6 +12,7 @@ import { build, MAX_SLIDES, plan, type MakeEnv, type Mode } from "./make";
 import type { Part } from "./parts";
 import { SlideArt } from "./SlideArt";
 import { MyThemes, myLook, ThemeCards } from "./StyleMenus";
+import { openSheet } from "./SheetArt";
 import type { Look } from "./theme";
 import "./make-deck.css";
 
@@ -51,20 +52,21 @@ export default function MakeDeck({ parts, skipped, name: firstName, onClose, onD
 
   // ---------- 縮圖 ----------
   const [file, setFile] = useState<SlideFile | null>(null);
+  const sheet = look?.custom?.sheet;
   const [art, setArt] = useState<Record<string, Slide>>({});
   useEffect(() => {
     let alive = true;
     let opened: SlideFile | null = null;
-    void blankSlides().then(SlideFile.open).then((f) => {
+    void base(sheet).then((f) => {
       opened = f;
-      if (alive) setFile(f);
+      if (alive) (setArt({}), setFile(f));
       else f.close();
     });
     return () => {
       alive = false;
       opened?.close();
     };
-  }, []);
+  }, [sheet]);
   useEffect(() => {
     if (!file) return;
     let alive = true;
@@ -125,7 +127,7 @@ export default function MakeDeck({ parts, skipped, name: firstName, onClose, onD
     let f: SlideFile | null = null;
     try {
       // 另外開一份：沒有勾的圖片才不會留在檔案裡
-      f = await SlideFile.open(await blankSlides());
+      f = await base(sheet);
       const slides: Slide[] = [];
       let missed = 0;
       for (const d of on) {
@@ -239,7 +241,13 @@ export default function MakeDeck({ parts, skipped, name: firstName, onClose, onD
             ))}
             <h5>主題</h5>
             <ThemeCards id={look?.custom ? "" : (look?.id ?? "white")} onPick={(id) => setLook(id === "white" ? null : { id })} />
-            <MyThemes id={look?.custom ? look.id : ""} onPick={(t) => setLook(myLook(t))} />
+            <MyThemes id={look?.custom ? look.id : ""} onPick={async (t) => {
+              const next = myLook(t);
+              const { sheet: hash, layouts: _, ...custom } = next.custom!;
+              const gone = hash && !(await openSheet(hash));
+              if (gone) toast("版面還沒下載到這台裝置，先只用顏色和字型", undefined, { icon: "error" });
+              setLook(gone ? { ...next, custom } : next);
+            }} />
             <p>沒有變成重點的段落會放進講稿。</p>
           </aside>
         </div>
@@ -254,6 +262,11 @@ export default function MakeDeck({ parts, skipped, name: firstName, onClose, onD
   );
 }
 
+/** 從主題檔的版面開始；沒有版面的主題用空白的簡報 */
+async function base(hash: string | undefined): Promise<SlideFile> {
+  const b = hash && (await mediaHub()?.contentBlob(hash));
+  return SlideFile.open(b || (await blankSlides()));
+}
 /** 主題換了要重畫，所以 look 也要傳 */
 const Art = memo(function Art({ file, slide, look }: { file: SlideFile; slide: Slide; look: Look | null }) {
   return (

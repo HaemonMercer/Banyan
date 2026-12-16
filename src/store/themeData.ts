@@ -26,10 +26,11 @@ export function toTheme(v: unknown): SlideThemeData | null {
     accents: Array.from({ length: 6 }, (_, i) => hex(list[i], text)),
     major: font(o.major),
     minor: font(o.minor),
+    ...(typeof o.sheet === "string" && /^[0-9a-f]{64}$/.test(o.sheet) && { sheet: o.sheet, layouts: Math.max(0, Math.floor(Number(o.layouts)) || 0) }),
   };
 }
 
-/** 看起來一不一樣；名字不算 */
+/** 顏色和字型一不一樣；名字和版面不算 */
 export const sameLook = (a: SlideThemeData, b: SlideThemeData) => {
   const key = (t: SlideThemeData) => JSON.stringify([t.bg, t.text, t.bg2, t.text2, t.accents, t.major, t.minor]);
   return key(a) === key(b);

@@ -30,10 +30,11 @@
 .te-fonts { display: grid; grid-template-columns: 36px 150px 150px; gap: 8px; align-items: center; }
 .te-fonts h5 { margin: 0; }
 .te-fonts select { min-width: 0; height: 34px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); font: inherit; color: inherit; }
-.te-what { display: flex; align-items: center; gap: 10px; margin: 12px 2px; font-size: 13px; color: var(--text-2); }
-.te-what .icon { flex: none; }
-.te-what span { display: flex; flex-wrap: wrap; gap: 6px; }
-.te-what i { width: 18px; height: 18px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(15, 15, 15, 0.14); }
+.te-what { display: flex; align-items: center; gap: 10px; margin: 12px 2px; font-size: 13px; }
+.te-what .icon { flex: none; color: var(--text-2); }
+.te-what small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; text-align: right; color: var(--muted); }
+.te-arts { display: flex; gap: 8px; margin: 16px 0; }
+.te-arts > * { flex: none; }
 
 /* 版面的縮圖（設計圖 97） */
 .lm-grid { display: grid; grid-template-columns: repeat(3, 132px); gap: 10px 8px; max-height: min(330px, 50vh); overflow: hidden auto; padding: 4px; }

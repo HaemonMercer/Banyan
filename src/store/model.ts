@@ -335,6 +335,9 @@ export interface SlideThemeData {
   accents: string[];
   major: [string, string];
   minor: [string, string];
+  /** 版面存成的檔案（內容的雜湊）和有幾個版面；只有顏色和字型的沒有 */
+  sheet?: string;
+  layouts?: number;
 }
 /** 「我的主題」（Design/office-spec.md 第 7 節「C. 自訂主題」） */
 export interface SlideTheme extends SlideThemeData {

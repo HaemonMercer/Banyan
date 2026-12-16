@@ -3,7 +3,7 @@ import type { JSONContent } from "@tiptap/core";
 import type { Picture } from "../use";
 import { attr, el, els, setChild, textOf, withKids, child, type El } from "../xml";
 import type { CardEnv } from "../word/cards";
-import { numbered, numOn } from "./plan";
+import { frameKeys, numbered, numOn } from "./plan";
 import { addRelTo, addShape, boxOf, editShape, fillText, picture, placeholder, shapeAt, shapesOf, type Layout, type Slide, type SlideFile } from "./file";
 
 export interface Line {
@@ -68,10 +68,13 @@ export async function layOut(f: SlideFile, prev: Slide | undefined, title: strin
   const list = all.some((l) => l.master === master) ? all.filter((l) => l.master === master) : all;
   const kind = (l: Layout) => attr(l.root, "type");
   const bodies = (l: Layout) => shapesOf(l.root).filter(({ e }) => isBody(e)).length;
+  /** 先看種類；自己做的版面沒有寫種類，看有哪些框 */
+  const pickBy = (type: string, keys: string) => list.find((l) => kind(l) === type) ?? list.find((l) => !kind(l) && frameKeys(l.root) === keys);
   const layout =
-    (cover ? list.find((l) => kind(l) === "title") : undefined) ??
-    (pics.length && lines.length ? list.find((l) => kind(l) === "twoObj") : pics.length ? list.find((l) => kind(l) === "titleOnly") : undefined) ??
+    (cover ? pickBy("title", "subTitle,title") : undefined) ??
+    (pics.length && lines.length ? pickBy("twoObj", "body,body,title") : pics.length ? pickBy("titleOnly", "title") : undefined) ??
     list.find((l) => kind(l) === "obj" || kind(l) === "tx") ??
+    pickBy("obj", "body,title") ??
     list.find((l) => bodies(l) > 0) ??
     list[0];
   let s = numbered(f.blank(layout.part), layout.root, numOn(layout.root));

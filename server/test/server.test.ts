@@ -594,17 +594,19 @@ it("媒體庫的圖片：上傳、下載、檢視者不能傳、檢查內容、�
   expect((await raw("GET", `/api/media/${ws}/${id2}`)).status).toBe(200);
 
   // Office 檔目前的內容、歷史裡的版本都算用到；不在裡面的會清掉
-  const office = [10, 11, 12].map((n) => new Uint8Array([0x50, 0x4b, 3, 4, n]));
+  const office = [10, 11, 12, 13].map((n) => new Uint8Array([0x50, 0x4b, 3, 4, n]));
   const hash = office.map((b) => createHash("sha256").update(b).digest("hex"));
   for (const [i, b] of office.entries()) expect((await raw("PUT", `/api/media/${ws}/${hash[i]}?type=application/zip`, b)).status).toBe(200);
   const word = new Y.Map<unknown>();
   a.doc.getMap("media").set("f".repeat(64), word);
   word.set("content", hash[0]);
   word.set("revs", new Y.Map([["r1", { content: hash[1] }]]));
+  // 「我的主題」的版面也算
+  a.doc.getMap("slideThemes").set("t1", new Y.Map([["sheet", hash[3]]]));
   await until(() => !a.p.hasUnsyncedChanges);
   app.media.sweep(now);
   app.media.sweep(now + 40 * 86400_000);
-  expect(await Promise.all(hash.map(async (h) => (await raw("GET", `/api/media/${ws}/${h}`)).status))).toEqual([200, 200, 404]);
+  expect(await Promise.all(hash.map(async (h) => (await raw("GET", `/api/media/${ws}/${h}`)).status))).toEqual([200, 200, 404, 200]);
 
   // 備份還原成新的工作區：圖片也跟著過去
   app.backups.run("2026-12-12");

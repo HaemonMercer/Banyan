@@ -129,6 +129,25 @@ export class Package {
     return name;
   }
 
+  names = () => [...new Set([...this.zip.names(), ...this.changes.keys()])].filter(this.has);
+
+  /** 把另一份檔案的圖片抄過來，格式照舊；沒有這張或不是圖片是 null */
+  async take(from: Package, name: string): Promise<string | null> {
+    if (from === this) return name;
+    const c = from.changes.get(name);
+    const data = !from.has(name) ? null : c && typeof c !== "string" ? c : await from.zip.bytes(name);
+    const ext = name.split(".").pop()!.toLowerCase();
+    const type = IMAGE_MIME[ext] ?? attr(els((await from.xml("[Content_Types].xml"))?.root).find((k) => attr(k, "Extension")?.toLowerCase() === ext || attr(k, "PartName") === `/${name}`), "ContentType");
+    if (!data || !type?.startsWith("image/")) return null;
+    const dir = this.main.split("/")[0];
+    let n = 1;
+    while (this.has(`${dir}/media/banyan${n}.${ext}`)) n++;
+    const to = `${dir}/media/banyan${n}.${ext}`;
+    this.set(to, data);
+    await this.addType(to, type);
+    return to;
+  }
+
   /** 圖片的內容（貼到別份簡報用） */
   async imageBlob(name: string): Promise<Blob | null> {
     const mime = IMAGE_MIME[name.split(".").pop()!.toLowerCase()];
