@@ -60,6 +60,21 @@ export interface SlidesActive {
   focus(): void;
   /** 只選了投影片 */
   layouts: LayoutTools | null;
+  /** 編輯版面：選了一個框 */
+  frame?: FrameTools | null;
+  /** 編輯版面，什麼都沒選：要不要顯示母片上的裝飾 */
+  shared?: { on: boolean; set(on: boolean): void } | null;
+}
+export interface FrameTools {
+  kind: "title" | "body" | "pic";
+  /** 內文框：正在設第幾層 */
+  level: number;
+  setLevel(n: number): void;
+  anchor: "t" | "ctr" | "b";
+  setAnchor(a: "t" | "ctr" | "b"): void;
+  /** 改提示的文字 */
+  prompt(): void;
+  remove(): void;
 }
 export type Active = WordActive | SlidesActive;
 
@@ -102,6 +117,8 @@ export interface Handle {
   history(): void;
   /** 正在編輯的是哪一頁、哪一張 */
   where(): { ch: number; page: number };
+  /** 全螢幕的簡報：進入、離開編輯版面 */
+  plan(on: boolean): void;
   /** 不在打字時的復原、重做（全螢幕） */
   undo(redo: boolean): void;
 }
@@ -115,6 +132,16 @@ export function offer(itemId: string, h: Partial<Handle>) {
     for (const k of Object.keys(h) as (keyof Handle)[]) if (all[k] === h[k]) delete all[k];
     if (!Object.keys(all).length && handles.get(itemId) === all) handles.delete(itemId);
   };
+}
+
+// 在白板上按「編輯這個版面」：先打開全螢幕，那邊打開之後再接著做
+let asked: { itemId: string; part: string; add: boolean; at: number } | null = null;
+export const askPlan = (a: { itemId: string; part: string; add: boolean }) => void (asked = { ...a, at: Date.now() });
+export function takePlan(itemId: string) {
+  // 太久以前按的不算：那次全螢幕可能沒辦法編輯
+  const a = asked?.itemId === itemId && Date.now() - asked.at < 20000 ? asked : null;
+  asked = null;
+  return a;
 }
 
 // ---------- 右欄的註解：哪一份打開了，畫在哪裡 ----------

@@ -16,7 +16,9 @@ export type Tool =
   /** arrows：有幾個箭頭 */
   | { kind: "line"; arrows: 0 | 1 | 2 }
   | { kind: "image"; pic: Picture }
-  | { kind: "table"; cols: number; rows: number };
+  | { kind: "table"; cols: number; rows: number }
+  /** 編輯版面時的框 */
+  | { kind: "frame"; frame: "title" | "body" | "pic" };
 
 /** 比投影片大的縮到放得下（比例不變），超出去的往內推 */
 export function fit(b: Rect, w: number, h: number): Rect {
@@ -33,6 +35,7 @@ export function sizeAt(t: Exclude<Tool, { kind: "line" }>, p: Pt, w: number, h: 
     if (t.kind === "text") return [400, 48];
     if (t.kind === "shape") return ["ellipse", "star5"].includes(t.prst) ? [160, 160] : [240, 140];
     if (t.kind === "table") return [w * 0.8, t.rows * ROW];
+    if (t.kind === "frame") return t.frame === "title" ? [w * 0.8, 120] : [w * 0.4, h * 0.5];
     const k = Math.min(1, (w * 0.5) / t.pic.w, (h * 0.5) / t.pic.h);
     return [t.pic.w * k, t.pic.h * k];
   })();

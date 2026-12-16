@@ -39,6 +39,12 @@ function Full({ itemId, media, kind, at, backLabel, onPage, onClose }: Props & {
   const [hist, setHist] = useState(false);
   const [play, setPlay] = useState<Play | null>(null);
   const [info, setInfo] = useState("");
+  /** 簡報正在編輯版面 */
+  const [plan, setPlan] = useState(false);
+  const planned = useRef(plan);
+  planned.current = plan;
+  /** Esc 一次退一層：先離開編輯版面 */
+  const back = useCallback(() => (planned.current ? officeHandle(`${itemId}:full`)?.plan?.(false) : onClose()), [itemId, onClose]);
   const pos = useRef(at);
   const page = useCallback((to: DocPageAt) => {
     pos.current = to;
@@ -86,11 +92,11 @@ function Full({ itemId, media, kind, at, backLabel, onPage, onClose }: Props & {
       const t = e.target as HTMLElement;
       if (t.closest?.("input, textarea, [contenteditable=true], .menu")) return;
       e.stopPropagation();
-      if (!own(e) && e.key === "Escape") onClose();
+      if (!own(e) && e.key === "Escape") back();
     };
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
-  }, [onClose, toggle]);
+  }, [back, toggle]);
 
   const name = word ? "文件" : "簡報";
   const talk = () => {
@@ -122,7 +128,7 @@ function Full({ itemId, media, kind, at, backLabel, onPage, onClose }: Props & {
         const t = e.target as Element;
         const idle = t === root.current || (!t.closest("textarea, input") && !!t.closest(".focus-top, .doc-focus-bar, .of-talk"));
         if (!idle || e.nativeEvent.isComposing) return;
-        if (e.key === "Escape" && !menuEsc.current) onClose();
+        if (e.key === "Escape" && !menuEsc.current) back();
         if ((e.metaKey || e.ctrlKey) && e.code === "KeyZ") {
           e.preventDefault();
           officeHandle(`${itemId}:full`)?.undo?.(e.shiftKey);
@@ -130,6 +136,22 @@ function Full({ itemId, media, kind, at, backLabel, onPage, onClose }: Props & {
       }}
       onContextMenu={(e) => !(e.target as Element).closest("textarea, .ProseMirror") && e.preventDefault()}
     >
+      {plan ? (
+      <div className="focus-top pl-top">
+        <b>
+          <Icon name="template" size={16} />
+          正在編輯版面
+        </b>
+        <span>改了之後，用這個版面的投影片會跟著變</span>
+        <span className="grow" />
+        {doc.unsaved && (
+          <Tip label={doc.unsaved}>
+            <span className="of-warn of-warn-full">!</span>
+          </Tip>
+        )}
+        <button className="btn primary small" onClick={back}>完成</button>
+      </div>
+      ) : (
       <div className="focus-top">
         <Tip label="返回" shortcut="Esc">
           <button className="focus-back" onClick={onClose}>
@@ -172,6 +194,7 @@ function Full({ itemId, media, kind, at, backLabel, onPage, onClose }: Props & {
           title={`${name}選項`}
           items={[
             ...(word ? [{ label: "註解與修訂", icon: "comment" as const, onSelect: () => openSide(`${itemId}:full`) }] : []),
+            ...(!word && on ? [{ label: "編輯版面", icon: "template" as const, onSelect: () => officeHandle(`${itemId}:full`)?.plan?.(true) }] : []),
             { label: "歷史", icon: "clock", onSelect: () => (doc.flush(), setHist(true)) },
             { label: "在媒體庫中顯示", icon: "image", onSelect: () => showMedia(media.id) },
             { label: "下載", icon: "download", onSelect: () => void doc.flush().then(() => mediaHub()?.download(media.id)) },
@@ -179,6 +202,7 @@ function Full({ itemId, media, kind, at, backLabel, onPage, onClose }: Props & {
           ]}
         />
       </div>
+      )}
       <div className="doc-focus-body">
         {wordDoc.file ? (
           <WordView key={keyOf(wordDoc.file)} {...common} doc={wordDoc} file={wordDoc.file} full={{ at: pos.current, outline: panel, onWords: (n) => setInfo(`${n.toLocaleString()} 字`), onPage: page }} />
@@ -192,14 +216,14 @@ function Full({ itemId, media, kind, at, backLabel, onPage, onClose }: Props & {
             play={play}
             onPlay={() => setPlay({})}
             onPlayed={() => (setPlay(null), root.current?.querySelector<HTMLElement>(".sl-full")?.focus())}
-            full={{ at: pos.current?.page, thumbs: panel, onAt: (i, n) => (setInfo(`第 ${i + 1} 張，共 ${n} 張`), page({ ch: 0, page: i })) }}
+            full={{ at: pos.current?.page, thumbs: panel, onAt: (i, n) => (setInfo(`第 ${i + 1} 張，共 ${n} 張`), page({ ch: 0, page: i })), onPlan: setPlan }}
           />
         ) : (
           <State problem={doc.problem} media={media} />
         )}
       </div>
       {on && <div className="doc-focus-bar"><OfficeBar itemId={`${itemId}:full`} /></div>}
-      <span className="focus-esc">Esc 返回</span>
+      <span className="focus-esc">{plan ? "Esc 完成" : "Esc 返回"}</span>
       {hist && createPortal(<History media={media} onClose={() => setHist(false)} />, document.body)}
     </div>
   );

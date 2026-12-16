@@ -6,10 +6,11 @@ import { useApp, useSnapshot } from "../../ui/app-state";
 import { Icon } from "../../ui/Icon";
 import { Tip } from "../../ui/Menu";
 import type { Tool } from "./insert";
+import type { FrameKind } from "./plan";
 import "./insert.css";
 
 export type MenuKind = "shape" | "line" | "image" | "table";
-type Kind = "select" | "text" | MenuKind;
+type Kind = "select" | "text" | MenuKind | FrameKind;
 
 const ART: Record<Kind | "add", string> = {
   select: '<path d="M6 4l12 7.5-5.2 1.3L10 18z"/>',
@@ -18,6 +19,9 @@ const ART: Record<Kind | "add", string> = {
   line: '<path d="M5 19L19 5"/>',
   image: '<rect x="4" y="5" width="16" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M5 17l5-4 3 2.5 3-2.5 4 3.5"/>',
   table: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 10h16M4 14.5h16M10 5v14"/>',
+  title: '<rect x="3.5" y="5" width="17" height="14" rx="2" stroke-dasharray="2.6 2.4"/><path d="M9 10V9h6v1M12 9v6"/>',
+  body: '<rect x="3.5" y="5" width="17" height="14" rx="2" stroke-dasharray="2.6 2.4"/><path d="M7.5 9.5h9M7.5 12h9M7.5 14.5h5"/>',
+  pic: '<rect x="3.5" y="5" width="17" height="14" rx="2" stroke-dasharray="2.6 2.4"/><path d="M6.5 15.5l3.5-3.5 2.5 2 2.5-2.5 2.5 2.5"/>',
   add: '<rect x="3.5" y="5" width="17" height="12" rx="2"/><path d="M12 8.2v5.6M9.2 11h5.6M8 20h8"/>',
 };
 export const TOOLS: { kind: Kind; label: string; code: string }[] = [
@@ -27,6 +31,14 @@ export const TOOLS: { kind: Kind; label: string; code: string }[] = [
   { kind: "line", label: "線條", code: "KeyL" },
   { kind: "image", label: "圖片", code: "KeyI" },
   { kind: "table", label: "表格", code: "KeyG" },
+];
+/** 編輯版面時的（設計圖 97b） */
+export const PLAN_TOOLS: typeof TOOLS = [
+  TOOLS[0],
+  { kind: "title", label: "標題框", code: "KeyT" },
+  { kind: "body", label: "內文框", code: "KeyB" },
+  { kind: "pic", label: "圖片框", code: "KeyP" },
+  ...TOOLS.filter((t) => ["shape", "line", "image"].includes(t.kind)),
 ];
 const SHAPES: [string, string, string][] = [
   ["rect", "方形", '<path d="M4 6h16v12H4z"/>'],
@@ -63,9 +75,11 @@ interface Props {
   addSlide(): void;
   /** 選版面再新增；at 是按鈕的位置 */
   addWith(at: DOMRect): void;
+  /** 編輯版面；title：已經有標題框了 */
+  plan?: { title: boolean };
 }
 
-export default function InsertBar({ tool, menu, close, press, choose, image, addSlide, addWith }: Props) {
+export default function InsertBar({ tool, menu, close, press, choose, image, addSlide, addWith, plan }: Props) {
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!menu) return;
@@ -73,7 +87,7 @@ export default function InsertBar({ tool, menu, close, press, choose, image, add
     window.addEventListener("pointerdown", down, true);
     return () => window.removeEventListener("pointerdown", down, true);
   });
-  const on = menu ?? tool?.kind ?? "select";
+  const on = menu ?? (tool?.kind === "frame" ? tool.frame : tool?.kind) ?? "select";
   const shape = tool?.kind === "shape" ? tool.prst : null;
   const arrows = tool?.kind === "line" ? tool.arrows : null;
   const MENUS: Record<MenuKind, () => ReactNode> = {
@@ -101,16 +115,17 @@ export default function InsertBar({ tool, menu, close, press, choose, image, add
   };
   return (
     <div ref={root} className="ins-bar float" role="toolbar" aria-label="新增" aria-orientation="vertical" onPointerDown={(e) => !(e.target as Element).closest("input") && e.preventDefault()}>
-      {TOOLS.map(({ kind, label, code }) => (
-        <div key={kind} className="ins-slot">
-          <Tip label={label} shortcut={code.slice(3)}>
-            <button className={`tool${on === kind ? " on" : ""}`} aria-label={label} aria-pressed={on === kind} onClick={() => press(kind)}>
+      {(plan ? PLAN_TOOLS : TOOLS).map(({ kind, label, code }) => (
+        <div key={kind} className={`ins-slot${plan && kind === "shape" ? " apart" : ""}`}>
+          <Tip label={kind === "title" && plan?.title ? "標題框：每個版面一個" : label} shortcut={code.slice(3)}>
+            <button className={`tool${on === kind ? " on" : ""}`} disabled={kind === "title" && plan?.title} aria-label={label} aria-pressed={on === kind} onClick={() => press(kind)}>
               <Art d={ART[kind]} />
             </button>
           </Tip>
           {menu === kind && MENUS[menu]()}
         </div>
       ))}
+      {!plan && <>
       <span className="ins-sep" />
       <Tip label="新增投影片">
         <button className="tool" aria-label="新增投影片" onClick={addSlide}>
@@ -122,6 +137,7 @@ export default function InsertBar({ tool, menu, close, press, choose, image, add
           <Icon name="chevD" size={12} />
         </button>
       </Tip>
+      </>}
     </div>
   );
 }

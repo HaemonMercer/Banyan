@@ -8,7 +8,7 @@ import { BgPanel, ColorRows, Panel, ShapeTools, ThemeBar, ThemePanel } from "./s
 import { LayoutGrid } from "./slides/LayoutMenu";
 import { AnimPanel, TurnPanel } from "./slides/PlayMenus";
 import type { Swatch } from "./slides/paint";
-import { officeHandle, useActive, type TextChange, type TextState, type WordActive } from "./ui";
+import { officeHandle, useActive, type FrameTools, type TextChange, type TextState, type WordActive } from "./ui";
 
 const FONTS = ["新細明體", "標楷體", "微軟正黑體", "思源黑體", "Arial", "Calibri", "Times New Roman"];
 const SIZES = [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 60, 72];
@@ -56,7 +56,8 @@ const Colors = ({ list, value, onPick }: { list: string[]; value: string; onPick
 );
 
 /** palette：PowerPoint 的主題色 */
-function TextTools({ t, set, palette }: { t: TextState; set(c: TextChange): void; palette?: Swatch[] }) {
+/** lite：編輯版面的框，只有粗體 */
+function TextTools({ t, set, palette, lite }: { t: TextState; set(c: TextChange): void; palette?: Swatch[]; lite?: boolean }) {
   const flip = (k: "b" | "i" | "u", label: string, key: string) => (
     <Tip label={label} shortcut={key}>
       <button className={`icon-btn of-${k}${t[k] ? " on" : ""}`} aria-label={label} aria-pressed={t[k]} onPointerDown={keep} onClick={() => set({ [k]: !t[k] })}>
@@ -78,8 +79,8 @@ function TextTools({ t, set, palette }: { t: TextState; set(c: TextChange): void
       </div>
       <div className="fbar-group">
         {flip("b", "粗體", "⌘B")}
-        {flip("i", "斜體", "⌘I")}
-        {flip("u", "底線", "⌘U")}
+        {!lite && flip("i", "斜體", "⌘I")}
+        {!lite && flip("u", "底線", "⌘U")}
         <Pick label="文字顏色" button={<span className="of-ink" style={{ borderColor: t.color }}>A</span>}>
           {(close) => (
             <>
@@ -147,6 +148,36 @@ function ColsMenu({ a, named }: { a: WordActive; named?: boolean }) {
   );
 }
 
+const ANCHORS: [FrameTools["anchor"], string, IconName][] = [["t", "靠上", "alignTop"], ["ctr", "垂直置中", "alignVCenter"], ["b", "靠下", "alignBottom"]];
+/** 編輯版面時選了一個框（設計圖 97b） */
+function FrameBar({ f, t, set, palette }: { f: FrameTools; t: TextState | null; set(c: TextChange): void; palette: Swatch[] }) {
+  return (
+    <div className="fbar of-bar long float">
+      {f.kind === "body" && (
+        <div className="fbar-group">
+          <Pick label="第幾層" button={<span>第 {f.level + 1} 層</span>}>
+            {(close) => <List close={close} items={[0, 1, 2].map((n) => ({ key: String(n), label: `第 ${n + 1} 層`, on: n === f.level, run: () => f.setLevel(n) }))} />}
+          </Pick>
+        </div>
+      )}
+      {t && <TextTools t={t} set={set} palette={palette} lite />}
+      {t && (
+        <div className="fbar-group">
+          <Pick label="直向對齊" button={<Icon name={(ANCHORS.find(([v]) => v === f.anchor) ?? ANCHORS[0])[2]} size={16} />}>
+            {(close) => <List close={close} items={ANCHORS.map(([v, label, icon]) => ({ key: v, label: <span className="of-row"><Icon name={icon} size={16} />{label}</span>, on: v === f.anchor, run: () => f.setAnchor(v) }))} />}
+          </Pick>
+        </div>
+      )}
+      <div className="fbar-group">
+        <button className="color-btn of-btn" onPointerDown={keep} onClick={f.prompt}>提示文字</button>
+        <Tip label="刪除框" shortcut="⌫">
+          <button className="icon-btn" aria-label="刪除框" onPointerDown={keep} onClick={f.remove}><Icon name="trash" size={16} /></button>
+        </Tip>
+      </div>
+    </div>
+  );
+}
+
 export default function OfficeBar({ itemId, fallback = null }: { itemId: string; fallback?: ReactNode }) {
   const a = useActive();
   if (!a || a.itemId !== itemId) {
@@ -173,14 +204,21 @@ export default function OfficeBar({ itemId, fallback = null }: { itemId: string;
         </div>
       </div>
     );
+  if (a.frame) return <FrameBar f={a.frame} t={a.text} set={a.set} palette={a.palette} />;
   if (a.text) return <div className="fbar of-bar float"><TextTools t={a.text} set={a.set} palette={a.palette} /></div>;
   if (a.style) return a.style.fill !== undefined || a.style.line || a.anim ? <div className="fbar of-bar float"><ShapeTools s={a.style} palette={a.palette} paint={a.paint} focus={a.focus} anim={a.anim && <Panel label="出現">{() => <AnimPanel a={a.anim!} focus={a.focus} />}</Panel>} /></div> : null;
-  if (a.layouts)
+  if (a.layouts || a.shared)
     return (
       <div className="fbar of-bar float">
         <div className="fbar-group">
-          {a.layouts.list.length > 0 && <Panel label="版面">{(close) => <LayoutGrid t={a.layouts!} onDone={close} />}</Panel>}
+          {a.layouts && a.layouts.list.length > 0 && <Panel label="版面">{(close) => <LayoutGrid t={a.layouts!} onDone={close} />}</Panel>}
           {a.bg && <Panel label="背景">{() => <BgPanel bg={a.bg!} palette={a.palette} focus={a.focus} />}</Panel>}
+          {a.shared && (
+            <button className="color-btn of-btn" role="switch" aria-checked={a.shared.on} onPointerDown={keep} onClick={() => a.shared!.set(!a.shared!.on)}>
+              <span>顯示共用的東西</span>
+              <span className={`switch${a.shared.on ? " on" : ""}`} />
+            </button>
+          )}
           {a.turn && <Panel label="換頁">{() => <TurnPanel t={a.turn!} focus={a.focus} />}</Panel>}
           {a.theme && <Panel label="主題">{(close) => <ThemePanel t={a.theme!} close={close} />}</Panel>}
         </div>

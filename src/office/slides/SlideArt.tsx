@@ -1,9 +1,12 @@
 // 畫一張投影片（真正的大小，外面用 transform 縮放）：背景 → 母片 → 版面配置 → 投影片自己的圖形。
 import { memo, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
-import { attr, child, els, path as down, textOf, walk, type El } from "../xml";
+import { attr, child, el, els, path as down, textOf, walk, type El } from "../xml";
 import { boxOf, isShape, parents, placeholder, shapesOf, type Box, type Deck, type Layout, type Slide, type SlideFile } from "./file";
 import { background, colorOf, ctxOf, fillOf, isOpen, lineOf, outline, shapeFill, type Ctx, type Paint } from "./style";
 import { bullets, TextStyle } from "./text";
+import { emptyPic } from "./plan";
+import { Icon } from "../../ui/Icon";
+import "./plan.css";
 
 /** 關聯 id → 圖片的網址 */
 export function useImage(file: SlideFile, target: string | undefined): string | null | undefined {
@@ -34,7 +37,7 @@ interface Env {
   typing?: { id: string; cell?: string; node: ReactNode };
 }
 
-export const SlideArt = memo(function SlideArt({ file, slide, no, hints = false, typing }: { file: SlideFile; slide: Slide; no: number; hints?: boolean; typing?: Env["typing"]; /** 換了主題要重畫 */ look?: Deck["look"] }) {
+export const SlideArt = memo(function SlideArt({ file, slide, no, hints = false, typing }: { file: SlideFile; slide: Slide; no: number; hints?: boolean; typing?: Env["typing"]; /** 換了主題、改了版面要重畫 */ look?: Deck["look"]; layout?: Layout }) {
   const layout = file.layoutOf(slide);
   const c = useMemo(() => {
     const base = ctxOf(layout?.master, { colors: {}, fonts: { major: { latin: "", ea: "" }, minor: { latin: "", ea: "" } } });
@@ -123,10 +126,21 @@ function Shape({ id, e: outer, env }: { id: string; e: El; env: Env }) {
         {(paint.css !== "none" || paint.image) && <Fill env={env} paint={paint} target={env.target(paint.image)} style={{ inset: 0, clipPath: `path(evenodd, "${d}")` }} />}
         {line && <Stroke d={d} w={b.w} h={b.h} line={line} wide={isOpen(geo)} />}
       </div>
-      <Text id={id} e={e} tx={child(e, "p:txBody")} env={env} />
+      {env.hints && emptyPic(e) && env.typing?.id !== id ? <PicFrame e={e} env={env} /> : <Text id={id} e={e} tx={child(e, "p:txBody")} env={env} />}
     </div>
   );
 }
+
+/** 還沒放圖片的圖片框 */
+const PicFrame = ({ e, env }: { e: El; env: Env }) => {
+  const words = [e, ...parents(e, env.layout)].map((x) => textOf(child(x, "p:txBody") ?? "").trim()).find((t) => t);
+  return (
+    <div className="sl-pic">
+      <Icon name="image" size={40} />
+      <span>{words || "圖片"}</span>
+    </div>
+  );
+};
 
 /** wide：細線旁邊也點得到 */
 const Stroke = ({ d, w, h, line, wide }: { d: string; w: number; h: number; wide?: boolean; line: NonNullable<ReturnType<typeof lineOf>> }) => {
@@ -192,6 +206,7 @@ export function bodyCss(body: El | undefined): CSSProperties {
   };
 }
 
+const SAMPLES = ["第二層", "第三層"].map((t, i) => el("a:p", {}, [el("a:pPr", { lvl: i + 1 }), el("a:r", {}, [el("a:t", {}, [t])])]));
 function Text({ id, e, tx, env, cell, style: given }: { id: string; e?: El; tx: El | undefined; env: Env; cell?: string; style?: TextStyle }) {
   const s = useMemo(() => given ?? new TextStyle(env.c, e, tx, env.layout), [given, env.c, e, tx, env.layout]);
   if (!tx) return null;
@@ -199,7 +214,10 @@ function Text({ id, e, tx, env, cell, style: given }: { id: string; e?: El; tx: 
   const ps = els(tx, "a:p");
   const empty = !ps.some((p) => els(p).some((k) => k.name === "a:r" || k.name === "a:fld" || k.name === "a:br"));
   const hint = empty && !on && env.hints && e && placeholder(e) ? parents(e, env.layout)[0] : undefined;
-  const list = hint ? els(child(hint, "p:txBody"), "a:p").slice(0, 1) : ps;
+  const own = hint ? els(child(hint, "p:txBody"), "a:p").slice(0, 1) : ps;
+  // 編輯版面：內文框沒寫到的層也畫出來，才看得到那一層的樣子
+  const more = env.slide.root.name === "p:sldLayout" && id && e && !on && env.hints && ["body", "obj"].includes(attr(placeholder(e), "type") ?? "body") && placeholder(e) ? SAMPLES.filter((_, i) => !own.some((p) => Number(attr(child(p, "a:pPr"), "lvl") ?? 0) === i + 1)) : [];
+  const list = more.length ? [...own, ...more] : own;
   const marks = bullets(list.map((p) => ({ ...s.paraOf(child(p, "a:pPr")), empty: !els(p, "a:r").length && !els(p, "a:fld").length })));
   return (
     <div className={`sl-text${hint ? " hint" : ""}`} style={cell ? undefined : bodyCss(s.body)}>
@@ -209,7 +227,7 @@ function Text({ id, e, tx, env, cell, style: given }: { id: string; e?: El; tx: 
             const end = child(p, "a:endParaRPr");
             const kids = els(p).filter((k) => ["a:r", "a:fld", "a:br"].includes(k.name));
             return (
-              <p key={i} data-bu={marks[i] || undefined} ref={(d) => void (d && (d.style.cssText = s.paraCss(child(p, "a:pPr"), kids.length || !end ? undefined : s.run(end).size)))}>
+              <p key={i} className={i >= own.length ? "sl-sample" : undefined} data-bu={marks[i] || undefined} ref={(d) => void (d && (d.style.cssText = s.paraCss(child(p, "a:pPr"), kids.length || !end ? undefined : s.run(end).size)))}>
                 {kids.map((k, j) =>
                   k.name === "a:br" ? (
                     <br key={j} />

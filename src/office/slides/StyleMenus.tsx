@@ -32,7 +32,8 @@ export interface BgTools {
   /** more：接著上一步，⌘Z 一起復原 */
   set(c: BgChange, more?: boolean): void;
   image(id: string | null): void;
-  all(): void;
+  /** 套用到全部的投影片；編輯版面時沒有 */
+  all?(): void;
 }
 
 /** 按下去不要搶走編輯器的游標；輸入框、滑桿要能用 */
@@ -299,8 +300,8 @@ export function BgPanel({ bg, palette, focus }: { bg: BgTools; palette: Swatch[]
       {media && <Images pick={(id) => (setMedia(false), bg.image(id))} />}
       {now.fade !== null && <Slider name="變淡" value={now.fade} max={100} unit="%" done={focus} onChange={(v, more) => bg.set({ fade: v }, more)} />}
       <hr />
-      <button className="st-act" disabled={!now.own} onClick={() => bg.set(null)}>跟著版面</button>
-      <button className="st-act" onClick={bg.all}>套用到全部</button>
+      <button className="st-act" disabled={!now.own} onClick={() => bg.set(null)}>{bg.all ? "跟著版面" : "跟著所有版面"}</button>
+      {bg.all && <button className="st-act" onClick={bg.all}>套用到全部</button>}
     </div>
   );
 }

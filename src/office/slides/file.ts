@@ -1,6 +1,6 @@
 // 一份打開的 PowerPoint：每張投影片是一棵不可變的 XML，改一個地方就換一棵新的；復原就是換回上一份 Deck。
 import { Package, PPTX, readTheme, REL_NS, type Rel, type Theme } from "../pkg";
-import { attr, child, el, els, isEl, parseBit, path as down, setChild, textOf, walk, withAttrs, withKids, writeXml, xmlText, type El, type Kid, type Xml } from "../xml";
+import { attr, child, el, els, esc, isEl, parseBit, path as down, setChild, textOf, walk, withAttrs, withKids, writeXml, xmlText, type El, type Kid, type Xml } from "../xml";
 import { BadFile, Zip } from "../zip";
 import { coreXml } from "../word/file";
 import { readLook, themed, type Look } from "./theme";
@@ -21,6 +21,16 @@ export interface Deck {
   slides: Slide[];
   /** 換過的主題；null 是檔案原本的，沒寫是沒動過 */
   look?: Look | null;
+  /** 改過的版面，照清單的順序；沒寫是沒動過 */
+  plans?: Plan[];
+}
+/** 一個版面在檔案裡的樣子 */
+export interface Plan {
+  part: string;
+  /** 母片所在的部分 */
+  master: string;
+  root: El;
+  rels: Rel[];
 }
 export interface Master {
   root: El;
@@ -47,7 +57,14 @@ export class SlideFile {
   /** 母片 → 主題所在的部分 */
   private themes = new Map<string, { part: string; xml: Xml; map: Record<string, string> }>();
   private look: Deck["look"];
-  private views = new Map<Look | null, Map<string, Layout>>();
+  private views = new Map<Look | null, Map<Master, Master>>();
+  private plans: Deck["plans"];
+  private view?: { look: Deck["look"]; plans: Deck["plans"]; map: Map<string, Layout> };
+  private made = new WeakMap<Plan, Layout>();
+  private cards = new WeakMap<El, Slide>();
+  private bare = new WeakMap<Master, Layout>();
+  /** 新版面用過的部分名字 */
+  private given = new Set<string>();
   deck: Deck = { slides: [] };
   w = 1280;
   h = 720;
@@ -92,7 +109,12 @@ export class SlideFile {
       return l;
     };
     // 先照母片的順序讀版面配置，選單才有固定的順序
-    for (const m of rels.filter((r) => r.type === "slideMaster")) for (const l of (await pkg.rels(m.target)).filter((r) => r.type === "slideLayout")) await layout(l.target);
+    for (const m of rels.filter((r) => r.type === "slideMaster")) {
+      const ls = (await pkg.rels(m.target)).filter((r) => r.type === "slideLayout");
+      const ids = els(child((await pkg.xml(m.target))?.root, "p:sldLayoutIdLst"), "p:sldLayoutId").map((x) => attr(x, "r:id"));
+      const rank = (r: Rel) => (ids.includes(r.id) ? ids.indexOf(r.id) : ids.length);
+      for (const l of ls.sort((a, b) => rank(a) - rank(b))) await layout(l.target);
+    }
     const slides: Slide[] = [];
     for (const ref of els(child(pres.root, "p:sldIdLst"), "p:sldId")) {
       const part = rels.find((r) => r.id === attr(ref, "r:id"))?.target;
@@ -113,9 +135,10 @@ export class SlideFile {
     return f;
   }
 
-  /** 畫面用哪一個主題；之後的 layouts、layoutOf 都是換過的 */
-  show(look: Deck["look"]) {
+  /** 畫面用哪一個主題、哪些版面；之後的 layouts、layoutOf 都是換過的 */
+  show(look: Deck["look"], plans?: Deck["plans"]) {
     this.look = look;
+    this.plans = plans;
     // 調顏色時每動一下就是一個新的
     if (this.views.size > 24) this.views.clear();
   }
@@ -126,23 +149,58 @@ export class SlideFile {
   }
   private dirty = (look: Deck["look"]): look is Look | null => look !== undefined && look !== this.first.look;
   get layouts(): Map<string, Layout> {
-    const look = this.look;
-    if (!this.dirty(look)) return this.base;
-    let view = this.views.get(look);
-    if (!view) {
-      const masters = new Map<Master, Master>();
-      const of = (m: Master) => {
-        const t = this.themes.get(m.part);
-        if (!masters.has(m)) masters.set(m, t ? { ...m, theme: readTheme(themed(t.xml, look, t.map)) } : m);
-        return masters.get(m)!;
-      };
-      view = new Map([...this.base].map(([k, l]) => [k, { ...l, master: of(l.master) }]));
-      this.views.set(look, view);
+    const { look, plans } = this;
+    if (!this.dirty(look) && !plans) return this.base;
+    if (this.view && this.view.look === look && this.view.plans === plans) return this.view.map;
+    const key = look ?? null;
+    let masters = this.views.get(key);
+    if (!masters) this.views.set(key, (masters = new Map()));
+    const of = (m: Master) => {
+      if (!this.dirty(look)) return m;
+      const t = this.themes.get(m.part);
+      if (!masters.has(m)) masters.set(m, t ? { ...m, theme: readTheme(themed(t.xml, look, t.map)) } : m);
+      return masters.get(m)!;
+    };
+    const base = [...this.base.values()];
+    const map = new Map<string, Layout>();
+    for (const p of plans ?? this.allPlans({ slides: [] })) {
+      const was = this.base.get(p.part);
+      const master = of(base.find((l) => l.master.part === p.master)!.master);
+      let l = was && was.root === p.root && was.rels === p.rels && was.master === master ? was : this.made.get(p);
+      // 同一個版面沒變就用同一個物件，縮圖才不用重畫
+      if (!l || l.master !== master) this.made.set(p, (l = { root: p.root, part: p.part, rels: p.rels, name: attr(child(p.root, "p:cSld"), "name") ?? "", master }));
+      map.set(p.part, l);
     }
-    return view;
+    this.view = { look, plans, map };
+    return map;
+  }
+  private basePlans?: Plan[];
+  allPlans = (deck: Deck): Plan[] => deck.plans ?? (this.basePlans ??= [...this.base.values()].map((l) => ({ part: l.part, master: l.master.part, root: l.root, rels: l.rels })));
+  /** 新的版面要用的名字 */
+  planName(): string {
+    let n = this.base.size;
+    let name: string;
+    do name = `ppt/slideLayouts/slideLayout${++n}.xml`;
+    while (this.pkg.has(name) || this.given.has(name));
+    this.given.add(name);
+    return name;
   }
 
-  layoutOf = (s: Slide): Layout | undefined => this.layouts.get(s.rels.find((r) => r.type === "slideLayout")?.target ?? "");
+  /** 編輯版面時，把版面當成一張投影片：key 是它的部分名字，往上找就是母片 */
+  asSlide(part: string | null): Slide | undefined {
+    const l = part ? this.layouts.get(part) : undefined;
+    if (!l) return undefined;
+    let s = this.cards.get(l.root);
+    if (!s || s.key !== l.part || s.rels !== l.rels) this.cards.set(l.root, (s = { key: l.part, part: null, ref: null, head: "", root: l.root, rels: l.rels }));
+    return s;
+  }
+  layoutOf = (s: Slide): Layout | undefined => {
+    const own = this.layouts.get(s.key);
+    if (!own) return this.layouts.get(s.rels.find((r) => r.type === "slideLayout")?.target ?? "");
+    let l = this.bare.get(own.master);
+    if (!l) this.bare.set(own.master, (l = { root: el("p:sldLayout"), part: "", rels: [], name: "", master: own.master }));
+    return l;
+  };
 
   /** 用版面配置做一張新的投影片：把配置的文字框抄過來，內容是空的 */
   blank(layoutPart: string): Slide {
@@ -150,8 +208,7 @@ export class SlideFile {
     const shapes = els(tree(l?.root ?? el("x")), "p:sp").flatMap((sp, i) => {
       const ph = placeholder(sp);
       if (!ph || ["dt", "ftr", "sldNum"].includes(attr(ph, "type") ?? "")) return [];
-      const name = attr(down(sp, "p:nvSpPr", "p:cNvPr"), "name") ?? "";
-      return [el("p:sp", {}, [el("p:nvSpPr", {}, [el("p:cNvPr", { id: i + 2, name }), el("p:cNvSpPr", {}, [el("a:spLocks", { noGrp: 1 })]), el("p:nvPr", {}, [el("p:ph", ph.attrs)])]), el("p:spPr"), emptyText()])];
+      return [emptyFrame(sp, i + 2)];
     });
     return { key: newKey(), part: null, ref: null, head: "", root: parseRoot(shapes), rels: [{ id: "rId1", type: "slideLayout", full: `${REL_NS}/slideLayout`, target: layoutPart, external: false }] };
   }
@@ -255,6 +312,46 @@ export class SlideFile {
         out.set(Package.relsFile(p, [])[0], null);
       }
     }
+    if (deck.plans) {
+      const had = this.base;
+      const masters = new Map([...this.base.values()].map((l) => [l.master.part, l.master]));
+      for (const p of deck.plans) {
+        const old = had.get(p.part);
+        if (old?.root !== p.root) out.set(p.part, writeXml({ head: old ? (await this.pkg.xml(p.part))!.head : "", root: p.root }));
+        if (old?.rels !== p.rels) out.set(...Package.relsFile(p.part, p.rels));
+        if (old) continue;
+        add(p.part, "slideLayout");
+        relsChanged = true;
+      }
+      const stay = new Set(deck.plans.map((p) => p.part));
+      for (const p of had.keys()) {
+        if (stay.has(p)) continue;
+        gone.add(p);
+        out.set(p, null);
+        out.set(Package.relsFile(p, [])[0], null);
+        relsChanged = true;
+      }
+      // 母片記著有哪些版面、照什麼順序。編號和母片的編號不能重複
+      const xml = new Map<string, Xml>();
+      for (const m of masters.keys()) xml.set(m, (await this.pkg.xml(m))!);
+      const used = els(child(this.pres.root, "p:sldMasterIdLst")).map((x) => Number(attr(x, "id")));
+      for (const x of xml.values()) used.push(...els(child(x.root, "p:sldLayoutIdLst")).map((k) => Number(attr(k, "id"))));
+      let top = Math.max(2147483648, ...used.filter((n) => n > 0));
+      for (const [part, m] of masters) {
+        const want = deck.plans.filter((p) => p.master === part).map((p) => p.part);
+        if (want.join() === [...had.values()].filter((l) => l.master === m).map((l) => l.part).join()) continue;
+        const rels = m.rels.filter((r) => !gone.has(r.target));
+        const x = xml.get(part)!;
+        const old = els(child(x.root, "p:sldLayoutIdLst"), "p:sldLayoutId");
+        const list = want.map((target) => {
+          let r = rels.find((k) => k.type === "slideLayout" && k.target === target);
+          if (!r) rels.push((r = { id: relId([...m.rels, ...rels]), type: "slideLayout", full: `${REL_NS}/slideLayout`, target, external: false }));
+          return old.find((k) => attr(k, "r:id") === r.id) ?? el("p:sldLayoutId", { id: ++top, "r:id": r.id });
+        });
+        out.set(part, writeXml({ head: x.head, root: setChild(x.root, "p:sldLayoutIdLst", el("p:sldLayoutIdLst", {}, list), ["p:cSld", "p:clrMap", "p:sldLayoutIdLst", "p:transition", "p:timing", "p:hf", "p:txStyles", "p:extLst"]) }));
+        out.set(...Package.relsFile(part, rels));
+      }
+    }
     if (relsChanged) {
       out.set("[Content_Types].xml", writeXml({ head: types.head, root: withKids(types.root, overrides.filter((k) => !isEl(k) || !gone.has((attr(k, "PartName") ?? "").slice(1)))) }));
       out.set(...Package.relsFile(this.pkg.main, presRels.filter((r) => !gone.has(r.target))));
@@ -268,7 +365,7 @@ export class SlideFile {
     }
     const blob = await this.pkg.save(PPTX, out);
     const again = await SlideFile.open(await blob.arrayBuffer());
-    if (again.deck.slides.length !== deck.slides.length) throw new Error("存檔後打不開");
+    if (again.deck.slides.length !== deck.slides.length || (deck.plans && again.deck.slides.some((s) => !again.layoutOf(s)))) throw new Error("存檔後打不開");
     return blob;
   }
 
@@ -304,6 +401,12 @@ function fixSections(root: El, ids: string[]): El {
 const NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
 const GROUP = '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>';
 const parseRoot = (shapes: El[]): El => parseBit(`<p:sld ${NS}><p:cSld><p:spTree>${GROUP}${shapes.map(xmlText).join("")}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`);
+/** 投影片上的空框：位置、樣子都跟著版面的這一個 */
+export const emptyFrame = (frame: El, id: number): El =>
+  el("p:sp", {}, [el("p:nvSpPr", {}, [el("p:cNvPr", { id, name: attr(down(frame, "p:nvSpPr", "p:cNvPr"), "name") ?? "" }), el("p:cNvSpPr", {}, [el("a:spLocks", { noGrp: 1 })]), el("p:nvPr", {}, [withAttrs(el("p:ph", placeholder(frame)?.attrs), { hasCustomPrompt: null })])]), el("p:spPr"), emptyText()]);
+/** 只有標題的版面 */
+export const titleOnly = (name: string): El =>
+  parseBit(`<p:sldLayout ${NS} preserve="1" userDrawn="1"><p:cSld name="${esc(name)}"><p:spTree>${GROUP}<p:sp><p:nvSpPr><p:cNvPr id="2" name="標題 1"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="zh-TW"/><a:t>標題</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`);
 const emptyText = () => el("p:txBody", {}, [el("a:bodyPr"), el("a:lstStyle"), el("a:p")]);
 
 // ---------- 講稿 ----------

@@ -1,16 +1,16 @@
 // 版面的縮圖（設計圖 97）：背景和裝飾是真的，標題、內容的位置用色塊表示。
 import { memo, useEffect, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
+import { Icon } from "../../ui/Icon";
 import { attr } from "../xml";
 import { boxOf, placeholder, shapesOf, type Layout, type Slide, type SlideFile } from "./file";
 import { SlideArt } from "./SlideArt";
 import type { Look } from "./theme";
 
-const W = 132;
 const SKIP = ["dt", "ftr", "sldNum"];
 const TITLE = ["title", "ctrTitle"];
 
-const Thumb = memo(function Thumb({ file, layout, look }: { file: SlideFile; layout: Layout; look?: Look | null }) {
+export const Thumb = memo(function Thumb({ file, layout, look, w: W = 132 }: { file: SlideFile; layout: Layout; look?: Look | null; w?: number }) {
   // 空的投影片：只看得到背景、母片和版面上的裝飾
   const blank: Slide = { ...file.blank(layout.part), key: layout.part };
   const bare = { ...blank, root: { ...blank.root, kids: [] } };
@@ -38,8 +38,11 @@ export interface LayoutTools {
   /** 現在的版面 */
   now?: Layout;
   pick(part: string): void;
+  /** 打開編輯版面；add：從現在的版面複製一份開始 */
+  edit?(add: boolean): void;
 }
 export const LayoutGrid = ({ t, onDone }: { t: LayoutTools; onDone(): void }) => (
+  <>
   <div className="lm-grid">
     {t.list.map((l) => (
       <button key={l.part} type="button" className={l === t.now ? "on" : ""} aria-pressed={l === t.now} title={l.name} onClick={() => (t.pick(l.part), onDone())}>
@@ -48,6 +51,22 @@ export const LayoutGrid = ({ t, onDone }: { t: LayoutTools; onDone(): void }) =>
       </button>
     ))}
   </div>
+  {t.edit && t.now && (
+    <div className="lm-more">
+      <button onClick={() => (onDone(), t.edit!(false))}>
+        <Icon name="pencil" size={16} />
+        編輯這個版面
+      </button>
+      <button onClick={() => (onDone(), t.edit!(true))}>
+        <Icon name="plus" size={16} />
+        <span>
+          新增版面
+          <small>從「{t.now.name || "未命名版面"}」複製一份開始</small>
+        </span>
+      </button>
+    </div>
+  )}
+  </>
 );
 
 /** 新增投影片旁的箭頭：選要用哪個版面 */
