@@ -89,6 +89,8 @@ export function encodeItem(m: Y.Map<unknown>): ItemData {
 export function decodeItem(d: ItemData): Y.Map<unknown> {
   const m = new Y.Map<unknown>();
   for (const [k, v] of Object.entries(d)) if (v !== undefined) m.set(k, decode(v));
+  // 互動畫布的程式記成純文字，放回去時要能一起編輯
+  if (d.type === "sketch") m.set("code", new Y.Text(String(d.code ?? "")));
   return m;
 }
 

@@ -655,6 +655,7 @@ export function addItem(s: Store, boardId: string, item: NewItem): AddResult {
       delete full.text;
       full.doc = fragmentFromMarkdown(item.text);
     }
+    if (item.type === "sketch") full.code = new Y.Text(item.code);
     items.set(id, toYMap(full));
     // 原本只在資料庫裡、接在那一列的線，改接到畫布上這一張
     if (item.type === "card") itemIdsWhere(s, boardId, (m) => isCard(m, item.cardId)).forEach((k) => k !== id && redirectEdges(s, boardId, k, id));
@@ -1032,6 +1033,7 @@ export function paste(s: Store, boardId: string, clip: Clip, dx: number, dy: num
         }
       }
       if (it.type === "table") extra = copyOf(s, clip.sourceBoard, it);
+      if (it.type === "sketch") extra = { code: new Y.Text(it.code) };
       if (it.type === "card") {
         const dbId = it.dbId && dbMap.has(it.dbId) ? dbMap.get(it.dbId) : (into ?? undefined);
         extra = { ...extra, dbId, dbOrder: dbId ? (inDb(it) && dbMap.has(it.dbId!) ? it.dbOrder : Date.now() + created.length) : undefined };

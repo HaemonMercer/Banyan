@@ -65,8 +65,12 @@ import OfficeBar from "../office/OfficeBar";
 import { newOffice, OfficePick } from "../office/OfficePick";
 import { officeHandle, openSide, type Spot } from "../office/ui";
 import "../office/office.css";
+import { sketchHandle } from "../sketch/run";
+import { saveSketchCode, saveSketchImage } from "../sketch/save";
+import { swapSketch } from "../store/sketch";
 import { collect, hasCards, type Part, type Picked } from "../office/slides/parts";
 
+const SketchPick = lazy(() => import("../sketch/SketchPick"));
 const MakeDeck = lazy(() => import("../office/slides/MakeDeck"));
 
 /** 拖卡片：內容是卡片 id，好幾張用逗號隔開 */
@@ -81,6 +85,8 @@ export const BOARD_DRAG = "application/x-banyan-board";
 const LOD_ZOOM = 0.45;
 /** 比這個小時，雙擊文件打開全螢幕；比這個大時在紙上打字 */
 const FOCUS_ZOOM = 0.5;
+/** 縮到比這個小，互動畫布不播放 */
+const SKETCH_ZOOM = 0.3;
 const MIN_W = 80;
 const MIN_H = 40;
 /** 摺疊的卡片只剩一列的高度 */
@@ -151,6 +157,7 @@ const DEFAULT_SIZE: Record<BoxItem["type"], { w: number; h: number | null }> = {
   table: { w: T.COL_W * 3, h: null },
   doc: { w: Docs.DOC_W, h: null },
   image: { w: 240, h: 160 },
+  sketch: { w: 480, h: 320 },
 };
 
 type Drag =
@@ -296,6 +303,8 @@ export function Canvas() {
   const [officePick, setOfficePick] = useState<{ at: Point; x: number; y: number } | null>(null);
   /** 正在把選取的卡片做成簡報；at 是新的簡報的左上角 */
   const [deck, setDeck] = useState<(Picked & { name: string; at: Point }) | null>(null);
+  /** 正在選範本；swap 是要換掉的那一塊，沒有就是新增 */
+  const [sketchPick, setSketchPick] = useState<{ at: Point; x: number; y: number; swap?: string } | null>(null);
   const [dbPick, setDbPick] = useState<{ at: Point; x: number; y: number } | null>(null);
   const closeCtx = useCallback(() => {
     setCtx(null);
@@ -679,6 +688,10 @@ export function Canvas() {
       const r = rootRef.current!.getBoundingClientRect();
       return setOfficePick({ at, x: r.left + cam.x + at.x * cam.z, y: r.top + cam.y + at.y * cam.z });
     }
+    if (type === "sketch") {
+      const r = rootRef.current!.getBoundingClientRect();
+      return setSketchPick({ at, x: r.left + cam.x + at.x * cam.z, y: r.top + cam.y + at.y * cam.z });
+    }
     // 先選新的要用哪種檢視，或連結現有的
     if (type === "database" && !source) {
       const r = rootRef.current!.getBoundingClientRect();
@@ -783,7 +796,7 @@ export function Canvas() {
     const names = Math.min(13 / cam.z, 120) * 1.8 + 30 / cam.z;
     const withName = (i: BoxItem): Rect => {
       const r = rectOf(i);
-      return i.type === "doc" && !isCollapsed(i) ? { ...r, y: r.y - names, h: r.h + names } : r;
+      return i.type === "sketch" || (i.type === "doc" && !isCollapsed(i)) ? { ...r, y: r.y - names, h: r.h + names } : r;
     };
     const picked = boxes.filter((i) => all.has(i.id));
     const b = bounds(picked.map(withName));
@@ -1761,6 +1774,12 @@ export function Canvas() {
       try {
         // 等畫面換回正常的樣子、量好大小、心智圖重新排好（量大小會再觸發一次重畫）
         if (simple) for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(() => requestAnimationFrame(r), 30));
+        // 互動畫布：先拍下現在這一格
+        const sketches = [...ids].filter((id) => items[id]?.type === "sketch");
+        if (sketches.length) {
+          await Promise.all(sketches.map((id) => sketchHandle(id)?.shot()));
+          await new Promise((r) => setTimeout(r, 30)); // 等圖換上去
+        }
         if (innerEl) return await shootElement({ el: innerEl, zoom: z });
         // 文件裡只選一頁：只畫那一頁
         const clip = page ? world.querySelector<HTMLElement>(`[data-id="${page.id}"] .doc-paper.picked`) ?? undefined : undefined;
@@ -2062,6 +2081,19 @@ export function Canvas() {
       copy: () => void mediaHub()?.duplicate(m.id).then((c) => c && placeMedia([c], { x: r.x + r.w + 80 + boardSize(c).w / 2, y: r.y + 60 })),
     };
   };
+  /** 互動畫布在右鍵選單多的項目 */
+  const sketchMenu = (id: string | null) => {
+    const it = id ? items[id] : undefined;
+    if (it?.type !== "sketch") return undefined;
+    const r = rectOf(it);
+    const box = rootRef.current!.getBoundingClientRect();
+    return {
+      restart: () => sketchHandle(it.id)?.restart(),
+      swap: () => setSketchPick({ at: r, x: box.left + cam.x + r.x * cam.z, y: box.top + cam.y + r.y * cam.z, swap: it.id }),
+      image: () => void saveSketchImage(it).then((ok) => ok || showToast("還沒有畫面可以存，播放一下再試")),
+      download: () => saveSketchCode(it),
+    };
+  };
   const officeMenuRef = useRef(officeMenu);
   officeMenuRef.current = officeMenu;
   const placeMediaRef = useRef(placeMedia);
@@ -2112,6 +2144,7 @@ export function Canvas() {
       }
       if (e.key === "Escape") {
         if (e.defaultPrevented) return; // 這一下已經用來離開 Office 檔的打字：選取留著
+        if (editing && items[editing]?.type === "sketch") return setEditing(null); // 離開互動畫布的操作：選取留著
         setSelection(new Set());
         setEditing(null);
         setTool("select");
@@ -2124,7 +2157,7 @@ export function Canvas() {
       } else if (innerPicked && !mod && e.key.startsWith("Arrow")) {
         e.preventDefault();
         moveInner(e.key);
-      } else if (e.key === "Enter" && !mod && !e.shiftKey && single && (items[single]?.type === "table" || items[single]?.type === "doc" || isOffice(items[single])) && !store.readOnly) {
+      } else if ((e.key === "Enter" && !mod && !e.shiftKey && single && (items[single]?.type === "table" || items[single]?.type === "doc" || isOffice(items[single])) && !store.readOnly) || (e.key === "Enter" && !mod && !e.shiftKey && single && items[single]?.type === "sketch")) {
         e.preventDefault();
         setEditing(single);
       } else if (e.key === "Enter" && !mod && !e.shiftKey && single && isRefCard(items[single])) {
@@ -2198,7 +2231,7 @@ export function Canvas() {
         e.preventDefault(); // 不然這個字會打進搜尋框
         setJumping(true);
       } else if (!mod && !e.altKey) {
-        const t = ({ v: "select", c: "card", t: "text", s: "section", m: "node", b: "board", d: "database", g: "table", w: "doc", o: "office" } as const)[e.key.toLowerCase()];
+        const t = ({ v: "select", c: "card", t: "text", s: "section", m: "node", b: "board", d: "database", g: "table", w: "doc", o: "office", a: "sketch" } as const)[e.key.toLowerCase()];
         if (t && !store.readOnly) setTool(t);
       }
     };
@@ -2539,6 +2572,7 @@ export function Canvas() {
             onStartAt={onStartAt}
             onPage={onPage}
             lod={lod}
+            tiny={cam.z < SKETCH_ZOOM}
             anchor={anchorOf(it.id)}
             mind={mindProps(it)}
             mindInto={!!mindDrop && !mindDrop.line && mindDrop.parent === it.id}
@@ -2698,6 +2732,28 @@ export function Canvas() {
           />
         </Pop>
       )}
+      {sketchPick && (
+        <Pop at={sketchPick} onClose={() => setSketchPick(null)}>
+          <Suspense fallback={null}>
+            <SketchPick
+              onPick={(t) => {
+                const { at, swap } = sketchPick;
+                setSketchPick(null);
+                const was = swap ? items[swap] : undefined;
+                store.undo.stopCapturing();
+                const next = { engine: t.engine, code: t.code, from: t.id };
+                if (was?.type === "sketch") swapSketch(store, boardId, was.id, { ...next, name: t.name });
+                else {
+                  const size = { w: 480, h: 320 };
+                  const { id } = A.addItem(store, boardId, { type: "sketch", ...next, name: t.name, x: at.x - size.w / 2, y: at.y - size.h / 2, ...size });
+                  setSelection(new Set([id]));
+                }
+                store.undo.stopCapturing();
+              }}
+            />
+          </Suspense>
+        </Pop>
+      )}
       {dbPick && (
         <Pop at={dbPick} onClose={() => setDbPick(null)}>
           <DbPick
@@ -2752,6 +2808,7 @@ export function Canvas() {
             mediaUrl: (id) => store.getSnapshot().media[id]?.url,
             openUrl: (url) => void openExternal(url),
             office: officeMenu(single),
+            sketch: sketchMenu(single),
             chapters: single ? chapterFolds(single) : undefined,
             openDoc: (id) => app.openDocFocus(id),
             docHistory: (id) => app.openHistory("doc", id),

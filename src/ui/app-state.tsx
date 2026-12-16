@@ -10,7 +10,7 @@ import type { Layout } from "./layout";
 import type { Kind } from "../store/versions";
 import type { TemplateWant } from "./Templates";
 
-export type Tool = "select" | "card" | "text" | "section" | "node" | "table" | "database" | "doc" | "office" | "board";
+export type Tool = "select" | "card" | "text" | "section" | "node" | "table" | "database" | "doc" | "office" | "sketch" | "board";
 
 /** 主區域的頁面：白板頁、卡片庫頁、資料庫頁、行事曆頁、或某個白板 */
 export type Page = { kind: "boards" } | { kind: "cards" } | { kind: "refs"; scope?: string } | { kind: "media"; media?: string } | { kind: "databases"; db?: string } | { kind: "calendar" } | { kind: "board"; id: string };

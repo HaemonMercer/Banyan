@@ -1,5 +1,5 @@
 // Floating Bar（設計圖 03、15；spec「Floating Bar 只放樣式」）：選取物件時出現在畫布下方中間，只放可以調整外觀的東西。
-import type { ReactNode, SVGProps } from "react";
+import { lazy, Suspense, type ReactNode, type SVGProps } from "react";
 import * as A from "../store/actions";
 import { COLORS, EDGE_COLORS, EDGE_WIDTH, edgeDashArray, isBox, type Arrow, type Color, type EdgeDash, type EdgeItem, type EdgeStyle, type EdgeWeight, type Item, type MindLayout, type MindPalette } from "../store/model";
 import * as Docs from "../store/docs";
@@ -8,6 +8,8 @@ import { buildMind, inMind, MIND_PALETTES, mindRoot } from "../store/mind";
 import { useApp, useSnapshot } from "./app-state";
 import { Icon } from "./Icon";
 import { Popover, Tip } from "./Menu";
+
+const SketchBar = lazy(() => import("../sketch/SketchBar"));
 
 const COLOR_NAMES: Record<Color, string> = {
   default: "預設", gray: "灰", brown: "棕", orange: "橙", yellow: "黃",
@@ -262,6 +264,13 @@ export function FloatingBar() {
   const boxes = picked.filter(isBox);
   const edges = picked.filter((i): i is EdgeItem => i.type === "edge");
   const onlyEdges = boxes.length === 0;
+  const sketches = boxes.filter((b) => b.type === "sketch");
+  if (sketches.length && sketches.length === boxes.length)
+    return (
+      <Suspense fallback={null}>
+        <SketchBar items={sketches} />
+      </Suspense>
+    );
   const patchAll = (patch: Partial<Item>, list: Item[] = picked) => {
     store.undo.stopCapturing();
     A.updateItems(store, boardId, Object.fromEntries(list.map((i) => [i.id, patch])));

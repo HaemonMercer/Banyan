@@ -13,6 +13,7 @@ const TOOLS: { tool: Tool; label: string; key: string; icon: IconName }[] = [
   { tool: "database", label: "資料庫", key: "D", icon: "database" },
   { tool: "doc", label: "文件", key: "W", icon: "doc" },
   { tool: "office", label: "Office", key: "O", icon: "office" },
+  { tool: "sketch", label: "互動畫布", key: "A", icon: "sketch" },
   { tool: "board", label: "子白板", key: "B", icon: "board" },
 ];
 

@@ -37,8 +37,11 @@ const STRIP = [
   ".collaboration-carets__caret",
   ".ProseMirror-gapcursor",
   ".block-handle",
+  ".sk-host",
+  ".sk-play",
+  ".sk-hint",
 ].join(",");
-const STATE_CLASSES = ["selected", "editing", "flash", "into", "anchoring", "dragging", "one-page", "picked", "doomed"];
+const STATE_CLASSES = ["selected", "editing", "flash", "into", "anchoring", "dragging", "one-page", "picked", "doomed", "live"];
 
 interface Box {
   x: number;
