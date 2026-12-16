@@ -79,7 +79,7 @@ export default function MakeDeck({ parts, skipped, name: firstName, onClose, onD
       alive = false;
     };
   }, [file, byKey, env]);
-  file?.show(look);
+  file?.show({ look });
 
   // ---------- 拖曳換順序 ----------
   const [held, setHeld] = useState<string | null>(null);

@@ -60,6 +60,8 @@ export interface SlidesActive {
   focus(): void;
   /** 只選了投影片 */
   layouts: LayoutTools | null;
+  /** 編輯主題和版面：正在改「主題」那一格 */
+  top?: boolean;
   /** 編輯版面：選了一個框 */
   frame?: FrameTools | null;
   /** 編輯版面，什麼都沒選：要不要顯示母片上的裝飾 */
@@ -117,7 +119,7 @@ export interface Handle {
   history(): void;
   /** 正在編輯的是哪一頁、哪一張 */
   where(): { ch: number; page: number };
-  /** 全螢幕的簡報：進入、離開編輯版面 */
+  /** 全螢幕的簡報：進入、離開編輯主題和版面 */
   plan(on: boolean): void;
   /** 不在打字時的復原、重做（全螢幕） */
   undo(redo: boolean): void;

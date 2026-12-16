@@ -1,8 +1,8 @@
-// 編輯版面時左邊的清單（設計圖 97b）：點一個就編輯它，雙擊改名，拖曳換順序。
-import { useEffect, useRef, useState } from "react";
+// 編輯主題和版面時左邊的清單（設計圖 97b、98）：最上面是「主題」，下面是各個版面。點一個就編輯它，雙擊改名，拖曳換順序。
+import { Fragment, useEffect, useRef, useState } from "react";
 import { Icon } from "../../ui/Icon";
 import type { Layout, SlideFile } from "./file";
-import { Thumb } from "./LayoutMenu";
+import { Thumb, TopThumb } from "./LayoutMenu";
 import { PLAN_NAME_MAX } from "./plan";
 import type { Look } from "./theme";
 
@@ -11,6 +11,8 @@ interface Props {
   file: SlideFile;
   look?: Look | null;
   list: Layout[];
+  /** 主題的名字 */
+  theme: string;
   used: Map<string, number>;
   pick: string | null;
   onPick(part: string): void;
@@ -24,7 +26,7 @@ interface Props {
   onAdd(): void;
 }
 
-export default function PlanList({ file, look, list, used, pick, onPick, naming, setNaming, onName, onMove, onMenu, onAdd }: Props) {
+export default function PlanList({ file, look, list, theme, used, pick, onPick, naming, setNaming, onName, onMove, onMenu, onAdd }: Props) {
   const ref = useRef<HTMLElement>(null);
   /** 拖曳中：放在哪一個前面 */
   const [over, setOver] = useState<{ part: string; end: boolean } | null>(null);
@@ -60,15 +62,25 @@ export default function PlanList({ file, look, list, used, pick, onPick, naming,
     window.addEventListener("pointercancel", end);
   };
   return (
-    <nav ref={ref} className="pl-list" aria-label="版面">
+    <nav ref={ref} className="pl-list" aria-label="主題和版面">
       <div className="pl-scroll">
         {list.map((l, i) => {
           const n = used.get(l.part) ?? 0;
+          const { master } = l;
           return (
+            <Fragment key={l.part}>
+            {list[i - 1]?.master !== master && (
+              <div className={`pl-item top${master.part === pick ? " on" : ""}${i ? " first" : ""}`} data-top={master.part} onPointerDown={() => onPick(master.part)} onContextMenu={(e) => (e.preventDefault(), e.stopPropagation())}>
+                <TopThumb file={file} top={master} look={look} w={W} />
+                <div>
+                  <b>主題</b>
+                  <span title={theme}>{theme}</span>
+                </div>
+              </div>
+            )}
             <div
-              key={l.part}
               data-plan={l.part}
-              className={`pl-item${l.part === pick ? " on" : ""}${i && list[i - 1].master !== l.master ? " first" : ""}${over?.part === l.part ? (over.end ? " below" : " above") : ""}`}
+              className={`pl-item${l.part === pick ? " on" : ""}${over?.part === l.part ? (over.end ? " below" : " above") : ""}`}
               onPointerDown={(e) => {
                 if ((e.target as Element).closest("input")) return;
                 onPick(l.part);
@@ -106,6 +118,7 @@ export default function PlanList({ file, look, list, used, pick, onPick, naming,
                 <span>{n ? `${n} 張在用` : "沒有在用"}</span>
               </div>
             </div>
+            </Fragment>
           );
         })}
       </div>

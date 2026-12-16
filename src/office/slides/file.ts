@@ -23,6 +23,13 @@ export interface Deck {
   look?: Look | null;
   /** 改過的版面，照清單的順序；沒寫是沒動過 */
   plans?: Plan[];
+  /** 改過的母片（畫面上叫「主題」）；沒寫是沒動過 */
+  tops?: Top[];
+}
+export interface Top {
+  part: string;
+  root: El;
+  rels: Rel[];
 }
 /** 一個版面在檔案裡的樣子 */
 export interface Plan {
@@ -57,12 +64,15 @@ export class SlideFile {
   /** 母片 → 主題所在的部分 */
   private themes = new Map<string, { part: string; xml: Xml; map: Record<string, string> }>();
   private look: Deck["look"];
-  private views = new Map<Look | null, Map<Master, Master>>();
+  /** 主題 → 母片的內容 → 換過主題的母片；undefined 是主題沒動過 */
+  private views = new Map<Look | null | undefined, Map<El, Master>>();
   private plans: Deck["plans"];
-  private view?: { look: Deck["look"]; plans: Deck["plans"]; map: Map<string, Layout> };
+  private tops: Deck["tops"];
+  private view?: { look: Deck["look"]; plans: Deck["plans"]; tops: Deck["tops"]; map: Map<string, Layout> };
   private made = new WeakMap<Plan, Layout>();
   private cards = new WeakMap<El, Slide>();
   private bare = new WeakMap<Master, Layout>();
+  private lone = new WeakMap<Master, Layout>();
   /** 新版面用過的部分名字 */
   private given = new Set<string>();
   deck: Deck = { slides: [] };
@@ -136,9 +146,10 @@ export class SlideFile {
   }
 
   /** 畫面用哪一個主題、哪些版面；之後的 layouts、layoutOf 都是換過的 */
-  show(look: Deck["look"], plans?: Deck["plans"]) {
+  show({ look, plans, tops }: Pick<Deck, "look" | "plans" | "tops">) {
     this.look = look;
     this.plans = plans;
+    this.tops = tops;
     // 調顏色時每動一下就是一個新的
     if (this.views.size > 24) this.views.clear();
   }
@@ -149,17 +160,20 @@ export class SlideFile {
   }
   private dirty = (look: Deck["look"]): look is Look | null => look !== undefined && look !== this.first.look;
   get layouts(): Map<string, Layout> {
-    const { look, plans } = this;
-    if (!this.dirty(look) && !plans) return this.base;
-    if (this.view && this.view.look === look && this.view.plans === plans) return this.view.map;
-    const key = look ?? null;
+    const { look, plans, tops } = this;
+    const other = this.dirty(look);
+    if (!other && !plans && !tops) return this.base;
+    if (this.view && this.view.look === look && this.view.plans === plans && this.view.tops === tops) return this.view.map;
+    const key = other ? (look as Look | null) : undefined;
     let masters = this.views.get(key);
     if (!masters) this.views.set(key, (masters = new Map()));
     const of = (m: Master) => {
-      if (!this.dirty(look)) return m;
-      const t = this.themes.get(m.part);
-      if (!masters.has(m)) masters.set(m, t ? { ...m, theme: readTheme(themed(t.xml, look, t.map)) } : m);
-      return masters.get(m)!;
+      const top = tops?.find((x) => x.part === m.part);
+      const root = top?.root ?? m.root;
+      if (!other && root === m.root) return m;
+      const t = other && this.themes.get(m.part);
+      if (!masters.has(root)) masters.set(root, { ...m, root, rels: top?.rels ?? m.rels, ...(t && { theme: readTheme(themed(t.xml, look as Look | null, t.map)) }) });
+      return masters.get(root)!;
     };
     const base = [...this.base.values()];
     const map = new Map<string, Layout>();
@@ -171,7 +185,7 @@ export class SlideFile {
       if (!l || l.master !== master) this.made.set(p, (l = { root: p.root, part: p.part, rels: p.rels, name: attr(child(p.root, "p:cSld"), "name") ?? "", master }));
       map.set(p.part, l);
     }
-    this.view = { look, plans, map };
+    this.view = { look, plans, tops, map };
     return map;
   }
   private basePlans?: Plan[];
@@ -186,9 +200,18 @@ export class SlideFile {
     return name;
   }
 
-  /** 編輯版面時，把版面當成一張投影片：key 是它的部分名字，往上找就是母片 */
+  /** 這個部分是母片的話，現在的樣子 */
+  masterAt(part: string | null | undefined): Master | undefined {
+    for (const l of this.layouts.values()) if (l.master.part === part) return l.master;
+  }
+  /** 換掉一個母片的內容 */
+  withTop(deck: Deck, top: Top): Top[] {
+    return [...(deck.tops ?? []).filter((t) => t.part !== top.part), top];
+  }
+
+  /** 編輯主題和版面時，把版面、母片當成一張投影片：key 是它的部分名字。版面往上找是母片，母片上面沒有了 */
   asSlide(part: string | null): Slide | undefined {
-    const l = part ? this.layouts.get(part) : undefined;
+    const l = part ? (this.layouts.get(part) ?? this.masterAt(part)) : undefined;
     if (!l) return undefined;
     let s = this.cards.get(l.root);
     if (!s || s.key !== l.part || s.rels !== l.rels) this.cards.set(l.root, (s = { key: l.part, part: null, ref: null, head: "", root: l.root, rels: l.rels }));
@@ -196,6 +219,12 @@ export class SlideFile {
   }
   layoutOf = (s: Slide): Layout | undefined => {
     const own = this.layouts.get(s.key);
+    const top = own ? undefined : this.masterAt(s.key);
+    if (top) {
+      let l = this.lone.get(top);
+      if (!l) this.lone.set(top, (l = { root: el("p:sldLayout", { showMasterSp: 0 }), part: "", rels: [], name: "", master: top }));
+      return l;
+    }
     if (!own) return this.layouts.get(s.rels.find((r) => r.type === "slideLayout")?.target ?? "");
     let l = this.bare.get(own.master);
     if (!l) this.bare.set(own.master, (l = { root: el("p:sldLayout"), part: "", rels: [], name: "", master: own.master }));
@@ -312,10 +341,11 @@ export class SlideFile {
         out.set(Package.relsFile(p, [])[0], null);
       }
     }
-    if (deck.plans) {
+    if (deck.plans || deck.tops) {
       const had = this.base;
+      const all = this.allPlans(deck);
       const masters = new Map([...this.base.values()].map((l) => [l.master.part, l.master]));
-      for (const p of deck.plans) {
+      for (const p of all) {
         const old = had.get(p.part);
         if (old?.root !== p.root) out.set(p.part, writeXml({ head: old ? (await this.pkg.xml(p.part))!.head : "", root: p.root }));
         if (old?.rels !== p.rels) out.set(...Package.relsFile(p.part, p.rels));
@@ -323,7 +353,7 @@ export class SlideFile {
         add(p.part, "slideLayout");
         relsChanged = true;
       }
-      const stay = new Set(deck.plans.map((p) => p.part));
+      const stay = new Set(all.map((p) => p.part));
       for (const p of had.keys()) {
         if (stay.has(p)) continue;
         gone.add(p);
@@ -338,14 +368,20 @@ export class SlideFile {
       for (const x of xml.values()) used.push(...els(child(x.root, "p:sldLayoutIdLst")).map((k) => Number(attr(k, "id"))));
       let top = Math.max(2147483648, ...used.filter((n) => n > 0));
       for (const [part, m] of masters) {
-        const want = deck.plans.filter((p) => p.master === part).map((p) => p.part);
-        if (want.join() === [...had.values()].filter((l) => l.master === m).map((l) => l.part).join()) continue;
-        const rels = m.rels.filter((r) => !gone.has(r.target));
-        const x = xml.get(part)!;
+        const mine = deck.tops?.find((t) => t.part === part);
+        const x = { head: xml.get(part)!.head, root: mine?.root ?? xml.get(part)!.root };
+        const now = mine?.rels ?? m.rels;
+        const want = all.filter((p) => p.master === part).map((p) => p.part);
+        if (want.join() === [...had.values()].filter((l) => l.master === m).map((l) => l.part).join()) {
+          if (mine && mine.root !== m.root) out.set(part, writeXml(x));
+          if (now !== m.rels) out.set(...Package.relsFile(part, now));
+          continue;
+        }
+        const rels = now.filter((r) => !gone.has(r.target));
         const old = els(child(x.root, "p:sldLayoutIdLst"), "p:sldLayoutId");
         const list = want.map((target) => {
           let r = rels.find((k) => k.type === "slideLayout" && k.target === target);
-          if (!r) rels.push((r = { id: relId([...m.rels, ...rels]), type: "slideLayout", full: `${REL_NS}/slideLayout`, target, external: false }));
+          if (!r) rels.push((r = { id: relId([...now, ...rels]), type: "slideLayout", full: `${REL_NS}/slideLayout`, target, external: false }));
           return old.find((k) => attr(k, "r:id") === r.id) ?? el("p:sldLayoutId", { id: ++top, "r:id": r.id });
         });
         out.set(part, writeXml({ head: x.head, root: setChild(x.root, "p:sldLayoutIdLst", el("p:sldLayoutIdLst", {}, list), ["p:cSld", "p:clrMap", "p:sldLayoutIdLst", "p:transition", "p:timing", "p:hf", "p:txStyles", "p:extLst"]) }));

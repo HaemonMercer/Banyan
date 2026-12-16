@@ -8,23 +8,30 @@ import { Icon } from "../../ui/Icon";
 import { MoreMenu, Popover } from "../../ui/Menu";
 import { Images } from "./InsertBar";
 import type { BgChange, BgNow, Dash, LineNow, StyleChange, StyleNow, Swatch } from "./paint";
-import { ACCENTS, THEMES, type Look } from "./theme";
+import { THEMES, type Look } from "./theme";
 import "./style-menus.css";
 
 export interface ThemeNow {
-  /** 現在的樣子；空的是檔案自己的 */
+  /** 內建的或「我的主題」的 id；空的是檔案自己的 */
   id: string;
-  accent: string;
-  font?: "sans" | "serif";
+  name: string;
+  /** 這份簡報改過顏色或字型 */
+  edited: boolean;
   /** 換過（可以換回原本的） */
   look: Look | null;
   /** 檔案原本的樣子（hex） */
   original: { bg: string; text: string; accent: string };
-  /** 現在的樣子整理成一個主題，給「從現在的複製」 */
-  copy(name: string): SlideThemeData;
+  /** 現在的顏色和字型 */
+  data: SlideThemeData;
   set(l: Look | null): void;
-  /** 打開自訂主題的面板；沒有 id 是新的 */
-  edit(from: SlideThemeData, id?: string): void;
+  /** 只改這份簡報；more：接著上一步，⌘Z 一起復原 */
+  change(c: Partial<SlideThemeData>, more?: boolean): void;
+  /** 編輯主題和版面；沒有是現在不能編輯 */
+  edit?(): void;
+  /** 打開「存成我的主題」 */
+  save(): void;
+  /** 把改過的存回「我的主題」 */
+  update(): void;
 }
 export interface BgTools {
   now: BgNow;
@@ -32,8 +39,10 @@ export interface BgTools {
   /** more：接著上一步，⌘Z 一起復原 */
   set(c: BgChange, more?: boolean): void;
   image(id: string | null): void;
-  /** 套用到全部的投影片；編輯版面時沒有 */
+  /** 套用到全部的投影片；編輯主題和版面時沒有 */
   all?(): void;
+  /** 正在改主題的背景：沒有東西可以跟著 */
+  base?: boolean;
 }
 
 /** 按下去不要搶走編輯器的游標；輸入框、滑桿要能用 */
@@ -167,14 +176,14 @@ export const ThemeCards = ({ id, wide, onPick }: { id: string; wide?: boolean; o
     ))}
   </div>
 );
-/** 「我的主題」；edit 有給才能新增、修改 */
-export function MyThemes({ id, onPick, edit }: { id: string; onPick(t: SlideTheme): void; edit?: { open(t: SlideTheme): void; add(): void } }) {
+/** 「我的主題」；edit：可以再製、改名、刪除 */
+export function MyThemes({ id, onPick, edit }: { id: string; onPick(t: SlideTheme): void; edit?: boolean }) {
   const { store, toast } = useApp();
   const snap = useSnapshot(store);
   const list = slideThemeList(snap);
   const [naming, setNaming] = useState<string | null>(null);
   const can = !!edit && !store.readOnly;
-  if (!list.length && !can) return null;
+  if (!list.length) return null;
   return (
     <>
       <h5>我的主題</h5>
@@ -204,7 +213,6 @@ export function MyThemes({ id, onPick, edit }: { id: string; onPick(t: SlideThem
             )}
             {can && (
               <div className="st-tools">
-                <button className="icon-btn" aria-label={`修改「${t.name}」`} title="修改" onClick={() => edit.open(t)}><Icon name="pencil" size={14} /></button>
                 <MoreMenu
                   align={i % 4 === 3 ? "right" : "left"}
                   items={[
@@ -217,12 +225,6 @@ export function MyThemes({ id, onPick, edit }: { id: string; onPick(t: SlideThem
             )}
           </div>
         ))}
-        {can && (
-          <button type="button" className="st-new" onClick={edit.add}>
-            <span className="st-mini"><Icon name="plus" size={16} /></span>
-            從現在的複製
-          </button>
-        )}
       </div>
     </>
   );
@@ -233,43 +235,66 @@ export function dropTheme(store: ReturnType<typeof useApp>["store"], toast: Retu
 }
 export const myLook = ({ id, createdAt: _, ...custom }: SlideTheme): Look => ({ id, custom });
 
-export function ThemePanel({ t, close }: { t: ThemeNow; close(): void }) {
+/** 用的「我的主題」在別的地方改過：按了才換 */
+function Newer({ t }: { t: ThemeNow }) {
   const { store } = useApp();
-  const snap = useSnapshot(store);
-  const mine = t.look?.custom;
-  const look = (c: Partial<Look>) => t.set({ id: t.look?.id ?? "", accent: t.look?.accent, font: t.look?.font, ...(mine && { custom: mine }), ...c });
-  const latest = mine && snap.slideThemes[t.look!.id];
+  const latest = useSnapshot(store).slideThemes[t.look?.id ?? ""];
+  if (!latest || !t.look?.custom || t.edited || sameLook(latest, t.look.custom)) return null;
+  return (
+    <div className="st-old">
+      <span>「{latest.name}」改過了，這份簡報還是舊的樣子</span>
+      <button onClick={() => t.set(myLook(latest))}>更新</button>
+    </div>
+  );
+}
+/** 投影片上的主題選單（設計圖 98d）：只用來換 */
+export function ThemePanel({ t, close }: { t: ThemeNow; close(): void }) {
   return (
     <div className="st-theme">
-      <ThemeCards wide id={t.id} onPick={(id) => t.set({ id, font: t.look?.font })} />
-      <MyThemes
-        id={mine ? t.look!.id : ""}
-        onPick={(x) => t.set(myLook(x))}
-        edit={{
-          open: ({ id, createdAt: _, ...x }) => (close(), t.edit(x, id)),
-          add: () => (close(), t.edit(t.copy(freshName(snap)))),
-        }}
-      />
-      {latest && !sameLook(latest, mine) && (
-        <div className="st-old">
-          <span>「{latest.name}」改過了，這份簡報還是舊的樣子</span>
-          <button onClick={() => t.set(myLook(latest))}>更新</button>
-        </div>
+      <h5>內建</h5>
+      <ThemeCards wide id={t.id} onPick={(id) => t.set({ id })} />
+      <MyThemes id={t.id} onPick={(x) => t.set(myLook(x))} />
+      <Newer t={t} />
+      {t.edit && (
+        <>
+          <hr />
+          <button className="st-act st-go" onClick={() => (close(), t.edit!())}>
+            <Icon name="template" size={16} />
+            編輯主題和版面
+            <small>顏色、字型、背景、版面</small>
+          </button>
+        </>
       )}
-      <Row name="主色">
-        <div className="st-dots">
-          {(mine ? [...new Set(mine.accents)] : ACCENTS).map((c) => (
-            <button key={c} aria-label={`主色 #${c}`} className={c === t.accent ? "on" : ""} style={{ background: `#${c}` }} onClick={() => look({ accent: c })} />
-          ))}
-        </div>
-      </Row>
-      {!mine && (
-        <Row name="字型">
-          <div className="st-pair">
-            <button className={t.font === "sans" ? "on" : ""} onClick={() => look({ font: "sans" })}>黑體</button>
-            <button className={t.font === "serif" ? "on" : ""} style={{ fontFamily: '"PMingLiU", "Songti TC", serif' }} onClick={() => look({ font: "serif" })}>明體</button>
-          </div>
-        </Row>
+    </div>
+  );
+}
+/** 編輯主題和版面時的主題選單（設計圖 98b）：換主題，把改過的存起來 */
+export function ThemeMenu({ t, close }: { t: ThemeNow; close(): void }) {
+  const { store } = useApp();
+  const mine = useSnapshot(store).slideThemes[t.look?.id ?? ""];
+  return (
+    <div className="st-theme">
+      <h5>內建</h5>
+      <ThemeCards wide id={t.id} onPick={(id) => t.set({ id })} />
+      <MyThemes id={t.id} onPick={(x) => t.set(myLook(x))} edit />
+      <Newer t={t} />
+      {(t.edited || !t.id || (!!t.look?.custom && !mine)) && (
+        <>
+          <hr />
+          {t.edited && <h5>這份簡報的顏色或字型改過了</h5>}
+          {t.edited && mine && (
+            <button className="st-act st-go" onClick={() => (close(), t.update())}>
+              <Icon name="check" size={16} />
+              更新「{mine.name}」
+              <small>用過它的其他簡報不會自己變</small>
+            </button>
+          )}
+          <button className="st-act st-go" onClick={() => (close(), t.save())}>
+            <Icon name="plus" size={16} />
+            存成我的主題⋯
+            <small>其他簡報也能用</small>
+          </button>
+        </>
       )}
       <hr />
       <button className="st-act st-back" disabled={!t.look} onClick={() => t.set(null)}><Mini {...t.original} />換回原本的主題</button>
@@ -299,8 +324,8 @@ export function BgPanel({ bg, palette, focus }: { bg: BgTools; palette: Swatch[]
       </div>
       {media && <Images pick={(id) => (setMedia(false), bg.image(id))} />}
       {now.fade !== null && <Slider name="變淡" value={now.fade} max={100} unit="%" done={focus} onChange={(v, more) => bg.set({ fade: v }, more)} />}
-      <hr />
-      <button className="st-act" disabled={!now.own} onClick={() => bg.set(null)}>{bg.all ? "跟著版面" : "跟著所有版面"}</button>
+      {!bg.base && <hr />}
+      {!bg.base && <button className="st-act" disabled={!now.own} onClick={() => bg.set(null)}>{bg.all ? "跟著版面" : "跟著主題"}</button>}
       {bg.all && <button className="st-act" onClick={bg.all}>套用到全部</button>}
     </div>
   );

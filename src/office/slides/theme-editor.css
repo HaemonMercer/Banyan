@@ -1,46 +1,39 @@
-/* 自訂主題的面板（設計圖 97d） */
-.te { position: fixed; right: 16px; top: 104px; z-index: 80; width: 368px; max-height: calc(100vh - 120px); box-sizing: border-box; display: flex; flex-direction: column; border-radius: var(--radius-md); background: var(--panel); box-shadow: var(--shadow-float); font-size: 13px; color: var(--text); outline: none; }
-.te header, .te footer { flex: none; display: flex; align-items: center; padding: 14px 20px 8px; }
-.te header { justify-content: space-between; }
-.te header b { font-size: 16px; }
-.te footer { gap: 10px; padding: 12px 20px 16px; border-top: 1px solid var(--line); }
-.te footer > span { flex: 1; }
-.te footer .btn { min-width: 0; padding: 0 22px; }
-.te-drop { display: flex; align-items: center; gap: 6px; color: var(--danger); }
-.te-body { flex: 1; min-height: 0; overflow: hidden auto; padding: 0 20px 12px; }
-.te h5 { margin: 14px 0 6px; font: inherit; font-size: 12px; color: var(--muted); }
-.te-body > label:first-child h5 { margin-top: 2px; }
-.te-name { width: 100%; height: 36px; box-sizing: border-box; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: none; font: inherit; font-size: 14px; color: inherit; }
-.te input:focus-visible, .te select:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
-.te-base { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; margin: 0 -5px; }
-.te-base button { display: flex; align-items: center; gap: 10px; padding: 5px; border-radius: 10px; text-align: left; }
-.te-base button:hover { background: var(--hover); }
-.te-base i { flex: none; width: 36px; height: 36px; box-sizing: border-box; border: 1px solid var(--line-strong); border-radius: 8px; }
-.te-base small { display: block; font-size: 11.5px; color: var(--muted); }
-.te-base .low { box-shadow: 0 0 0 1.5px #d9a441; }
-.te-base .on { box-shadow: 0 0 0 2px var(--accent); }
-.te-warn { margin: 8px 0 0; font-size: 12px; color: #8a5a0f; }
-.te-accents { display: flex; justify-content: space-between; }
-.te-accents button { width: 48px; font-size: 11.5px; color: var(--muted); text-align: center; }
-.te-accents i { display: block; width: 38px; height: 38px; margin: 4px auto 7px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(15, 15, 15, 0.12); }
-.te-accents .on { color: var(--accent); }
-.te-accents .on i { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* 改主題的顏色和字型（設計圖 98） */
+.st-panel:has(.te), .st-panel:has(.te-fonts) { max-width: none; padding: 14px 18px; }
+.te { width: 530px; }
+.te h5, .te-fonts h5 { margin: 0 0 8px; }
+.te-slots { display: flex; gap: 18px; }
+.te-slots > div + div { flex: 1; padding-left: 18px; border-left: 1px solid var(--line); }
+.te-base { display: flex; gap: 4px; }
+.te-base button { width: 54px; font-size: 11.5px; line-height: 16px; color: var(--text-2); text-align: center; }
+.te-base i { display: block; width: 36px; height: 36px; box-sizing: border-box; margin: 3px auto 7px; border: 1px solid var(--line-strong); border-radius: 8px; }
+.te-accents { justify-content: space-between; gap: 0; }
+.te-accents button { width: 42px; }
+.te-accents i { width: 32px; height: 32px; margin: 5px auto 9px; border-color: rgba(15, 15, 15, 0.12); border-radius: 50%; }
+.te-base button:hover i { outline: 2px solid var(--line-strong); outline-offset: 2px; }
+.te-base .low i { outline: 1.5px solid #d9a441; outline-offset: 2px; }
+.te-base .on { color: var(--accent); }
+.te-base .on i, .te-base .on:hover i { outline: 2px solid var(--accent); outline-offset: 2px; }
+.te-warn { margin: 10px 2px 0; font-size: 12px; color: #8a5a0f; }
 .te-pick { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--sidebar); }
-.te-pick > div { display: flex; justify-content: space-between; }
-.te-pick > div button { width: 22px; height: 22px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(15, 15, 15, 0.14); }
-.te-pick > div .on { outline: 2px solid var(--accent); outline-offset: 2px; }
-.te-pick label { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
-.te-pick label > span:first-child { flex: none; width: 28px; color: var(--text-2); }
-.te-pick input[type="range"] { -webkit-appearance: none; appearance: none; flex: 1; height: 16px; margin: 0; border-radius: 8px; background: linear-gradient(90deg, #d94141, #d9c841 17%, #41d95b 33%, #41d3d9 50%, #4152d9 67%, #cf41d9 83%, #d94141); cursor: pointer; }
+.te-pick > div { display: flex; align-items: center; gap: 10px; }
+.te-pick > div + div { margin-top: 12px; }
+.te-pick button { width: 22px; height: 22px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(15, 15, 15, 0.14); }
+.te-pick .on { outline: 2px solid var(--accent); outline-offset: 2px; }
+.te-pick input[type="range"] { -webkit-appearance: none; appearance: none; flex: 1; height: 16px; margin: 0 8px 0 0; border-radius: 8px; background: linear-gradient(90deg, #d94141, #d9c841 17%, #41d95b 33%, #41d3d9 50%, #4152d9 67%, #cf41d9 83%, #d94141); cursor: pointer; }
 .te-pick input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 10px; height: 24px; border: 1px solid #5f5e5b; border-radius: 5px; background: #fff; }
 .te-pick input[type="range"]::-moz-range-thumb { width: 8px; height: 22px; border: 1px solid #5f5e5b; border-radius: 5px; background: #fff; }
-.te-hex { width: 90px; height: 30px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel); font: inherit; color: inherit; text-transform: uppercase; }
+.te-hex { width: 84px; height: 30px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel); font: inherit; color: inherit; text-transform: uppercase; }
 .te-any { position: relative; width: 30px; height: 30px; border-radius: 6px; box-shadow: inset 0 0 0 1px rgba(15, 15, 15, 0.14); }
 .te-any input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.te-fonts { display: grid; grid-template-columns: 44px 1fr 1fr; gap: 8px; align-items: center; margin-top: 14px; }
+.te input:focus-visible, .te-fonts select:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.te-fonts { display: grid; grid-template-columns: 36px 150px 150px; gap: 8px; align-items: center; }
 .te-fonts h5 { margin: 0; }
 .te-fonts select { min-width: 0; height: 34px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); font: inherit; color: inherit; }
-.te-note { margin: 14px 0 0; font-size: 12px; color: var(--muted); }
+.te-what { display: flex; align-items: center; gap: 10px; margin: 12px 2px; font-size: 13px; color: var(--text-2); }
+.te-what .icon { flex: none; }
+.te-what span { display: flex; flex-wrap: wrap; gap: 6px; }
+.te-what i { width: 18px; height: 18px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(15, 15, 15, 0.14); }
 
 /* 版面的縮圖（設計圖 97） */
 .lm-grid { display: grid; grid-template-columns: repeat(3, 132px); gap: 10px 8px; max-height: min(330px, 50vh); overflow: hidden auto; padding: 4px; }

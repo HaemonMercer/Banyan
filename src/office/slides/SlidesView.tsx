@@ -8,8 +8,7 @@ import { keymap } from "@tiptap/pm/keymap";
 import { EditorState, TextSelection, type Command } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, EditorView } from "@tiptap/pm/view";
 import { Plugin } from "@tiptap/pm/state";
-import type { SlideThemeData } from "../../store/model";
-import { saveSlideTheme } from "../../store/slideThemes";
+import { freshName, saveSlideTheme } from "../../store/slideThemes";
 import { useApp, useSnapshot } from "../../ui/app-state";
 import { ALIGNS, ContextMenu, type CtxItem } from "../../ui/ContextMenu";
 import { Icon } from "../../ui/Icon";
@@ -33,12 +32,11 @@ import { bgNow, bgToAll, gradients, paletteOf, restyle, setBg, setBgImage, style
 import { animsOf, canSplit, clearAnims, entriesOf, moveAnim, nameOf, noteOf, placesOf, setAnim, setTurn, spOf, tidy, turnOf } from "./anim";
 import type { Crowd } from "./crowd";
 import { Demo, Player } from "./Show";
-import { accentId, asTheme, fontId, themeId, type Look } from "./theme";
+import { asTheme, isEdited, themeId, THEMES, type Look } from "./theme";
 import { LayoutPop } from "./LayoutMenu";
-import ThemeEditor from "./ThemeEditor";
+import { SaveTheme } from "./ThemeEditor";
 import type { AnimTools } from "./PlayMenus";
-import { dropTheme, type ThemeNow } from "./StyleMenus";
-import "./theme-editor.css";
+import type { ThemeNow } from "./StyleMenus";
 import { ctxOf } from "./style";
 import { bullets, changeSlidePara, changeSlideRun, readText, TextStyle, textSchema, writeText } from "./text";
 
@@ -51,8 +49,8 @@ export interface SlidesFull {
   at?: number;
   thumbs: boolean;
   onAt(i: number, n: number): void;
-  /** 進入、離開編輯版面 */
-  onPlan(on: boolean): void;
+  /** 編輯主題和版面：正在改哪一種；null 是離開 */
+  onPlan(on: "theme" | "layout" | null): void;
 }
 
 export interface Play {
@@ -105,7 +103,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
   const deckRef = useRef(deck);
   const [pick, setPick] = useState<string | null>(() => (full ? (file.deck.slides[full.at ?? 0] ?? file.deck.slides[0])?.key ?? null : null));
   const [sel, setSel] = useState<string[]>([]);
-  /** 編輯版面：離開後回到哪一張。這時 pick 是版面的部分名字，畫布把版面當成一張投影片 */
+  /** 編輯主題和版面：離開後回到哪一張。這時 pick 是版面或母片（「主題」那一格）的部分名字，畫布把它當成一張投影片 */
   const [plan, setPlan] = useState<{ back: string | null } | null>(null);
   const planRef = useRef(plan);
   planRef.current = plan;
@@ -142,22 +140,9 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
   const height = 2 * PAD + Math.ceil(count / cols) * (sh + GAP) - GAP;
   useLayoutEffect(() => onSize(width, height), [width, height, onSize]);
 
-  /** 自訂主題的面板開著：先用還沒存的樣子畫 */
-  const [theming, setTheming] = useState<{ from: SlideThemeData; id?: string } | null>(null);
-  const [trial, setTrial] = useState<Look | null>(null);
-  const trialRef = useRef(trial);
-  const look = trial ?? deck.look;
-  const tryOn = (l: Look | null) => {
-    trialRef.current = l;
-    file.show(l ?? deckRef.current.look, deckRef.current.plans);
-    setTrial(l);
-  };
-  /** 收起面板；快捷鍵還給投影片 */
-  const doneTheming = () => {
-    setTheming(null);
-    if (trialRef.current) tryOn(null);
-    if (live.current.editing) root.current?.focus({ preventScroll: true });
-  };
+  const { look } = deck;
+  /** 「存成我的主題」的視窗 */
+  const [saving, setSaving] = useState(false);
   const put = useCallback(
     (change: Partial<Deck>, merge = false) => {
       const next = { ...deckRef.current, ...change };
@@ -166,7 +151,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
         past.current.redo = [];
       }
       deckRef.current = next;
-      file.show(trialRef.current ?? next.look, next.plans);
+      file.show(next);
       setDeck(next);
       dirty.current = true;
       live.current.doc.touch(() => file.save(deckRef.current));
@@ -178,9 +163,10 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     const d = past.current[from].pop();
     if (!d) return;
     past.current[to].push(deckRef.current);
-    const before = file.allPlans(deckRef.current);
+    const was = deckRef.current;
+    const before = file.allPlans(was);
     deckRef.current = d;
-    file.show(trialRef.current ?? d.look, d.plans);
+    file.show(d);
     setDeck(d);
     setSel([]);
     setTyping(null);
@@ -188,6 +174,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
       // 跳到變了的那一個，才看得到復原了什麼
       const changed = file.allPlans(d).find((p) => before.find((x) => x.part === p.part)?.root !== p.root);
       if (changed) setPick(changed.part);
+      else if (was.look !== d.look || was.tops !== d.tops) setPick(topOf());
       else if (!file.layouts.has(pick ?? "")) setPick([...file.layouts.keys()][0] ?? null);
     } else if (!d.slides.some((s) => s.key === pick)) setPick(d.slides[0]?.key ?? null);
     live.current.doc.touch(() => file.save(deckRef.current));
@@ -231,11 +218,14 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
 
   /** 這個 key 的投影片；編輯版面時是版面 */
   const find = (key: string | null | undefined): Slide | undefined => deckRef.current.slides.find((s) => s.key === key) ?? file.asSlide(key ?? null);
+  /** 正在改「主題」那一格 */
+  const top = plan ? file.masterAt(pick) : undefined;
   const slide = plan ? file.asSlide(pick) : deck.slides.find((s) => s.key === pick);
   const index = deck.slides.findIndex((s) => s.key === pick);
   const edit = (s: Slide, merge = false) => {
     const old = file.layouts.get(s.key);
     if (old) return put({ plans: plans().map((p) => (p.part === s.key ? { ...p, root: s.root, rels: s.rels } : p)), slides: follow(deckRef.current.slides, old, { ...old, root: s.root, rels: s.rels }) }, merge);
+    if (file.masterAt(s.key)) return put({ tops: file.withTop(deckRef.current, { part: s.key, root: s.root, rels: s.rels }) }, merge);
     editSlide(s, merge);
   };
   const plans = () => file.allPlans(deckRef.current);
@@ -262,6 +252,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
   };
   /** 點下去：選那一張；雙擊（type）再進到圖形的文字裡 */
   const enter = (x: number, y: number, type: boolean) => {
+    if (top) return;
     const h = hit(x, y);
     if (!h.key) return setPick((p) => p ?? deckRef.current.slides[0]?.key ?? null);
     setPick(h.key);
@@ -291,11 +282,13 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     edit({ ...r.slide, root: editShape(s.root, id, (x) => filled(x, r.id, pic, boxOf(x, file.layoutOf(s)))) });
   };
 
-  // ---------- 編輯版面（設計圖 97b） ----------
+  // ---------- 編輯主題和版面（設計圖 97b、98） ----------
+  /** 這一張的母片 */
+  const topOf = () => (slide && file.layoutOf(slide)?.master.part) ?? [...file.layouts.values()][0]?.master.part ?? null;
+  /** part 沒寫是「主題」那一格 */
   const enterPlan = (part?: string, add = false) => {
-    const at = part ?? (slide && file.layoutOf(slide)?.part) ?? [...file.layouts.keys()][0];
-    if (!isFull || !editing || plan || !at || !file.layouts.has(at)) return;
-    if (theming) doneTheming();
+    const at = part ?? topOf();
+    if (!isFull || !editing || plan || !file.asSlide(at)) return;
     setPlan({ back: pick });
     setSel([]);
     setTyping(null);
@@ -326,7 +319,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
   /** 只有標題的版面，放在這一組的最後 */
   const addPlan = () => {
     const list = plans();
-    const was = list.find((p) => p.part === pick) ?? list[0];
+    const was = list.find((p) => p.part === pick || p.master === pick) ?? list[0];
     const mates = list.filter((p) => p.master === was.master);
     putPlan({ part: file.planName(), master: was.master, rels: was.rels.filter((r) => r.type === "slideMaster"), root: titleOnly(freshPlan(list, was.master, "新版面")) }, mates[mates.length - 1].part);
   };
@@ -376,7 +369,8 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
   }, [isFull, editing, itemId]);
   const onPlan = useRef(full?.onPlan);
   onPlan.current = full?.onPlan;
-  useEffect(() => onPlan.current?.(!!plan), [!!plan]);
+  const planning = !plan ? null : top ? "theme" : "layout";
+  useEffect(() => onPlan.current?.(planning), [planning]);
 
   // ---------- 投影片 ----------
   const addSlide = (after: number, part?: string) => {
@@ -653,6 +647,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
       if (!h.key || !h.card) return rest();
       return h.thumb ? setPick(h.key) : place(tool, h.card, e);
     }
+    if (top) return void (e.stopPropagation(), root.current?.focus({ preventScroll: true }));
     if ((e.target as Element).closest(".ProseMirror")) return e.stopPropagation();
     const h = hit(e.clientX, e.clientY);
     if (!h.key || !h.card) {
@@ -846,7 +841,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     const h = hit(e.clientX, e.clientY);
     // 打字中是系統的選單；表格裡例外，要能加減欄列
     if (readOnly || (typingRef.current && !(h.cell && h.shape === typingRef.current.id))) return typingRef.current ? e.stopPropagation() : undefined;
-    if (!h.key || !h.card || (isFull && !editing)) return;
+    if (!h.key || !h.card || (isFull && !editing) || top) return void (top && (e.preventDefault(), e.stopPropagation()));
     rest();
     e.preventDefault();
     e.stopPropagation();
@@ -954,6 +949,9 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
     if (mod && key === "z") travel(e.shiftKey ? "redo" : "undo");
     else if (mod && key === "y") travel("redo");
+    else if (top && (mod ? "dgcxva".includes(key) : !dir && e.key !== "Escape")) {
+      if (!mod && e.key === "Tab") return;
+    }
     else if (mod && key === "d") sel.length ? void paste(true) : plan ? duplicatePlan(pick!) : copySlide();
     else if (mod && key === "g") e.shiftKey ? groupOff() : groupUp();
     else if (mod && (key === "c" || key === "x") && !e.shiftKey && sel.length) {
@@ -975,7 +973,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     else if (e.key === "Enter" && sel.length === 1 && canType(slide, sel[0])) setTyping({ id: sel[0], at: null });
     else if (dir && sel.length) move(dir[0] * step, dir[1] * step, e.repeat);
     else if (dir && plan) {
-      const list = [...file.layouts.keys()];
+      const list = [...file.layouts.values()].flatMap((l, i, all) => (all[i - 1]?.master === l.master ? [l.part] : [l.master.part, l.part]));
       setPick(list[Math.max(0, Math.min(list.length - 1, list.indexOf(pick ?? "") + (dir[0] || dir[1])))] ?? pick);
     } else if (dir) setPick(deck.slides[Math.max(0, Math.min(deck.slides.length - 1, index + (dir[0] || dir[1] * cols)))]?.key ?? pick);
     else return;
@@ -986,31 +984,54 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
   // ---------- 外觀（設計圖 96d） ----------
   const colors = (l: ReturnType<typeof file.layoutOf>) => ctxOf(l?.master, { colors: {}, fonts: { major: { latin: "", ea: "" }, minor: { latin: "", ea: "" } } });
   const theme = (): ThemeNow => {
-    const s = deckRef.current.slides.find((x) => x.key === pickRef.current) ?? deckRef.current.slides[0];
-    const m = s && file.layoutOf(s)?.master;
+    const s = find(pickRef.current) ?? deckRef.current.slides[0];
+    const l = s && file.layoutOf(s);
+    const m = l?.master;
     const { look } = deckRef.current;
     const was = m ? file.original(m) : {};
+    const t = m?.theme ?? { colors: {}, fonts: { major: { latin: "", ea: "" }, minor: { latin: "", ea: "" } } };
+    const id = look?.id || (m ? themeId(t.colors, m.map) : "");
+    const name = look?.custom ? snapRef.current.slideThemes[id]?.name || look.custom.name : THEMES.find((x) => x.id === id)?.name ?? "原本的主題";
+    const data = asTheme(t.colors, m?.map ?? {}, t.fonts, name);
+    const set = (next: Look | null, more?: boolean) => {
+      put({ look: next }, more);
+      // 只選了整份：馬上存，白板的 ⌘Z 就能復原
+      if (!live.current.editing) (save(), (past.current = { undo: [], redo: [] }));
+    };
     return {
-      id: look?.custom ? "" : m ? themeId(m.theme.colors, m.map) : "",
-      accent: look?.accent ?? accentId(m?.theme.colors.accent1 ?? ""),
-      font: m && fontId(m.theme.fonts.minor.ea),
+      id,
+      name,
+      edited: isEdited(look),
       look: look ?? null,
       original: { bg: was[m?.map.bg1 ?? "lt1"], text: was[m?.map.tx1 ?? "dk1"], accent: was.accent1 },
-      copy: (name) => {
-        const t = m?.theme ?? { colors: {}, fonts: { major: { latin: "", ea: "" }, minor: { latin: "", ea: "" } } };
-        return asTheme(t.colors, m?.map ?? {}, t.fonts, name);
+      data,
+      set,
+      change: (c, more) => set({ id, custom: { ...data, ...c }, edited: true }, more),
+      edit: readOnly || !m ? undefined : () => {
+        if (isFull) return enterPlan(m.part);
+        openPlan(m.part);
       },
-      edit: (from, id) => {
-        setTheming({ from, id });
-        tryOn({ id: id ?? "", custom: from });
-      },
-      set: (l: Look | null) => {
-        if (trialRef.current) doneTheming();
-        put({ look: l });
-        // 只選了整份：馬上存，白板的 ⌘Z 就能復原
-        if (!live.current.editing) (save(), (past.current = { undo: [], redo: [] }));
+      save: () => setSaving(true),
+      update: () => {
+        const old = deckRef.current.look;
+        saveSlideTheme(store, data, id);
+        set({ id, custom: data });
+        toast(`已更新主題「${name}」`, {
+          label: "復原",
+          run: () => {
+            store.undo.undo();
+            if (live.current.editing && old) set(old);
+          },
+        });
       },
     };
+  };
+  /** 在白板上：打開全螢幕，那邊接著進入編輯主題和版面 */
+  const openPlan = (part: string, add = false) => {
+    askPlan({ itemId, part, add });
+    // 先結束編輯、存好，全螢幕才讀得到最後的內容
+    if (live.current.editing) flushSync(onExit);
+    openOffice(itemId, { ch: 0, page: Math.max(0, index) });
   };
   const bgImage = async (id: string | null) => {
     const blob = id ? null : await pickImage();
@@ -1132,9 +1153,10 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
         const s = now();
         edit({ ...s, root: sel.reduce((r, id) => editShape(r, id, (e) => restyle(e, p, c, at)), s.root) }, more);
       },
-      bg: picked.length ? null : { now: bgNow(slide, l, c), gradients: gradients(c), set: (ch, more) => edit(setBg(now(), ch), more), image: (id) => void bgImage(id), all: plan ? undefined : () => put({ slides: bgToAll(deckRef.current.slides, now()) }) },
-      shared: plan && !picked.length ? { on: sharedOn(slide.root), set: (on) => edit({ ...now(), root: setShared(now().root, on) }) } : null,
-      theme: picked.length || plan ? null : theme(),
+      bg: picked.length ? null : { now: bgNow(slide, l, c), gradients: gradients(c), set: (ch, more) => edit(setBg(now(), ch), more), image: (id) => void bgImage(id), base: !!top, all: plan ? undefined : () => put({ slides: bgToAll(deckRef.current.slides, now()) }) },
+      shared: plan && !top && !picked.length ? { on: sharedOn(slide.root), set: (on) => edit({ ...now(), root: setShared(now().root, on) }) } : null,
+      theme: picked.length || (plan && !top) ? null : theme(),
+      top: !!top,
       turn: picked.length || plan ? null : {
         now: turnOf(slide.root),
         set: (t, more) => edit({ ...now(), root: setTurn(now().root, t) }, more),
@@ -1155,17 +1177,14 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
           if (part !== file.layoutOf(s)?.part) edit({ ...s, rels: s.rels.map((r) => (r.type === "slideLayout" ? { ...r, target: part } : r)) });
         },
         edit: (add) => {
-          if (isFull) return enterPlan(undefined, add);
-          // 先結束編輯、存好，全螢幕才讀得到最後的內容
-          const at = Math.max(0, index);
-          if (l) askPlan({ itemId, part: l.part, add });
-          flushSync(onExit);
-          openOffice(itemId, { ch: 0, page: at });
+          if (!l) return;
+          if (isFull) enterPlan(l.part, add);
+          else openPlan(l.part, add);
         },
       },
       focus: () => root.current?.focus({ preventScroll: true }),
     });
-  }, [editing, typing, slide, look, sel.join(), line?.axis, line?.at, itemId, file, plan, level_]);
+  }, [editing, typing, slide, look, sel.join(), line?.axis, line?.at, itemId, file, plan, level_, snap.slideThemes]);
   // 沒有東西可以改的時候才收掉；換內容時不收，打開的選單才不會關掉
   const barOn = editing && (!typing || prompting) && !!slide;
   useEffect(() => (barOn ? () => setActive(null, itemId) : undefined), [barOn, itemId]);
@@ -1354,22 +1373,17 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     <>
       {menu && createPortal(<ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => ((shut.current = performance.now()), setMenu(null))} />, document.body)}
       {which && <LayoutPop at={which.at} tools={{ ...layoutsOf(deck.slides[which.after]), pick: (part) => addSlide(which.after, part) }} onClose={shutWhich} />}
-      {theming && (
-        <ThemeEditor
-          key={theming.id ?? "new"}
-          from={theming.from}
-          old={!!theming.id}
-          onChange={(t) => tryOn({ id: theming.id ?? "", custom: t })}
-          onCancel={doneTheming}
-          onDone={(t) => {
-            const id = saveSlideTheme(store, t, theming.id);
-            const was = deckRef.current.look;
-            if (was && was.id === id && !was.accent && JSON.stringify(was.custom) === JSON.stringify(t)) return doneTheming();
-            theme().set({ id, custom: t });
-          }}
-          onDelete={() => {
-            doneTheming();
-            dropTheme(store, toast, { id: theming.id!, name: theming.from.name });
+      {saving && (
+        <SaveTheme
+          t={theme().data}
+          name={freshName(snap, look?.custom && snap.slideThemes[look.id] ? theme().name : undefined)}
+          onClose={() => (setSaving(false), root.current?.focus({ preventScroll: true }))}
+          onSave={(name) => {
+            const custom = { ...theme().data, name };
+            theme().set({ id: saveSlideTheme(store, custom), custom });
+            setSaving(false);
+            root.current?.focus({ preventScroll: true });
+            toast(`已存成我的主題「${name}」`);
           }}
         />
       )}
@@ -1408,6 +1422,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
             file={file}
             look={look}
             list={[...file.layouts.values()]}
+            theme={theme().name}
             used={usedBy(deck.slides)}
             pick={pick}
             onPick={(part) => {
@@ -1432,7 +1447,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
           </nav>
         )}
         <div className="sl-stage" ref={stage}>
-          {plan && slide && area.w > 0 && <div className="pl-name" style={{ width: file.w * k }}>{file.layouts.get(slide.key)?.name || "未命名版面"}</div>}
+          {plan && slide && area.w > 0 && <div className="pl-name" style={{ width: file.w * k }}>{top ? <>主題<small>每個版面都有的東西</small></> : file.layouts.get(slide.key)?.name || "未命名版面"}</div>}
           {slide && area.w > 0 && card(slide, index, {}, k, "big")}
           {slide && !plan && (
             <label className="sl-notes" style={{ width: file.w * k }}>
@@ -1455,7 +1470,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
               />
             </label>
           )}
-          {editing && slide && <InsertBar tool={tool} menu={tools} close={() => setTools(null)} press={press} choose={choose} image={(id) => void chooseImage(id)} addSlide={() => (rest(), addSlide(index))} addWith={(at) => (rest(), setWhich({ at, after: index }))} plan={plan ? { title: hasTitle(slide.root) } : undefined} />}
+          {editing && slide && !top && <InsertBar tool={tool} menu={tools} close={() => setTools(null)} press={press} choose={choose} image={(id) => void chooseImage(id)} addSlide={() => (rest(), addSlide(index))} addWith={(at) => (rest(), setWhich({ at, after: index }))} plan={plan ? { title: hasTitle(slide.root) } : undefined} />}
         </div>
         {over_}
       </div>

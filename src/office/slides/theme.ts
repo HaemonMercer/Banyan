@@ -10,7 +10,11 @@ export interface Look {
   font?: "sans" | "serif";
   /** 「我的主題」：整份抄在這裡，id 是工作區裡的那一個 */
   custom?: SlideThemeData;
+  /** 在這份簡報裡改過顏色或字型：和 id 的那個主題不一樣了 */
+  edited?: boolean;
 }
+/** 改過了，還沒存回主題 */
+export const isEdited = (l: Look | null | undefined) => !!l && !!(l.edited || l.accent || l.font);
 interface Kind {
   id: string;
   name: string;
@@ -37,8 +41,6 @@ const swap = (first: string, list: string[]) => {
   const i = list.indexOf(first);
   return i < 0 ? [first, ...list.slice(1)] : list.map((c, k) => (k === 0 ? first : k === i ? list[0] : c));
 };
-/** 主色：綠、藍、橘、紫、粉 */
-export const ACCENTS = [0, 1, 2, 4, 5].map((i) => BASE[i]);
 const FONTS = { sans: ["Calibri", "微軟正黑體"], serif: ["Times New Roman", "新細明體"] } as const;
 
 const URI = "{6E0B7B52-3C1B-4D56-9C53-7A1A6F0D2B11}";
@@ -57,7 +59,7 @@ export function readLook(root: El | undefined): Look | null {
   } catch {
     // 看不懂就當成沒有，顏色還在主題裡
   }
-  return { id: attr(o, "look") ?? "", accent: attr(o, "accent"), font: font === "sans" || font === "serif" ? font : undefined, ...(custom && { custom }) };
+  return { id: attr(o, "look") ?? "", accent: attr(o, "accent"), font: font === "sans" || font === "serif" ? font : undefined, ...(custom && { custom }), ...(attr(o, "edited") === "1" && { edited: true }) };
 }
 
 const setFont = (k: El, [latin, ea]: readonly [string, string]) => setChild(setChild(k, "a:latin", el("a:latin", { typeface: latin })), "a:ea", el("a:ea", { typeface: ea }));
@@ -93,7 +95,7 @@ export function themed(x: Xml, look: Look | null, map: Record<string, string>): 
   }
   let root = setChild(x.root, "a:themeElements", setChild(setChild(parts, "a:clrScheme", nextClr), "a:fontScheme", nextFonts));
   const list = els(child(root, "a:extLst")).filter((k) => attr(k, "uri") !== URI);
-  if (look) list.push(el("a:ext", { uri: URI }, [el("bn:original", { "xmlns:bn": NS, look: look.id, accent: look.accent, font: look.font, custom: look.custom && JSON.stringify(look.custom) }, [clr, fonts])]));
+  if (look) list.push(el("a:ext", { uri: URI }, [el("bn:original", { "xmlns:bn": NS, look: look.id, accent: look.accent, font: look.font, edited: look.edited ? 1 : undefined, custom: look.custom && JSON.stringify(look.custom) }, [clr, fonts])]));
   root = setChild(root, "a:extLst", list.length ? el("a:extLst", {}, list) : null, TOP);
   return { head: x.head, root };
 }
@@ -101,9 +103,6 @@ export function themed(x: Xml, look: Look | null, map: Record<string, string>): 
 /** 現在的顏色是哪一個主題（檔案本來就長這樣也算） */
 export const themeId = (colors: Record<string, string>, map: Record<string, string>) =>
   THEMES.find((t) => colors[map.bg1 ?? "lt1"] === t.bg && colors[map.tx1 ?? "dk1"] === t.text)?.id ?? "";
-/** 深色主題用的是調亮的主色，選單上還是標原本那一個 */
-export const accentId = (hex: string) => BASE[LIGHT.indexOf(hex)] ?? hex;
-export const fontId = (ea: string) => (Object.keys(FONTS) as (keyof typeof FONTS)[]).find((k) => FONTS[k][1] === ea);
 
 /** 現在的樣子整理成一個主題，當成新主題的起點 */
 export function asTheme(colors: Record<string, string>, map: Record<string, string>, fonts: { major: { latin: string; ea: string }; minor: { latin: string; ea: string } }, name: string): SlideThemeData {

@@ -3,18 +3,23 @@ import { memo, useEffect, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../../ui/Icon";
 import { attr } from "../xml";
-import { boxOf, placeholder, shapesOf, type Layout, type Slide, type SlideFile } from "./file";
+import { boxOf, placeholder, shapesOf, type Layout, type Master, type Slide, type SlideFile } from "./file";
 import { SlideArt } from "./SlideArt";
-import type { Look } from "./theme";
+import { background, ctxOf } from "./style";
+import { contrast, type Look } from "./theme";
 
 const SKIP = ["dt", "ftr", "sldNum"];
 const TITLE = ["title", "ctrTitle"];
 
 export const Thumb = memo(function Thumb({ file, layout, look, w: W = 132 }: { file: SlideFile; layout: Layout; look?: Look | null; w?: number }) {
   // 空的投影片：只看得到背景、母片和版面上的裝飾
-  const blank: Slide = { ...file.blank(layout.part), key: layout.part };
+  const blank: Slide = { ...file.blank(layout.part), key: `thumb:${layout.part}` };
   const bare = { ...blank, root: { ...blank.root, kids: [] } };
-  const main = `#${layout.master.theme.colors.accent1 ?? "448361"}`;
+  const { theme, map } = layout.master;
+  const hex = (theme.colors.accent1 ?? "448361").replace("#", "");
+  // 主色和底色一樣時看不到色塊：改用文字的顏色
+  const bg = background(bare, layout, ctxOf(layout.master, theme)).css.match(/\d+/g)?.slice(0, 3).map((n) => Number(n).toString(16).padStart(2, "0")).join("");
+  const main = `#${bg?.length === 6 && contrast(hex, bg) < 1.5 ? (theme.colors[map.tx1 ?? "dk1"] ?? "37352F") : hex}`;
   return (
     <span className="lm-art" style={{ width: W, height: Math.round((W * file.h) / file.w) }}>
       <span className="sl-scale" style={{ transform: `scale(${W / file.w})` }}>
@@ -27,6 +32,19 @@ export const Thumb = memo(function Thumb({ file, layout, look, w: W = 132 }: { f
           return <i key={id} className={type === "pic" ? "pic" : ""} style={{ left: b.x, top: b.y, width: b.w, height: b.h, background: main, opacity: TITLE.includes(type) ? 0.42 : 0.2 }} />;
         })}
       </span>
+    </span>
+  );
+});
+
+/** 「主題」的縮圖：每個版面共用的東西，和六個主題色 */
+export const TopThumb = memo(function TopThumb({ file, top, look, w }: { file: SlideFile; top: Master; look?: Look | null; w: number }) {
+  const { colors } = top.theme;
+  return (
+    <span className="lm-art pl-theme" style={{ width: w, height: Math.round((w * file.h) / file.w) }}>
+      <span className="sl-scale" style={{ transform: `scale(${w / file.w})` }}>
+        <SlideArt file={file} slide={file.asSlide(top.part)!} layout={undefined} look={look} no={1} />
+      </span>
+      <span className="pl-dots">{[1, 2, 3, 4, 5, 6].map((i) => <em key={i} style={{ background: `#${colors[`accent${i}`] ?? "999"}` }} />)}</span>
     </span>
   );
 });

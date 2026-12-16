@@ -20,7 +20,7 @@ describe("主題", () => {
     const { slides } = f.deck;
     const was = f.layoutOf(slides[0])!.master.theme;
     const look = { id: "sea", font: "serif" as const };
-    f.show(look);
+    f.show({ look });
     const sea = f.layoutOf(slides[0])!.master.theme;
     expect([sea.colors.lt1, sea.colors.accent1, sea.fonts.minor.ea]).toEqual(["E4EDF5", "337EA9", "新細明體"]);
     const g = await again(f, { slides, look });

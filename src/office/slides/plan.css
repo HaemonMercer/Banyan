@@ -1,10 +1,16 @@
-/* 編輯版面（設計圖 97b） */
+/* 編輯主題和版面（設計圖 97b、98） */
 .pl-list { flex: none; width: 240px; box-sizing: border-box; display: flex; flex-direction: column; background: #fbfbfa; border-right: 1px solid var(--line); }
 .pl-scroll { flex: 1; min-height: 0; overflow: hidden auto; padding: 16px 0 4px 36px; }
 .pl-item { position: relative; width: 168px; margin-bottom: 14px; cursor: default; }
 .pl-item.first { margin-top: 26px; }
 .pl-item.first::before { content: ""; position: absolute; left: -16px; right: -16px; top: -14px; border-top: 1px solid var(--line); }
+.pl-item.top::after { content: ""; position: absolute; left: -16px; right: -16px; bottom: -8px; border-top: 1px solid var(--line); }
+.pl-item.top > div > span { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-item.top { margin-bottom: 18px; }
 .pl-item .lm-art { background: #fff; }
+.pl-theme .sl-art { pointer-events: none; }
+.pl-dots { position: absolute; left: 10px; bottom: 8px; display: flex; gap: 3px; }
+.pl-dots em { width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.5); }
 .pl-item:hover .lm-art { outline: 2px solid var(--line-strong); outline-offset: 1px; }
 .pl-item.on .lm-art { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pl-item > div { display: flex; align-items: center; gap: 8px; height: 22px; margin-top: 3px; font-size: 12px; }
@@ -19,6 +25,7 @@
 .pl-add:hover { background: var(--hover); }
 
 .pl-name { flex: none; height: 20px; margin: -8px 0 6px; font-size: 13px; line-height: 20px; color: var(--text-2); }
+.pl-name small { margin-left: 10px; font-size: inherit; color: var(--muted); }
 .sl-frame { position: absolute; box-sizing: border-box; border: calc(1.5px / var(--s)) dashed #9b9a97; border-radius: calc(2px / var(--s)); }
 .sl-text .sl-sample { opacity: 0.45; }
 .sl-pic { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; overflow: hidden; background: rgba(140, 138, 133, 0.14); color: #8c8a85; font-size: 22px; }

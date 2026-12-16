@@ -3,13 +3,14 @@ import { attr, child, els, parseBit } from "../xml";
 import { Zip } from "../zip";
 import { addShape, blankSlides, boxOf, editShape, fillText, placeholder, setBox, shapesOf, SlideFile, titleOnly, type Deck, type Layout, type Slide } from "./file";
 import { changeFrame, copyPlan, emptyPic, filled, follow, frame, frameKind, frameText, named, settle } from "./plan";
-import { ctxOf } from "./style";
+import { setBg } from "./paint";
+import { background, ctxOf } from "./style";
 
 const open = async () => SlideFile.open(await blankSlides());
 const names = (f: SlideFile) => [...f.layouts.values()].map((l) => l.name);
 /** 像畫面那樣改一個版面 */
 function change(f: SlideFile, d: Deck, part: string, root: (l: Layout) => Layout["root"]): Deck {
-  f.show(d.look, d.plans);
+  f.show(d);
   const old = f.layouts.get(part)!;
   const next = { ...old, root: root(old) };
   return { ...d, plans: f.allPlans(d).map((p) => (p.part === part ? { ...p, root: next.root } : p)), slides: follow(d.slides, old, next) };
@@ -54,6 +55,35 @@ describe("編輯版面", () => {
     expect(names(h)).toEqual(["只有 <標題>", "標題投影片", "改過名字"]);
   });
 
+  it("主題的背景：只改背景、和版面一起改，存了再打開都在；拿掉就是原本的", async () => {
+    const f = await open();
+    const part = [...f.layouts.values()][0].master.part;
+    const put = (fill: string) => {
+      const s = setBg(f.asSlide(part)!, { color: fill });
+      return f.withTop(f.deck, { part, root: s.root, rels: s.rels });
+    };
+    const css = (g: SlideFile) => {
+      const s = g.deck.slides[0];
+      const l = g.layoutOf(s);
+      return background(s, l, ctxOf(l?.master, l!.master.theme)).css;
+    };
+    const was = css(f);
+    const d: Deck = { ...f.deck, tops: put("accent2") };
+    f.show(d);
+    expect(css(f)).toBe("rgba(51,126,169,1)");
+    const g = await SlideFile.open(await f.save(d));
+    expect(css(g)).toBe("rgba(51,126,169,1)");
+    expect(names(g)).toEqual(names(f));
+    // 連版面、主題一起
+    const look = { id: "sea", edited: true };
+    const plans = f.allPlans(d).slice(0, 2);
+    const h = await SlideFile.open(await f.save({ ...d, plans, look }));
+    expect(h.deck.look).toEqual(look);
+    expect([css(h), names(h).length]).toEqual(["rgba(68,131,97,1)", 2]);
+    f.show(f.deck);
+    expect(css(f)).toBe(was);
+  });
+
   it("刪掉框：空的一起拿掉，有內容的留在原地；新的框投影片也有", async () => {
     const f = await open();
     const part = [...f.layouts.keys()][2];
@@ -62,7 +92,7 @@ describe("編輯版面", () => {
     const d0: Deck = { slides: [typed(blank, ids[2], "留著"), f.blank(part), f.blank([...f.layouts.keys()][1])] };
     const was = boxOf(shapesOf(d0.slides[0].root)[2].e, f.layoutOf(d0.slides[0]));
     let d = change(f, d0, part, (l) => editShape(l.root, shapesOf(l.root)[2].id, () => null));
-    f.show(undefined, d.plans);
+    f.show({ plans: d.plans });
     expect(d.slides.map((s) => shapesOf(s.root).length)).toEqual([3, 2, 2]);
     expect(d.slides[2]).toBe(d0.slides[2]);
     expect(boxOf(shapesOf(d.slides[0].root)[2].e, f.layoutOf(d.slides[0]))).toMatchObject({ x: was.x, y: was.y, w: was.w, h: was.h });

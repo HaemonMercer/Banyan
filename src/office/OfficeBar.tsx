@@ -4,7 +4,8 @@ import { Icon, type IconName } from "../ui/Icon";
 import { PaperControls } from "../ui/FloatingBar";
 import { Popover, Tip } from "../ui/Menu";
 import { GAPS } from "./word/gaps";
-import { BgPanel, ColorRows, Panel, ShapeTools, ThemeBar, ThemePanel } from "./slides/StyleMenus";
+import { BgPanel, ColorRows, Panel, ShapeTools, ThemeBar, ThemeMenu, ThemePanel } from "./slides/StyleMenus";
+import { ColorPanel, FontPanel } from "./slides/ThemeEditor";
 import { LayoutGrid } from "./slides/LayoutMenu";
 import { AnimPanel, TurnPanel } from "./slides/PlayMenus";
 import type { Swatch } from "./slides/paint";
@@ -207,6 +208,20 @@ export default function OfficeBar({ itemId, fallback = null }: { itemId: string;
   if (a.frame) return <FrameBar f={a.frame} t={a.text} set={a.set} palette={a.palette} />;
   if (a.text) return <div className="fbar of-bar float"><TextTools t={a.text} set={a.set} palette={a.palette} /></div>;
   if (a.style) return a.style.fill !== undefined || a.style.line || a.anim ? <div className="fbar of-bar float"><ShapeTools s={a.style} palette={a.palette} paint={a.paint} focus={a.focus} anim={a.anim && <Panel label="出現">{() => <AnimPanel a={a.anim!} focus={a.focus} />}</Panel>} /></div> : null;
+  const t = a.theme;
+  if (a.top && t)
+    return (
+      <div className="fbar of-bar float">
+        <div className="fbar-group">
+          <Panel label={t.edited ? `${t.name}（改過了）` : t.name}>{(close) => <ThemeMenu t={t} close={close} />}</Panel>
+        </div>
+        <div className="fbar-group">
+          <Panel label="顏色">{() => <ColorPanel t={t.data} change={t.change} done={a.focus} />}</Panel>
+          <Panel label="字型">{() => <FontPanel t={t.data} change={t.change} />}</Panel>
+          {a.bg && <Panel label="背景">{() => <BgPanel bg={a.bg!} palette={a.palette} focus={a.focus} />}</Panel>}
+        </div>
+      </div>
+    );
   if (a.layouts || a.shared)
     return (
       <div className="fbar of-bar float">

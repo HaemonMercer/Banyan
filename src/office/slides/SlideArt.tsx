@@ -216,7 +216,7 @@ function Text({ id, e, tx, env, cell, style: given }: { id: string; e?: El; tx: 
   const hint = empty && !on && env.hints && e && placeholder(e) ? parents(e, env.layout)[0] : undefined;
   const own = hint ? els(child(hint, "p:txBody"), "a:p").slice(0, 1) : ps;
   // 編輯版面：內文框沒寫到的層也畫出來，才看得到那一層的樣子
-  const more = env.slide.root.name === "p:sldLayout" && id && e && !on && env.hints && ["body", "obj"].includes(attr(placeholder(e), "type") ?? "body") && placeholder(e) ? SAMPLES.filter((_, i) => !own.some((p) => Number(attr(child(p, "a:pPr"), "lvl") ?? 0) === i + 1)) : [];
+  const more = ["p:sldLayout", "p:sldMaster"].includes(env.slide.root.name) && id && e && !on && env.hints && ["body", "obj"].includes(attr(placeholder(e), "type") ?? "body") && placeholder(e) ? SAMPLES.filter((_, i) => !own.some((p) => Number(attr(child(p, "a:pPr"), "lvl") ?? 0) === i + 1)) : [];
   const list = more.length ? [...own, ...more] : own;
   const marks = bullets(list.map((p) => ({ ...s.paraOf(child(p, "a:pPr")), empty: !els(p, "a:r").length && !els(p, "a:fld").length })));
   return (

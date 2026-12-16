@@ -40,7 +40,7 @@ function Full({ itemId, media, kind, at, backLabel, onPage, onClose }: Props & {
   const [play, setPlay] = useState<Play | null>(null);
   const [info, setInfo] = useState("");
   /** 簡報正在編輯版面 */
-  const [plan, setPlan] = useState(false);
+  const [plan, setPlan] = useState<"theme" | "layout" | null>(null);
   const planned = useRef(plan);
   planned.current = plan;
   /** Esc 一次退一層：先離開編輯版面 */
@@ -140,9 +140,9 @@ function Full({ itemId, media, kind, at, backLabel, onPage, onClose }: Props & {
       <div className="focus-top pl-top">
         <b>
           <Icon name="template" size={16} />
-          正在編輯版面
+          正在編輯主題和版面
         </b>
-        <span>改了之後，用這個版面的投影片會跟著變</span>
+        <span>{plan === "theme" ? "改了之後，整份簡報會跟著變" : "改了之後，用這個版面的投影片會跟著變"}</span>
         <span className="grow" />
         {doc.unsaved && (
           <Tip label={doc.unsaved}>
@@ -194,7 +194,7 @@ function Full({ itemId, media, kind, at, backLabel, onPage, onClose }: Props & {
           title={`${name}選項`}
           items={[
             ...(word ? [{ label: "註解與修訂", icon: "comment" as const, onSelect: () => openSide(`${itemId}:full`) }] : []),
-            ...(!word && on ? [{ label: "編輯版面", icon: "template" as const, onSelect: () => officeHandle(`${itemId}:full`)?.plan?.(true) }] : []),
+            ...(!word && on ? [{ label: "編輯主題和版面", icon: "template" as const, onSelect: () => officeHandle(`${itemId}:full`)?.plan?.(true) }] : []),
             { label: "歷史", icon: "clock", onSelect: () => (doc.flush(), setHist(true)) },
             { label: "在媒體庫中顯示", icon: "image", onSelect: () => showMedia(media.id) },
             { label: "下載", icon: "download", onSelect: () => void doc.flush().then(() => mediaHub()?.download(media.id)) },
