@@ -6,7 +6,7 @@ import type { Media } from "../store/model";
 import { useApp, useSnapshot } from "../ui/app-state";
 import { Icon } from "../ui/Icon";
 
-const NEW = [
+export const OFFICE_NEW = [
   { kind: "word", mark: "W", label: "Word 文件", note: "A4 直式的空白文件" },
   { kind: "slides", mark: "P", label: "PowerPoint 簡報", note: "16:9，一張標題投影片" },
 ] as const;
@@ -26,7 +26,7 @@ export function OfficePick({ onNew, onPick }: { onNew(kind: "word" | "slides"): 
   const q = query.trim().toLowerCase();
   const all = Object.values(media).filter((m) => officeKind(m)).sort((a, b) => b.createdAt - a.createdAt);
   const list = all.filter((m) => m.name.toLowerCase().includes(q));
-  const news = q ? [] : NEW;
+  const news = q ? [] : OFFICE_NEW;
   const picks = [...news.map((n) => () => onNew(n.kind)), ...list.map((m) => () => onPick(m))];
   return (
     <div

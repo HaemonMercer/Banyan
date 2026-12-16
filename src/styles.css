@@ -487,7 +487,9 @@ button.twisty:hover { background: var(--active); color: var(--text); }
 .view-btn.on { color: var(--accent); }
 .view-search { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; color: var(--muted); border-radius: var(--radius-sm); box-shadow: 0 0 0 1px var(--line-strong); width: 200px; }
 .view-search input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font-size: 14px; }
-.view-bar > .btn { margin-left: 6px; }
+.view-bar > :is(.btn, .bar-new) { margin-left: 6px; }
+/* 這個寬度的 Word、PowerPoint 只能看 */
+@media (max-width: 767px) { .bar-new { display: none; } }
 
 /* 篩選膠囊 */
 .pills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 10px; }

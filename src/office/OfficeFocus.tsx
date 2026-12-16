@@ -19,6 +19,8 @@ interface Props {
   itemId: string;
   mediaId: string;
   at?: DocPageAt;
+  /** 不從白板打開：媒體庫、文獻的附件 */
+  loose?: boolean;
   backLabel: string;
   /** 現在看到哪一頁、哪一張 */
   onPage(at: DocPageAt): void;
@@ -33,8 +35,8 @@ export default function OfficeFocus(p: Props) {
   return media && kind ? <Full key={p.mediaId} {...p} media={media} kind={kind} /> : null;
 }
 
-function Full({ itemId, media, kind, at, backLabel, onPage, onClose }: Props & { media: Media; kind: "word" | "slides" }) {
-  const { store, canvas, showMedia, toast } = useApp();
+function Full({ itemId, media, kind, at, loose, backLabel, onPage, onClose }: Props & { media: Media; kind: "word" | "slides" }) {
+  const { store, canvas, showMedia, openOfficeFile, toast } = useApp();
   const word = kind === "word";
   const [hist, setHist] = useState(false);
   const [play, setPlay] = useState<Play | null>(null);
@@ -100,6 +102,12 @@ function Full({ itemId, media, kind, at, backLabel, onPage, onClose }: Props & {
   }, [back, toggle]);
 
   const name = word ? "文件" : "簡報";
+  const copy = async () => {
+    await doc.flush();
+    if (!loose) return canvas.current?.copyOffice(itemId);
+    const c = await mediaHub()?.duplicate(media.id);
+    if (c) toast("已存成另一份，放在媒體庫", { label: "打開", run: () => openOfficeFile(c.id) });
+  };
   const talk = () => {
     const crowd = openCrowd();
     if (crowd) setPlay({ crowd });
@@ -199,7 +207,8 @@ function Full({ itemId, media, kind, at, backLabel, onPage, onClose }: Props & {
             { label: "歷史", icon: "clock", onSelect: () => (doc.flush(), setHist(true)) },
             { label: "在媒體庫中顯示", icon: "image", onSelect: () => showMedia(media.id) },
             { label: "下載", icon: "download", onSelect: () => void doc.flush().then(() => mediaHub()?.download(media.id)) },
-            ...(store.readOnly ? [] : [{ label: "存成另一份", icon: "copy" as const, onSelect: () => void doc.flush().then(() => canvas.current?.copyOffice(itemId)) }, { label: "從白板移除", icon: "trash" as const, danger: true, sep: true, onSelect: () => canvas.current?.removeItems([itemId]) }]),
+            ...(store.readOnly ? [] : [{ label: "存成另一份", icon: "copy" as const, onSelect: () => void copy() }]),
+            ...(store.readOnly || loose ? [] : [{ label: "從白板移除", icon: "trash" as const, danger: true, sep: true, onSelect: () => canvas.current?.removeItems([itemId]) }]),
           ]}
         />
       </div>

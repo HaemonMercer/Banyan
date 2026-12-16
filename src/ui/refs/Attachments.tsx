@@ -49,11 +49,11 @@ export async function dropOnRef(app: Pick<AppState, "store" | "toast">, cardId: 
 export const canDropAttach = (data: DataTransfer | null) => !!data && (draggingFiles(data) || data.types.includes(MEDIA_DRAG) || data.types.includes("text/uri-list"));
 
 /** 打開主要附件（第一份還在媒體庫的） */
-export function openMainAttachment(app: Pick<AppState, "store" | "toast" | "showMedia">, card: Card | undefined) {
+export function openMainAttachment(app: Pick<AppState, "store" | "toast" | "showMedia" | "openOfficeFile">, card: Card | undefined) {
   const snap = app.store.getSnapshot();
   const m = card?.attach?.map((id) => snap.media[id]).find(Boolean);
   if (!m) return app.toast("附件已從媒體庫刪除", undefined, { icon: "error" });
-  openMedia(m, app.showMedia);
+  openMedia(m, app);
 }
 
 /** 表格的附件欄、白板書目卡右上角的迴紋針：兩份以上加數字，點了打開主要附件 */
@@ -160,7 +160,7 @@ function AttachRow({ cardId, id, main, drag }: { cardId: string; id: string; mai
   const ro = store.readOnly;
   const meta = m ? [view.failed ? "上傳失敗" : view.uploading ? `上傳中${view.progress !== null ? ` ${Math.round(view.progress * 100)}%` : "…"}` : metaOf(m), main ? "主要附件" : ""].filter(Boolean).join("・") : "已從媒體庫刪除";
   return (
-    <div className={`ref-attach-row${m ? "" : " gone"}${menuAt ? " on" : ""}`} {...drag} onClick={() => m && !renaming && openMedia(m, showMedia)}>
+    <div className={`ref-attach-row${m ? "" : " gone"}${menuAt ? " on" : ""}`} {...drag} onClick={() => m && !renaming && openMedia(m, app)}>
       <KindChip m={m} />
       <div className="ref-attach-text">
         {renaming && m ? (
@@ -187,7 +187,7 @@ function AttachRow({ cardId, id, main, drag }: { cardId: string; id: string; mai
           <div onClick={(e) => e.stopPropagation()}>
             {m && (
               <>
-                <Row icon="expand" label="打開" onClick={() => (setMenuAt(null), openMedia(m, showMedia))} />
+                <Row icon="expand" label="打開" onClick={() => (setMenuAt(null), openMedia(m, app))} />
                 <Row icon="image" label="在媒體庫顯示" onClick={() => (setMenuAt(null), showMedia(id))} />
                 {m.url ? (
                   <Row icon="external" label="用瀏覽器開啟" onClick={() => (setMenuAt(null), void openExternal(m.url!))} />

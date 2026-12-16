@@ -7,7 +7,8 @@ import { FileCard, MediaTileThumb, PdfBlock, tileTag, VideoBody, WebCard, openBo
 import { fileTypeLabel, fmtBytes, fmtDuration, hostOf, KIND_LABEL, KINDS, mediaMeta } from "../media/kinds";
 import { asUrl } from "../media/links";
 import { openPdfReader } from "../media/PdfReader";
-import { deleteMedia, mediaUses, renameMedia, type MediaUse } from "../store/media";
+import { newOffice, OFFICE_NEW } from "../office/OfficePick";
+import { deleteMedia, mediaUses, officeKind, renameMedia, type MediaUse } from "../store/media";
 import type { Media, MediaKind } from "../store/model";
 import type { Store } from "../store/doc";
 import { formatTime, loadLocal, saveLocal, useApp, useSnapshot, type AppState } from "./app-state";
@@ -33,9 +34,10 @@ const TIME_NAMES: Record<TimeFilter, string> = { all: "全部", today: "今天",
 const DAY = 86400_000;
 export const fileSize = fmtBytes;
 
-/** 雙擊：圖片看大圖、PDF 打開閱讀器、網頁在右欄、附件用系統的程式打開；影片、音訊打開面板播放 */
-export function openMedia(m: Media, panel: (id: string) => void) {
-  if (m.kind === "video" || m.kind === "embed" || m.kind === "audio") panel(m.id);
+/** 雙擊：圖片看大圖、Word 和 PowerPoint 開全螢幕、PDF 打開閱讀器、網頁在右欄、附件用系統的程式打開；影片、音訊打開面板播放 */
+export function openMedia(m: Media, app: Pick<AppState, "showMedia" | "openOfficeFile">) {
+  if (officeKind(m)) return app.openOfficeFile(m.id);
+  if (m.kind === "video" || m.kind === "embed" || m.kind === "audio") app.showMedia(m.id);
   else openBoardMedia(m, openLightbox);
 }
 
@@ -44,6 +46,7 @@ export function mediaMenu(m: Media, app: AppState, uses: Map<string, MediaUse[]>
   const out: { label: string; icon: IconName; danger?: boolean; onSelect(): void }[] = [];
   if (m.kind === "image") out.push({ label: "看大圖", icon: "expand", onSelect: () => openLightbox(m.id) });
   if (m.kind === "pdf") out.push({ label: "打開", icon: "expand", onSelect: () => openPdfReader(m.id) });
+  if (officeKind(m)) out.push({ label: "打開", icon: "expand", onSelect: () => app.openOfficeFile(m.id) });
   if (m.kind === "web") out.push({ label: "在右欄打開", icon: "expand", onSelect: () => mediaNav.browse(m.id) });
   if (m.url) {
     out.push({ label: "用瀏覽器開啟", icon: "external", onSelect: () => void openExternal(m.url!) });
@@ -195,10 +198,20 @@ export function MediaPage() {
     if (r?.ids.length === 1) showMedia(r.ids[0]);
   };
 
+  /** 新增一份空白的，直接打開（設計圖 93i） */
+  const create = async (kind: "word" | "slides") => {
+    const m = await newOffice(kind);
+    if (!m) return toast("沒辦法新增檔案，這台裝置的空間可能不夠", undefined, { icon: "error" });
+    showMedia(m.id);
+    app.openOfficeFile(m.id);
+  };
+
   // 在這一頁 ⌘V：只加進媒體庫
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       const t = e.target as HTMLElement | null;
+      // 全螢幕的 Word、PowerPoint 自己處理貼上
+      if (document.querySelector(".of-full")) return;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
       const files = filesOf(e.clipboardData);
       if (store.readOnly) return;
@@ -394,6 +407,29 @@ export function MediaPage() {
         </button>
       )}
       {!store.readOnly && (
+        <Popover
+          className="bar-new"
+          align="right"
+          button={(open, toggle) => (
+            <button className="btn small" aria-haspopup="menu" aria-expanded={open} onClick={toggle}>
+              <Icon name="plus" size={16} />
+              新增
+              <Icon name="chevD" size={14} />
+            </button>
+          )}
+        >
+          {(close) => (
+            <div className="menu-list">
+              {OFFICE_NEW.map((n) => (
+                <button key={n.kind} onClick={() => (close(), void create(n.kind))}>
+                  {n.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </Popover>
+      )}
+      {!store.readOnly && (
         <button className="btn primary small" onClick={() => fileRef.current?.click()}>
           <Icon name="upload" size={16} />
           上傳
@@ -478,7 +514,7 @@ export function MediaPage() {
   ) : vs.view === "grid" ? (
     <div className="mgrid">
       {list.map((m) => (
-        <div key={m.id} className={`mgrid-cell k-${m.kind}${isOn(m.id) ? " on" : ""}`} onClick={(e) => click(e, m.id)} onDoubleClick={() => openMedia(m, showMedia)}>
+        <div key={m.id} className={`mgrid-cell k-${m.kind}${isOn(m.id) ? " on" : ""}`} onClick={(e) => click(e, m.id)} onDoubleClick={() => openMedia(m, app)}>
           <div className="mgrid-pic">
             <MediaTileThumb m={m} />
             {m.kind === "image" ? (m.mime === "image/gif" || m.mime === "image/svg+xml") && <span className="gif-tag">{m.mime === "image/gif" ? "GIF" : "SVG"}</span> : <span className="gif-tag">{tileTag(m)}</span>}
@@ -504,7 +540,7 @@ export function MediaPage() {
         <span />
       </div>
       {list.map((m) => (
-        <div key={m.id} className={`ctable-row${isOn(m.id) ? " on" : ""}`} onClick={(e) => click(e, m.id)} onDoubleClick={() => openMedia(m, showMedia)}>
+        <div key={m.id} className={`ctable-row${isOn(m.id) ? " on" : ""}`} onClick={(e) => click(e, m.id)} onDoubleClick={() => openMedia(m, app)}>
           <span className="mtable-pic">
             <MediaTileThumb m={m} />
           </span>
@@ -659,9 +695,9 @@ function MediaPanel({ id, uses, allUses }: { id: string; uses: MediaUse[]; allUs
   return (
     <aside className="media-panel">
       <div className="media-panel-tools">
-        {(m.kind === "image" || m.kind === "pdf" || m.kind === "web") && (
-          <Tip label={m.kind === "image" ? "全螢幕看" : m.kind === "pdf" ? "打開閱讀器" : "在右欄打開"}>
-            <button className="icon-btn" onClick={() => openMedia(m, showMedia)}>
+        {(m.kind === "image" || m.kind === "pdf" || m.kind === "web" || officeKind(m)) && (
+          <Tip label={m.kind === "image" ? "全螢幕看" : m.kind === "pdf" ? "打開閱讀器" : m.kind === "web" ? "在右欄打開" : "全螢幕"}>
+            <button className="icon-btn" onClick={() => openMedia(m, app)}>
               <Icon name="expand" size={16} />
             </button>
           </Tip>
@@ -782,7 +818,7 @@ function MediaPanel({ id, uses, allUses }: { id: string; uses: MediaUse[]; allUs
           </button>
         )}
         {m.kind === "file" && (
-          <button className="btn small" onClick={() => openMedia(m, showMedia)}>
+          <button className="btn small" onClick={() => openMedia(m, app)}>
             打開
           </button>
         )}

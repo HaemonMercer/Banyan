@@ -119,6 +119,8 @@ export interface AppState {
   closeDocFocus(): void;
   /** Word、PowerPoint 的全螢幕（Design/office-spec.md）；at 是從哪一頁、哪一張打開 */
   openOffice(itemId: string, at?: DocPageAt): void;
+  /** 不從白板打開：媒體庫、文獻的附件 */
+  openOfficeFile(mediaId: string): void;
   /** 打開 @ 連結的卡片：專注編輯中就換成那張，否則開在卡片面板 */
   openLink(cardId: string): void;
   tool: Tool;

@@ -98,7 +98,7 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
   const [focus, setFocus] = useState<{ cardId: string; from: Page; trail: string[] } | null>(null);
   const [docFocus, setDocFocus] = useState<DocFocusAt | null>(null);
   const talking = useSide().id;
-  const [office, setOffice] = useState<{ itemId: string; mediaId: string; at?: DocPageAt } | null>(null);
+  const [office, setOffice] = useState<{ itemId: string; mediaId: string; at?: DocPageAt; loose?: boolean; from?: typeof focus } | null>(null);
   // 歷史、最近刪除（spec「本地歷史」）；選模板、存成模板、正在編輯的模板（spec「模板」）
   const [history, setHistory] = useState<HistoryAt | null>(null);
   const [picking, setPicking] = useState<TemplateWant | null>(null);
@@ -244,18 +244,38 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
     },
     [boardId, store],
   );
+  const openOfficeFile = useCallback(
+    (mediaId: string) => {
+      if (!officeKind(store.getSnapshot().media[mediaId])) return;
+      setFocus(null);
+      docPage.current = undefined;
+      setOffice({ itemId: mediaId, mediaId, loose: true, from: focus });
+    },
+    [store, focus],
+  );
   const closeOffice = useCallback(() => {
     const at = docPage.current;
     docPage.current = undefined;
     setOffice((f) => {
-      if (f) requestAnimationFrame(() => canvas.current?.focusItem(f.itemId, at));
+      // 不從白板打開的：底下那一頁還在；從專注畫面打開的回到專注畫面
+      if (f?.loose) {
+        if (f.from) setFocus(f.from);
+      } else if (f) requestAnimationFrame(() => canvas.current?.focusItem(f.itemId, at));
       return null;
     });
   }, []);
   const onOfficePage = useCallback((at: DocPageAt) => void (docPage.current = at), []);
   useEffect(() => {
-    if (office && (!boardId || !snap.items[boardId]?.[office.itemId] || !snap.media[office.mediaId])) setOffice(null);
+    if (office && !office.loose && (!boardId || !snap.items[boardId]?.[office.itemId] || !snap.media[office.mediaId])) setOffice(null);
+    if (office?.loose && !snap.media[office.mediaId]) setOffice(null);
   }, [office, boardId, snap.items, snap.media]);
+  // 不從白板打開的：換頁面就離開
+  const loosePage = useRef<typeof page | null>(null);
+  useEffect(() => {
+    if (!office?.loose) loosePage.current = null;
+    else if (!loosePage.current) loosePage.current = page;
+    else if (loosePage.current !== page) setOffice(null);
+  }, [office, page]);
   // 換頁面、文件被刪除時離開
   useEffect(() => {
     if (docFocus && (!boardId || !snap.items[boardId]?.[docFocus.itemId])) {
@@ -458,10 +478,10 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
   const state = useMemo<AppState>(
     () => ({
       store, page, boardId, openBoard, openDatabase, openPage, showDatabase, showRefs, showMedia, jumpTo, selection, setSelection, openCard, setOpenCard, tool, setTool,
-      focusCard: focus?.cardId ?? null, openFocus, closeFocus, openLink, focusDoc: docFocus, openDocFocus, closeDocFocus, openOffice,
+      focusCard: focus?.cardId ?? null, openFocus, closeFocus, openLink, focusDoc: docFocus, openDocFocus, closeDocFocus, openOffice, openOfficeFile,
       layout, libOpen, setLibOpen, recent: recentAlive, touchRecent, forgetRecent, confirm, toast, canvas, openHistory, openDeleted, openTemplates: setPicking, saveTemplate, editTemplate: setTmplId,
     }),
-    [store, page, boardId, openBoard, openDatabase, openPage, showDatabase, showRefs, showMedia, jumpTo, selection, openCard, setOpenCard, tool, focus, openFocus, closeFocus, openLink, docFocus, openDocFocus, closeDocFocus, openOffice, layout, libOpen, setLibOpen, recentAlive, touchRecent, forgetRecent, confirm, toast, openHistory, openDeleted, saveTemplate],
+    [store, page, boardId, openBoard, openDatabase, openPage, showDatabase, showRefs, showMedia, jumpTo, selection, openCard, setOpenCard, tool, focus, openFocus, closeFocus, openLink, docFocus, openDocFocus, closeDocFocus, openOffice, openOfficeFile, layout, libOpen, setLibOpen, recentAlive, touchRecent, forgetRecent, confirm, toast, openHistory, openDeleted, saveTemplate],
   );
 
   if (page.kind === "board" && !snap.boards[page.id]) return null;
@@ -495,6 +515,7 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
 
   // 專注編輯時導航列多一段卡片標題；點前面打開它的那一段等於返回（spec「專注編輯畫面」）
   const focused = focus && snap.cards[focus.cardId] ? focus : null;
+  let officeBack = "";
   if (focused) {
     const last = crumbs[crumbs.length - 1];
     last.go = exitFocus;
@@ -503,6 +524,9 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
     crumbs[crumbs.length - 1].go = closeDocFocus;
     crumbs.push({ label: snap.docs[docFocus.docId].name || "未命名文件", icon: "doc" });
   } else if (office && snap.media[office.mediaId]) {
+    // 媒體庫開著這份的面板：不要連寫兩次名字
+    if (office.loose && page.kind === "media" && crumbs.length > 1) crumbs.pop();
+    officeBack = crumbs[crumbs.length - 1].label;
     crumbs[crumbs.length - 1].go = closeOffice;
     crumbs.push({ label: snap.media[office.mediaId].name || "未命名", mark: officeKind(snap.media[office.mediaId]) === "word" ? "W" : "P" });
   }
@@ -649,7 +673,7 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
           {docFocus && !focused && !tmpl && <DocFocus key={docFocus.itemId} focus={docFocus} onPage={(at) => (docPage.current = at)} backLabel={snap.boards[boardId]?.title || "未命名白板"} />}
           {office && !focused && !tmpl && (
             <Suspense fallback={null}>
-              <OfficeFocus key={office.itemId} {...office} onPage={onOfficePage} onClose={closeOffice} backLabel={snap.boards[boardId ?? ""]?.title || "未命名白板"} />
+              <OfficeFocus key={office.itemId} {...office} onPage={onOfficePage} onClose={closeOffice} backLabel={officeBack} />
             </Suspense>
           )}
           {tmpl?.kind === "card" && <TemplateFocus key={tmpl.id} id={tmpl.id} onClose={closeTmpl} />}
