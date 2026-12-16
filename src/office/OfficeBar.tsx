@@ -5,6 +5,7 @@ import { PaperControls } from "../ui/FloatingBar";
 import { Popover, Tip } from "../ui/Menu";
 import { GAPS } from "./word/gaps";
 import { BgPanel, ColorRows, Panel, ShapeTools, ThemeBar, ThemePanel } from "./slides/StyleMenus";
+import { AnimPanel, TurnPanel } from "./slides/PlayMenus";
 import type { Swatch } from "./slides/paint";
 import { officeHandle, useActive, type TextChange, type TextState, type WordActive } from "./ui";
 
@@ -172,7 +173,7 @@ export default function OfficeBar({ itemId, fallback = null }: { itemId: string;
       </div>
     );
   if (a.text) return <div className="fbar of-bar float"><TextTools t={a.text} set={a.set} palette={a.palette} /></div>;
-  if (a.style) return a.style.fill !== undefined || a.style.line ? <div className="fbar of-bar float"><ShapeTools s={a.style} palette={a.palette} paint={a.paint} focus={a.focus} /></div> : null;
+  if (a.style) return a.style.fill !== undefined || a.style.line || a.anim ? <div className="fbar of-bar float"><ShapeTools s={a.style} palette={a.palette} paint={a.paint} focus={a.focus} anim={a.anim && <Panel label="出現">{() => <AnimPanel a={a.anim!} focus={a.focus} />}</Panel>} /></div> : null;
   if (a.layouts)
     return (
       <div className="fbar of-bar float">
@@ -183,6 +184,7 @@ export default function OfficeBar({ itemId, fallback = null }: { itemId: string;
             </Pick>
           )}
           {a.bg && <Panel label="背景">{() => <BgPanel bg={a.bg!} palette={a.palette} focus={a.focus} />}</Panel>}
+          {a.turn && <Panel label="換頁">{() => <TurnPanel t={a.turn!} focus={a.focus} />}</Panel>}
           {a.theme && <Panel label="主題">{() => <ThemePanel t={a.theme!} />}</Panel>}
         </div>
       </div>

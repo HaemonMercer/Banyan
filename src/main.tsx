@@ -11,8 +11,12 @@ const Admin = lazy(() => import("./admin/Admin").then((m) => ({ default: m.Admin
 // 試用版沒有伺服器，也就沒有控制臺
 const admin = !isDemo && !isDesktop && /^\/admin(\/|$)/.test(location.pathname);
 
+/** 播放簡報時，給觀眾看的那個視窗 */
+const Audience = lazy(() => import("./office/slides/Audience"));
+const show = new URLSearchParams(location.search).get("audience");
+
 blockStrayKeys(window);
 
 createRoot(document.getElementById("root")!).render(
-  <StrictMode>{admin ? <Suspense><Admin /></Suspense> : <Root />}</StrictMode>,
+  <StrictMode>{show ? <Suspense><Audience id={show} /></Suspense> : admin ? <Suspense><Admin /></Suspense> : <Root />}</StrictMode>,
 );

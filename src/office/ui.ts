@@ -6,6 +6,7 @@ import type { ColsChange, ColsNow } from "./word/cols";
 import type { PaperNow } from "./word/paper";
 import type { StyleChange, StyleNow, Swatch } from "./slides/paint";
 import type { BgTools, ThemeNow } from "./slides/StyleMenus";
+import type { AnimTools, TurnTools } from "./slides/PlayMenus";
 
 export interface TextState {
   b: boolean;
@@ -51,6 +52,9 @@ export interface SlidesActive {
   /** 只選了投影片：背景、主題 */
   bg: BgTools | null;
   theme: ThemeNow | null;
+  turn: TurnTools | null;
+  /** 只選了一個物件：播放時怎麼出現 */
+  anim: AnimTools | null;
   /** 用完滑桿，快捷鍵還給投影片 */
   focus(): void;
   /** 只選了投影片 */

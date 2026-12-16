@@ -12,7 +12,7 @@ import { formatTime, useApp, useSnapshot } from "../ui/app-state";
 import { Icon } from "../ui/Icon";
 import { Tip } from "../ui/Menu";
 import { SlideFile } from "./slides/file";
-import SlidesView from "./slides/SlidesView";
+import SlidesView, { type Play } from "./slides/SlidesView";
 import { offer, officeHandle } from "./ui";
 import { useOffice } from "./use";
 import { WordFile } from "./word/file";
@@ -91,7 +91,7 @@ function Slides(p: Props & { media: Media }) {
   const { store } = useApp();
   const doc = useOffice(p.media, openSlides, p.editing);
   const { on, other } = useGate(p, false);
-  const [play, setPlay] = useState(false);
+  const [play, setPlay] = useState<Play | null>(null);
   const { onMeasure, item, setEditing } = p;
   const size = useCallback((_: number, h: number) => onMeasure(item.id, h), [onMeasure, item.id]);
   useEffect(() => {
@@ -101,11 +101,11 @@ function Slides(p: Props & { media: Media }) {
     <>
       <Name {...p} icon="P" other={other} unsaved={doc.unsaved} />
       {doc.file ? (
-        <SlidesView key={keyOf(doc.file)} itemId={item.id} doc={doc} file={doc.file} editing={on} at={p.at} width={p.width} onExit={() => setEditing(null)} onEdit={() => setEditing(item.id)} onSize={size} play={play} onPlay={() => setPlay(true)} onPlayed={() => setPlay(false)} free={!other && !store.readOnly} />
+        <SlidesView key={keyOf(doc.file)} itemId={item.id} doc={doc} file={doc.file} editing={on} at={p.at} width={p.width} onExit={() => setEditing(null)} onEdit={() => setEditing(item.id)} onSize={size} play={play} onPlay={() => setPlay({})} onPlayed={() => setPlay(null)} free={!other && !store.readOnly} />
       ) : (
         <State problem={doc.problem} media={p.media} />
       )}
-      <Asks {...p} onPlay={() => setPlay(true)} />
+      <Asks {...p} onPlay={() => setPlay({})} />
     </>
   );
 }

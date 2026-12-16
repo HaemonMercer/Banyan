@@ -21,6 +21,9 @@
       ]
     },
     "core:webview:allow-create-webview",
+    "core:webview:allow-create-webview-window",
+    "core:window:allow-close",
+    "core:window:allow-set-fullscreen",
     "core:webview:allow-set-webview-position",
     "core:webview:allow-set-webview-size",
     "core:webview:allow-webview-close",

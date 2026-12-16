@@ -28,7 +28,7 @@ export interface BgTools {
 }
 
 /** 按下去不要搶走編輯器的游標；輸入框、滑桿要能用 */
-const keep = (e: React.PointerEvent) => !(e.target as Element).closest("input") && e.preventDefault();
+const keep = (e: React.PointerEvent) => !(e.target as Element).closest("input, select") && e.preventDefault();
 
 /** 按鈕加往上彈出的面板；靠近畫布邊緣時往內移 */
 export function Panel({ label, dot, children }: { label: string; dot?: Swatch | null; children(close: () => void): ReactNode }) {
@@ -64,7 +64,7 @@ function Inside({ children }: { children: ReactNode }) {
     </div>
   );
 }
-const Row = ({ name, children }: { name: string; children: ReactNode }) => (
+export const Row = ({ name, children }: { name: string; children: ReactNode }) => (
   <div className="st-row">
     <span>{name}</span>
     {children}
@@ -72,7 +72,7 @@ const Row = ({ name, children }: { name: string; children: ReactNode }) => (
 );
 
 /** 拖曳中一直改，放開才算一步 */
-function Slider({ name, value, max, unit = "", onChange, done }: { name: string; value: number | null; max: number; unit?: string; onChange(v: number, more: boolean): void; done(): void }) {
+export function Slider({ name, value, min = 0, max, step, unit = "", show, off, onChange, done }: { name: string; value: number | null; min?: number; max: number; step?: number; unit?: string; show?(v: number): string; off?: boolean; onChange(v: number, more: boolean): void; done(): void }) {
   const moving = useRef(false);
   const end = () => {
     moving.current = false;
@@ -83,8 +83,10 @@ function Slider({ name, value, max, unit = "", onChange, done }: { name: string;
       <span>{name}</span>
       <input
         type="range"
-        min={0}
+        min={min}
         max={max}
+        step={step}
+        disabled={off}
         value={value ?? 0}
         onChange={(e) => {
           onChange(Number(e.target.value), moving.current);
@@ -93,7 +95,7 @@ function Slider({ name, value, max, unit = "", onChange, done }: { name: string;
         onPointerUp={end}
         onKeyUp={() => (moving.current = false)}
       />
-      <output>{value === null ? "" : `${value}${unit}`}</output>
+      <output>{value === null ? "" : show ? show(value) : `${value}${unit}`}</output>
     </label>
   );
 }
@@ -245,7 +247,7 @@ function LinePanel({ now, palette, none, paint }: { now: LineNow; palette: Swatc
 
 const SHADOWS = ["無", "淡", "中", "強"];
 const ARROWS = ["沒有箭頭", "單箭頭", "雙箭頭"];
-export function ShapeTools({ s, palette, paint, focus }: { s: StyleNow; palette: Swatch[]; paint(c: StyleChange, more?: boolean): void; focus(): void }) {
+export function ShapeTools({ s, palette, anim, paint, focus }: { s: StyleNow; palette: Swatch[]; anim?: ReactNode; paint(c: StyleChange, more?: boolean): void; focus(): void }) {
   const table = s.only === "table";
   return (
     <div className="fbar-group">
@@ -295,6 +297,7 @@ export function ShapeTools({ s, palette, paint, focus }: { s: StyleNow; palette:
         </Panel>
       )}
       {s.radius !== undefined && <Panel label="圓角">{() => <Slider name="圓角" value={s.radius!} max={50} done={focus} onChange={(v, more) => paint({ radius: v }, more)} />}</Panel>}
+      {anim}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 // 白板上的 PowerPoint（設計圖 93、93c）：淡灰色的框，投影片由左到右、由上到下。
 // 點一張選那一張；投影片裡的東西可以選、搬、縮放、雙擊打字。Esc 一層一層退出。
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { baseKeymap, chainCommands, splitBlock } from "@tiptap/pm/commands";
 import { history, redo, undo } from "@tiptap/pm/history";
@@ -26,7 +26,11 @@ import { countOf, insertLine, nextCell, removeLine, sizeLine, tableOf, type Axis
 import TableMarks, { type Line } from "./TableMarks";
 import { inner, SlideArt } from "./SlideArt";
 import { bgNow, bgToAll, gradients, paletteOf, restyle, setBg, setBgImage, styleNow } from "./paint";
+import { animsOf, canSplit, clearAnims, entriesOf, moveAnim, nameOf, noteOf, placesOf, setAnim, setTurn, spOf, tidy, turnOf } from "./anim";
+import type { Crowd } from "./crowd";
+import { Demo, Player } from "./Show";
 import { accentId, fontId, themeId, type Look } from "./theme";
+import type { AnimTools } from "./PlayMenus";
 import type { ThemeNow } from "./StyleMenus";
 import { ctxOf } from "./style";
 import { bullets, changeSlidePara, changeSlideRun, readText, TextStyle, textSchema, writeText } from "./text";
@@ -42,6 +46,12 @@ export interface SlidesFull {
   onAt(i: number, n: number): void;
 }
 
+export interface Play {
+  start?: boolean;
+  crowd?: Crowd;
+}
+const Talk = lazy(() => import("./Talk"));
+
 interface Props {
   itemId: string;
   doc: Doc<unknown>;
@@ -52,7 +62,8 @@ interface Props {
   onExit(): void;
   onEdit(): void;
   onSize(w: number, h: number): void;
-  play: boolean;
+  /** 播放；start：從頭，crowd：觀眾另外看一個視窗，這裡是講者畫面 */
+  play: Play | null;
   onPlay(): void;
   onPlayed(): void;
   /** 可以改（不是唯讀、沒有別人在改）：東西可以拖進來 */
@@ -97,6 +108,9 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
   /** 選了表格的一欄、一列 */
   const [line_, setLine] = useState<(Line & { key: string; id: string }) | null>(null);
   const line = line_ && line_.key === pick && sel.length === 1 && sel[0] === line_.id ? line_ : null;
+  /** 「出現」的選單開著：顯示號碼 */
+  const [nums, setNums] = useState(false);
+  const [demo, setDemo] = useState<{ key: string; kind: "anim" | "turn" } | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const live = useRef({ doc, editing });
   live.current = { doc, editing };
@@ -174,7 +188,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
 
   const slide = deck.slides.find((s) => s.key === pick);
   const index = deck.slides.findIndex((s) => s.key === pick);
-  const edit = (s: Slide, merge = false) => put({ slides: deckRef.current.slides.map((x) => (x.key === s.key ? s : x)) }, merge);
+  const edit = (s: Slide, merge = false) => put({ slides: deckRef.current.slides.map((x) => (x.key === s.key ? { ...s, root: tidy(x.root, s.root) } : x)) }, merge);
   const now = () => deckRef.current.slides.find((s) => s.key === pick)!;
 
   /** 螢幕上的位置在哪一張、哪個圖形上 */
@@ -830,6 +844,50 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
   themeRef.current = theme;
   useEffect(() => (free && !isFull ? offer(itemId, { theme: () => themeRef.current() }) : undefined), [free, isFull, itemId]);
 
+  // ---------- 出現（設計圖 96e） ----------
+  const animTools = (s: Slide): AnimTools | null => {
+    // 群組裡面的不能單獨有動畫，和 PowerPoint 一樣
+    const e = sel.length === 1 && !parentOf(sel[0]) ? shapeAt(s.root, sel[0]) : undefined;
+    const sp = e && spOf(e);
+    if (!sp) return null;
+    const list = animsOf(s.root);
+    const all = list && entriesOf(list);
+    const mine = all?.find((x) => x.sp === sp);
+    const a = mine?.parts[0];
+    const change = (f: (root: El) => El, more?: boolean) => edit({ ...now(), root: f(now().root) }, more);
+    return {
+      now: a ? { effect: a.effect, dir: a.dir, when: a.when, ms: a.ms, by: mine!.by } : null,
+      list: all && all.map((x) => ({ sp: x.sp, name: nameOf(s.root, x.sp), note: noteOf(x), on: x.sp === sp })),
+      canSplit: !!mine?.by || canSplit(e),
+      set: (c, more) => change((r) => setAnim(r, sp, c), more),
+      move: (from, to) => change((r) => moveAnim(r, from, to)),
+      pick: (x) => {
+        const id = placesOf(now().root).get(x);
+        if (id) setSel([id]);
+      },
+      clear: () => change(clearAnims),
+      play: () => setDemo({ key: s.key, kind: "anim" }),
+      show: setNums,
+    };
+  };
+  /** 有動畫的物件角落的號碼 */
+  const animNums = (s: Slide) => {
+    const l = file.layoutOf(s);
+    const places = placesOf(s.root);
+    return entriesOf(animsOf(s.root) ?? []).map((x, i) => {
+      const id = places.get(x.sp);
+      if (!id) return null;
+      const b = bounds(placed(s.root, id, l));
+      const on = sel.includes(id);
+      return (
+        <Fragment key={i}>
+          {!on && <div className="sl-moves" style={{ left: b.x, top: b.y, width: b.w, height: b.h }} />}
+          <span className={`sl-num${on ? " on" : ""}`} style={{ left: b.x, top: b.y }}>{i + 1}</span>
+        </Fragment>
+      );
+    });
+  };
+
   // ---------- Floating Bar ----------
   useEffect(() => {
     if (!editing || typing || !slide) return;
@@ -850,6 +908,18 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
       },
       bg: picked.length ? null : { now: bgNow(slide, l, c), gradients: gradients(c), set: (ch, more) => edit(setBg(now(), ch), more), image: (id) => void bgImage(id), all: () => put({ slides: bgToAll(deckRef.current.slides, now()) }) },
       theme: picked.length ? null : theme(),
+      turn: picked.length ? null : {
+        now: turnOf(slide.root),
+        set: (t, more) => edit({ ...now(), root: setTurn(now().root, t) }, more),
+        all: () => {
+          const t = turnOf(now().root);
+          const { kind } = t;
+          if (kind === "other") return toast("這個換頁效果不能套用到全部");
+          put({ slides: deckRef.current.slides.map((s) => (s.key === pickRef.current ? s : { ...s, root: setTurn(s.root, { kind, ms: t.ms }) })) });
+        },
+        play: () => setDemo({ key: slide.key, kind: "turn" }),
+      },
+      anim: animTools(slide),
       layouts: picked.length ? null : [...file.layouts.values()].filter((x) => x.master === l?.master).map((x) => ({ id: x.part, name: x.name || "版面配置", on: x === l })),
       layout: (part) => {
         const s = now();
@@ -1017,6 +1087,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
         {on && (
           <div className="sl-scale sl-marks" style={{ transform: `scale(${scale})` }}>
             {marks(shown)}
+            {nums && !typing && !drag && animNums(shown)}
             {drag?.band && <div className="sl-band" style={{ left: drag.band.x, top: drag.band.y, width: drag.band.w, height: drag.band.h }} />}
             {drag?.box && <div className="sl-ghost" style={{ left: drag.box.x, top: drag.box.y, width: drag.box.w, height: drag.box.h }} />}
             {drag?.guides?.map((g, n) => {
@@ -1025,16 +1096,29 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
             })}
           </div>
         )}
+        {on && demo?.key === s.key && <Demo key={demo.kind} file={file} deck={deck} i={i} kind={demo.kind} k={scale} onDone={() => setDemo(null)} />}
         {mode !== "big" && <span className="sl-no">{i + 1}</span>}
         {mode !== "big" && over === i && <span className="sl-drop" />}
         {mode !== "big" && over === deck.slides.length && i === deck.slides.length - 1 && <span className="sl-drop end" />}
       </div>
     );
   };
+  // 從頭：第一張沒隱藏的
+  const from = play?.start ? Math.max(0, deck.slides.findIndex((s) => !isHidden(s))) : Math.max(0, index);
   const over_ = (
     <>
       {menu && createPortal(<ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => ((shut.current = performance.now()), setMenu(null))} />, document.body)}
-      {play && createPortal(<Player file={file} deck={deck} from={Math.max(0, index)} onClose={onPlayed} />, document.body)}
+      {play &&
+        createPortal(
+          play.crowd ? (
+            <Suspense fallback={null}>
+              <Talk file={file} deck={deck} from={from} crowd={play.crowd} onClose={onPlayed} />
+            </Suspense>
+          ) : (
+            <Player file={file} deck={deck} from={from} onClose={onPlayed} />
+          ),
+          document.body,
+        )}
     </>
   );
   if (full) {
@@ -1251,6 +1335,8 @@ function Typist({ file, slide, typing, itemId, current, onText, onTab, onExit }:
         style: null,
         bg: null,
         theme: null,
+        turn: null,
+        anim: null,
         layouts: null,
         focus: () => v.focus(),
         paint: () => {},
@@ -1283,43 +1369,4 @@ function putText(e: El, cell: string | undefined, tx: El): El {
     return withKids(x, x.kids.map((k) => (typeof k !== "string" && k.name === name && ++i === n ? f(k) : k)));
   };
   return nth(e, "a:graphic", 0, (g) => nth(g, "a:graphicData", 0, (d) => nth(d, "a:tbl", 0, (t) => nth(t, "a:tr", r, (row) => nth(row, "a:tc", c, (x) => setChild(x, "a:txBody", tx))))));
-}
-
-/** 播放：← → 換張、Esc 離開 */
-function Player({ file, deck, from, onClose }: { file: SlideFile; deck: Deck; from: number; onClose(): void }) {
-  const list = useMemo(() => deck.slides.map((s, i) => ({ s, i })).filter(({ s, i }) => !isHidden(s) || i === from), [deck, from]);
-  const [n, setN] = useState(Math.max(0, list.findIndex((x) => x.i === from)));
-  const [size, setSize] = useState({ w: innerWidth, h: innerHeight });
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const fit = () => setSize({ w: innerWidth, h: innerHeight });
-    const key = (e: KeyboardEvent) => {
-      e.stopPropagation();
-      e.preventDefault();
-      if (e.key === "Escape") onClose();
-      else if (["ArrowRight", "ArrowDown", " ", "Enter", "PageDown"].includes(e.key)) setN((x) => Math.min(list.length - 1, x + 1));
-      else if (["ArrowLeft", "ArrowUp", "PageUp", "Backspace"].includes(e.key)) setN((x) => Math.max(0, x - 1));
-    };
-    // 瀏覽器離開全螢幕（Esc 會先被它吃掉）就結束播放
-    const left = () => !document.fullscreenElement && onClose();
-    void ref.current?.requestFullscreen?.().catch(() => {});
-    window.addEventListener("resize", fit);
-    window.addEventListener("keydown", key, true);
-    document.addEventListener("fullscreenchange", left);
-    return () => {
-      window.removeEventListener("resize", fit);
-      window.removeEventListener("keydown", key, true);
-      document.removeEventListener("fullscreenchange", left);
-      if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
-    };
-  }, [list.length, onClose]);
-  const k = Math.min(size.w / file.w, size.h / file.h);
-  const cur = list[n];
-  return (
-    <div ref={ref} className="sl-play" onPointerDown={(e) => e.stopPropagation()} onClick={() => setN((x) => Math.min(list.length - 1, x + 1))}>
-      <div style={{ width: file.w * k, height: file.h * k, position: "relative", overflow: "hidden" }}>
-        <div className="sl-scale" style={{ transform: `scale(${k})` }}>{cur && <SlideArt key={cur.s.key} file={file} look={deck.look} slide={cur.s} no={cur.i + 1} />}</div>
-      </div>
-    </div>
-  );
 }

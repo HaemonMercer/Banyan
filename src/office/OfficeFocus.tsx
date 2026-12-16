@@ -6,10 +6,11 @@ import { officeKind } from "../store/media";
 import type { Media } from "../store/model";
 import { useApp, useSnapshot, type DocPageAt } from "../ui/app-state";
 import { Icon } from "../ui/Icon";
-import { MoreMenu, Tip } from "../ui/Menu";
+import { MoreMenu, Popover, Tip } from "../ui/Menu";
 import OfficeBar from "./OfficeBar";
 import { History, keyOf, openSlides, openWord, State, useGate } from "./OfficeItem";
-import SlidesView from "./slides/SlidesView";
+import { openCrowd } from "./slides/crowd";
+import SlidesView, { type Play } from "./slides/SlidesView";
 import { officeHandle, openSide } from "./ui";
 import { useOffice } from "./use";
 import WordView from "./word/WordView";
@@ -33,10 +34,10 @@ export default function OfficeFocus(p: Props) {
 }
 
 function Full({ itemId, media, kind, at, backLabel, onPage, onClose }: Props & { media: Media; kind: "word" | "slides" }) {
-  const { store, canvas, showMedia } = useApp();
+  const { store, canvas, showMedia, toast } = useApp();
   const word = kind === "word";
   const [hist, setHist] = useState(false);
-  const [play, setPlay] = useState(false);
+  const [play, setPlay] = useState<Play | null>(null);
   const [info, setInfo] = useState("");
   const pos = useRef(at);
   const page = useCallback((to: DocPageAt) => {
@@ -92,6 +93,11 @@ function Full({ itemId, media, kind, at, backLabel, onPage, onClose }: Props & {
   }, [onClose, toggle]);
 
   const name = word ? "文件" : "簡報";
+  const talk = () => {
+    const crowd = openCrowd();
+    if (crowd) setPlay({ crowd });
+    else toast("請允許開新視窗", undefined, { icon: "error" });
+  };
   const exit = () => {
     if (menuEsc.current) return;
     const el = document.activeElement as HTMLElement | null;
@@ -145,11 +151,22 @@ function Full({ itemId, media, kind, at, backLabel, onPage, onClose }: Props & {
         )}
         <span className="doc-focus-words">{info}</span>
         {!word && (
-          <Tip label="播放">
-            <button className="icon-btn" aria-label="播放" disabled={!doc.file} onClick={() => setPlay(true)}>
-              <Icon name="play" size={16} />
-            </button>
-          </Tip>
+          <span className="of-play">
+            <Tip label="播放">
+              <button className="icon-btn" aria-label="播放" disabled={!doc.file} onClick={() => setPlay({})}>
+                <Icon name="play" size={16} />
+              </button>
+            </Tip>
+            <Popover align="right" button={(open, flip) => <button className={`of-play-more${open ? " on" : ""}`} aria-label="播放選項" aria-expanded={open} disabled={!doc.file} onClick={flip}><Icon name="chevD" size={12} /></button>}>
+              {(close) => (
+                <div className="menu-list">
+                  <button onClick={() => (close(), setPlay({}))}>從這張播放</button>
+                  <button onClick={() => (close(), setPlay({ start: true }))}>從頭播放</button>
+                  <button onClick={() => (close(), talk())}>用講者畫面播放</button>
+                </div>
+              )}
+            </Popover>
+          </span>
         )}
         <MoreMenu
           title={`${name}選項`}
@@ -173,8 +190,8 @@ function Full({ itemId, media, kind, at, backLabel, onPage, onClose }: Props & {
             file={slideDoc.file}
             width={0}
             play={play}
-            onPlay={() => setPlay(true)}
-            onPlayed={() => (setPlay(false), root.current?.querySelector<HTMLElement>(".sl-full")?.focus())}
+            onPlay={() => setPlay({})}
+            onPlayed={() => (setPlay(null), root.current?.querySelector<HTMLElement>(".sl-full")?.focus())}
             full={{ at: pos.current?.page, thumbs: panel, onAt: (i, n) => (setInfo(`第 ${i + 1} 張，共 ${n} 張`), page({ ch: 0, page: i })) }}
           />
         ) : (
