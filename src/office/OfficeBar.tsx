@@ -150,6 +150,12 @@ function ColsMenu({ a, named }: { a: WordActive; named?: boolean }) {
 }
 
 const ANCHORS: [FrameTools["anchor"], string, IconName][] = [["t", "靠上", "alignTop"], ["ctr", "垂直置中", "alignVCenter"], ["b", "靠下", "alignBottom"]];
+const Switch = ({ label, s }: { label: string; s: { on: boolean; set(on: boolean): void } }) => (
+  <button className="color-btn of-btn" role="switch" aria-checked={s.on} onPointerDown={keep} onClick={() => s.set(!s.on)}>
+    <span>{label}</span>
+    <span className={`switch${s.on ? " on" : ""}`} />
+  </button>
+);
 /** 編輯版面時選了一個框（設計圖 97b） */
 function FrameBar({ f, t, set, palette }: { f: FrameTools; t: TextState | null; set(c: TextChange): void; palette: Swatch[] }) {
   return (
@@ -169,12 +175,12 @@ function FrameBar({ f, t, set, palette }: { f: FrameTools; t: TextState | null; 
           </Pick>
         </div>
       )}
-      <div className="fbar-group">
-        <button className="color-btn of-btn" onPointerDown={keep} onClick={f.prompt}>提示文字</button>
-        <Tip label="刪除框" shortcut="⌫">
+      {f.remove && <div className="fbar-group">
+        {f.prompt && <button className="color-btn of-btn" onPointerDown={keep} onClick={f.prompt}>提示文字</button>}
+        <Tip label={f.kind === "num" ? "關掉這個版面的頁碼" : "刪除框"} shortcut="⌫">
           <button className="icon-btn" aria-label="刪除框" onPointerDown={keep} onClick={f.remove}><Icon name="trash" size={16} /></button>
         </Tip>
-      </div>
+      </div>}
     </div>
   );
 }
@@ -219,6 +225,7 @@ export default function OfficeBar({ itemId, fallback = null }: { itemId: string;
           <Panel label="顏色">{() => <ColorPanel t={t.data} change={t.change} done={a.focus} />}</Panel>
           <Panel label="字型">{() => <FontPanel t={t.data} change={t.change} />}</Panel>
           {a.bg && <Panel label="背景">{() => <BgPanel bg={a.bg!} palette={a.palette} focus={a.focus} />}</Panel>}
+          {a.num && <Switch label="頁碼" s={a.num} />}
         </div>
       </div>
     );
@@ -228,12 +235,8 @@ export default function OfficeBar({ itemId, fallback = null }: { itemId: string;
         <div className="fbar-group">
           {a.layouts && a.layouts.list.length > 0 && <Panel label="版面">{(close) => <LayoutGrid t={a.layouts!} onDone={close} />}</Panel>}
           {a.bg && <Panel label="背景">{() => <BgPanel bg={a.bg!} palette={a.palette} focus={a.focus} />}</Panel>}
-          {a.shared && (
-            <button className="color-btn of-btn" role="switch" aria-checked={a.shared.on} onPointerDown={keep} onClick={() => a.shared!.set(!a.shared!.on)}>
-              <span>顯示共用的東西</span>
-              <span className={`switch${a.shared.on ? " on" : ""}`} />
-            </button>
-          )}
+          {a.shared && <Switch label="顯示共用的東西" s={a.shared} />}
+          {a.num && <Switch label="頁碼" s={a.num} />}
           {a.turn && <Panel label="換頁">{() => <TurnPanel t={a.turn!} focus={a.focus} />}</Panel>}
           {a.theme && <Panel label="主題">{(close) => <ThemePanel t={a.theme!} close={close} />}</Panel>}
         </div>

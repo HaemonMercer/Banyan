@@ -300,10 +300,11 @@ export class SlideFile {
       relsChanged = true;
       return [...s.rels, { id: relId(s.rels), type: "notesSlide", full: `${REL_NS}/notesSlide`, target: name, external: false }];
     };
-    for (const s of deck.slides) {
+    const no1 = Number(attr(this.pres.root, "firstSlideNum") ?? 1);
+    for (const [i, s] of deck.slides.entries()) {
       const old = was.get(s.key);
       if (old) {
-        if (old.root !== s.root) out.set(s.part!, writeXml({ head: s.head, root: s.root }));
+        if (old.root !== s.root) out.set(s.part!, writeXml({ head: s.head, root: withNo(s.root, no1 + i) }));
         const rels = notesOf(s, s.part!);
         if (old.rels !== rels) out.set(...Package.relsFile(s.part!, rels));
         refs.push(s.ref!);
@@ -317,7 +318,7 @@ export class SlideFile {
         taken.add(name);
         this.names.set(s.key, name);
       }
-      out.set(name, writeXml({ head: s.head, root: s.root }));
+      out.set(name, writeXml({ head: s.head, root: withNo(s.root, no1 + i) }));
       out.set(...Package.relsFile(name, notesOf(s, name)));
       add(name, "slide");
       const rid = relId(presRels);
@@ -410,6 +411,12 @@ export class SlideFile {
   }
 }
 
+/** 頁碼寫成現在的號碼：有些軟體不會自己算，直接顯示檔案裡的字 */
+function withNo(e: El, no: number): El {
+  if (e.name === "a:fld" && attr(e, "type") === "slidenum") return setChild(e, "a:t", el("a:t", {}, [String(no)]));
+  const kids = e.kids.map((k) => (isEl(k) ? withNo(k, no) : k));
+  return kids.some((k, i) => k !== e.kids[i]) ? withKids(e, kids) : e;
+}
 /** 簡報的「節」記著有哪些投影片：拿掉刪除的，新的放進前一張所在的節 */
 function fixSections(root: El, ids: string[]): El {
   const map = (e: El, f: (e: El) => El): El => {

@@ -1,7 +1,7 @@
 // 編輯版面（Design/office-spec.md「第三輪改進」B）：版面上的框、它們的樣子，以及用這個版面的投影片怎麼跟著變。
 import type { TextChange, TextState } from "../ui";
 import { attr, child, el, els, parseBit, setChild, withAttrs, withKids, xmlText, type El } from "../xml";
-import { addShape, boxOf, editShape, emptyFrame, geom, nv, parents, placeholder, shapeAt, shapesOf, withTree, xfrmOf, type Box, type Layout, type Plan, type Slide, type SlideFile } from "./file";
+import { addShape, boxOf, editShape, emptyFrame, geom, nv, parents, placeholder, shapeAt, shapesOf, withTree, xfrmOf, type Box, type Deck, type Layout, type Plan, type Slide, type SlideFile } from "./file";
 import type { Rect } from "./insert";
 import type { Ctx } from "./style";
 import { changeSlideRun, TextStyle } from "./text";
@@ -75,10 +75,8 @@ export function frameText(e: El, level: number, l: Layout | undefined, c: Ctx): 
     anchor: (attr(s.body, "anchor") as Anchor | undefined) ?? "t",
   };
 }
-/** 改這一層的樣子：寫在框的清單樣式裡，投影片上的字才會跟著 */
-export function changeFrame(e: El, level: number, { align, list, ...run }: TextChange): El {
-  const tx = child(e, "p:txBody") ?? el("p:txBody", {}, [el("a:bodyPr"), el("a:lstStyle"), el("a:p")]);
-  const lst = child(tx, "a:lstStyle") ?? el("a:lstStyle");
+/** 清單樣式裡的一層 */
+function changeLevel(lst: El, level: number, { align, list, ...run }: TextChange): El {
   const name = `a:lvl${level + 1}pPr`;
   let lv = child(lst, name) ?? el(name);
   if (align) lv = withAttrs(lv, { algn: { center: "ctr", right: "r", justify: "just" }[align] ?? "l" });
@@ -93,11 +91,19 @@ export function changeFrame(e: El, level: number, { align, list, ...run }: TextC
     const next = parseBit(changeSlideRun(was ? xmlText({ ...was, name: "a:rPr", raw: undefined }) : "<a:rPr/>", run));
     lv = setChild(lv, "a:defRPr", el("a:defRPr", next.attrs, next.kids), PPR);
   }
+  return setChild(lst, name, lv, LEVELS);
+}
+/** 改這一層的樣子：寫在框的清單樣式裡，投影片上的字才會跟著。up：樣子寫在別的地方，框裡有寫到的才改 */
+export function changeFrame(e: El, level: number, c: TextChange, up = false): El {
+  const { align, list: _, ...run } = c;
+  const tx = child(e, "p:txBody") ?? el("p:txBody", {}, [el("a:bodyPr"), el("a:lstStyle"), el("a:p")]);
+  const was = child(tx, "a:lstStyle") ?? el("a:lstStyle");
+  const lst = up && !child(was, `a:lvl${level + 1}pPr`) ? was : changeLevel(was, level, c);
   // 版面自己的字寫死了同一項的話拿掉，不然這裡看不到改了什麼
   const drop = [run.size !== undefined && "sz", run.b !== undefined && "b", run.i !== undefined && "i", run.u !== undefined && "u"].filter((k): k is string => !!k);
   const gone = [...(run.color ? ["a:solidFill", "a:gradFill"] : []), ...(run.font ? ["a:latin", "a:ea"] : [])];
   const clean = (r: El) => withKids(withAttrs(r, Object.fromEntries(drop.map((k) => [k, null]))), r.kids.filter((k) => typeof k === "string" || !gone.includes(k.name)));
-  const kids = (setChild(tx, "a:lstStyle", setChild(lst, name, lv, LEVELS), TX)).kids.map((p) => {
+  const kids = (setChild(tx, "a:lstStyle", lst, TX)).kids.map((p) => {
     if (typeof p === "string" || p.name !== "a:p" || Number(attr(child(p, "a:pPr"), "lvl") ?? 0) !== level) return p;
     return withKids(p, p.kids.map((k) => {
       if (typeof k === "string") return k;
@@ -112,6 +118,99 @@ export function changeFrame(e: El, level: number, { align, list, ...run }: TextC
 export function anchored(e: El, anchor: Anchor): El {
   const tx = child(e, "p:txBody") ?? el("p:txBody", {}, [el("a:bodyPr"), el("a:lstStyle"), el("a:p")]);
   return setChild(e, "p:txBody", setChild(tx, "a:bodyPr", withAttrs(child(tx, "a:bodyPr") ?? el("a:bodyPr"), { anchor }), TX));
+}
+
+// ---------- 「主題」那一格（設計圖 98c） ----------
+
+const STYLES = ["p:titleStyle", "p:bodyStyle", "p:otherStyle", "p:extLst"];
+const MASTER = ["p:cSld", "p:clrMap", "p:sldLayoutIdLst", "p:transition", "p:timing", "p:hf", "p:txStyles", "p:extLst"];
+/** 改母片上的標題、內文：和 PowerPoint 一樣寫在母片的文字樣式裡 */
+export function changeTop(root: El, id: string, level: number, c: TextChange): El {
+  const kind = frameKind(shapeAt(root, id));
+  if (!kind) return editShape(root, id, (e) => changeFrame(e, level, c));
+  const st = child(root, "p:txStyles") ?? el("p:txStyles");
+  const name = kind === "title" ? "p:titleStyle" : "p:bodyStyle";
+  const next = setChild(root, "p:txStyles", setChild(st, name, changeLevel(child(st, name) ?? el(name), level, c), STYLES), MASTER);
+  return editShape(next, id, (e) => changeFrame(e, level, c, true));
+}
+/** 版面上這一種框；副標題有自己的樣子，不算 */
+const sameKind = (p: Plan, kind: "title" | "body") => shapesOf(p.root).filter(({ e }) => frameKind(e) === kind && typeOf(e) !== "subTitle");
+const ownLook = (e: El) => {
+  const tx = child(e, "p:txBody");
+  return els(child(tx, "a:lstStyle")).some((l) => Object.keys(l.attrs).length > 0 || l.kids.length > 0) || attr(child(tx, "a:bodyPr"), "anchor") !== undefined;
+};
+/** 有這一種框的版面，和其中自己設定過樣子的 */
+export function lookers(plans: Plan[], master: string, kind: "title" | "body"): { all: Plan[]; own: Plan[] } {
+  const all = plans.filter((p) => p.master === master && sameKind(p, kind).length);
+  return { all, own: all.filter((p) => sameKind(p, kind).some(({ e }) => ownLook(e))) };
+}
+/** 「全部改成一樣」：拿掉版面自己的樣子；位置和大小不動 */
+export const sameLooks = (plans: Plan[], master: string, kind: "title" | "body"): Plan[] =>
+  plans.map((p) => {
+    if (p.master !== master) return p;
+    const root = sameKind(p, kind).filter(({ e }) => ownLook(e)).reduce((r, { id }) => editShape(r, id, (e) => {
+      const tx = child(e, "p:txBody")!;
+      const body = child(tx, "a:bodyPr");
+      return setChild(e, "p:txBody", setChild(body ? setChild(tx, "a:bodyPr", withAttrs(body, { anchor: null }), TX) : tx, "a:lstStyle", el("a:lstStyle"), TX));
+    }), p.root);
+    return root === p.root ? p : { ...p, root };
+  });
+
+// ---------- 頁碼 ----------
+
+export const isNum = (e: El | undefined) => !!e && attr(placeholder(e), "type") === "sldNum";
+const numOf = (root: El) => shapesOf(root).find(({ e }) => isNum(e));
+const LAYOUT = ["p:cSld", "p:clrMapOvr", "p:transition", "p:timing", "p:hf", "p:extLst"];
+/** 母片或版面的頁碼開關，PowerPoint 也認得；沒寫過的看用它的投影片是不是都有頁碼 */
+export function numOn(root: El, slides: Slide[] = []): boolean {
+  const hf = child(root, "p:hf");
+  return hf ? attr(hf, "sldNum") !== "0" : slides.length > 0 && slides.every((s) => numOf(s.root));
+}
+const flagged = (root: El, on: boolean) => {
+  const hf = child(root, "p:hf") ?? el("p:hf", { hdr: 0, ftr: 0, dt: 0 });
+  return setChild(root, "p:hf", withAttrs(hf, { sldNum: on ? null : 0 }), root.name === "p:sldMaster" ? MASTER : LAYOUT);
+};
+/** 加上頁碼；b 是位置，沒有就跟著上一層 */
+function withNum(root: El, b?: Rect, idx?: string): El {
+  if (numOf(root)) return root;
+  const at = idx ?? (shapesOf(root).some(({ e }) => attr(placeholder(e), "idx") === "12") ? String(nextIdx(root)) : "12");
+  return addShape(root, (id) => {
+    const style = b && el("a:lvl1pPr", { algn: "r" }, [el("a:defRPr", { sz: 1200 }, [el("a:solidFill", {}, [el("a:schemeClr", { val: "tx2" })])])]);
+    const e = el("p:sp", {}, [
+      nv("p:nvSpPr", id, `頁碼 ${id}`, el("p:cNvSpPr", {}, [el("a:spLocks", { noGrp: 1 })])),
+      b ? geom(b, "rect") : el("p:spPr"),
+      el("p:txBody", {}, [el("a:bodyPr", b ? { anchor: "ctr" } : {}), el("a:lstStyle", {}, [style]), el("a:p", {}, [el("a:fld", { id: "{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}", type: "slidenum" }, [el("a:rPr", { lang: "zh-TW" }), el("a:t", {}, ["‹#›"])])])]),
+    ]);
+    return withPh(e, el("p:ph", { type: "sldNum", sz: "quarter", idx: at }));
+  }).root;
+}
+/** 新的版面：主題開著頁碼的話它也有 */
+export const planNumbered = (p: Plan): Plan => ({ ...p, root: flagged(withNum(p.root), true) });
+/** 投影片照版面有沒有頁碼 */
+export function numbered(s: Slide, l: El | undefined, on: boolean): Slide {
+  const n = numOf(s.root);
+  if (!!n === on) return s;
+  const up = l && numOf(l);
+  const root = n ? withTree(s.root, (t) => withKids(t, t.kids.filter((k) => typeof k === "string" || !isNum(k)))) : withNum(s.root, undefined, up ? attr(placeholder(up.e), "idx") : undefined);
+  return { ...s, root };
+}
+/** 頁碼的開關。part 是母片：全部的版面一起；是版面：只有它。投影片跟著加上或拿掉 */
+export function setNumbers(f: SlideFile, deck: Deck, part: string, on: boolean): Pick<Deck, "slides" | "plans" | "tops"> {
+  const list = f.allPlans(deck);
+  const master = f.masterAt(part) ?? f.layouts.get(part)!.master;
+  const all = master.part === part;
+  // 預設在右下角，大小照投影片
+  let root = on ? withNum(master.root, { x: f.w * 0.70625, y: f.h * 0.92685, w: f.w * 0.225, h: f.h * 0.05325 }) : master.root;
+  if (all) root = flagged(root, on);
+  const mine = new Map(list.filter((p) => (all ? p.master === part : p.part === part)).map((p) => [p.part, { ...p, root: flagged(on ? withNum(p.root) : p.root, on) }]));
+  return {
+    plans: list.map((p) => mine.get(p.part) ?? p),
+    tops: root === master.root ? deck.tops : f.withTop(deck, { part: master.part, root, rels: master.rels }),
+    slides: deck.slides.map((s) => {
+      const p = mine.get(s.rels.find((r) => r.type === "slideLayout")?.target ?? "");
+      return p ? numbered(s, p.root, on) : s;
+    }),
+  };
 }
 
 /** 「顯示共用的東西」：母片上的標誌和裝飾 */

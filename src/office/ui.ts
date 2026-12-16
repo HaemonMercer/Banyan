@@ -64,19 +64,22 @@ export interface SlidesActive {
   top?: boolean;
   /** 編輯版面：選了一個框 */
   frame?: FrameTools | null;
+  /** 編輯主題和版面，什麼都沒選：頁碼的開關 */
+  num?: { on: boolean; set(on: boolean): void } | null;
   /** 編輯版面，什麼都沒選：要不要顯示母片上的裝飾 */
   shared?: { on: boolean; set(on: boolean): void } | null;
 }
 export interface FrameTools {
-  kind: "title" | "body" | "pic";
+  kind: "title" | "body" | "pic" | "num";
   /** 內文框：正在設第幾層 */
   level: number;
   setLevel(n: number): void;
   anchor: "t" | "ctr" | "b";
   setAnchor(a: "t" | "ctr" | "b"): void;
-  /** 改提示的文字 */
-  prompt(): void;
-  remove(): void;
+  /** 改提示的文字；「主題」和頁碼沒有 */
+  prompt?(): void;
+  /** 「主題」上的框不能刪 */
+  remove?(): void;
 }
 export type Active = WordActive | SlidesActive;
 

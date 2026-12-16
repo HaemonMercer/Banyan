@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { attr, child, els, parseBit } from "../xml";
 import { Zip } from "../zip";
 import { addShape, blankSlides, boxOf, editShape, fillText, placeholder, setBox, shapesOf, SlideFile, titleOnly, type Deck, type Layout, type Slide } from "./file";
-import { changeFrame, copyPlan, emptyPic, filled, follow, frame, frameKind, frameText, named, settle } from "./plan";
+import { changeFrame, changeTop, copyPlan, emptyPic, filled, follow, frame, frameKind, frameText, isNum, lookers, named, numbered, numOn, sameLooks, setNumbers, settle } from "./plan";
 import { setBg } from "./paint";
 import { background, ctxOf } from "./style";
 
@@ -82,6 +82,54 @@ describe("編輯版面", () => {
     expect([css(h), names(h).length]).toEqual(["rgba(68,131,97,1)", 2]);
     f.show(f.deck);
     expect(css(f)).toBe(was);
+  });
+
+  it("主題的標題、內文：沒自己設定的版面跟著變，「全部改成一樣」連設定過的也換", async () => {
+    const f = await open();
+    const part = [...f.layouts.values()][0].master.part;
+    const list = [...f.layouts.keys()];
+    const d0: Deck = { slides: [f.blank(list[0]), f.blank(list[1])] };
+    const [t, b] = shapesOf(f.masterAt(part)!.root).map((x) => x.id);
+    let root = changeTop(f.masterAt(part)!.root, t, 0, { size: 30, b: true });
+    root = changeTop(root, b, 1, { size: 21, list: "number" });
+    let d: Deck = { ...d0, tops: f.withTop(d0, { part, root, rels: f.masterAt(part)!.rels }) };
+    const look = (g: SlideFile, i: number, at: number, level: number) => {
+      const s = g.deck.slides[i];
+      const l = g.layoutOf(s)!;
+      return frameText(shapesOf(s.root)[at].e, level, l, ctxOf(l.master, l.master.theme)).text;
+    };
+    let g = await SlideFile.open(await f.save(d));
+    expect([look(g, 0, 0, 0).size, look(g, 1, 0, 0).size, look(g, 1, 1, 1).size, look(g, 1, 1, 0).size]).toEqual([60, 30, 21, 28]);
+    expect([look(g, 1, 0, 0).b, look(g, 1, 1, 1).list, look(g, 1, 1, 0).list]).toEqual([true, "number", "bullet"]);
+    const who = lookers(f.allPlans(d), part, "title");
+    expect([who.all.length, who.own.map((p) => p.part)]).toEqual([4, [list[0]]]);
+    expect(lookers(f.allPlans(d), part, "body").own).toEqual([]);
+    d = { ...d, plans: sameLooks(f.allPlans(d), part, "title") };
+    expect(lookers(d.plans!, part, "title").own).toEqual([]);
+    g = await SlideFile.open(await f.save(d));
+    expect([look(g, 0, 0, 0).size, look(g, 0, 1, 0).size]).toEqual([30, 24]);
+  });
+
+  it("頁碼：開了每個版面和投影片都有，單獨關一個，存了再打開還在，關掉就拿掉", async () => {
+    const f = await open();
+    const part = [...f.layouts.values()][0].master.part;
+    const list = [...f.layouts.keys()];
+    const d0: Deck = { slides: [f.blank(list[0]), f.blank(list[1])] };
+    const nums = (d: Deck) => d.slides.map((s) => shapesOf(s.root).filter((x) => isNum(x.e)).length);
+    const step = (d: Deck, p: string, on: boolean): Deck => (f.show(d), { ...d, ...setNumbers(f, d, p, on) });
+    const on = step(d0, part, true);
+    expect(nums(on)).toEqual([1, 1]);
+    expect(nums(step(on, part, true))).toEqual([1, 1]);
+    const d = step(on, list[0], false);
+    expect(nums(d)).toEqual([0, 1]);
+    const g = await SlideFile.open(await f.save(d));
+    expect([numOn(g.masterAt(part)!.root), ...list.map((p) => numOn(g.layouts.get(p)!.root))]).toEqual([true, false, true, true, true, true]);
+    const s = g.deck.slides[1];
+    const num = shapesOf(s.root).find((x) => isNum(x.e))!.e;
+    expect(boxOf(num, g.layoutOf(s)).x).toBeCloseTo(904, 0);
+    expect(JSON.stringify(num)).toContain('"kids":["2"]');
+    expect(nums({ slides: [numbered(g.blank(list[2]), g.layouts.get(list[2])!.root, true)] })).toEqual([1]);
+    expect(nums(step(d, part, false))).toEqual([0, 0]);
   });
 
   it("刪掉框：空的一起拿掉，有內容的留在原地；新的框投影片也有", async () => {

@@ -3,6 +3,7 @@ import type { JSONContent } from "@tiptap/core";
 import type { Picture } from "../use";
 import { attr, el, els, setChild, textOf, withKids, child, type El } from "../xml";
 import type { CardEnv } from "../word/cards";
+import { numbered, numOn } from "./plan";
 import { addRelTo, addShape, boxOf, editShape, fillText, picture, placeholder, shapeAt, shapesOf, type Layout, type Slide, type SlideFile } from "./file";
 
 export interface Line {
@@ -73,7 +74,7 @@ export async function layOut(f: SlideFile, prev: Slide | undefined, title: strin
     list.find((l) => kind(l) === "obj" || kind(l) === "tx") ??
     list.find((l) => bodies(l) > 0) ??
     list[0];
-  let s = f.blank(layout.part);
+  let s = numbered(f.blank(layout.part), layout.root, numOn(layout.root));
   const find = (ok: (e: El) => boolean) => shapesOf(s.root).filter(({ e }) => ok(e));
   const set = (id: string, ps: El[], fit?: El) =>
     void (s = {

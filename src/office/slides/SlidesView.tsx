@@ -23,7 +23,7 @@ import { addRelTo, addShape, boxOf, editShape, figure, isHidden, moveLayer, pict
 import { addPictureTo, toSlide } from "./cards";
 import { endsOf, inside, isLine, line as lineShape, lineAt, setEnds, sizeAt, sizeOf, squared, table, type Pt, type Rect, type Tool } from "./insert";
 import InsertBar, { PLAN_TOOLS, TOOLS, type MenuKind } from "./InsertBar";
-import { anchored, changeFrame, copyPlan, emptyPic, filled, follow, frame, frameKind, frameText, freshPlan, hasTitle, named, prompted, setShared, settle, sharedOn, usedBy } from "./plan";
+import { anchored, changeFrame, changeTop, copyPlan, emptyPic, filled, follow, frame, frameKind, frameText, freshPlan, hasTitle, isNum, lookers, named, numbered, numOn, planNumbered, prompted, sameLooks, setNumbers, setShared, settle, sharedOn, usedBy } from "./plan";
 import PlanList from "./PlanList";
 import { countOf, insertLine, nextCell, removeLine, sizeLine, tableOf, type Axis } from "./table";
 import TableMarks, { type Line } from "./TableMarks";
@@ -173,8 +173,8 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     if (plan) {
       // 跳到變了的那一個，才看得到復原了什麼
       const changed = file.allPlans(d).find((p) => before.find((x) => x.part === p.part)?.root !== p.root);
-      if (changed) setPick(changed.part);
-      else if (was.look !== d.look || was.tops !== d.tops) setPick(topOf());
+      if (was.look !== d.look || was.tops !== d.tops) setPick(topOf());
+      else if (changed) setPick(changed.part);
       else if (!file.layouts.has(pick ?? "")) setPick([...file.layouts.keys()][0] ?? null);
     } else if (!d.slides.some((s) => s.key === pick)) setPick(d.slides[0]?.key ?? null);
     live.current.doc.touch(() => file.save(deckRef.current));
@@ -248,11 +248,12 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
   };
   const canType = (s: Slide | undefined, id: string, cell?: string) => {
     const e = s && shapeAt(s.root, id);
+    // 頁碼自己會變；「主題」的框只改樣子
+    if (planRef.current && e && placeholder(e) && (isNum(e) || file.masterAt(s!.key))) return false;
     return e?.name === "p:sp" || (!!cell && e?.name === "p:graphicFrame");
   };
   /** 點下去：選那一張；雙擊（type）再進到圖形的文字裡 */
   const enter = (x: number, y: number, type: boolean) => {
-    if (top) return;
     const h = hit(x, y);
     if (!h.key) return setPick((p) => p ?? deckRef.current.slides[0]?.key ?? null);
     setPick(h.key);
@@ -321,7 +322,9 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     const list = plans();
     const was = list.find((p) => p.part === pick || p.master === pick) ?? list[0];
     const mates = list.filter((p) => p.master === was.master);
-    putPlan({ part: file.planName(), master: was.master, rels: was.rels.filter((r) => r.type === "slideMaster"), root: titleOnly(freshPlan(list, was.master, "新版面")) }, mates[mates.length - 1].part);
+    const fresh = { part: file.planName(), master: was.master, rels: was.rels.filter((r) => r.type === "slideMaster"), root: titleOnly(freshPlan(list, was.master, "新版面")) };
+    const base = file.masterAt(was.master)!.root;
+    putPlan(numOn(base) ? planNumbered(fresh) : fresh, mates[mates.length - 1].part);
   };
   const users = (part: string) => usedBy(deckRef.current.slides).get(part) ?? 0;
   const removePlan = (part: string) => {
@@ -380,7 +383,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     // 標題投影片後面接「標題及內容」
     const layout = part ? file.layouts.get(part) : !was || attr(was.root, "type") === "title" ? (list.find((l) => attr(l.root, "type") === "obj") ?? list[1] ?? list[0]) : was;
     if (!layout) return;
-    const s = file.blank(layout.part);
+    const s = numbered(file.blank(layout.part), layout.root, numOn(layout.root));
     const slides = [...deckRef.current.slides];
     slides.splice(after + 1, 0, s);
     put({ slides });
@@ -407,11 +410,28 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
   // ---------- 圖形 ----------
   const removeShapes = () => {
     const s = now();
-    const ids = sel;
+    const ph = (id: string) => placeholder(shapeAt(s.root, id) ?? el("x"));
+    if (top && sel.some(ph)) toast("標題、內文和頁碼在「主題」裡不能刪除");
+    // 版面上的頁碼：刪掉就是關掉
+    else if (plan && sel.length === 1 && isNum(shapeAt(s.root, sel[0]))) return setNumber(false);
+    const ids = top ? sel.filter((id) => !ph(id)) : sel;
+    if (!ids.length) return;
     setSel(ids[0] && parentOf(ids[0]) && shapeAt(removeAt(s.root, ids), parentOf(ids[0]))?.name === "p:grpSp" ? [parentOf(ids[0])] : []);
     setTyping(null);
     edit({ ...s, root: removeAt(s.root, ids) });
   };
+  /** 頁碼的開關：在「主題」是全部的版面，在版面只有它 */
+  const setNumber = (on: boolean) => {
+    if (!pickRef.current) return;
+    put(setNumbers(file, deckRef.current, pickRef.current, on));
+    setSel([]);
+  };
+  /** 換成這個版面時，頁碼照它的開關 */
+  const follows = (s: Slide, part: string) => {
+    const l = file.layouts.get(part);
+    return l && child(l.root, "p:hf") ? numbered(s, l.root, numOn(l.root)).root : s.root;
+  };
+  const usersOf = (part: string) => deckRef.current.slides.filter((s) => (file.masterAt(part) ? file.layoutOf(s)?.master.part : file.layoutOf(s)?.part) === part);
   const move = (dx: number, dy: number, merge = false) => {
     const s = now();
     edit({ ...s, root: nudge(s.root, sel, dx, dy, file.layoutOf(s)) }, merge);
@@ -454,6 +474,14 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     if (!ready || !s || !live.current.editing) return;
     if (ready.lost) toast("圖表這類的內容不能貼到別份簡報", undefined, { icon: "error" });
     const r = ready.put(s);
+    // 「主題」只有固定的框，頁碼每個版面一個：貼上的不要
+    const extra = planRef.current ? r.ids.filter((id) => (file.masterAt(s.key) ? placeholder(shapeAt(r.slide.root, id)!) : isNum(shapeAt(r.slide.root, id)))) : [];
+    if (extra.length) {
+      if (extra.length === r.ids.length) return toast("這個框不能再放一個");
+      r.slide = { ...r.slide, root: removeAt(r.slide.root, extra) };
+      const n = r.ids.length - extra.length;
+      r.ids = shapesOf(r.slide.root).slice(-n).map((x) => x.id);
+    }
     if (!r.ids.length) return;
     edit(planRef.current ? { ...r.slide, root: settle(r.slide.root, r.ids) } : r.slide);
     setTyping(null);
@@ -544,6 +572,8 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     setTools(null);
   };
   const press = (kind: (typeof PLAN_TOOLS)[number]["kind"]) => {
+    // 「主題」的框是固定的
+    if (top && (kind === "title" || kind === "body" || kind === "pic")) return;
     setSel([]);
     setTyping(null);
     root.current?.focus({ preventScroll: true });
@@ -647,7 +677,6 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
       if (!h.key || !h.card) return rest();
       return h.thumb ? setPick(h.key) : place(tool, h.card, e);
     }
-    if (top) return void (e.stopPropagation(), root.current?.focus({ preventScroll: true }));
     if ((e.target as Element).closest(".ProseMirror")) return e.stopPropagation();
     const h = hit(e.clientX, e.clientY);
     if (!h.key || !h.card) {
@@ -841,7 +870,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     const h = hit(e.clientX, e.clientY);
     // 打字中是系統的選單；表格裡例外，要能加減欄列
     if (readOnly || (typingRef.current && !(h.cell && h.shape === typingRef.current.id))) return typingRef.current ? e.stopPropagation() : undefined;
-    if (!h.key || !h.card || (isFull && !editing) || top) return void (top && (e.preventDefault(), e.stopPropagation()));
+    if (!h.key || !h.card || (isFull && !editing)) return;
     rest();
     e.preventDefault();
     e.stopPropagation();
@@ -901,7 +930,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
       ? line && cellItems.length === 4 ? cellItems : [...cellItems, ...shapeItems()]
       : [
           ...(target.pic ? [{ label: "選圖片放進這裡", icon: "image" as const, onSelect: () => void fillPic(target.key, target.pic!) }] : []),
-          ...(plan ? (["title", "body", "pic"] as const).filter((k) => k !== "title" || !hasTitle(now().root)).map((k): CtxItem => {
+          ...(plan && !top ? (["title", "body", "pic"] as const).filter((k) => k !== "title" || !hasTitle(now().root)).map((k): CtxItem => {
             const b = k === "title" ? box(file.w * 0.8, 120) : box(file.w * 0.4, file.h * 0.5);
             return { label: { title: "新增標題框", body: "新增內文框", pic: "新增圖片框" }[k], icon: k === "pic" ? "image" : k === "title" ? "text" : "textLeft", onSelect: () => add(frame(k, b, now().root)) };
           }) : []),
@@ -949,10 +978,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
     if (mod && key === "z") travel(e.shiftKey ? "redo" : "undo");
     else if (mod && key === "y") travel("redo");
-    else if (top && (mod ? "dgcxva".includes(key) : !dir && e.key !== "Escape")) {
-      if (!mod && e.key === "Tab") return;
-    }
-    else if (mod && key === "d") sel.length ? void paste(true) : plan ? duplicatePlan(pick!) : copySlide();
+    else if (mod && key === "d") sel.length ? void paste(true) : top ? void 0 : plan ? duplicatePlan(pick!) : copySlide();
     else if (mod && key === "g") e.shiftKey ? groupOff() : groupUp();
     else if (mod && (key === "c" || key === "x") && !e.shiftKey && sel.length) {
       if (copyShapes(file, now(), sel) && key === "x") removeShapes();
@@ -968,7 +994,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
       else if (sel.length) setSel(parentOf(sel[0]) ? [parentOf(sel[0])] : []);
       else if (plan) leavePlan();
       else onExit();
-    } else if (e.key === "Backspace" || e.key === "Delete") line ? dropLine(line.id, line.axis, line.at) : sel.length ? removeShapes() : plan ? removePlan(pick!) : removeSlide();
+    } else if (e.key === "Backspace" || e.key === "Delete") line ? dropLine(line.id, line.axis, line.at) : sel.length ? removeShapes() : top ? void 0 : plan ? removePlan(pick!) : removeSlide();
     else if (e.key === "Enter" && sel.length === 1 && !plan && emptyPic(slide && shapeAt(slide.root, sel[0]))) void fillPic(pick!, sel[0]);
     else if (e.key === "Enter" && sel.length === 1 && canType(slide, sel[0])) setTyping({ id: sel[0], at: null });
     else if (dir && sel.length) move(dir[0] * step, dir[1] * step, e.repeat);
@@ -1118,21 +1144,22 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
   const prompting = !!plan && !!typing && !!slide && !!placeholder(shapeAt(slide.root, typing.id) ?? el("x"));
   const frameTools = (s: Slide, l: ReturnType<typeof file.layoutOf>, c: ReturnType<typeof colors>): { frame: FrameTools; text: TextState | null; set(c: TextChange): void } | null => {
     const e = plan && sel.length === 1 ? shapeAt(s.root, sel[0]) : undefined;
-    const kind = frameKind(e);
+    const kind = isNum(e) ? "num" : frameKind(e);
     if (!e || !kind) return null;
     const level = kind === "body" ? level_ : 0;
     const t = frameText(e, level, l, c);
-    const change = (f: (e: El) => El) => {
+    const apply = (f: (root: El) => El) => {
       // 打字中：先收起來，不然會用舊的內容蓋掉
       setTyping(null);
       const s = now();
-      edit({ ...s, root: editShape(s.root, sel[0], f) });
+      edit({ ...s, root: f(s.root) });
       root.current?.focus({ preventScroll: true });
     };
+    const change = (f: (e: El) => El) => apply((r) => editShape(r, sel[0], f));
     return {
       text: kind === "pic" ? null : t.text,
-      set: (x) => change((e) => changeFrame(e, level, x)),
-      frame: { kind, level, setLevel, anchor: t.anchor, setAnchor: (a) => change((e) => anchored(e, a)), prompt: () => setTyping({ id: sel[0], at: null }), remove: removeShapes },
+      set: (x) => (top ? apply((r) => changeTop(r, sel[0], level, x)) : change((e) => changeFrame(e, level, x))),
+      frame: { kind, level, setLevel, anchor: t.anchor, setAnchor: (a) => change((e) => anchored(e, a)), prompt: top || kind === "num" ? undefined : () => setTyping({ id: sel[0], at: null }), remove: top ? undefined : removeShapes },
     };
   };
   useEffect(() => {
@@ -1155,6 +1182,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
       },
       bg: picked.length ? null : { now: bgNow(slide, l, c), gradients: gradients(c), set: (ch, more) => edit(setBg(now(), ch), more), image: (id) => void bgImage(id), base: !!top, all: plan ? undefined : () => put({ slides: bgToAll(deckRef.current.slides, now()) }) },
       shared: plan && !top && !picked.length ? { on: sharedOn(slide.root), set: (on) => edit({ ...now(), root: setShared(now().root, on) }) } : null,
+      num: plan && !picked.length ? { on: numOn(slide.root, usersOf(slide.key)), set: setNumber } : null,
       theme: picked.length || (plan && !top) ? null : theme(),
       top: !!top,
       turn: picked.length || plan ? null : {
@@ -1174,7 +1202,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
         now: l,
         pick: (part) => {
           const s = now();
-          if (part !== file.layoutOf(s)?.part) edit({ ...s, rels: s.rels.map((r) => (r.type === "slideLayout" ? { ...r, target: part } : r)) });
+          if (part !== file.layoutOf(s)?.part) edit({ ...s, rels: s.rels.map((r) => (r.type === "slideLayout" ? { ...r, target: part } : r)), root: follows(s, part) });
         },
         edit: (add) => {
           if (!l) return;
@@ -1283,6 +1311,24 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     if (isFull) root.current?.focus({ preventScroll: true });
   }, [isFull]);
 
+  /** 選了「主題」的標題或內文：哪些版面會跟著變（設計圖 98c） */
+  const looksNote = (master: string, kind: ReturnType<typeof frameKind>) => {
+    if (kind !== "title" && kind !== "body") return null;
+    const { all, own } = lookers(plans(), master, kind);
+    const what = kind === "title" ? "標題" : "內文";
+    const names = own.map((p) => `「${file.layouts.get(p.part)?.name || "未命名版面"}」`);
+    return (
+      <div className="pl-note" style={{ width: file.w * Math.max(0.1, Math.min((area.w - 144) / file.w, (area.h - 252) / file.h)) }}>
+        <b>{!all.length ? `沒有版面用到${what}` : own.length ? `有${what}的 ${all.length} 個版面裡，${all.length - own.length} 個會跟著變` : `有${what}的 ${all.length} 個版面都會跟著變`}</b>
+        {own.length > 0 && (
+          <>
+            <span>{names.slice(0, 3).join("")}{names.length > 3 && `等 ${names.length} 個`}的{what}自己設定過，所以不變。</span>
+            <button onPointerDown={(e) => e.preventDefault()} onClick={() => put({ plans: sameLooks(plans(), master, kind), tops: [...(deckRef.current.tops ?? [])] })}>全部改成一樣</button>
+          </>
+        )}
+      </div>
+    );
+  };
   /** 選取框、縮放與旋轉的把手、表格的把手 */
   const marks = (s: Slide) => {
     const l = file.layoutOf(s);
@@ -1339,6 +1385,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
               layout={file.layoutOf(s)}
               no={plan ? 1 : i + 1}
               hints
+              dim={!!plan && mine && !numOn(s.root, usersOf(s.key))}
               typing={on && typing ? { id: typing.id, cell: typing.cell, node: <Typist key={`${s.key}/${typing.id}/${typing.cell}`} file={file} slide={s} typing={typing} itemId={itemId} quiet={prompting} onText={(next, first) => edit(prompting ? { ...next, root: editShape(next.root, typing.id, prompted) } : next, !first)} current={now} onTab={tab} onExit={() => (setTyping(null), root.current?.focus({ preventScroll: true }))} /> } : undefined}
             />
           </div>
@@ -1348,7 +1395,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
             {plan && shapesOf(shown.root).map(({ id, e }) => {
               if (!placeholder(e) || sel.includes(id)) return null;
               const b = placed(shown.root, id, file.layoutOf(shown));
-              return <div key={id} className="sl-frame" style={{ left: b.x, top: b.y, width: b.w, height: b.h, transform: b.rot ? `rotate(${b.rot}deg)` : undefined }} />;
+              return <div key={id} className="sl-frame" style={{ left: b.x, top: b.y, width: b.w, height: b.h, transform: b.rot ? `rotate(${b.rot}deg)` : undefined }}>{isNum(e) && <span>頁碼</span>}</div>;
             })}
             {marks(shown)}
             {nums && !typing && !drag && animNums(shown)}
@@ -1470,7 +1517,8 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
               />
             </label>
           )}
-          {editing && slide && !top && <InsertBar tool={tool} menu={tools} close={() => setTools(null)} press={press} choose={choose} image={(id) => void chooseImage(id)} addSlide={() => (rest(), addSlide(index))} addWith={(at) => (rest(), setWhich({ at, after: index }))} plan={plan ? { title: hasTitle(slide.root) } : undefined} />}
+          {top && slide && sel.length === 1 && looksNote(top.part, frameKind(shapeAt(slide.root, sel[0])))}
+          {editing && slide && <InsertBar tool={tool} menu={tools} close={() => setTools(null)} press={press} choose={choose} image={(id) => void chooseImage(id)} addSlide={() => (rest(), addSlide(index))} addWith={(at) => (rest(), setWhich({ at, after: index }))} plan={plan ? { title: hasTitle(slide.root), top: !!top } : undefined} />}
         </div>
         {over_}
       </div>

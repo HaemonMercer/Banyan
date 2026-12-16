@@ -4,7 +4,7 @@ import { attr, child, el, els, path as down, textOf, walk, type El } from "../xm
 import { boxOf, isShape, parents, placeholder, shapesOf, type Box, type Deck, type Layout, type Slide, type SlideFile } from "./file";
 import { background, colorOf, ctxOf, fillOf, isOpen, lineOf, outline, shapeFill, type Ctx, type Paint } from "./style";
 import { bullets, TextStyle } from "./text";
-import { emptyPic } from "./plan";
+import { emptyPic, isNum } from "./plan";
 import { Icon } from "../../ui/Icon";
 import "./plan.css";
 
@@ -37,7 +37,7 @@ interface Env {
   typing?: { id: string; cell?: string; node: ReactNode };
 }
 
-export const SlideArt = memo(function SlideArt({ file, slide, no, hints = false, typing }: { file: SlideFile; slide: Slide; no: number; hints?: boolean; typing?: Env["typing"]; /** 換了主題、改了版面要重畫 */ look?: Deck["look"]; layout?: Layout }) {
+export const SlideArt = memo(function SlideArt({ file, slide, no, hints = false, typing, dim }: { file: SlideFile; slide: Slide; no: number; hints?: boolean; typing?: Env["typing"]; /** 頁碼關著：畫淡一點（編輯主題和版面時） */ dim?: boolean; /** 換了主題、改了版面要重畫 */ look?: Deck["look"]; layout?: Layout }) {
   const layout = file.layoutOf(slide);
   const c = useMemo(() => {
     const base = ctxOf(layout?.master, { colors: {}, fonts: { major: { latin: "", ea: "" }, minor: { latin: "", ea: "" } } });
@@ -57,7 +57,7 @@ export const SlideArt = memo(function SlideArt({ file, slide, no, hints = false,
       {show && layout && <Layer root={layout.root} env={{ ...own, typing: undefined, target: rel(layout.rels) }} />}
       <div className="sl-own">
         {shapesOf(slide.root).map(({ id, e }) => (
-          <Shape key={id} id={id} e={e} env={own} />
+          dim && isNum(e) ? <div key={id} style={{ opacity: 0.35 }}><Shape id={id} e={e} env={own} /></div> : <Shape key={id} id={id} e={e} env={own} />
         ))}
       </div>
     </div>

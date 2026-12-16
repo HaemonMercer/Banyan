@@ -40,6 +40,7 @@ export const PLAN_TOOLS: typeof TOOLS = [
   { kind: "pic", label: "圖片框", code: "KeyP" },
   ...TOOLS.filter((t) => ["shape", "line", "image"].includes(t.kind)),
 ];
+const FRAMES: Kind[] = ["title", "body", "pic"];
 const SHAPES: [string, string, string][] = [
   ["rect", "方形", '<path d="M4 6h16v12H4z"/>'],
   ["roundRect", "圓角方形", '<rect x="4" y="6" width="16" height="12" rx="3.5"/>'],
@@ -76,7 +77,7 @@ interface Props {
   /** 選版面再新增；at 是按鈕的位置 */
   addWith(at: DOMRect): void;
   /** 編輯版面；title：已經有標題框了 */
-  plan?: { title: boolean };
+  plan?: { title: boolean; /** 正在改「主題」：框不能新增 */ top?: boolean };
 }
 
 export default function InsertBar({ tool, menu, close, press, choose, image, addSlide, addWith, plan }: Props) {
@@ -117,8 +118,8 @@ export default function InsertBar({ tool, menu, close, press, choose, image, add
     <div ref={root} className="ins-bar float" role="toolbar" aria-label="新增" aria-orientation="vertical" onPointerDown={(e) => !(e.target as Element).closest("input") && e.preventDefault()}>
       {(plan ? PLAN_TOOLS : TOOLS).map(({ kind, label, code }) => (
         <div key={kind} className={`ins-slot${plan && kind === "shape" ? " apart" : ""}`}>
-          <Tip label={kind === "title" && plan?.title ? "標題框：每個版面一個" : label} shortcut={code.slice(3)}>
-            <button className={`tool${on === kind ? " on" : ""}`} disabled={kind === "title" && plan?.title} aria-label={label} aria-pressed={on === kind} onClick={() => press(kind)}>
+          <Tip label={plan?.top && FRAMES.includes(kind) ? `${label}：在版面裡新增` : kind === "title" && plan?.title ? "標題框：每個版面一個" : label} shortcut={code.slice(3)}>
+            <button className={`tool${on === kind ? " on" : ""}`} disabled={plan && ((kind === "title" && plan.title) || (plan.top && FRAMES.includes(kind)))} aria-label={label} aria-pressed={on === kind} onClick={() => press(kind)}>
               <Art d={ART[kind]} />
             </button>
           </Tip>
