@@ -3,6 +3,7 @@ import { Package, PPTX, readTheme, REL_NS, type Rel, type Theme } from "../pkg";
 import { attr, child, el, els, isEl, parseBit, path as down, setChild, textOf, walk, withAttrs, withKids, writeXml, xmlText, type El, type Kid, type Xml } from "../xml";
 import { BadFile, Zip } from "../zip";
 import { coreXml } from "../word/file";
+import { readLook, themed, type Look } from "./theme";
 
 export interface Slide {
   key: string;
@@ -18,6 +19,8 @@ export interface Slide {
 }
 export interface Deck {
   slides: Slide[];
+  /** 換過的主題；null 是檔案原本的，沒寫是沒動過 */
+  look?: Look | null;
 }
 export interface Master {
   root: El;
@@ -40,7 +43,11 @@ let seq = 0;
 const newKey = () => `s${++seq}`;
 
 export class SlideFile {
-  readonly layouts = new Map<string, Layout>();
+  private base = new Map<string, Layout>();
+  /** 母片 → 主題所在的部分 */
+  private themes = new Map<string, { part: string; xml: Xml; map: Record<string, string> }>();
+  private look: Deck["look"];
+  private views = new Map<Look | null, Map<string, Layout>>();
   deck: Deck = { slides: [] };
   w = 1280;
   h = 720;
@@ -65,7 +72,7 @@ export class SlideFile {
     const rels = await pkg.rels(pkg.main);
     const masters = new Map<string, Master>();
     const layout = async (part: string) => {
-      const had = f.layouts.get(part);
+      const had = f.base.get(part);
       if (had) return had;
       const x = await pkg.xml(part);
       const own = await pkg.rels(part);
@@ -74,11 +81,14 @@ export class SlideFile {
       if (!m) {
         const mx = await pkg.xml(mp);
         const mr = mx ? await pkg.rels(mp) : [];
-        m = { root: mx?.root ?? el("p:sldMaster"), part: mp, rels: mr, theme: readTheme(await pkg.xml(mr.find((r) => r.type === "theme")?.target)), map: child(mx?.root, "p:clrMap")?.attrs ?? {} };
+        const tp = mr.find((r) => r.type === "theme")?.target;
+        const tx = await pkg.xml(tp);
+        m = { root: mx?.root ?? el("p:sldMaster"), part: mp, rels: mr, theme: readTheme(tx), map: child(mx?.root, "p:clrMap")?.attrs ?? {} };
+        if (tp && tx) f.themes.set(mp, { part: tp, xml: tx, map: m.map });
         masters.set(mp, m);
       }
       const l: Layout = { root: x?.root ?? el("p:sldLayout"), part, rels: own, name: attr(child(x?.root, "p:cSld"), "name") ?? "", master: m };
-      f.layouts.set(part, l);
+      f.base.set(part, l);
       return l;
     };
     // 先照母片的順序讀版面配置，選單才有固定的順序
@@ -98,8 +108,36 @@ export class SlideFile {
       if (np && nx) f.noted.set(key, { part: np, xml: nx, text: notes });
       slides.push({ key, part, ref, head: x.head, root: x.root, rels: own, notes });
     }
-    f.deck = f.first = { slides };
+    f.look = [...f.themes.values()].map((t) => readLook(t.xml.root)).find((l) => l) ?? undefined;
+    f.deck = f.first = { slides, look: f.look };
     return f;
+  }
+
+  /** 畫面用哪一個主題；之後的 layouts、layoutOf 都是換過的 */
+  show(look: Deck["look"]) {
+    this.look = look;
+  }
+  /** 檔案原本的主題顏色，給「換回原本的主題」的縮圖 */
+  original(m: Master): Record<string, string> {
+    const t = this.themes.get(m.part);
+    return t ? readTheme(themed(t.xml, null, t.map)).colors : m.theme.colors;
+  }
+  private dirty = (look: Deck["look"]): look is Look | null => look !== undefined && look !== this.first.look;
+  get layouts(): Map<string, Layout> {
+    const look = this.look;
+    if (!this.dirty(look)) return this.base;
+    let view = this.views.get(look);
+    if (!view) {
+      const masters = new Map<Master, Master>();
+      const of = (m: Master) => {
+        const t = this.themes.get(m.part);
+        if (!masters.has(m)) masters.set(m, t ? { ...m, theme: readTheme(themed(t.xml, look, t.map)) } : m);
+        return masters.get(m)!;
+      };
+      view = new Map([...this.base].map(([k, l]) => [k, { ...l, master: of(l.master) }]));
+      this.views.set(look, view);
+    }
+    return view;
   }
 
   layoutOf = (s: Slide): Layout | undefined => this.layouts.get(s.rels.find((r) => r.type === "slideLayout")?.target ?? "");
@@ -202,6 +240,7 @@ export class SlideFile {
       ids.add(id);
       refs.push(el("p:sldId", { id, "r:id": rid }));
     }
+    if (this.dirty(deck.look)) for (const t of this.themes.values()) out.set(t.part, writeXml(themed(t.xml, deck.look, t.map)));
     // 刪掉的投影片：連同講稿、註解一起拿掉
     const kept = new Set(deck.slides.map((s) => s.key));
     const gone = new Set<string>();

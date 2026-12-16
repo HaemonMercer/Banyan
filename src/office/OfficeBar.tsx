@@ -4,12 +4,13 @@ import { Icon, type IconName } from "../ui/Icon";
 import { PaperControls } from "../ui/FloatingBar";
 import { Popover, Tip } from "../ui/Menu";
 import { GAPS } from "./word/gaps";
-import { useActive, type TextChange, type TextState, type WordActive } from "./ui";
+import { BgPanel, ColorRows, Panel, ShapeTools, ThemeBar, ThemePanel } from "./slides/StyleMenus";
+import type { Swatch } from "./slides/paint";
+import { officeHandle, useActive, type TextChange, type TextState, type WordActive } from "./ui";
 
 const FONTS = ["新細明體", "標楷體", "微軟正黑體", "思源黑體", "Arial", "Calibri", "Times New Roman"];
 const SIZES = [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 60, 72];
 const INKS = ["#000000", "#595959", "#8c8c8c", "#c00000", "#d9730d", "#cb912f", "#448361", "#337ea9", "#9065b0", "#c14c8a"];
-const FILLS = ["#ffffff", "#f1f1ef", "#448361", "#337ea9", "#d9730d", "#cb912f", "#9065b0", "#c14c8a", "#c00000", "#37352f"];
 const LINES = [1, 1.15, 1.25, 1.5, 2, 2.5, 3];
 const ALIGNS: [string, string, IconName][] = [["left", "靠左", "textLeft"], ["center", "置中", "textCenter"], ["right", "靠右", "textRight"], ["justify", "左右對齊", "textJustify"]];
 
@@ -44,18 +45,16 @@ const List = ({ items, close }: { items: { key: string; label: ReactNode; on: bo
     ))}
   </div>
 );
-const Colors = ({ list, value, none, onPick }: { list: string[]; value: string; none?: string; onPick(c: string | null): void }) => (
-  <>
+const Colors = ({ list, value, onPick }: { list: string[]; value: string; onPick(c: string): void }) => (
     <div className="of-colors">
       {list.map((c) => (
         <button key={c} aria-label={c} className={c === value.toLowerCase() ? "on" : ""} style={{ background: c }} onClick={() => onPick(c)} />
       ))}
     </div>
-    {none && <button className="of-none" onClick={() => onPick(null)}>{none}</button>}
-  </>
 );
 
-function TextTools({ t, set }: { t: TextState; set(c: TextChange): void }) {
+/** palette：PowerPoint 的主題色 */
+function TextTools({ t, set, palette }: { t: TextState; set(c: TextChange): void; palette?: Swatch[] }) {
   const flip = (k: "b" | "i" | "u", label: string, key: string) => (
     <Tip label={label} shortcut={key}>
       <button className={`icon-btn of-${k}${t[k] ? " on" : ""}`} aria-label={label} aria-pressed={t[k]} onPointerDown={keep} onClick={() => set({ [k]: !t[k] })}>
@@ -80,7 +79,12 @@ function TextTools({ t, set }: { t: TextState; set(c: TextChange): void }) {
         {flip("i", "斜體", "⌘I")}
         {flip("u", "底線", "⌘U")}
         <Pick label="文字顏色" button={<span className="of-ink" style={{ borderColor: t.color }}>A</span>}>
-          {(close) => <Colors list={INKS} value={t.color} onPick={(c) => (c && set({ color: c }), close())} />}
+          {(close) => (
+            <>
+              {palette && <div className="st-ink"><ColorRows palette={palette} now={null} plain={false} onPick={(color) => set({ color })} /></div>}
+              <Colors list={INKS} value={t.color} onPick={(c) => (set({ color: c }), close())} />
+            </>
+          )}
         </Pick>
       </div>
       <div className="fbar-group">
@@ -143,7 +147,10 @@ function ColsMenu({ a, named }: { a: WordActive; named?: boolean }) {
 
 export default function OfficeBar({ itemId, fallback = null }: { itemId: string; fallback?: ReactNode }) {
   const a = useActive();
-  if (!a || a.itemId !== itemId) return fallback;
+  if (!a || a.itemId !== itemId) {
+    const theme = fallback ? officeHandle(itemId)?.theme : undefined;
+    return theme ? <ThemeBar key={itemId} theme={theme} /> : fallback;
+  }
   if (a.kind === "word" && !a.typing) return <div className="fbar float"><PaperControls {...a.paper} set={a.setPaper} /><div className="fbar-group"><ColsMenu a={a} named /></div></div>;
   if (a.kind === "word")
     return (
@@ -164,29 +171,19 @@ export default function OfficeBar({ itemId, fallback = null }: { itemId: string;
         </div>
       </div>
     );
-  if (a.text) return <div className="fbar of-bar float"><TextTools t={a.text} set={a.set} /></div>;
-  if (a.shape)
+  if (a.text) return <div className="fbar of-bar float"><TextTools t={a.text} set={a.set} palette={a.palette} /></div>;
+  if (a.style) return a.style.fill !== undefined || a.style.line ? <div className="fbar of-bar float"><ShapeTools s={a.style} palette={a.palette} paint={a.paint} focus={a.focus} /></div> : null;
+  if (a.layouts)
     return (
       <div className="fbar of-bar float">
         <div className="fbar-group">
-          {a.shape.fill && (
-            <Pick label="填滿" button={<span className="of-swatch" style={{ background: a.shape.fill === "none" ? undefined : a.shape.fill }} />}>
-              {(close) => <Colors list={FILLS} value={a.shape!.fill} none="沒有填滿" onPick={(c) => (a.paint({ fill: c }), close())} />}
+          {a.layouts.length > 0 && (
+            <Pick label="版面配置" button={<span>{a.layouts.find((l) => l.on)?.name ?? "版面配置"}</span>}>
+              {(close) => <List close={close} items={a.layouts!.map((l) => ({ key: l.id, label: l.name, on: l.on, run: () => a.layout(l.id) }))} />}
             </Pick>
           )}
-          <Pick label="外框顏色" button={<span className="of-swatch line" style={{ borderColor: a.shape.line === "none" ? undefined : a.shape.line }} />}>
-            {(close) => <Colors list={FILLS} value={a.shape!.line} none="沒有外框" onPick={(c) => (a.paint({ line: c }), close())} />}
-          </Pick>
-        </div>
-      </div>
-    );
-  if (a.layouts?.length)
-    return (
-      <div className="fbar of-bar float">
-        <div className="fbar-group">
-          <Pick label="版面配置" button={<span>{a.layouts.find((l) => l.on)?.name ?? "版面配置"}</span>}>
-            {(close) => <List close={close} items={a.layouts!.map((l) => ({ key: l.id, label: l.name, on: l.on, run: () => a.layout(l.id) }))} />}
-          </Pick>
+          {a.bg && <Panel label="背景">{() => <BgPanel bg={a.bg!} palette={a.palette} focus={a.focus} />}</Panel>}
+          {a.theme && <Panel label="主題">{() => <ThemePanel t={a.theme!} />}</Panel>}
         </div>
       </div>
     );

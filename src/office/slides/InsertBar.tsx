@@ -138,7 +138,7 @@ function Grid({ pick }: { pick(cols: number, rows: number): void }) {
   );
 }
 
-function Images({ pick }: { pick(id: string | null): void }) {
+export function Images({ pick }: { pick(id: string | null): void }) {
   const { store } = useApp();
   const media = useSnapshot(store).media;
   const [query, setQuery] = useState("");

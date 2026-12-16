@@ -270,7 +270,7 @@ export function changeSlideRun(rpr: string | null, c: SlideRunChange): string {
   if (Object.keys(at).length) e = withAttrs(e, at);
   if (c.color) {
     e = setChild(e, "a:gradFill", null);
-    e = setChild(e, "a:solidFill", el("a:solidFill", {}, [el("a:srgbClr", { val: c.color.replace("#", "").toUpperCase() })]), RPR);
+    e = setChild(e, "a:solidFill", el("a:solidFill", {}, [c.color.startsWith("#") ? el("a:srgbClr", { val: c.color.slice(1).toUpperCase() }) : el("a:schemeClr", { val: c.color })]), RPR);
   }
   if (c.font) for (const k of ["a:latin", "a:ea"]) e = setChild(e, k, el(k, { typeface: c.font }), RPR);
   return xmlText(e);

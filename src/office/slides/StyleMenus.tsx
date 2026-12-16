@@ -1,0 +1,310 @@
+// PowerPoint 的外觀選單（設計圖 96d）：主題、背景、外框、陰影、圓角、箭頭、表格。都從 Floating Bar 往上彈出。
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Icon } from "../../ui/Icon";
+import { Popover } from "../../ui/Menu";
+import { Images } from "./InsertBar";
+import type { BgChange, BgNow, Dash, LineNow, StyleChange, StyleNow, Swatch } from "./paint";
+import { ACCENTS, THEMES, type Look } from "./theme";
+import "./style-menus.css";
+
+export interface ThemeNow {
+  /** 現在的樣子；空的是檔案自己的 */
+  id: string;
+  accent: string;
+  font?: "sans" | "serif";
+  /** 換過（可以換回原本的） */
+  look: Look | null;
+  /** 檔案原本的樣子（hex） */
+  original: { bg: string; text: string; accent: string };
+  set(l: Look | null): void;
+}
+export interface BgTools {
+  now: BgNow;
+  gradients: string[];
+  /** more：接著上一步，⌘Z 一起復原 */
+  set(c: BgChange, more?: boolean): void;
+  image(id: string | null): void;
+  all(): void;
+}
+
+/** 按下去不要搶走編輯器的游標；輸入框、滑桿要能用 */
+const keep = (e: React.PointerEvent) => !(e.target as Element).closest("input") && e.preventDefault();
+
+/** 按鈕加往上彈出的面板；靠近畫布邊緣時往內移 */
+export function Panel({ label, dot, children }: { label: string; dot?: Swatch | null; children(close: () => void): ReactNode }) {
+  return (
+    <Popover
+      align="center"
+      up
+      button={(open, toggle) => (
+        <button className={`color-btn of-btn${open ? " on" : ""}`} aria-label={label} aria-expanded={open} onPointerDown={keep} onClick={toggle}>
+          {dot !== undefined && <span className="of-swatch st-dot" style={dot?.css === "none" ? undefined : { background: dot?.css ?? "none" }} />}
+          <span>{label}</span>
+          <Icon name="chevD" size={12} />
+        </button>
+      )}
+    >
+      {(close) => <Inside>{children(close)}</Inside>}
+    </Popover>
+  );
+}
+function Inside({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const box = ref.current?.parentElement;
+    if (!box) return;
+    const r = box.getBoundingClientRect();
+    const b = (box.closest(".canvas, .doc-focus") ?? document.body).getBoundingClientRect();
+    const by = Math.max(0, b.left + 8 - r.left) || Math.min(0, b.right - 8 - r.right);
+    if (by) box.style.marginLeft = `${by}px`;
+  }, []);
+  return (
+    <div ref={ref} className="st-panel" onPointerDown={keep}>
+      {children}
+    </div>
+  );
+}
+const Row = ({ name, children }: { name: string; children: ReactNode }) => (
+  <div className="st-row">
+    <span>{name}</span>
+    {children}
+  </div>
+);
+
+/** 拖曳中一直改，放開才算一步 */
+function Slider({ name, value, max, unit = "", onChange, done }: { name: string; value: number | null; max: number; unit?: string; onChange(v: number, more: boolean): void; done(): void }) {
+  const moving = useRef(false);
+  const end = () => {
+    moving.current = false;
+    done();
+  };
+  return (
+    <label className="st-slide">
+      <span>{name}</span>
+      <input
+        type="range"
+        min={0}
+        max={max}
+        value={value ?? 0}
+        onChange={(e) => {
+          onChange(Number(e.target.value), moving.current);
+          moving.current = true;
+        }}
+        onPointerUp={end}
+        onKeyUp={() => (moving.current = false)}
+      />
+      <output>{value === null ? "" : `${value}${unit}`}</output>
+    </label>
+  );
+}
+
+const FIXED = ["#ffffff", "#f1f1ef", "#37352f", "#448361", "#337ea9", "#d9730d", "#cb912f", "#9065b0", "#c14c8a", "#c00000"];
+const NAMES: Record<string, string> = { bg1: "主題底色", tx1: "主題文字色", accent1: "主色", accent2: "主題色 2", accent3: "主題色 3", accent5: "主題色 4" };
+export function ColorRows({ palette, now, plain = true, onPick }: { palette: Swatch[]; now: Swatch | null; plain?: boolean; onPick(key: string, more?: boolean): void }) {
+  const more = useRef(false);
+  const key = now?.key;
+  const known = !key || key === "none" || palette.some((p) => p.key === key) || (plain && FIXED.includes(key));
+  const dot = (k: string, css: string, name: string) => <button key={k} aria-label={name} title={name} aria-pressed={k === key} className={k === key ? "on" : ""} style={{ background: css }} onClick={() => onPick(k)} />;
+  const custom = (
+    <label className={`st-custom${known ? "" : " on"}`} title="自訂顏色" style={known ? undefined : { background: now!.css }}>
+      {known && <Icon name="plus" size={12} />}
+      <input
+        type="color"
+        aria-label="自訂顏色"
+        value={key?.startsWith("#") ? key : "#448361"}
+        onChange={(e) => {
+          onPick(e.target.value, more.current);
+          more.current = true;
+        }}
+        onBlur={() => (more.current = false)}
+      />
+    </label>
+  );
+  return (
+    <>
+      <div className="st-dots">
+        {palette.map((p) => dot(p.key, p.css, NAMES[p.key] ?? p.key))}
+        {!plain && custom}
+      </div>
+      {plain && (
+        <div className="st-dots">
+          {FIXED.map((c) => dot(c, c, c))}
+          {custom}
+        </div>
+      )}
+    </>
+  );
+}
+
+// ---------- 主題 ----------
+
+const Mini = ({ bg, text, accent }: { bg: string; text: string; accent: string }) => (
+  <span className="st-mini" style={{ background: `#${bg}`, color: `#${text}` }}>
+    <b>標題</b>
+    <i />
+    <i />
+    <em style={{ background: `#${accent}` }} />
+  </span>
+);
+export function ThemePanel({ t }: { t: ThemeNow }) {
+  const look = (c: Partial<Look>) => t.set({ id: t.look?.id ?? "", accent: t.look?.accent, font: t.look?.font, ...c });
+  return (
+    <div className="st-theme">
+      <div className="st-cards">
+        {THEMES.map((k) => (
+          <button key={k.id} className={k.id === t.id ? "on" : ""} aria-pressed={k.id === t.id} onClick={() => look({ id: k.id, accent: undefined })}>
+            <Mini bg={k.bg} text={k.text} accent={k.accents[0]} />
+            {k.name}
+          </button>
+        ))}
+      </div>
+      <Row name="主色">
+        <div className="st-dots">
+          {ACCENTS.map((c) => (
+            <button key={c} aria-label={`主色 #${c}`} className={c === t.accent ? "on" : ""} style={{ background: `#${c}` }} onClick={() => look({ accent: c })} />
+          ))}
+        </div>
+      </Row>
+      <Row name="字型">
+        <div className="st-pair">
+          <button className={t.font === "sans" ? "on" : ""} onClick={() => look({ font: "sans" })}>黑體</button>
+          <button className={t.font === "serif" ? "on" : ""} style={{ fontFamily: '"PMingLiU", "Songti TC", serif' }} onClick={() => look({ font: "serif" })}>明體</button>
+        </div>
+      </Row>
+      <hr />
+      <button className="st-act st-back" disabled={!t.look} onClick={() => t.set(null)}><Mini {...t.original} />換回原本的主題</button>
+    </div>
+  );
+}
+
+// ---------- 背景 ----------
+
+export function BgPanel({ bg, palette, focus }: { bg: BgTools; palette: Swatch[]; focus(): void }) {
+  const [media, setMedia] = useState(false);
+  const { now } = bg;
+  return (
+    <div className="st-bg">
+      <h5>主題色</h5>
+      <ColorRows palette={palette} now={now.own && now.grad < 0 && now.fade === null ? now.color : null} plain={false} onPick={(key, more) => bg.set({ color: key }, more)} />
+      <h5>漸層</h5>
+      <div className="st-grads">
+        {bg.gradients.map((css, i) => (
+          <button key={i} aria-label={`漸層 ${i + 1}`} className={now.grad === i ? "on" : ""} style={{ background: css }} onClick={() => bg.set({ grad: i })} />
+        ))}
+      </div>
+      <h5>圖片</h5>
+      <div className="st-pair">
+        <button onClick={() => bg.image(null)}>上傳圖片</button>
+        <button className={media ? "on" : ""} aria-expanded={media} onClick={() => setMedia(!media)}>從媒體庫選</button>
+      </div>
+      {media && <Images pick={(id) => (setMedia(false), bg.image(id))} />}
+      {now.fade !== null && <Slider name="變淡" value={now.fade} max={100} unit="%" done={focus} onChange={(v, more) => bg.set({ fade: v }, more)} />}
+      <hr />
+      <button className="st-act" disabled={!now.own} onClick={() => bg.set(null)}>跟著版面配置</button>
+      <button className="st-act" onClick={bg.all}>套用到全部</button>
+    </div>
+  );
+}
+
+// ---------- 圖形、線條、圖片、表格 ----------
+
+const WIDTHS = [0.5, 1, 2, 3, 6];
+const DASHES: [Dash, string, string | undefined][] = [["solid", "實線", undefined], ["dash", "虛線", "6 4"], ["sysDot", "點線", "1.5 3.5"]];
+function LinePanel({ now, palette, none, paint }: { now: LineNow; palette: Swatch[]; none?: string; paint(c: StyleChange, more?: boolean): void }) {
+  const gone = now.color?.key === "none";
+  const widths = gone || now.width === null || WIDTHS.includes(now.width) ? WIDTHS : [...WIDTHS, now.width].sort((a, b) => a - b);
+  return (
+    <div className="st-line">
+      <ColorRows palette={palette} now={now.color} onPick={(color, more) => paint({ line: { color } }, more)} />
+      <Row name="粗細">
+        <div className="st-opts">
+          {widths.map((w) => (
+            <button key={w} aria-label={`${w} pt`} className={!gone && w === now.width ? "on" : ""} onClick={() => paint({ line: { width: w } })}>
+              <i style={{ height: Math.max(1, w) }} />
+              {w}
+            </button>
+          ))}
+        </div>
+      </Row>
+      <Row name="線型">
+        <div className="st-opts">
+          {DASHES.map(([d, name, gap]) => (
+            <button key={d} aria-label={name} title={name} className={!gone && d === now.dash ? "on" : ""} onClick={() => paint({ line: { dash: d } })}>
+              <svg width="60" height="4"><path d="M0 2H60" stroke="currentColor" strokeWidth="2" strokeDasharray={gap} /></svg>
+            </button>
+          ))}
+        </div>
+      </Row>
+      {none && <button className="st-act" disabled={gone} onClick={() => paint({ line: null })}>{none}</button>}
+    </div>
+  );
+}
+
+const SHADOWS = ["無", "淡", "中", "強"];
+const ARROWS = ["沒有箭頭", "單箭頭", "雙箭頭"];
+export function ShapeTools({ s, palette, paint, focus }: { s: StyleNow; palette: Swatch[]; paint(c: StyleChange, more?: boolean): void; focus(): void }) {
+  const table = s.only === "table";
+  return (
+    <div className="fbar-group">
+      {s.fill !== undefined && (
+        <Panel label={table ? "底色" : "填滿"} dot={s.fill}>
+          {() => (
+            <div>
+              <ColorRows palette={palette} now={s.fill!} onPick={(key, more) => paint({ fill: key }, more)} />
+              <button className="st-act" disabled={s.fill?.key === "none"} onClick={() => paint({ fill: "none" })}>{table ? "沒有底色" : "沒有填滿"}</button>
+            </div>
+          )}
+        </Panel>
+      )}
+      {table && s.head !== undefined && (
+        <button className="color-btn of-btn" role="switch" aria-checked={!!s.head} onPointerDown={keep} onClick={() => paint({ head: !s.head })}>
+          <span>標題列</span>
+          <span className={`switch${s.head ? " on" : ""}`} />
+        </button>
+      )}
+      {s.line && <Panel label={table ? "框線" : s.only === "line" ? "線" : "外框"}>{() => <LinePanel now={s.line!} palette={palette} none={s.only === "line" ? undefined : table ? "沒有框線" : "沒有外框"} paint={paint} />}</Panel>}
+      {s.arrows !== undefined && (
+        <Panel label="箭頭">
+          {(close) => (
+            <div className="menu-list of-list">
+              {ARROWS.map((name, i) => (
+                <button key={name} className={s.arrows === i ? "on" : ""} onClick={() => (paint({ arrows: i as 0 | 1 | 2 }), close())}>
+                  {name}
+                  {s.arrows === i && <Icon name="check" size={14} />}
+                </button>
+              ))}
+            </div>
+          )}
+        </Panel>
+      )}
+      {s.shadow !== undefined && (
+        <Panel label="陰影">
+          {() => (
+            <div className="st-shadows">
+              {SHADOWS.map((name, i) => (
+                <button key={name} className={s.shadow === i ? "on" : ""} aria-pressed={s.shadow === i} onClick={() => paint({ shadow: i })}>
+                  <span><i className={`s${i}`} /></span>
+                  {name}
+                </button>
+              ))}
+            </div>
+          )}
+        </Panel>
+      )}
+      {s.radius !== undefined && <Panel label="圓角">{() => <Slider name="圓角" value={s.radius!} max={50} done={focus} onChange={(v, more) => paint({ radius: v }, more)} />}</Panel>}
+    </div>
+  );
+}
+
+/** 白板上只選了整份：只有主題 */
+export function ThemeBar({ theme }: { theme(): ThemeNow }) {
+  const [, again] = useState(0);
+  const t = theme();
+  return (
+    <div className="fbar of-bar float">
+      <div className="fbar-group">
+        <Panel label="主題">{() => <ThemePanel t={{ ...t, set: (l) => (t.set(l), again((n) => n + 1)) }} />}</Panel>
+      </div>
+    </div>
+  );
+}

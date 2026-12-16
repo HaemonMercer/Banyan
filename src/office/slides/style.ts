@@ -69,6 +69,8 @@ export interface Paint {
   angle?: number;
   /** 圖片的關聯 id */
   image?: string;
+  /** 圖片變淡：0–1 */
+  alpha?: number;
 }
 
 /** 填滿；沒有寫是 undefined（要往上找） */
@@ -85,7 +87,7 @@ export function fillOf(e: El | undefined, c: Ctx, ph?: string): Paint | undefine
     return { css: child(g, "a:path") ? `radial-gradient(circle, ${list})` : `linear-gradient(${angle + 90}deg, ${list})`, stops, angle };
   }
   const blip = child(child(e, "a:blipFill") ?? child(e, "p:blipFill"), "a:blip");
-  if (blip) return { css: "none", image: attr(blip, "r:embed") };
+  if (blip) return { css: "none", image: attr(blip, "r:embed"), alpha: Number(attr(child(blip, "a:alphaModFix"), "amt") ?? 100000) / 100000 };
   const pat = child(e, "a:pattFill");
   if (pat) return { css: colorOf(child(pat, "a:fgClr"), c, ph) ?? "none" };
   return undefined;

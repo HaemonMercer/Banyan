@@ -4,6 +4,8 @@ import { useSyncExternalStore } from "react";
 import type { PageSetup } from "../store/paper";
 import type { ColsChange, ColsNow } from "./word/cols";
 import type { PaperNow } from "./word/paper";
+import type { StyleChange, StyleNow, Swatch } from "./slides/paint";
+import type { BgTools, ThemeNow } from "./slides/StyleMenus";
 
 export interface TextState {
   b: boolean;
@@ -40,9 +42,17 @@ export interface SlidesActive {
   /** 正在打字 */
   text: TextState | null;
   set(c: TextChange): void;
-  /** 選了圖形：填滿與外框 */
-  shape: { fill: string; line: string } | null;
-  paint(c: { fill?: string | null; line?: string | null }): void;
+  /** 主題色，選單的第一排 */
+  palette: Swatch[];
+  /** 選了東西：現在的樣子 */
+  style: StyleNow | null;
+  /** more：接著上一步，⌘Z 一起復原 */
+  paint(c: StyleChange, more?: boolean): void;
+  /** 只選了投影片：背景、主題 */
+  bg: BgTools | null;
+  theme: ThemeNow | null;
+  /** 用完滑桿，快捷鍵還給投影片 */
+  focus(): void;
   /** 只選了投影片 */
   layouts: { id: string; name: string; on: boolean }[] | null;
   layout(id: string): void;
@@ -83,6 +93,8 @@ export interface Handle {
   spot(x: number, y: number, what: "card" | "image"): Spot | null;
   put(at: unknown, things: Things): Promise<void>;
   play(): void;
+  /** PowerPoint 的主題（只選了整份的時候） */
+  theme(): ThemeNow;
   history(): void;
   /** 正在編輯的是哪一頁、哪一張 */
   where(): { ch: number; page: number };

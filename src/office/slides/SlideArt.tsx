@@ -1,7 +1,7 @@
 // 畫一張投影片（真正的大小，外面用 transform 縮放）：背景 → 母片 → 版面配置 → 投影片自己的圖形。
 import { memo, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { attr, child, els, path as down, textOf, walk, type El } from "../xml";
-import { boxOf, isShape, parents, placeholder, shapesOf, type Box, type Layout, type Slide, type SlideFile } from "./file";
+import { boxOf, isShape, parents, placeholder, shapesOf, type Box, type Deck, type Layout, type Slide, type SlideFile } from "./file";
 import { background, colorOf, ctxOf, fillOf, isOpen, lineOf, outline, shapeFill, type Ctx, type Paint } from "./style";
 import { bullets, TextStyle } from "./text";
 
@@ -34,7 +34,7 @@ interface Env {
   typing?: { id: string; cell?: string; node: ReactNode };
 }
 
-export const SlideArt = memo(function SlideArt({ file, slide, no, hints = false, typing }: { file: SlideFile; slide: Slide; no: number; hints?: boolean; typing?: Env["typing"] }) {
+export const SlideArt = memo(function SlideArt({ file, slide, no, hints = false, typing }: { file: SlideFile; slide: Slide; no: number; hints?: boolean; typing?: Env["typing"]; /** 換了主題要重畫 */ look?: Deck["look"] }) {
   const layout = file.layoutOf(slide);
   const c = useMemo(() => {
     const base = ctxOf(layout?.master, { colors: {}, fonts: { major: { latin: "", ea: "" }, minor: { latin: "", ea: "" } } });
@@ -156,7 +156,7 @@ function shadow(pr: El | undefined, c: Ctx): string | undefined {
 
 function Fill({ env, paint, target, style }: { env: Env; paint: Paint; target?: string; style: CSSProperties }) {
   const url = useImage(env.file, target);
-  return <div className="sl-fill" style={{ ...style, background: paint.image ? (url ? `center / cover no-repeat url("${url}")` : undefined) : paint.css }} />;
+  return <div className="sl-fill" style={{ ...style, opacity: paint.image ? paint.alpha : undefined, background: paint.image ? (url ? `center / cover no-repeat url("${url}")` : undefined) : paint.css }} />;
 }
 
 function Picture({ e, b, env }: { e: El; b: Box; env: Env }) {

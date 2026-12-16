@@ -25,7 +25,10 @@ import InsertBar, { TOOLS, type MenuKind } from "./InsertBar";
 import { countOf, insertLine, nextCell, removeLine, sizeLine, tableOf, type Axis } from "./table";
 import TableMarks, { type Line } from "./TableMarks";
 import { inner, SlideArt } from "./SlideArt";
-import { ctxOf, lineOf, shapeFill } from "./style";
+import { bgNow, bgToAll, gradients, paletteOf, restyle, setBg, setBgImage, styleNow } from "./paint";
+import { accentId, fontId, themeId, type Look } from "./theme";
+import type { ThemeNow } from "./StyleMenus";
+import { ctxOf } from "./style";
 import { bullets, changeSlidePara, changeSlideRun, readText, TextStyle, textSchema, writeText } from "./text";
 
 export const PAD = 20;
@@ -109,13 +112,14 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
   useLayoutEffect(() => onSize(width, height), [width, height, onSize]);
 
   const put = useCallback(
-    (next: Deck, merge = false) => {
-      if (next === deckRef.current) return;
+    (change: Partial<Deck>, merge = false) => {
+      const next = { ...deckRef.current, ...change };
       if (!merge) {
         past.current.undo.push(deckRef.current);
         past.current.redo = [];
       }
       deckRef.current = next;
+      file.show(next.look);
       setDeck(next);
       dirty.current = true;
       live.current.doc.touch(() => file.save(deckRef.current));
@@ -128,6 +132,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     if (!d) return;
     past.current[to].push(deckRef.current);
     deckRef.current = d;
+    file.show(d.look);
     setDeck(d);
     setSel([]);
     setTyping(null);
@@ -792,31 +797,70 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     e.stopPropagation();
   };
 
+  // ---------- 外觀（設計圖 96d） ----------
+  const colors = (l: ReturnType<typeof file.layoutOf>) => ctxOf(l?.master, { colors: {}, fonts: { major: { latin: "", ea: "" }, minor: { latin: "", ea: "" } } });
+  const theme = (): ThemeNow => {
+    const s = deckRef.current.slides.find((x) => x.key === pickRef.current) ?? deckRef.current.slides[0];
+    const m = s && file.layoutOf(s)?.master;
+    const { look } = deckRef.current;
+    const was = m ? file.original(m) : {};
+    return {
+      id: m ? themeId(m.theme.colors, m.map) : "",
+      accent: look?.accent ?? accentId(m?.theme.colors.accent1 ?? ""),
+      font: m && fontId(m.theme.fonts.minor.ea),
+      look: look ?? null,
+      original: { bg: was[m?.map.bg1 ?? "lt1"], text: was[m?.map.tx1 ?? "dk1"], accent: was.accent1 },
+      set: (l: Look | null) => {
+        put({ look: l });
+        // 只選了整份：馬上存，白板的 ⌘Z 就能復原
+        if (!live.current.editing) (save(), (past.current = { undo: [], redo: [] }));
+      },
+    };
+  };
+  const bgImage = async (id: string | null) => {
+    const blob = id ? null : await pickImage();
+    if (!id && !blob) return;
+    const pic = id ? await mediaPicture(id) : await asPicture(blob!);
+    if (!pic) return toast("這張圖片打不開", undefined, { icon: "error" });
+    const name = await file.pkg.addImage("ppt", pic.blob);
+    const s = deckRef.current.slides.find((x) => x.key === pickRef.current);
+    if (s && live.current.editing) edit(setBgImage(s, name, pic, file.w, file.h));
+  };
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+  useEffect(() => (free && !isFull ? offer(itemId, { theme: () => themeRef.current() }) : undefined), [free, isFull, itemId]);
+
   // ---------- Floating Bar ----------
   useEffect(() => {
     if (!editing || typing || !slide) return;
     const l = file.layoutOf(slide);
-    const c = ctxOf(l?.master, { colors: {}, fonts: { major: { latin: "", ea: "" }, minor: { latin: "", ea: "" } } });
-    const one = sel.length ? shapeAt(slide.root, sel[0]) : undefined;
-    const ok = one && (one.name === "p:sp" || one.name === "p:pic" || one.name === "p:cxnSp");
+    const c = colors(l);
+    const picked = sel.flatMap((id) => shapeAt(slide.root, id) ?? []);
+    const at = line && { axis: line.axis, at: line.at };
     setActive({
       kind: "slides",
       itemId,
       text: null,
       set: () => {},
-      shape: ok ? { fill: one.name === "p:sp" ? shapeFill(one, c).css : "", line: lineOf(down(one, "p:spPr", "a:ln"), c, down(one, "p:style", "a:lnRef"))?.color ?? "none" } : null,
-      paint: (p) => {
+      palette: paletteOf(c),
+      style: picked.length ? styleNow(picked, c, at) : null,
+      paint: (p, more) => {
         const s = now();
-        edit({ ...s, root: sel.reduce((r, id) => editShape(r, id, (e) => repaint(e, p)), s.root) });
+        edit({ ...s, root: sel.reduce((r, id) => editShape(r, id, (e) => restyle(e, p, c, at)), s.root) }, more);
       },
-      layouts: sel.length ? null : [...file.layouts.values()].filter((x) => x.master === l?.master).map((x) => ({ id: x.part, name: x.name || "版面配置", on: x === l })),
+      bg: picked.length ? null : { now: bgNow(slide, l, c), gradients: gradients(c), set: (ch, more) => edit(setBg(now(), ch), more), image: (id) => void bgImage(id), all: () => put({ slides: bgToAll(deckRef.current.slides, now()) }) },
+      theme: picked.length ? null : theme(),
+      layouts: picked.length ? null : [...file.layouts.values()].filter((x) => x.master === l?.master).map((x) => ({ id: x.part, name: x.name || "版面配置", on: x === l })),
       layout: (part) => {
         const s = now();
         edit({ ...s, rels: s.rels.map((r) => (r.type === "slideLayout" ? { ...r, target: part } : r)) });
       },
+      focus: () => root.current?.focus({ preventScroll: true }),
     });
-    return () => setActive(null, itemId);
-  }, [editing, typing, slide, sel.join(), itemId, file]);
+  }, [editing, typing, slide, deck.look, sel.join(), line?.axis, line?.at, itemId, file]);
+  // 沒有東西可以改的時候才收掉；換內容時不收，打開的選單才不會關掉
+  const barOn = editing && !typing && !!slide;
+  useEffect(() => (barOn ? () => setActive(null, itemId) : undefined), [barOn, itemId]);
 
   // ---------- 拖進來（設計圖 93e） ----------
   const api = useRef({ gapAt, hit, put });
@@ -962,6 +1006,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
           <div className="sl-scale" style={{ transform: `scale(${scale})` }}>
             <SlideArt
               file={file}
+              look={deck.look}
               slide={shown}
               no={i + 1}
               hints
@@ -1086,26 +1131,6 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
 const boxed = (e: El) => !["p:nvGrpSpPr", "p:grpSpPr", "p:extLst"].includes(e.name);
 const GROUP = <svg className="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16" /><rect x="7.5" y="7.5" width="5.5" height="5.5" rx="1" /><rect x="11" y="11" width="5.5" height="5.5" rx="1" /></svg>;
 
-const SP = ["a:xfrm", "a:custGeom", "a:prstGeom", "a:noFill", "a:solidFill", "a:gradFill", "a:blipFill", "a:pattFill", "a:grpFill", "a:ln", "a:effectLst", "a:effectDag", "a:scene3d", "a:sp3d", "a:extLst"];
-const FILLS = ["a:noFill", "a:solidFill", "a:gradFill", "a:blipFill", "a:pattFill", "a:grpFill"];
-/** 換填滿、外框；null 是沒有 */
-function repaint(e: El, p: { fill?: string | null; line?: string | null }): El {
-  let pr = child(e, "p:spPr");
-  if (!pr) return e;
-  const solid = (c: string | null) => (c ? el("a:solidFill", {}, [el("a:srgbClr", { val: c.replace("#", "").toUpperCase() })]) : el("a:noFill"));
-  if (p.fill !== undefined && e.name === "p:sp") {
-    for (const f of FILLS) pr = setChild(pr, f, null);
-    const f = solid(p.fill);
-    pr = setChild(pr, f.name, f, SP);
-  }
-  if (p.line !== undefined) {
-    let ln = child(pr, "a:ln") ?? el("a:ln", { w: 19050 });
-    for (const f of FILLS) ln = setChild(ln, f, null);
-    pr = setChild(pr, "a:ln", withKids(ln, [solid(p.line), ...ln.kids]), SP);
-  }
-  return setChild(e, "p:spPr", pr);
-}
-
 /** 在圖形或表格的一格裡打字 */
 function Typist({ file, slide, typing, itemId, current, onText, onTab, onExit }: { file: SlideFile; slide: Slide; typing: Typing; itemId: string; current(): Slide; onText(s: Slide, first: boolean): void; onTab(by: 1 | -1): void; onExit(): void }) {
   const host = useRef<HTMLDivElement>(null);
@@ -1222,8 +1247,12 @@ function Typist({ file, slide, typing, itemId, current, onText, onTab, onExit }:
         kind: "slides",
         itemId,
         text: text(v.state),
-        shape: null,
+        palette: paletteOf(style.c),
+        style: null,
+        bg: null,
+        theme: null,
         layouts: null,
+        focus: () => v.focus(),
         paint: () => {},
         layout: () => {},
         set: ({ align, list, ...r }: TextChange) => {
@@ -1289,7 +1318,7 @@ function Player({ file, deck, from, onClose }: { file: SlideFile; deck: Deck; fr
   return (
     <div ref={ref} className="sl-play" onPointerDown={(e) => e.stopPropagation()} onClick={() => setN((x) => Math.min(list.length - 1, x + 1))}>
       <div style={{ width: file.w * k, height: file.h * k, position: "relative", overflow: "hidden" }}>
-        <div className="sl-scale" style={{ transform: `scale(${k})` }}>{cur && <SlideArt key={cur.s.key} file={file} slide={cur.s} no={cur.i + 1} />}</div>
+        <div className="sl-scale" style={{ transform: `scale(${k})` }}>{cur && <SlideArt key={cur.s.key} file={file} look={deck.look} slide={cur.s} no={cur.i + 1} />}</div>
       </div>
     </div>
   );
