@@ -17,7 +17,7 @@ import { inlineExtensions, syntaxExtensions } from "./extensions";
 import { useApp } from "../ui/app-state";
 import { CARD_LINK } from "./cardLink";
 import { editorCardLink, linkAt, linkSerializer, MentionMenu } from "./cardLinkUi";
-import { docExtensions, docSchema, fragmentToJSON, jsonToMarkdown, linkIds, linkTarget, markdownToJSON, schema } from "./markdown";
+import { docExtensions, docSchema, fragmentToJSON, jsonToMarkdown, linkIds, linkTarget, MARKDOWN_HINT, markdownToJSON, schema } from "./markdown";
 import { markSources, sourceDecorations } from "./sourceUi";
 import { openUrl } from "./openUrl";
 import { BlockHandles, caretOnPage, SlashMenu, type DragOut } from "./BlockTools";
@@ -29,8 +29,6 @@ import { createBlockUi, type SlashKeys } from "./blockUi";
 import { FindExtension } from "./find";
 import { hydrateImages, ImageEditing } from "./imageUi";
 
-const MARKDOWN_HINT =
-  /(^|\n)\s{0,3}(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s?|```|~~~|\[[ xX]?\]\s)|\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|`[^`]+`|\[[^\]]+\]\([^)]+\)|(^|\n)(-{3,}|\*{3,}|_{3,})\s*(\n|$)/;
 
 /** 只有編輯器需要的：復原鍵、貼上 Markdown、複製成 Markdown */
 const editorOnly = (doc: Y.Doc, inline: boolean) => Extension.create({
@@ -367,9 +365,8 @@ export function CellText({ fragment, className, doc }: { fragment: Y.XmlFragment
   return <div ref={ref} className={`md view ${className ?? ""}`} />;
 }
 
-/** 滑過連結時的深色提示：網址與「⌘ 點擊」（設計圖 21d） */
-export function LinkTips({ children }: { children: React.ReactNode }) {
-  const { openLink } = useApp();
+/** 滑過連結時的深色提示：網址與「⌘ 點擊」（設計圖 21d）。Word 的連結是 data-href */
+export function useLinkTip() {
   const [tip, setTip] = useState<{ href: string; x: number; y: number } | null>(null);
   useEffect(() => {
     if (!tip) return;
@@ -381,18 +378,37 @@ export function LinkTips({ children }: { children: React.ReactNode }) {
       window.removeEventListener("wheel", hide, true);
     };
   }, [tip]);
-  return (
-    <div
-      className="md-wrap"
-      onMouseOver={(e) => {
-        const a = (e.target as HTMLElement).closest("a");
-        const href = a?.getAttribute("href");
+  return {
+    over: {
+      onMouseOver: (e: React.MouseEvent) => {
+        const a = (e.target as HTMLElement).closest<HTMLElement>("a, [data-href]");
+        const href = a?.getAttribute("href") ?? a?.dataset.href;
         if (!a || !href) return setTip(null);
         const r = a.getBoundingClientRect();
         setTip({ href, x: r.left + r.width / 2, y: r.top });
-      }}
-      onMouseLeave={() => setTip(null)}
-      onMouseDown={() => setTip(null)}
+      },
+      onMouseLeave: () => setTip(null),
+      onMouseDown: () => setTip(null),
+    },
+    tip:
+      tip &&
+      createPortal(
+        <span className="link-tip" role="tooltip" style={{ left: tip.x, top: tip.y }}>
+          {tip.href.replace(/^https?:\/\//, "")}
+          <kbd>⌘ 點擊</kbd>
+        </span>,
+        document.body,
+      ),
+  };
+}
+
+export function LinkTips({ children }: { children: React.ReactNode }) {
+  const { openLink } = useApp();
+  const { over, tip } = useLinkTip();
+  return (
+    <div
+      className="md-wrap"
+      {...over}
       onClick={(e) => {
         // 連到別張卡片：點一下就打開（白板上沒在編輯的卡片由 Canvas 處理，因為按下時指標已經被畫布接走）
         const id = linkAt(e.target);
@@ -400,14 +416,7 @@ export function LinkTips({ children }: { children: React.ReactNode }) {
       }}
     >
       {children}
-      {tip &&
-        createPortal(
-          <span className="link-tip" role="tooltip" style={{ left: tip.x, top: tip.y }}>
-            {tip.href.replace(/^https?:\/\//, "")}
-            <kbd>⌘ 點擊</kbd>
-          </span>,
-          document.body,
-        )}
+      {tip}
     </div>
   );
 }

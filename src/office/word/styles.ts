@@ -274,7 +274,8 @@ export function paraCss(p: ParaProps, r: RunProps, grid = 0): string {
   if (p.align && ALIGN[p.align]) out.push(`text-align:${ALIGN[p.align]}`);
   if (p.align === "distribute") out.push("text-align-last:justify");
   if (p.shade) out.push(`background:${p.shade}`);
-  for (const [k, v] of Object.entries(p.borders ?? {})) out.push(`border-${k}:${v};padding-${k}:1pt`);
+  if (p.shade?.toUpperCase() === CODE_BG) out.push(`box-shadow:0 0 0 4pt ${p.shade}`);
+  else for (const [k, v] of Object.entries(p.borders ?? {})) out.push(`border-${k}:${v};padding-${k}:1pt`);
   if (p.breakBefore) out.push("break-before:column;-webkit-column-break-before:always");
   if (p.keepNext) out.push("break-after:avoid");
   return out.filter(Boolean).join(";");
@@ -284,7 +285,8 @@ export function paraCss(p: ParaProps, r: RunProps, grid = 0): string {
 
 const raw = (e: El) => (e.kids.length || Object.keys(e.attrs).length ? xmlText(e) : null);
 
-export type RunChange = Partial<{ b: boolean; i: boolean; u: boolean; strike: boolean; color: string | null; size: number; font: string; hl: string | null }>;
+/** null 是拿掉自己的設定 */
+export type RunChange = Partial<{ b: boolean; i: boolean; u: boolean; strike: boolean | null; color: string | null; size: number; font: string | null; hl: string | null }>;
 
 /** 改一段文字的格式，回傳新的 w:rPr */
 export function changeRun(s: Styles, rpr: string | null, c: RunChange): string | null {
@@ -294,11 +296,13 @@ export function changeRun(s: Styles, rpr: string | null, c: RunChange): string |
   };
   if (c.b !== undefined) flag("w:b", c.b), flag("w:bCs", c.b);
   if (c.i !== undefined) flag("w:i", c.i), flag("w:iCs", c.i);
-  if (c.strike !== undefined) flag("w:strike", c.strike);
+  if (c.strike === null) e = setChild(e, "w:strike", null);
+  else if (c.strike !== undefined) flag("w:strike", c.strike);
   if (c.u !== undefined) e = setChild(e, "w:u", el("w:u", { "w:val": c.u ? "single" : "none" }), RPR_ORDER);
   if (c.color !== undefined) e = setChild(e, "w:color", c.color ? el("w:color", { "w:val": c.color.replace("#", "").toUpperCase() }) : null, RPR_ORDER);
   if (c.size !== undefined) for (const n of ["w:sz", "w:szCs"]) e = setChild(e, n, el(n, { "w:val": Math.round(c.size * 2) }), RPR_ORDER);
-  if (c.font !== undefined) {
+  if (c.font === null) e = setChild(e, "w:rFonts", null);
+  else if (c.font !== undefined) {
     const f = child(e, "w:rFonts") ?? el("w:rFonts");
     e = setChild(e, "w:rFonts", withAttrs(f, { "w:ascii": c.font, "w:hAnsi": c.font, "w:eastAsia": c.font, "w:asciiTheme": null, "w:hAnsiTheme": null, "w:eastAsiaTheme": null }), RPR_ORDER);
   }
@@ -309,11 +313,21 @@ export function changeRun(s: Styles, rpr: string | null, c: RunChange): string |
   return raw(e);
 }
 
-export type ParaChange = Partial<{ align: string; line: number; style: string; num: { id: string; lvl: number } | null; breakBefore: boolean }>;
+export type ParaChange = Partial<{ align: string; line: number; style: string; num: { id: string; lvl: number } | null; breakBefore: boolean; ind: { left: number; hanging?: number }; code: true; rule: true; reset: { code: boolean; rule: boolean } }>;
+
+/** 程式碼的底色 */
+export const CODE_BG = "#F2F2F0";
+const edge = (side: string, size: number, space: number, color: string) => el(`w:${side}`, { "w:val": "single", "w:sz": size, "w:space": space, "w:color": color });
 
 /** 改段落的格式，回傳新的 w:pPr */
 export function changePara(s: Styles, ppr: string | null, c: ParaChange): string | null {
   let e = s.bit(ppr) ?? el("w:pPr");
+  // 換成別的種類：先拿掉清單、縮排，和自己加的底色、線
+  if (c.reset) {
+    for (const k of ["w:numPr", "w:ind"]) e = setChild(e, k, null);
+    if (c.reset.code) e = setChild(e, "w:shd", null);
+    if (c.reset.code || c.reset.rule) e = setChild(e, "w:pBdr", null);
+  }
   if (c.style !== undefined) e = setChild(e, "w:pStyle", c.style && c.style !== s.defaultPara ? el("w:pStyle", { "w:val": c.style }) : null, PPR_ORDER);
   if (c.align !== undefined) e = setChild(e, "w:jc", el("w:jc", { "w:val": c.align }), PPR_ORDER);
   if (c.line !== undefined) e = setChild(e, "w:spacing", withAttrs(child(e, "w:spacing") ?? el("w:spacing"), { "w:line": Math.round(c.line * 240), "w:lineRule": "auto" }), PPR_ORDER);
@@ -326,6 +340,14 @@ export function changePara(s: Styles, ppr: string | null, c: ParaChange): string
     // 縮排交給清單的層級
     e = setChild(e, "w:ind", null);
   }
+  if (c.ind) e = setChild(e, "w:ind", el("w:ind", { "w:left": c.ind.left, "w:hanging": c.ind.hanging }), PPR_ORDER);
+  // 四邊加同色的線，底色才會比字多出一點
+  if (c.code) {
+    const bg = CODE_BG.slice(1);
+    e = setChild(e, "w:pBdr", el("w:pBdr", {}, ["top", "left", "bottom", "right"].map((k) => edge(k, 4, 4, bg))), PPR_ORDER);
+    e = setChild(e, "w:shd", el("w:shd", { "w:val": "clear", "w:color": "auto", "w:fill": bg }), PPR_ORDER);
+  }
+  if (c.rule) e = setChild(e, "w:pBdr", el("w:pBdr", {}, [edge("bottom", 6, 1, "BFBFBF")]), PPR_ORDER);
   return raw(e);
 }
 
@@ -378,7 +400,7 @@ export class Numbering {
   isBullet = (num: string | undefined, lvl = 0) => this.level(num, lvl)?.fmt === "bullet";
 
   /** 一份新的清單（項目符號、編號），存檔時寫進 numbering.xml */
-  create(bullet: boolean): string {
+  create(bullet: boolean, start = 1): string {
     const ids = (name: string, key: string) => els(this.xml?.root, name).map((e) => Number(attr(e, key)) || 0);
     const aid = Math.max(0, ...ids("w:abstractNum", "w:abstractNumId")) + 1;
     const nid = Math.max(0, ...ids("w:num", "w:numId")) + 1;
@@ -388,7 +410,7 @@ export class Numbering {
       el("w:multiLevelType", { "w:val": "hybridMultilevel" }),
       ...Array.from({ length: 9 }, (_, i) =>
         el("w:lvl", { "w:ilvl": i }, [
-          el("w:start", { "w:val": 1 }),
+          el("w:start", { "w:val": i ? 1 : start }),
           el("w:numFmt", { "w:val": bullet ? "bullet" : fmts[i % 3] }),
           el("w:lvlText", { "w:val": bullet ? dots[i % 3] : `%${i + 1}.` }),
           el("w:lvlJc", { "w:val": "left" }),

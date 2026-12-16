@@ -69,7 +69,22 @@ export function wordSchema(look: Look) {
     marks: {
       /** 註解的範圍；一段字可以有好幾則 */
       comment: { attrs: { id: {} }, inclusive: false, excludes: "", toDOM: () => ["span", 0] },
-      link: { attrs: { open: {}, href: { default: "" } }, inclusive: false, toDOM: (m) => ["span", { class: "wd-link", title: m.attrs.href }, 0] },
+      link: {
+        attrs: { open: {}, href: { default: "" } },
+        inclusive: false,
+        toDOM: (m) => ["span", { class: "wd-link", "data-href": m.attrs.href }, 0],
+        parseDOM: [
+          // 可能是別份檔案的，原本的關聯 id 不能用；連到檔案裡書籤的照書籤名字
+          {
+            tag: "span.wd-link",
+            getAttrs: (d) => {
+              const href = (d as HTMLElement).dataset.href ?? "";
+              return linkAttrs(href) ?? (href.startsWith("#") && { href, open: JSON.stringify({ "w:anchor": href.slice(1) }) });
+            },
+          },
+          { tag: "a[href]", getAttrs: (d) => linkAttrs((d as HTMLElement).getAttribute("href") ?? "") ?? false },
+        ],
+      },
       /** 修訂：新增、刪除的文字。tag 是檔案裡的寫法（搬移是 moveTo、moveFrom） */
       ins: { attrs: { open: {}, tag: { default: "w:ins" } }, toDOM: () => ["span", { class: "wd-ins" }, 0] },
       del: { attrs: { open: {}, tag: { default: "w:del" } }, inclusive: false, toDOM: () => ["span", { class: "wd-del" }, 0] },
@@ -80,11 +95,21 @@ export function wordSchema(look: Look) {
           { tag: "span[data-rpr]", priority: 60, getAttrs: (d) => ({ rpr: (d as HTMLElement).getAttribute("data-rpr") }) },
           { tag: "strong,b", getAttrs: () => ({ rpr: "<w:rPr><w:b/><w:bCs/></w:rPr>" }) },
           { tag: "em,i", getAttrs: () => ({ rpr: "<w:rPr><w:i/><w:iCs/></w:rPr>" }) },
+          { tag: "s,strike", getAttrs: () => ({ rpr: "<w:rPr><w:strike/></w:rPr>" }) },
           { tag: "u", getAttrs: () => ({ rpr: '<w:rPr><w:u w:val="single"/></w:rPr>' }) },
         ],
       },
     },
   });
+}
+
+/** 還沒有關聯 id 的連結：存檔時才給 */
+export const NEW_LINK = "new";
+/** 只收網頁和信箱；沒寫 https:// 的補上 */
+export function linkAttrs(raw: string): { href: string; open: string } | null {
+  const s = raw.trim();
+  const href = /^(https?:\/\/|mailto:)\S+$/i.test(s) ? s : /^[^\s:/@#]+\.[^\s:/@]{2,}(\/\S*)?$/.test(s) ? `https://${s}` : "";
+  return href ? { href, open: NEW_LINK } : null;
 }
 
 const headingPpr = (s: Styles, n: number) => {

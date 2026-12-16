@@ -35,7 +35,7 @@
 /* 跨欄的段落：框還留在第一欄，只有字可以點 */
 .wd-flow > .wd-split { pointer-events: none; }
 /* 底色和框線改畫在紙上（.wd-skin），一欄一塊 */
-.wd-flow > p.wd-split { background: none !important; border-color: transparent !important; }
+.wd-flow > p.wd-split { background: none !important; border-color: transparent !important; box-shadow: none !important; }
 .wd-flow > p.wd-split::after { position: relative; left: var(--ex); top: var(--ey); }
 .wd-caret { position: absolute; width: max(1px, calc(1px / var(--z, 1))); background: #000; pointer-events: none; animation: wd-blink 1.06s steps(1) infinite; }
 .wd-caret[hidden] { display: none; }
@@ -77,7 +77,10 @@ div.wd-opaque { display: flex; margin: 4px 0; }
 .wd-add { pointer-events: none; opacity: 0; }
 .item-office:hover .wd-add { opacity: 1; pointer-events: auto; }
 .wd-slash { position: absolute; z-index: 20; min-width: 200px; max-height: 340px; overflow: auto; pointer-events: auto; transform: scale(calc(1 / var(--z))); transform-origin: 0 0; margin-top: 4px; }
+.wd-slash.up { transform: scale(calc(1 / var(--z))) translateY(-100%); margin-top: -4px; }
 .wd-slash button.active { background: var(--hover); }
+.wd-slash kbd { margin-left: auto; padding-left: 16px; font: 12px "JetBrains Mono", "SF Mono", Menlo, monospace; color: var(--muted); }
+.wd-view.on .wd-todo { cursor: pointer; }
 
 /* ---------- PowerPoint ---------- */
 .sl-view { position: absolute; left: 0; top: 0; background: #f1f1ef; border-radius: 10px; pointer-events: auto; outline: none; }

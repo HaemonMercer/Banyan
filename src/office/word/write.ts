@@ -3,7 +3,7 @@ import { Fragment, type Mark, type Node as PMNode } from "@tiptap/pm/model";
 import { TableMap } from "@tiptap/pm/tables";
 import { child, el, els, esc, isEl, parseBit, setChild, withAttrs, withKids, xmlText, type El } from "../xml";
 import type { Origin } from "./read";
-import { pageOfSection, rprOf, type PageSetup } from "./schema";
+import { NEW_LINK, pageOfSection, rprOf, type PageSetup } from "./schema";
 
 const TCPR = "w:cnfStyle w:tcW w:gridSpan w:hMerge w:vMerge w:tcBorders w:shd w:noWrap w:tcMar w:textDirection w:tcFitText w:vAlign w:hideMark".split(" ");
 
@@ -93,6 +93,8 @@ export class Writer {
     private origins: Origin[],
     /** 剛讀進來的樣子 */
     first: PMNode,
+    /** 自己加的連結：網址 → 關聯 id */
+    private links = new Map<string, string>(),
   ) {
     const edges = commentEdges(first, brokenFields(first));
     if (edges.size)
@@ -157,7 +159,7 @@ export class Writer {
       if (same < want.length || same < wrap.length) {
         flush();
         close(same);
-        for (const m of want.slice(same)) out.push(xmlText(el(tag(m), JSON.parse(m.attrs.open as string))).replace(/\/>$/, ">"));
+        for (const m of want.slice(same)) out.push(xmlText(el(tag(m), m.attrs.open === NEW_LINK ? { "r:id": this.links.get(m.attrs.href as string) } : JSON.parse(m.attrs.open as string))).replace(/\/>$/, ">"));
         wrap = want;
       }
       // 搬走的字（moveFrom）Word 還是寫成一般的字

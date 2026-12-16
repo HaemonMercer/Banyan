@@ -188,7 +188,7 @@ export class Mirror {
           force = undefined;
         } else if (n.isTextblock) {
           const sides = ["top", "right", "bottom", "left"].map((k) => `border-${k}`);
-          if (css.backgroundColor !== "rgba(0, 0, 0, 0)" || sides.some((k) => parseFloat(css.getPropertyValue(`${k}-width`)))) skins.set(k, { x: r.left - edge, w: r.width, css: { background: css.backgroundColor, ...Object.fromEntries(sides.map((k) => [k.replace(/-./, (m) => m[1].toUpperCase()), css.getPropertyValue(k)])) } });
+          if (css.backgroundColor !== "rgba(0, 0, 0, 0)" || sides.some((k) => parseFloat(css.getPropertyValue(`${k}-width`)))) skins.set(k, { x: r.left - edge, w: r.width, css: { background: css.backgroundColor, boxShadow: css.boxShadow, ...Object.fromEntries(sides.map((k) => [k.replace(/-./, (m) => m[1].toUpperCase()), css.getPropertyValue(k)])) } });
           const { lines, after } = linesOf(d, r);
           lines.forEach((l, i) => put(l.top, l.bottom, i, "text", pos, i ? l.force : force));
           force = after;

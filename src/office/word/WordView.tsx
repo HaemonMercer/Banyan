@@ -3,13 +3,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { closeHistory, redo, undo } from "@tiptap/pm/history";
-import { EditorState, TextSelection, type Transaction } from "@tiptap/pm/state";
+import { EditorState, TextSelection, type Command, type Transaction } from "@tiptap/pm/state";
 import { EditorView } from "@tiptap/pm/view";
 import { keepBlocks } from "../../editor/keepBlocks";
+import { openUrl } from "../../editor/openUrl";
+import { useLinkTip } from "../../editor/RichEditor";
 import { countWords } from "../../store/docs";
 import { useApp, useSnapshot, type DocPageAt } from "../../ui/app-state";
 import { Outline, type Heading } from "../../ui/DocFocus";
-import { Icon } from "../../ui/Icon";
+import { Icon, type IconName } from "../../ui/Icon";
 import { servers } from "../../sync/server";
 import { useSyncApi } from "../../sync/ctx";
 import { offer, openSide, setActive, useSide, type Things } from "../ui";
@@ -17,7 +19,9 @@ import { asPicture, mediaPicture, pickImage, type Doc } from "../use";
 import { pictureParagraph, toWord } from "./cards";
 import { changePlugin, changesOf, track } from "./changes";
 import { talkKey, talkPlugin, type Range } from "./comments";
+import { boxOf, isCode, quoteId, tick, turn } from "./blocks";
 import { insertTable, pageBreak, plugins, setList, setPara, setRun, textState, wordAt } from "./editor";
+import { copyText, makeRule, pasteText } from "./markdown";
 import { plain, type WordFile } from "./file";
 import { dropSpot, Grip, nearText } from "./Grip";
 import { changePaper, paperNow, sameSection } from "./paper";
@@ -76,7 +80,7 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
   const [cursor, setCursor] = useState("");
   const cursorRef = useRef(cursor);
   cursorRef.current = cursor;
-  const [slash, setSlash] = useState<{ x: number; y: number; q: string; from: number } | null>(null);
+  const [slash, setSlash] = useState<{ x: number; y: number; top: number; q: string; from: number } | null>(null);
   const isFull = !!full;
   /** 白板上選了整份，沒有在打字 */
   const picked = !isFull && !editing && free && selection.size === 1 && selection.has(itemId);
@@ -205,12 +209,12 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
         report();
         if (live.current.talking) setTick((n) => n + 1);
         const { $from, empty } = v.state.selection;
-        const m = empty && /^\/([^\s/]*)$/.exec($from.parent.textContent);
+        const m = empty && !isCode(file.look.styles, $from.parent) && /^\/([^\s/]*)$/.exec($from.parent.textContent);
         if (m && $from.parentOffset === $from.parent.content.size && $from.depth === 2) {
           const r = v.coordsAtPos($from.start());
           const box = root.getBoundingClientRect();
           const z = box.width / root.offsetWidth || 1;
-          setSlash({ x: (r.left - box.left) / z, y: (r.bottom - box.top) / z, q: m[1], from: $from.start() });
+          setSlash({ x: (r.left - box.left) / z, y: (r.bottom - box.top) / z, top: (r.top - box.top) / z, q: m[1], from: $from.start() });
         } else setSlash(null);
       },
       // 全螢幕：離開打字就換成紙張設定
@@ -227,10 +231,13 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
       },
       handlePaste: (_, e) => {
         const img = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith("image/"));
-        if (!img) return false;
+        // ⇧⌘V 只貼文字，不轉換
+        const bare = (v as unknown as { input: { shiftKey: boolean } }).input.shiftKey;
+        if (!img) return !bare && !!e.clipboardData && pasteText(v, file, e.clipboardData);
         void addImage(img);
         return true;
       },
+      clipboardTextSerializer: (slice) => copyText(file, slice),
     });
     view.current = v;
     changed.current = false;
@@ -596,6 +603,15 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
     const v = view.current;
     const t = e.target as Element;
     if (!editing || !v || e.button !== 0 || !t.closest(".wd-paper, .wd-host")) return;
+    // 點待辦的方框：打勾、取消
+    const box = t.closest(".wd-todo");
+    if (box) {
+      e.preventDefault();
+      const $p = v.state.doc.resolve(v.posAtDOM(box, 0));
+      const at = boxOf($p.parent);
+      if (at) v.dispatch(closeHistory(tick(v.state.tr, file, $p.before(), !at.done)));
+      return v.focus();
+    }
     const pos = nearText(host.current!.parentElement!, v, e.clientX, e.clientY);
     if (pos === null) return;
     e.preventDefault();
@@ -692,10 +708,17 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
     onEdit();
   };
 
+  const { over, tip } = useLinkTip();
+  /** ⌘＋點連結：用瀏覽器打開 */
+  const pressLink = (e: React.MouseEvent) => {
+    const href = (e.metaKey || e.ctrlKey) && (e.target as Element).closest<HTMLElement>(".wd-link")?.dataset.href;
+    if (href && /^(https?|mailto):/i.test(href)) openUrl(href);
+  };
+
   let no = 0;
   const total = rows.reduce((a, x) => a + x.pages, 0);
   const pages = (
-    <div className={`${isFull ? "wd-full" : "doc-view"} wd-view${editing ? " on" : ""}`} data-office={itemId} onMouseDownCapture={pressBlank} style={isFull ? ({ width: w, height: h, transform: scale < 1 ? `scale(${scale})` : undefined, "--z": scale } as React.CSSProperties) : undefined}>
+    <div className={`${isFull ? "wd-full" : "doc-view"} wd-view${editing ? " on" : ""}`} data-office={itemId} {...over} onClick={pressLink} onMouseDownCapture={pressBlank} style={isFull ? ({ width: w, height: h, transform: scale < 1 ? `scale(${scale})` : undefined, "--z": scale } as React.CSSProperties) : undefined}>
       {rows.map((r, i) =>
         Array.from({ length: r.pages }, (_, k) => {
           no++;
@@ -740,6 +763,7 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
             <Icon name="plus" size={18} />
           </button>
         ))}
+      {tip}
       {slash && editing && <Slash key={slash.from} at={slash} view={view.current!} file={file} addImage={addImage} onClose={() => setSlash(null)} />}
       {editing && alive(view.current) && <Grip root={host.current!.parentElement!} view={view.current!} file={file} onNote={addNoteAt} onOut={isFull ? undefined : (blocks, x, y) => void canvas.current?.dropBlock(blocks, x, y)} />}
       {!isFull && talk && side.slot && createPortal(talk, side.slot)}
@@ -769,22 +793,21 @@ function Part({ file, rid, page, pages, style }: { file: WordFile; rid?: string;
 }
 
 /** 打「/」：插入與轉換（設計圖 93b） */
-function Slash({ at, view, file, addImage, onClose }: { at: { x: number; y: number; q: string; from: number }; view: EditorView; file: WordFile; addImage(b: Blob | null): Promise<void>; onClose(): void }) {
+function Slash({ at, view, file, addImage, onClose }: { at: { x: number; y: number; top: number; q: string; from: number }; view: EditorView; file: WordFile; addImage(b: Blob | null): Promise<void>; onClose(): void }) {
   const { styles } = file.look;
-  const run = (c: ReturnType<typeof setPara>) => () => void c(view.state, view.dispatch, view);
-  const quote = styles.choices().find((s) => s.name === "引文");
-  const all = [
-    { label: "文字", keys: "text wz", icon: "text" as const, run: run(setPara(file, { style: styles.defaultPara, num: null })) },
-    ...[1, 2, 3].flatMap((n) => {
-      const id = styles.headingId(n);
-      return id ? [{ label: `標題 ${n}`, keys: `h${n} heading`, icon: `h${n}` as "h1", run: run(setPara(file, { style: id })) }] : [];
-    }),
-    { label: "項目清單", keys: "bullet list ul", icon: "listUl" as const, run: run(setList(file, "bullet")) },
-    { label: "編號清單", keys: "number list ol", icon: "listOl" as const, run: run(setList(file, "number")) },
-    ...(quote ? [{ label: "引用", keys: "quote", icon: "quote" as const, run: run(setPara(file, { style: quote.id })) }] : []),
+  const run = (c: Command) => () => void c(view.state, view.dispatch, view);
+  const all: { label: string; keys: string; icon: IconName; md?: string; run(): void }[] = [
+    { label: "文字", keys: "text wz", icon: "text" as const, run: run(turn(file, "text")) },
+    ...([1, 2, 3] as const).flatMap((n) => (styles.headingId(n) ? [{ label: `標題 ${n}`, keys: `h${n} heading`, icon: `h${n}` as const, md: "#".repeat(n), run: run(turn(file, `h${n}`)) }] : [])),
+    { label: "項目清單", keys: "bullet list ul", icon: "listUl", md: "-", run: run(turn(file, "bullet")) },
+    { label: "編號清單", keys: "number list ol", icon: "listOl", md: "1.", run: run(turn(file, "number")) },
+    { label: "待辦清單", keys: "todo task check", icon: "checkbox", md: "[]", run: run(turn(file, "todo")) },
+    ...(quoteId(styles) ? [{ label: "引用", keys: "quote", icon: "quote" as const, md: ">", run: run(turn(file, "quote")) }] : []),
+    { label: "程式碼", keys: "code", icon: "code", md: "```", run: run(turn(file, "code")) },
+    { label: "分隔線", keys: "hr divider line", icon: "minus", md: "---", run: run(makeRule(file)) },
     { label: "表格", keys: "table", icon: "tableGrid" as const, run: run(insertTable(file)) },
     { label: "圖片", keys: "image", icon: "image" as const, run: () => void pickImage().then(addImage) },
-    { label: "換頁", keys: "page break", icon: "pageBreak" as const, run: run(pageBreak(file)) },
+    { label: "換頁", keys: "page break", icon: "pageBreak", md: "⌘↵", run: run(pageBreak(file)) },
     ...(manyCols(view.state.doc, view.state.selection.from) ? [{ label: "換欄", keys: "column break", icon: "cols2" as const, run: run(pageBreak(file, "column")) }] : []),
   ];
   const list = all.filter((x) => `${x.label} ${x.keys}`.toLowerCase().includes(at.q.toLowerCase()));
@@ -815,13 +838,27 @@ function Slash({ at, view, file, addImage, onClose }: { at: { x: number; y: numb
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
   }, [onClose]);
+  // 下面放不下就往上開
+  const menu = useRef<HTMLDivElement>(null);
+  const [up, setUp] = useState(false);
+  useLayoutEffect(() => {
+    const r = menu.current?.getBoundingClientRect();
+    if (r && !up && r.bottom > window.innerHeight - 80 && r.top > r.height + 80) setUp(true);
+  }, [up]);
+  // 選到看不見的就捲過去
+  useLayoutEffect(() => {
+    const m = menu.current;
+    const b = m?.children[cur] as HTMLElement | undefined;
+    if (m && b) m.scrollTop = Math.min(b.offsetTop - 4, Math.max(m.scrollTop, b.offsetTop + b.offsetHeight + 4 - m.clientHeight));
+  }, [cur]);
   if (!list.length) return null;
   return (
-    <div className="menu wd-slash" role="menu" style={{ left: at.x, top: at.y }} onPointerDown={(e) => (e.stopPropagation(), e.preventDefault())}>
+    <div ref={menu} className={`menu wd-slash${up ? " up" : ""}`} role="menu" style={{ left: at.x, top: up ? at.top : at.y }} onPointerDown={(e) => (e.stopPropagation(), e.preventDefault())}>
       {list.map((x, i) => (
         <button key={x.label} role="menuitem" className={i === ref.current.cur ? "active" : ""} onPointerEnter={() => setCur(i)} onClick={() => pick(i)}>
           <Icon name={x.icon} size={16} />
           <span className="ctx-label">{x.label}</span>
+          {x.md && <kbd>{x.md}</kbd>}
         </button>
       ))}
     </div>

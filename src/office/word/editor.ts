@@ -2,17 +2,18 @@
 /// <reference lib="es2022.intl" />
 import { baseKeymap, chainCommands, createParagraphNear, deleteSelection, joinBackward, joinForward, newlineInCode, selectNodeBackward, selectNodeForward } from "@tiptap/pm/commands";
 import { history, isHistoryTransaction, redo, undo } from "@tiptap/pm/history";
-import { InputRule, inputRules } from "@tiptap/pm/inputrules";
 import { keymap } from "@tiptap/pm/keymap";
-import type { Node as PMNode, ResolvedPos } from "@tiptap/pm/model";
-import { Plugin, PluginKey, Selection, TextSelection, type Command, type EditorState, type Transaction } from "@tiptap/pm/state";
-import { canSplit, ReplaceStep } from "@tiptap/pm/transform";
+import type { Mark, Node as PMNode, ResolvedPos } from "@tiptap/pm/model";
+import { Plugin, PluginKey, Selection, TextSelection, type Command, type EditorState } from "@tiptap/pm/state";
+import { ReplaceStep } from "@tiptap/pm/transform";
 import { cellAround, goToNextCell, nextCell, TableMap } from "@tiptap/pm/tables";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import type { TextState } from "../ui";
+import { bodyPpr, boxOf, CODE_RUN, doneRun, isCode, isQuote, isRule, listOf, paint, paras, splitAt, todoInd, todoLevel, turn } from "./blocks";
 import { attr, child, els } from "../xml";
 import { PLAIN, trackedJoin } from "./changes";
 import type { WordFile } from "./file";
+import { enterMark, isMono, leaveBlock, monoPlugin, rules, undoRule } from "./markdown";
 import { colW, keepSect, pageAt, regionsOf } from "./cols";
 import { bodyW, pageOfSection, rprOf } from "./schema";
 import { border, changePara, changeRun, formatNumber, runCss, shadeOf, withoutSect, type ParaChange, type RunChange } from "./styles";
@@ -51,6 +52,8 @@ export function looks(doc: PMNode, f: WordFile): Decoration[] {
     if (n.type.name !== "paragraph") return n.type.name !== "opaque";
     const { p } = styles.paraOf(n.attrs.ppr);
     let css = "";
+    const box = boxOf(n);
+    if (box) out.push(Decoration.inline(pos + 1 + box.at, pos + 2 + box.at, { class: "wd-todo" }));
     if (p.num && p.num !== "0") {
       const lvl = p.lvl ?? 0;
       const l = f.numbering.level(p.num, lvl);
@@ -185,15 +188,6 @@ export const lookPlugin = (f: WordFile) =>
 
 // ---------- 動作 ----------
 
-const paras = (s: EditorState) => {
-  const out: { n: PMNode; pos: number }[] = [];
-  s.doc.nodesBetween(s.selection.from, s.selection.to, (n, pos) => {
-    if (n.type.name === "paragraph") out.push({ n, pos });
-    return n.type.name !== "frame";
-  });
-  return out;
-};
-
 /** 改選取的文字；沒有選取時，之後打的字用新的格式 */
 export const setRun = (f: WordFile, c: RunChange): Command => (state, dispatch) => {
   if (!dispatch) return true;
@@ -207,15 +201,7 @@ export const setRun = (f: WordFile, c: RunChange): Command => (state, dispatch) 
     dispatch(tr.setStoredMarks(next ? r.create({ rpr: next }).addToSet(rest) : rest));
     return true;
   }
-  state.doc.nodesBetween(from, to, (n, pos) => {
-    if (n.type.name === "frame") return false;
-    if (!n.isInline || n.type.name === "raw") return;
-    const a = Math.max(from, pos);
-    const b = Math.min(to, pos + n.nodeSize);
-    const next = changeRun(f.look.styles, rprOf(n.marks), c);
-    if (next) tr.addMark(a, b, r.create({ rpr: next }));
-    else tr.removeMark(a, b, r);
-  });
+  paint(tr, f, from, to, c);
   dispatch(tr);
   return true;
 };
@@ -231,60 +217,65 @@ export const setPara = (f: WordFile, c: ParaChange): Command => (state, dispatch
   return true;
 };
 
-/** 這一段是哪種清單 */
-export const listOf = (f: WordFile, ppr: string | null): "bullet" | "number" | null => {
-  const { p } = f.look.styles.paraOf(ppr);
-  return p.num && p.num !== "0" && f.numbering.level(p.num, p.lvl) ? (f.numbering.isBullet(p.num, p.lvl) ? "bullet" : "number") : null;
-};
+export const setList = (f: WordFile, want: "bullet" | "number" | null): Command => (want ? turn(f, want) : setPara(f, { num: null }));
 
-export const setList = (f: WordFile, want: "bullet" | "number" | null): Command => (state, dispatch, view) => {
-  if (!want) return setPara(f, { num: null })(state, dispatch, view);
-  const list = paras(state);
-  if (!list.length || !dispatch) return !!list.length;
-  // 接著上一段的清單
-  const $p = state.doc.resolve(list[0].pos);
-  const before = $p.nodeBefore;
-  const same = before?.type.name === "paragraph" && listOf(f, before.attrs.ppr) === want ? f.look.styles.paraOf(before.attrs.ppr).p.num : undefined;
-  return setPara(f, { num: { id: same ?? f.numbering.create(want === "bullet"), lvl: 0 } })(state, dispatch, view);
-};
-
+/** 清單、待辦往裡或往外一層 */
 const shiftLevel = (f: WordFile, by: number): Command => (state, dispatch) => {
-  const list = paras(state).filter(({ n }) => listOf(f, n.attrs.ppr));
+  const { styles } = f.look;
+  const list = paras(state).filter(({ n }) => listOf(f, n.attrs.ppr) || boxOf(n));
   if (!list.length) return false;
   if (dispatch) {
     const tr = state.tr;
     for (const { n, pos } of list) {
-      const { p } = f.look.styles.paraOf(n.attrs.ppr);
-      const lvl = Math.min(8, Math.max(0, (p.lvl ?? 0) + by));
-      if (f.numbering.level(p.num, lvl)) tr.setNodeMarkup(pos, undefined, { ...n.attrs, ppr: changePara(f.look.styles, n.attrs.ppr, { num: { id: p.num!, lvl } }) });
+      const { p } = styles.paraOf(n.attrs.ppr);
+      const isList = !!listOf(f, n.attrs.ppr);
+      const lvl = Math.min(8, Math.max(0, (isList ? (p.lvl ?? 0) : todoLevel(styles, n)) + by));
+      if (!isList) tr.setNodeAttribute(pos, "ppr", changePara(styles, n.attrs.ppr, { ind: todoInd(lvl) }));
+      else if (f.numbering.level(p.num, lvl)) tr.setNodeMarkup(pos, undefined, { ...n.attrs, ppr: changePara(styles, n.attrs.ppr, { num: { id: p.num!, lvl } }) });
     }
     dispatch(tr);
   }
   return true;
 };
 
-/** Enter：分成兩段。標題後面接內文；書籤、分節只留在一邊；空的清單項目離開清單 */
+/** Enter：分成兩段。標題後面接內文；空的清單項目、待辦、引用離開；程式碼裡是換行 */
 const split = (f: WordFile): Command => (state, dispatch, view) => {
-  const { $from } = state.selection;
+  const { $from, empty } = state.selection;
   const n = $from.parent;
+  const { styles } = f.look;
   if (n.type.name !== "paragraph") return false;
-  if (!n.content.size && listOf(f, n.attrs.ppr)) return setList(f, null)(state, dispatch, view);
+  const box = boxOf(n);
+  if (empty && (box ? n.content.size <= box.at + 2 : !n.content.size && (listOf(f, n.attrs.ppr) || isQuote(styles, n)))) return turn(f, "text")(state, dispatch, view);
+  if (isCode(styles, n)) {
+    const last = n.lastChild;
+    const leave = empty && $from.parentOffset === n.content.size && last?.type.name === "br" && !last.attrs.kind;
+    if (!dispatch) return true;
+    if (!leave) return dispatch(state.tr.replaceSelectionWith(state.schema.nodes.br.create(), true).scrollIntoView()), true;
+    const tr = state.tr.delete($from.pos - 1, $from.pos);
+    if (splitAt(tr, f, bodyPpr(f, n))) dispatch(tr.setStoredMarks([]).scrollIntoView());
+    return true;
+  }
   if (!dispatch) return true;
   const tr = state.tr.deleteSelection();
   const $p = tr.selection.$from;
   const marks = state.storedMarks ?? $p.marks();
-  const { styles } = f.look;
-  const st = styles.list.get(styles.paraOf($p.parent.attrs.ppr).p.style ?? "");
-  const atEnd = $p.parentOffset === $p.parent.content.size;
-  const start = $p.parentOffset === 0 && !atEnd;
-  const a = $p.parent.attrs;
-  const next = atEnd && !start && st?.next && st.next !== st.id ? changePara(styles, withoutBreak(a.ppr, f), { style: st.next }) : withoutBreak(a.ppr, f);
-  if (!canSplit(tr.doc, $p.pos)) return false;
-  const pos = $p.pos;
-  const before = $p.before();
-  tr.split(pos, 1, [{ type: n.type, attrs: { src: null, ppr: next, pre: "", post: a.post } }]);
-  tr.setNodeMarkup(before, undefined, { ...a, ppr: withoutSect(styles, a.ppr), post: "" });
-  if (!(atEnd && st?.next && st.next !== st.id)) tr.ensureMarks(marks);
+  const cur = $p.parent;
+  const here = boxOf(cur);
+  // 游標在方框前面：整個待辦往下推
+  const todo = here && $p.parentOffset >= here.at + 2 ? here : null;
+  const next = styles.list.get(styles.paraOf(cur.attrs.ppr).p.style ?? "")?.next;
+  const atEnd = $p.parentOffset === cur.content.size && $p.parentOffset > 0;
+  const change = atEnd && !isQuote(styles, cur) && !!next && next !== styles.paraOf(cur.attrs.ppr).p.style;
+  const ppr = withoutBreak(cur.attrs.ppr, f);
+  if (!splitAt(tr, f, isRule(styles, cur) ? bodyPpr(f, cur) : change ? changePara(styles, ppr, { style: next }) : ppr)) return false;
+  if (todo) {
+    const { $from: $n } = tr.selection;
+    const end = $n.end();
+    // 打勾的樣子不帶到下一項
+    if (todo.done && $n.pos < end) paint(tr, f, $n.pos, end, (r) => doneRun(styles, r, false));
+    tr.insert($n.start(), state.schema.text("☐ "));
+    tr.setStoredMarks(todo.done ? [] : marks);
+  } else if (!change) tr.ensureMarks(marks);
   dispatch(tr.scrollIntoView());
   return true;
 };
@@ -322,12 +313,6 @@ export function insertTable(f: WordFile): Command {
     return true;
   };
 }
-
-/** 清單開頭按 ⌫：先離開清單 */
-const leaveList = (f: WordFile): Command => (state, dispatch, view) => {
-  const { empty, $from } = state.selection;
-  return empty && $from.parentOffset === 0 && !!listOf(f, $from.parent.attrs.ppr) && setList(f, null)(state, dispatch, view);
-};
 
 /** 表格後面空的段落有分節的記號：⌫ 不刪掉它，游標回到表格裡 */
 const keepBreak: Command = (state, dispatch) => {
@@ -409,45 +394,30 @@ export function wordAt($p: ResolvedPos): [number, number] {
   return hit ? [$p.start() + hit.index, $p.start() + hit.index + hit.segment.length] : [$p.pos, $p.pos];
 }
 
+/** ⇧⌘S、⌘E */
+const strike = (f: WordFile): Command => (s, d, v) => setRun(f, { strike: f.look.styles.runOf(rprOf(runMarks(s))).strike ? null : true })(s, d, v);
+const mono = (f: WordFile): Command => (s, d, v) => isCode(f.look.styles, s.selection.$from.parent) || setRun(f, isMono(f, rprOf(runMarks(s))) ? { font: null, hl: null } : CODE_RUN)(s, d, v);
+
 const toggle = (f: WordFile, k: "b" | "i" | "u"): Command => (s, d, v) => setRun(f, { [k]: !textState(s, f)[k] })(s, d, v);
 
 export function plugins(f: WordFile, exit: () => void): Plugin[] {
-  const style = (n: number) => (f.look.styles.headingId(n) ? setPara(f, { style: f.look.styles.headingId(n)! }) : null);
-  /** 段落開頭打「# 」「- 」「1. 」 */
-  const rule = (re: RegExp, cmd: (m: RegExpMatchArray) => Command | null) =>
-    new InputRule(re, (state, m, start, end) => {
-      const c = cmd(m);
-      if (!c || listOf(f, state.selection.$from.parent.attrs.ppr)) return null;
-      let out: Transaction | null = null;
-      const cut = state.apply(state.tr.delete(start, end));
-      c(cut, (tr) => (out = tr));
-      if (!out) return null;
-      // 刪掉記號和改格式合成一步
-      const tr = state.tr.delete(start, end);
-      (out as Transaction).steps.forEach((s) => tr.step(s));
-      return tr;
-    });
   return [
-    inputRules({
-      rules: [
-        rule(/^(#{1,3})\s$/, (m) => style(m[1].length)),
-        rule(/^[-*]\s$/, () => setList(f, "bullet")),
-        rule(/^1\.\s$/, () => setList(f, "number")),
-      ],
-    }),
+    rules(f),
     keymap({
-      "Mod-z": undo,
+      "Mod-z": chainCommands(undoRule, undo),
       "Shift-Mod-z": redo,
       "Mod-y": redo,
       "Mod-b": toggle(f, "b"),
       "Mod-i": toggle(f, "i"),
       "Mod-u": toggle(f, "u"),
-      Enter: split(f),
+      "Shift-Mod-s": strike(f),
+      "Mod-e": mono(f),
+      Enter: chainCommands(enterMark(f), split(f)),
       "Shift-Enter": (s, d) => (d?.(s.tr.replaceSelectionWith(s.schema.nodes.br.create(), true).scrollIntoView()), true),
       "Mod-Enter": pageBreak(f),
       Tab: chainCommands(goToNextCell(1), shiftLevel(f, 1), (s, d) => (d?.(s.tr.replaceSelectionWith(s.schema.nodes.tab.create(), true).scrollIntoView()), true)),
       "Shift-Tab": chainCommands(goToNextCell(-1), shiftLevel(f, -1), () => true),
-      Backspace: chainCommands(leaveList(f), deleteSelection, trackedJoin(-1), keepBreak, joinBackward, selectNodeBackward),
+      Backspace: chainCommands(leaveBlock(f), deleteSelection, trackedJoin(-1), keepBreak, joinBackward, selectNodeBackward),
       Delete: chainCommands(deleteSelection, trackedJoin(1), joinForward, selectNodeForward),
       ArrowDown: rowKey(1),
       ArrowUp: rowKey(-1),
@@ -457,25 +427,24 @@ export function plugins(f: WordFile, exit: () => void): Plugin[] {
     keymap({ ...baseKeymap, Enter: chainCommands(newlineInCode, createParagraphNear) }),
     history(),
     sectPlugin(),
+    monoPlugin(f),
     lookPlugin(f),
   ];
 }
 
+/** 選到的第一個字、或接下來打的字的標記 */
+function runMarks(s: EditorState): readonly Mark[] {
+  const { $from, empty, from, to } = s.selection;
+  let marks: readonly Mark[] | null = null;
+  if (!empty) s.doc.nodesBetween(from, to, (n) => void (n.isText && (marks ??= n.marks)));
+  return marks ?? s.storedMarks ?? $from.marks();
+}
+
 /** 游標所在文字現在的格式 */
 export function textState(s: EditorState, f: WordFile): TextState & { style: string; line: number } {
-  const { $from, empty, from, to } = s.selection;
-  const ppr = ($from.parent.attrs.ppr as string | null) ?? null;
+  const ppr = (s.selection.$from.parent.attrs.ppr as string | null) ?? null;
   const { p, r } = f.look.styles.paraOf(ppr);
-  let marks = s.storedMarks ?? $from.marks();
-  if (!empty) {
-    let first = true;
-    s.doc.nodesBetween(from, to, (n) => {
-      if (first && n.isText) {
-        marks = n.marks;
-        first = false;
-      }
-    });
-  }
+  const marks = runMarks(s);
   const own = { ...r, ...f.look.styles.runOf(rprOf(marks)) };
   return {
     b: !!own.b,

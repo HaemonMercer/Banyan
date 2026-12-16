@@ -11,12 +11,12 @@ import { CardLink } from "./cardLink";
 import { Image } from "./image";
 
 // 內建的粗體、斜體、刪除線規則要求符號前面是空白，中文常常不空格，所以改成「前面不是同一個符號」就好。
-const BOLD_STAR = /(?<!\*)(\*\*(?!\s)([^*]+?)(?<!\s)\*\*)$/;
-const BOLD_UNDERSCORE = /(?<![_\w])(__(?!\s)([^_]+?)(?<!\s)__)$/;
-const ITALIC_STAR = /(?<!\*)(\*(?!\s)([^*]+?)(?<!\s)\*)$/;
-const ITALIC_UNDERSCORE = /(?<![_\w])(_(?!\s)([^_]+?)(?<!\s)_)$/;
-const STRIKE = /(?<!~)(~~(?!\s)([^~]+?)(?<!\s)~~)$/;
-const LINK = /(?<!!)\[([^\]]+)\]\((\S+?)\)$/;
+export const BOLD_STAR = /(?<!\*)(\*\*(?!\s)([^*]+?)(?<!\s)\*\*)$/;
+export const BOLD_UNDERSCORE = /(?<![_\w])(__(?!\s)([^_]+?)(?<!\s)__)$/;
+export const ITALIC_STAR = /(?<!\*)(\*(?!\s)([^*]+?)(?<!\s)\*)$/;
+export const ITALIC_UNDERSCORE = /(?<![_\w])(_(?!\s)([^_]+?)(?<!\s)_)$/;
+export const STRIKE = /(?<!~)(~~(?!\s)([^~]+?)(?<!\s)~~)$/;
+export const LINK = /(?<!!)\[([^\]]+)\]\((\S+?)\)$/;
 
 const CjkBold = Bold.extend({
   addInputRules() {

@@ -9,7 +9,7 @@ import { mediaHub } from "../../media/hub";
 import { ContextMenu, type CtxItem } from "../../ui/ContextMenu";
 import { Icon } from "../../ui/Icon";
 import { fromWord } from "./cards";
-import { setList, setPara } from "./editor";
+import { quoteId, turn as toKind, type Kind } from "./blocks";
 import type { WordFile } from "./file";
 import { plans } from "./pages";
 import { withoutSect } from "./styles";
@@ -154,19 +154,18 @@ function menuOf(v: EditorView, f: WordFile, b: BlockAt, onNote?: (from: number, 
     c(v.state, v.dispatch, v);
     v.focus();
   };
-  const quote = styles.choices().find((s) => s.name === "引文");
+  const item = (label: string, icon: CtxItem["icon"], kind: Kind): CtxItem => ({ label, icon, onSelect: on(toKind(f, kind)) });
   const turn: CtxItem[] =
     b.node.type.name !== "paragraph"
       ? []
       : [
-          { label: "文字", icon: "text", onSelect: on((s, d, w) => setPara(f, { style: styles.defaultPara, num: null })(s, d, w)) },
-          ...[1, 2, 3].flatMap((n): CtxItem[] => {
-            const id = styles.headingId(n);
-            return id ? [{ label: `標題 ${n}`, icon: `h${n}` as "h1", onSelect: on(setPara(f, { style: id })) }] : [];
-          }),
-          { label: "項目清單", icon: "listUl", onSelect: on(setList(f, "bullet")) },
-          { label: "編號清單", icon: "listOl", onSelect: on(setList(f, "number")) },
-          ...(quote ? [{ label: "引用", icon: "quote" as const, onSelect: on(setPara(f, { style: quote.id })) }] : []),
+          item("文字", "text", "text"),
+          ...([1, 2, 3] as const).filter((n) => styles.headingId(n)).map((n) => item(`標題 ${n}`, `h${n}`, `h${n}`)),
+          item("項目清單", "listUl", "bullet"),
+          item("編號清單", "listOl", "number"),
+          item("待辦清單", "checkbox", "todo"),
+          ...(quoteId(styles) ? [item("引用", "quote", "quote")] : []),
+          item("程式碼", "code", "code"),
         ];
   // 選了這一段裡的字就只框那些字
   const { from, to } = v.state.selection;

@@ -5,7 +5,7 @@ import { attr, child, el, els, parseBit, setChild, textOf, withKids, writeXml, x
 import { BadFile, Zip } from "../zip";
 import { pageOf, Reader } from "./read";
 import { Comments, notesOf, rangesOf } from "./comments";
-import { pageOfSection, wordSchema, type Look, type PageSetup } from "./schema";
+import { NEW_LINK, pageOfSection, wordSchema, type Look, type PageSetup } from "./schema";
 import { Numbering, Styles } from "./styles";
 import { paperSect, Writer } from "./write";
 
@@ -111,7 +111,12 @@ export class WordFile {
     const kept = old?.name === "w:sectPr";
     const changed = doc.attrs.tail !== this.tail && !!doc.attrs.tail;
     const tail = changed ? parseBit(doc.attrs.tail as string) : kept ? old : undefined;
-    const raw: El = { name: "w:x", attrs: {}, kids: [], raw: new Writer(this.reader.origins, this.doc).body(doc) };
+    // 自己加的連結：網址寫進關聯檔
+    const hrefs = new Set<string>();
+    doc.descendants((n) => n.marks.forEach((m) => m.type.name === "link" && m.attrs.open === NEW_LINK && hrefs.add(m.attrs.href as string)));
+    const links = new Map<string, string>();
+    for (const h of hrefs) links.set(h, await this.pkg.addRel(this.pkg.main, "hyperlink", h, true));
+    const raw: El = { name: "w:x", attrs: {}, kids: [], raw: new Writer(this.reader.origins, this.doc, links).body(doc) };
     const last = pageOfSection(doc.lastChild);
     const next = setChild(root, "w:body", withKids(body, tail ? [raw, paperSect(tail, last)] : last.own ? [raw, paperSect(el("w:sectPr"), last)] : [raw]));
     const extra = new Map<string, string>([[this.pkg.main, writeXml({ head, root: next })]]);

@@ -15,6 +15,10 @@ export const schema = getSchema(syntaxExtensions);
 export const docExtensions = [...syntaxExtensions.map((e) => (e.name === "starterKit" ? e.configure({ document: false }) : e)), ChapterDoc, Chapter, PageBreak, SourceMark];
 export const docSchema = getSchema(docExtensions);
 
+/** 看起來像 Markdown 的純文字：貼上時轉成排版 */
+export const MARKDOWN_HINT =
+  /(^|\n)\s{0,3}(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s?|```|~~~|\[[ xX]?\]\s)|\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|`[^`]+`|\[[^\]]+\]\([^)]+\)|(^|\n)(-{3,}|\*{3,}|_{3,})\s*(\n|$)/;
+
 let manager: MarkdownManager | null = null;
 const md = () => (manager ??= new MarkdownManager({ extensions: syntaxExtensions }));
 
