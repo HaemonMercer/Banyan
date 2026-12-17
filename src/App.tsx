@@ -53,6 +53,8 @@ import { Sidebar } from "./ui/Sidebar";
 import { DeletedView, HistoryView, type HistoryAt } from "./ui/HistoryView";
 import { SaveTemplate, TemplateFocus, TemplatePicker, type TemplateWant } from "./ui/Templates";
 import type { Kind } from "./store/versions";
+import { aiHiddenBy } from "./ai/scope";
+import { AiHiddenMark } from "./ai/AiHiddenMark";
 
 const OfficeFocus = lazy(() => import("./office/OfficeFocus"));
 
@@ -606,6 +608,7 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
                         <span>{c.label}</span>
                       </button>
                     )}
+                    {last && page.kind === "board" && aiHiddenBy(snap.boards, page.id) && <AiHiddenMark />}
                   </span>
                 );
               })}
@@ -619,6 +622,17 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
                   { label: "重新命名", icon: "pencil", onSelect: () => setRenaming(true) },
                   { label: "歷史", icon: "clock", onSelect: () => openHistory("board", page.id) },
                   { label: "存成模板", icon: "template", onSelect: () => saveTemplate("board", page.id) },
+                  {
+                    label: "不給 AI 讀",
+                    icon: "eyeOff",
+                    checked: !!aiHiddenBy(snap.boards, page.id),
+                    onSelect: () => {
+                      const by = aiHiddenBy(snap.boards, page.id);
+                      // 上層設了，這裡跟著不給讀，要到上層去改
+                      if (by && by !== page.id) toast(`上層白板「${snap.boards[by]?.title || "未命名白板"}」不給 AI 讀，這個白板也一樣`);
+                      else A.setAiHidden(store, page.id, !by);
+                    },
+                  },
                   {
                     label: "刪除白板",
                     icon: "trash",

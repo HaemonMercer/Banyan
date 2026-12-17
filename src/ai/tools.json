@@ -1,0 +1,71 @@
+[
+  {
+    "name": "search",
+    "title": "Search Banyan",
+    "description": "Search the Banyan workspace that is open right now. Finds cards (notes), ideas, references (bibliography entries), documents (long drafts), boards (whiteboards), databases and PDFs; text is usually Traditional Chinese. Every word in the query must appear in the name or text; when nothing matches, try other words or synonyms. An empty query lists the most recently edited items. Give `database` to search only the rows of one database, and `where` to filter its rows by column values. Returns ids, names, kinds and short snippets; use `read` with an id to get the whole item.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": { "type": "string", "description": "Words to look for, separated by spaces. Case does not matter. Can be empty." },
+        "kind": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["card", "idea", "reference", "doc", "board", "database", "pdf"] },
+          "description": "Only these kinds. Default: all."
+        },
+        "database": { "type": "string", "description": "A database id (from search or read): only search its rows." },
+        "where": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "description": "Needs `database`. Column name → text the cell must contain, e.g. {\"狀態\": \"讀完\"}. An empty string finds rows where that column is empty."
+        },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "How many results to return at most. Default 20." }
+      },
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": true, "openWorldHint": false }
+  },
+  {
+    "name": "read",
+    "title": "Read an item",
+    "description": "Read one item from the open Banyan workspace by id. Cards, ideas and documents come as Markdown; links to other cards are written as [@name](card:ID), so you can read the linked card with that ID. References also give the bibliographic fields (CSL-JSON) and their attachments (use `read_pdf` for PDF text). Boards list their cards, text, sections, mind maps, tables, databases and connections. Databases give their columns and every row as a table. Long items come in parts: when the result says there is more, call again with the given offset.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "The id of a card, idea, reference, document, board, database or media file." },
+        "offset": { "type": "integer", "minimum": 0, "description": "Where to continue a long item, in characters. Default 0." }
+      },
+      "required": ["id"],
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": true, "openWorldHint": false }
+  },
+  {
+    "name": "read_pdf",
+    "title": "Read a PDF",
+    "description": "Read the text of a PDF in the open Banyan workspace, page by page. Each page is marked with its page number in the file and, when the PDF prints different numbers on its pages, the printed page number too: cite the printed one when it exists. Give a reference id to read its PDF attachment, or a PDF id from `search` or `read`. Reads at most 20 pages per call; the result says where to continue. Scanned PDFs without a text layer cannot be read.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "A reference id or a PDF id." },
+        "pages": { "type": "string", "description": "Which pages, counted in the file from 1: \"5\", \"3-7\" or \"12-\". Default: the first 10 pages." }
+      },
+      "required": ["id"],
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": true, "openWorldHint": false }
+  },
+  {
+    "name": "links",
+    "title": "Links of a card",
+    "description": "What connects to one card in the open Banyan workspace: other cards and board text that mention it (with the sentence that mentions it), and connections (lines) drawn to or from it on boards, with direction and label.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "The card id." }
+      },
+      "required": ["id"],
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": true, "openWorldHint": false }
+  }
+]

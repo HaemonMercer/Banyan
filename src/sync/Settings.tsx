@@ -1,4 +1,4 @@
-// 設定頁：帳號、工作區（設計圖 44、44b、44c、44d）。
+// 設定頁：帳號、工作區（設計圖 44、44b、44c、44d）、AI（設計圖 95）。
 import { isDemo } from "../demo/mode";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { ASK_DELETE_CARD, loadLocal, saveLocal, type ConfirmOpts } from "../ui/app-state";
@@ -12,8 +12,9 @@ import {
   type Account, type LocalWs, type RemoteWs, type ServerInfo, type Ws, type WsInfo,
 } from "./server";
 import type { Opened } from "./session";
+import { AiTab } from "../ai/AiSettings";
 
-export type SettingsTab = "account" | "workspaces";
+export type SettingsTab = "account" | "workspaces" | "ai";
 
 interface Props {
   tab: SettingsTab;
@@ -43,7 +44,7 @@ const host = (s: { url: string }) => new URL(s.url).host;
 
 export function Settings(p: Props) {
   const narrow = useLayout() === "narrow";
-  const nav = (t: SettingsTab, icon: "user" | "board" | "settings", label: string) => (
+  const nav = (t: SettingsTab, icon: "user" | "board" | "settings" | "sparkle", label: string) => (
     <button className={`side-nav${p.tab === t ? " on" : ""}`} aria-current={p.tab === t ? "page" : undefined} onClick={() => p.onTab(t)}>
       <Icon name={icon} />
       <span>{label}</span>
@@ -59,9 +60,13 @@ export function Settings(p: Props) {
         <nav>
           {isDemo ? nav("account", "settings", "偏好") : nav("account", "user", "帳號")}
           {nav("workspaces", "board", "工作區")}
+          {/* AI（MCP）只有桌面版有 */}
+          {isDesktop && !isDemo && nav("ai", "sparkle", "AI")}
         </nav>
       </aside>
-      <main className="set-main">{p.tab === "account" ? <AccountTab {...p} /> : <WorkspacesTab {...p} narrow={narrow} />}</main>
+      <main className="set-main">
+        {p.tab === "account" ? <AccountTab {...p} /> : p.tab === "ai" ? <AiTab now={p.now} ask={p.ask} say={p.say} /> : <WorkspacesTab {...p} narrow={narrow} />}
+      </main>
     </div>
   );
 }

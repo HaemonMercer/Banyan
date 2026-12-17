@@ -18,7 +18,8 @@
         "minWidth": 480,
         "minHeight": 480,
         "center": true,
-        "dragDropEnabled": false
+        "dragDropEnabled": false,
+        "backgroundThrottling": "disabled"
       }
     ],
     "security": {

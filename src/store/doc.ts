@@ -442,6 +442,7 @@ function boardOf(m: Y.Map<unknown>, id: string): Board {
     order: (m.get("order") as number) ?? 0,
     createdAt: (m.get("createdAt") as number) ?? 0,
     updatedAt: (m.get("updatedAt") as number) ?? 0,
+    ...(m.get("aiHidden") ? { aiHidden: true } : {}),
   };
 }
 

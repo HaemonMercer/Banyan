@@ -8,6 +8,8 @@ export interface MenuItem {
   danger?: boolean;
   /** 上面畫一條分隔線 */
   sep?: boolean;
+  /** 右邊打勾（開關型的項目） */
+  checked?: boolean;
   onSelect(): void;
 }
 
@@ -58,6 +60,7 @@ export function MoreMenu({
             >
               {it.icon && <Icon name={it.icon} size={16} />}
               {it.label}
+              {it.checked && <Icon name="check" size={16} className="menu-check" />}
             </button>
             </Fragment>
           ))}

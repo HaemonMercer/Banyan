@@ -50,10 +50,13 @@ export function markdownToJSON(text: string): JSONContent {
   return doc.content?.length ? doc : EMPTY;
 }
 
-/** 連結寫成「@名字」；doc 是資料所在的 Yjs 文件，用來查名字 */
-export function jsonToMarkdown(json: JSONContent, doc: Y.Doc | null = null): string {
+/** 連結寫成「@名字」；doc 是資料所在的 Yjs 文件，用來查名字。link 可以換掉連結的寫法（AI 讀的時候附上 id） */
+export function jsonToMarkdown(json: JSONContent, doc: Y.Doc | null = null, link?: (id: string, name: string) => string): string {
   const plain = (n: JSONContent): JSONContent => {
-    if (n.type === CARD_LINK) return { type: "text", text: `@${linkName(linkTarget(doc, n.attrs?.id))}`, marks: n.marks };
+    if (n.type === CARD_LINK) {
+      const name = linkName(linkTarget(doc, n.attrs?.id));
+      return { type: "text", text: link ? link(String(n.attrs?.id ?? ""), name) : `@${name}`, marks: n.marks };
+    }
     if (n.type === IMAGE) {
       const m = doc?.getMap("media").get(n.attrs?.media);
       const info = m instanceof Y.Map ? { kind: m.get("kind") ?? "image", url: m.get("url") } : {};
@@ -257,8 +260,8 @@ export function fragmentToJSON(frag: Y.XmlFragment): JSONContent {
   return yXmlFragmentToProsemirrorJSON(frag);
 }
 
-export function fragmentToMarkdown(frag: Y.XmlFragment): string {
-  return jsonToMarkdown(fragmentToJSON(frag), frag.doc);
+export function fragmentToMarkdown(frag: Y.XmlFragment, link?: (id: string, name: string) => string): string {
+  return jsonToMarkdown(fragmentToJSON(frag), frag.doc, link);
 }
 
 const textCache = new WeakMap<Y.XmlFragment, string>();

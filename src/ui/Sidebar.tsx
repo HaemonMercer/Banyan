@@ -10,6 +10,8 @@ import { Icon } from "./Icon";
 import { useTodayCount } from "./CalendarPage";
 import { MoreMenu } from "./Menu";
 import { WorkspaceMenu } from "../sync/WorkspaceMenu";
+import { aiHiddenBy } from "../ai/scope";
+import { AiHiddenMark } from "../ai/AiHiddenMark";
 
 const SEARCH_MAX = 20;
 
@@ -139,7 +141,10 @@ function RecentRow({ item, removable }: { item: RecentItem; removable: boolean }
       onClick={open}
     >
       <Icon name={isDoc ? "doc" : isBoard ? "board" : snap.cards[item.id]?.ref ? "ref" : snap.cards[item.id]?.idea ? "idea" : "card"} size={16} />
-      <span className="name">{name}</span>
+      <span className="name">
+        {name}
+        {isBoard && aiHiddenBy(snap.boards, item.id) && <AiHiddenMark />}
+      </span>
       {removable && (
         <MoreMenu className="row-more" title="選項" items={[{ label: "從最近移除", onSelect: () => forgetRecent(item) }]} />
       )}

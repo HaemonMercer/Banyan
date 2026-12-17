@@ -151,6 +151,16 @@ export function renameBoard(s: Store, id: string, title: string) {
   });
 }
 
+/** 白板設成不給 AI 讀；存在工作區，會同步 */
+export function setAiHidden(s: Store, id: string, hidden: boolean) {
+  const m = s.boards.get(id);
+  if (!m || !!m.get("aiHidden") === hidden) return;
+  s.transact(() => {
+    if (hidden) m.set("aiHidden", true);
+    else m.delete("aiHidden");
+  });
+}
+
 export type MoveResult = { ok: true; entryId: string | null } | { ok: false; reason: "cycle" };
 
 /**

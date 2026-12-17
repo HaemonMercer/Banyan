@@ -33,6 +33,8 @@ export interface ConfirmOpts {
   body?: string;
   /** 列在說明下面的小字 */
   detail?: string;
+  /** 灰框裡的第二行：淡色小字，前面一個圖示 */
+  detailHint?: { icon: IconName; text: string };
   note?: string;
   /** 說明下面的下拉選單 */
   choice?: { label: string; value: string; options: { id: string; name: string }[]; set(id: string): void };

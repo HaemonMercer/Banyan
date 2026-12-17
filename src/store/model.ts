@@ -58,6 +58,8 @@ export interface Board {
   order: number;
   createdAt: number;
   updatedAt: number;
+  /** 不給 AI 讀（spec「AI 管理資料（MCP）」），底下的子白板也一樣 */
+  aiHidden?: boolean;
 }
 
 interface Box {
