@@ -415,7 +415,7 @@ export function ShapeTools({ s, palette, anim, paint, focus }: { s: StyleNow; pa
     return (
       <>
         <div className="fbar-group">
-          <TableButtons t={{ now: s.table, colors: s.table.colors, base: BASE, palette, set: (table, more) => paint({ table }, more) }} />
+          <TableButtons t={{ now: s.table, colors: s.table.colors, base: BASE, palette, set: (table, more) => paint({ table }, more), focus }} />
         </div>
         {anim && <div className="fbar-group">{anim}</div>}
       </>

@@ -113,7 +113,11 @@
 .tb-size > div { display: flex; align-items: center; height: 28px; border-radius: 6px; background: var(--hover); }
 .tb-size button { width: 32px; height: 28px; border-radius: 6px; font-size: 14px; }
 .tb-size button:hover { background: var(--hover); }
-.tb-size output { width: 40px; text-align: center; }
+.tb-size output, .tb-size input { width: 40px; text-align: center; }
+.tb-size input { padding: 0; border: 0; background: none; font: inherit; color: inherit; }
+.tb-size input:focus { outline: none; background: #fff; box-shadow: inset 0 0 0 1px var(--accent); height: 24px; border-radius: 4px; }
+.tb-box { width: 230px; }
+.tb-box .st-act { padding: 7px 4px; }
 .tb-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; padding: 0 2px; }
 .tb-grid button { font-size: 11px; color: var(--text-2); text-align: center; white-space: nowrap; }
 .tb-grid button > span { display: flex; align-items: center; justify-content: center; height: 48px; margin-bottom: 4px; border-radius: 6px; background: var(--hover); }

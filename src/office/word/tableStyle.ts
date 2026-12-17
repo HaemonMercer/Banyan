@@ -1,10 +1,11 @@
 // Word 的表格樣式（設計圖 100b）：六種寫成檔案裡的表格樣式（w:tblStyle），開關是 w:tblLook，
 // 自己改過的寫在格子上（w:tcPr），所以換樣式時自然會留著。
 import { Fragment, Slice, type Node as PMNode } from "@tiptap/pm/model";
-import { Plugin, type EditorState, type Transaction } from "@tiptap/pm/state";
+import { Plugin, TextSelection, type Command, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { CellSelection, tableEditing, TableMap } from "@tiptap/pm/tables";
 import type { EditorView } from "@tiptap/pm/view";
 import type { Dash, LineNow, Swatch } from "../slides/paint";
+import { one, stepped, type Anchor, type Step } from "../tables";
 import { edgeKind, freshFlags, isTableStyle, mergeLines, nextStyle, partsOf, SIDES, TABLE_STYLES, type Area, type Base, type Cell, type Flags, type GridKind, type Ink, type Rule, type Shape, type Side, type TableChange, type TableNow, type TableStyleId } from "../tables";
 import { attr, child, el, els, parseBit, setChild, withAttrs, withKids, xmlText, type El } from "../xml";
 import { paint } from "./blocks";
@@ -13,6 +14,7 @@ import { tableLook } from "./editor";
 import type { WordFile } from "./file";
 import { rprOf } from "./schema";
 import { PPR_ORDER, RPR_ORDER } from "./styles";
+import { editTable, pctOf, putSizes, realCols, rowH, TBLPR, withTr, type Op, type Spot } from "./tableEdit";
 import { TCPR } from "./write";
 
 const BANYAN = ["#000000", "#448361", "#337ea9", "#d9730d", "#9065b0", "#c14c8a"];
@@ -91,7 +93,6 @@ export function usedStyles(f: WordFile, doc: PMNode): El[] {
 
 // ---------- 表格的屬性 ----------
 
-const TBLPR = "w:tblStyle w:tblpPr w:tblOverlap w:bidiVisual w:tblStyleRowBandSize w:tblStyleColBandSize w:tblW w:jc w:tblCellSpacing w:tblInd w:tblBorders w:shd w:tblLayout w:tblCellMar w:tblLook w:tblCaption w:tblDescription w:tblPrChange".split(" ");
 const BORDERS = "w:top w:start w:left w:bottom w:end w:right w:insideH w:insideV w:tl2br w:tr2bl".split(" ");
 const bit = (n: PMNode, name: string) => (n.attrs.pr ? parseBit(n.attrs.pr as string) : el(name));
 const text = (e: El) => (e.kids.length ? xmlText(e) : "");
@@ -145,13 +146,6 @@ export function dressSlice(f: WordFile, doc: PMNode, slice: Slice): Slice {
 
 // ---------- 選到的表格 ----------
 
-interface Spot {
-  t: PMNode;
-  /** 表格的位置 */
-  pos: number;
-  map: TableMap;
-  area: Area | null;
-}
 export function tableAt(state: EditorState): Spot | null {
   const { selection: s } = state;
   const $p = s instanceof CellSelection ? s.$anchorCell : s.$from;
@@ -197,7 +191,20 @@ function sizes(s: Spot, f: WordFile): Set<number> {
   return out.size ? out : new Set([first ?? 10]);
 }
 
-export function tableNow(state: EditorState, f: WordFile): TableNow | null {
+/** 游標在哪一格（沒有選格子的時候） */
+export function cellHere(state: EditorState, spot: Spot): Area | null {
+  const { $from } = state.selection;
+  for (let d = $from.depth; d > 0; d--) {
+    if ($from.node(d).type.name !== "table_cell" || $from.before(d - 2) !== spot.pos) continue;
+    const r = spot.map.findCell($from.before(d) - spot.pos - 1);
+    return { t: r.top, l: r.left, b: r.bottom, r: r.right };
+  }
+  return null;
+}
+const some = (list: number[], a: number, b: number) => one(list.slice(a, b));
+
+/** rows：畫面上每一列多高 */
+export function tableNow(state: EditorState, f: WordFile, rows?: number[]): TableNow | null {
   const spot = tableAt(state);
   if (!spot) return null;
   const s = shapeOf(spot);
@@ -208,8 +215,16 @@ export function tableNow(state: EditorState, f: WordFile): TableNow | null {
   /** 共用的一條邊兩格各有一份：畫面上是比較粗的那一條 */
   const edges = new Map<string, { k: GridKind | "rule"; now: LineNow }>();
   let own = false;
+  const anchors = new Set<Anchor>();
+  const padX: number[] = [];
+  const padY: number[] = [];
   for (const { c, at, cell } of cells(spot)) {
     const l = looks.get(at)!;
+    if (!spot.area || inArea(cell, spot.area)) {
+      anchors.add(l.va);
+      padY.push(l.pad[0], l.pad[2]);
+      padX.push(l.pad[1], l.pad[3]);
+    }
     if (filled(cell, s, spot.area)) fills.push(l.shade?.toLowerCase() ?? "none");
     for (const side of SIDES) {
       const k = edgeKind(side, cell, s, spot.area);
@@ -231,6 +246,10 @@ export function tableNow(state: EditorState, f: WordFile): TableNow | null {
   for (const { k, now } of edges.values()) if (k !== "rule") grid[k] = (grid[k] ?? true) && now !== NONE;
   const size = sizes(spot, f);
   const row = spot.t.firstChild!;
+  const at = spot.area ?? cellHere(state, spot) ?? { t: 0, l: 0, b: s.rows, r: s.cols };
+  const high: number[] = rows ?? [];
+  if (!rows) spot.t.forEach((r) => void high.push(rowH(r)));
+  const jc = attr(child(bit(spot.t, "w:tblPr"), "w:jc"), "w:val");
   return {
     style: m?.style ?? null,
     color: m?.color ?? null,
@@ -243,6 +262,15 @@ export function tableNow(state: EditorState, f: WordFile): TableNow | null {
     line: mergeLines([...edges.values()].map((e) => e.now)),
     part: !!spot.area,
     repeat: repeats(row),
+    box: {
+      w: some(realCols(state.doc, spot.pos), at.l, at.r),
+      h: some(high, at.t, at.b) || null,
+      anchor: anchors.size === 1 ? [...anchors][0] : null,
+      padX: one(padX),
+      padY: one(padY),
+      wide: pctOf(spot.t) === 1,
+      place: jc === "center" ? "center" : jc === "right" || jc === "end" ? "right" : "left",
+    },
   };
 }
 
@@ -251,13 +279,7 @@ export function tableNow(state: EditorState, f: WordFile): TableNow | null {
 const rowBits = (r: PMNode) => (r.attrs.pr ? els(parseBit(`<x>${r.attrs.pr as string}</x>`)) : []);
 const headOf = (r: PMNode) => child(rowBits(r).find((x) => x.name === "w:trPr"), "w:tblHeader");
 export const repeats = (r: PMNode) => !!headOf(r) && !["0", "false", "off"].includes(attr(headOf(r), "w:val") ?? "1");
-function withRepeat(r: PMNode, on: boolean): string {
-  const bits = rowBits(r);
-  const was = bits.find((x) => x.name === "w:trPr") ?? el("w:trPr");
-  // 修訂的記號要排在最後
-  const next = setChild(was, "w:tblHeader", on ? el("w:tblHeader") : null, ["w:tblHeader", "w:ins", "w:del", "w:trPrChange"]);
-  return [...bits.filter((x) => x !== was), ...(next.kids.length ? [next] : [])].map(xmlText).join("");
-}
+const withRepeat = (r: PMNode, on: boolean) => withTr(r.attrs.pr as string, "w:tblHeader", on ? el("w:tblHeader") : null);
 
 // ---------- 修改 ----------
 
@@ -381,8 +403,49 @@ export function changeTable(state: EditorState, f: WordFile, ch: TableChange): T
       return withAttrs(b, { "w:color": hex.slice(1).toUpperCase(), "w:val": VAL[(dash ?? now.dash) || "solid"] });
     });
   }
+  if (ch.sizes) putSizes(tr, spot.pos, ch.sizes);
+  const each = (g: (pr: El, at: number) => El) => {
+    for (const { at, cell } of cells(spot)) if (!spot.area || inArea(cell, spot.area)) setCell(at, (pr) => g(pr, at));
+  };
+  if (ch.anchor) each((pr) => setChild(pr, "w:vAlign", el("w:vAlign", { "w:val": VA[ch.anchor!] }), TCPR));
+  const looks = tableLook(spot.t, f);
+  const pad = (step: Step, sides: readonly (readonly [string, number])[]) =>
+    each((pr, at) => {
+      const mar = sides.reduce((m, [k, i]) => setChild(setChild(m, { left: "w:start", right: "w:end" }[k] ?? "", null), `w:${k}`, el(`w:${k}`, { "w:w": Math.round(stepped(looks.get(at)!.pad[i], step, 0) * 15), "w:type": "dxa" }), MAR), child(pr, "w:tcMar") ?? el("w:tcMar"));
+      return setChild(pr, "w:tcMar", mar, TCPR);
+    });
+  if (ch.padX) pad(ch.padX, [["left", 3], ["right", 1]]);
+  if (ch.padY) pad(ch.padY, [["top", 0], ["bottom", 2]]);
+  if (ch.wide !== undefined || ch.place) {
+    // 自己的寬度要和每一欄加起來一樣
+    if (ch.wide === false) putSizes(tr, spot.pos, { col: realCols(state.doc, spot.pos) });
+    let pr = bit(tr.doc.nodeAt(spot.pos)!, "w:tblPr");
+    const full = el("w:tblW", { "w:w": 5000, "w:type": "pct" });
+    if (ch.wide !== undefined) {
+      const now = realCols(state.doc, spot.pos).reduce((a, b) => a + b, 0);
+      pr = setChild(pr, "w:tblW", ch.wide ? full : el("w:tblW", { "w:w": Math.round(now * 15), "w:type": "dxa" }), TBLPR);
+    }
+    if (ch.place) pr = setChild(setChild(pr, "w:jc", ch.place === "left" ? null : el("w:jc", { "w:val": ch.place }), TBLPR), "w:tblInd", null);
+    tr.setNodeAttribute(spot.pos, "pr", xmlText(pr));
+  }
   return tr.docChanged ? tr : null;
 }
+const VA: Record<Anchor, string> = { t: "top", ctr: "center", b: "bottom" };
+const MAR = ["w:top", "w:start", "w:left", "w:bottom", "w:end", "w:right"];
+
+/** 改游標所在表格的結構 */
+export const edited = (state: EditorState, spot: Spot, op: Op) => editTable(state, spot, op, !!markOf(spot.t) && flagsOf(bit(spot.t, "w:tblPr")).foot);
+/** 在最後一格按 Tab：新增一列 */
+export const addRow: Command = (state, dispatch) => {
+  const spot = tableAt(state);
+  const cell = spot && !spot.area && cellHere(state, spot);
+  if (!spot || !cell || cell.b < spot.map.height || cell.r < spot.map.width) return false;
+  if (!dispatch) return true;
+  const tr = edited(state, spot, { kind: "insert", axis: "row", at: spot.map.height, n: 1 });
+  const s = tr.selection as unknown as CellSelection;
+  dispatch(tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(s.$anchorCell.pos, s.$headCell.pos) + 1))).scrollIntoView());
+  return true;
+};
 
 /** 拖曳選幾格。只拿「選格子」的部分：它的自動修表格會改到檔案原本的內容，貼上照 Word 自己的 */
 export function cellPlugin(): Plugin {

@@ -25,11 +25,13 @@ import { changePlugin, changesOf, track } from "./changes";
 import { talkKey, talkPlugin, type Range } from "./comments";
 import { boxOf, isCode, quoteId, tick, turn } from "./blocks";
 import type { TableTools } from "../TableMenus";
-import { baseOf, changeTable, dressSlice, tableColors, tableNow } from "./tableStyle";
+import { baseOf, changeTable, dressSlice, tableAt, tableColors, tableNow } from "./tableStyle";
 import { insertTable, pageBreak, plugins, setList, setPara, setRun, textState, wordAt } from "./editor";
 import { copyText, makeRule, pasteText } from "./markdown";
 import { plain, type WordFile } from "./file";
 import { dropSpot, Grip, nearText } from "./Grip";
+import { tableDom, withSizes, WordTable } from "./WordTable";
+import { highOf } from "../measure";
 import { changePaper, paperNow, sameSection } from "./paper";
 import { Talk } from "./Talk";
 import { changeCols, colsNow, keepSect, manyCols, pageAt, regionsOf, sectAt, sectStarts, type Where } from "./cols";
@@ -129,6 +131,8 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
   /** 內容改了：重新分頁 */
   const reflow = useRef<(now?: boolean) => void>(() => {});
   const zoom = useRef(1);
+  /** 表格的標頭跟著內容和選取變 */
+  const tableTick = useRef<() => void>(() => {});
   const [ready, setReady] = useState(false);
   const changed = useRef(false);
 
@@ -165,7 +169,9 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
   /** 游標在表格裡：Floating Bar 的表格樣式、底色、框線 */
   const tools = useCallback(
     (v: EditorView, typing: boolean): TableTools | null => {
-      const now = typing ? tableNow(v.state, file) : null;
+      const t = typing ? tableAt(v.state) : null;
+      const dom = t && tableDom(v, t.pos);
+      const now = t && tableNow(v.state, file, dom ? highOf(dom) : undefined);
       if (!now) return null;
       const colors = tableColors(file);
       return {
@@ -174,11 +180,12 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
         base: baseOf(file),
         palette: [{ key: "#ffffff", css: "#ffffff" }, ...colors.slice(0, 5)],
         set: (c, more) => {
-          const tr = changeTable(v.state, file, c);
+          const tr = changeTable(v.state, file, withSizes(v, c));
           if (!tr) return;
           // 接著上一步：⌘Z 一起復原
           v.dispatch(more ? tr.setMeta("appendedTransaction", tr) : closeHistory(tr));
         },
+        focus: () => v.focus(),
       };
     },
     [file],
@@ -258,6 +265,7 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
           reflow.current((regionsOf(tr.doc).some(Boolean) || regionsOf(tr.before).some(Boolean)) && shape(tr.before) !== shape(tr.doc));
         }
         report();
+        tableTick.current();
         if (live.current.talking) setTick((n) => n + 1);
         const { $from, empty } = v.state.selection;
         const m = empty && !isCode(file.look.styles, $from.parent) && /^\/([^\s/]*)$/.exec($from.parent.textContent);
@@ -378,6 +386,7 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
       );
       live.current.full?.onWords(countWords(plain(doc)));
       setReady(true);
+      tableTick.current();
     };
     reflow.current = (now) => {
       clearTimeout(timer);
@@ -1008,6 +1017,7 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
       {menus}
       {slash && editing && <Slash key={slash.from} at={slash} view={view.current!} file={file} addImage={addImage} onClose={() => setSlash(null)} />}
       {editing && alive(view.current) && <Grip root={host.current!.parentElement!} view={view.current!} file={file} onNote={addNoteAt} onOut={isFull ? undefined : (blocks, x, y) => void canvas.current?.dropBlock(blocks, x, y)} />}
+      {editing && alive(view.current) && <WordTable root={host.current!.parentElement!} host={host.current!} view={view.current!} file={file} tick={tableTick} onOut={isFull ? undefined : (blocks, x, y) => void canvas.current?.dropBlock(blocks, x, y)} />}
       {!isFull && talk && side.slot && createPortal(talk, side.slot)}
     </div>
   );

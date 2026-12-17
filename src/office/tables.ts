@@ -174,7 +174,25 @@ export interface TableNow {
   part: boolean;
   /** 每頁重複標題列（Word） */
   repeat?: boolean;
+  box: BoxNow;
 }
+/** 「大小」選單：px；好幾個不一樣是 null */
+export interface BoxNow {
+  w: number | null;
+  h: number | null;
+  anchor: Anchor | null;
+  padX: number | null;
+  padY: number | null;
+  /** 和內文一樣寬、表格位置（Word） */
+  wide?: boolean;
+  place?: Place;
+}
+export type Anchor = "t" | "ctr" | "b";
+export type Place = "left" | "center" | "right";
+export type Axis = "col" | "row";
+export type Sizes = Partial<Record<Axis, number[]>>;
+/** to：改成多少；by：各自加減 */
+export type Step = { to: number } | { by: number };
 export interface TableChange {
   style?: TableStyleId;
   color?: string;
@@ -186,6 +204,19 @@ export interface TableChange {
   /** null：沒有框線；"style"：換回樣式的框線 */
   line?: { color?: string; width?: number; dash?: Dash } | null | "style";
   repeat?: boolean;
+  w?: Step;
+  h?: Step;
+  /** 平均分配欄寬、列高 */
+  even?: Axis;
+  /** 配合內容 */
+  fit?: true;
+  /** 算好的每一欄寬、每一列高（見 sizing） */
+  sizes?: Sizes;
+  anchor?: Anchor;
+  padX?: Step;
+  padY?: Step;
+  wide?: boolean;
+  place?: Place;
 }
 
 /** 套用樣式、顏色、開關之後是什麼。was 是 null：還沒用過六種樣式 */
@@ -213,3 +244,61 @@ export function mergeLines(list: LineNow[]): LineNow {
     dash: seen.every((l) => l.dash === a.dash) ? a.dash : null,
   };
 }
+
+// ---------- 大小 ----------
+
+export const MIN: Record<Axis, number> = { col: 24, row: 16 };
+export const stepped = (was: number, s: Step, min: number) => Math.max(min, "to" in s ? s.to : was + s.by);
+export const one = (list: number[]): number | null => (list.length && list.every((n) => Math.abs(n - list[0]) < 0.6) ? list[0] : null);
+const sum = (l: number[]) => l.reduce((a, b) => a + b, 0);
+
+/** 太寬了：右邊的先讓，再來是左邊的，最後才是剛剛改的 */
+export function squeeze(list: number[], max: number, keep: number[]): number[] {
+  const next = [...list];
+  let over = sum(next) - max;
+  const end = Math.max(...keep);
+  const others = next.map((_, i) => i).filter((i) => !keep.includes(i));
+  for (const i of [...others.filter((i) => i > end), ...others.filter((i) => i < end).reverse(), ...[...keep].reverse()]) {
+    if (over <= 0) break;
+    const give = Math.min(over, Math.max(0, next[i] - MIN.col));
+    next[i] -= give;
+    over -= give;
+  }
+  return next;
+}
+/** 拖一條邊線：at 這幾個改成 size。alone：只移動這條線，總長不變 */
+export function dragged(list: number[], axis: Axis, at: number[], size: number, alone: boolean, max = Infinity): number[] {
+  const to = Math.max(MIN[axis], size);
+  const [i] = at;
+  if (alone && at.length === 1 && i < list.length - 1) {
+    const by = Math.min(to - list[i], list[i + 1] - MIN[axis]);
+    return list.map((n, k) => (k === i ? n + by : k === i + 1 ? n - by : n));
+  }
+  const next = list.map((n, k) => (at.includes(k) ? to : n));
+  return axis === "col" ? squeeze(next, max, at) : next;
+}
+/** 「大小」選單的動作算成每一欄、每一列多少。cur：沒有選格子時，游標在哪一格；fit：剛好放得下要多少 */
+export function sizing(ch: TableChange, now: Record<Axis, number[]>, area: Area | null, cur: Area | null, max: number, fit: (axis: Axis, at: number) => number): Sizes | null {
+  const list = (a: Axis, r: Area | null) => {
+    const [from, to] = !r ? [0, now[a].length] : a === "col" ? [r.l, r.r] : [r.t, r.b];
+    return now[a].map((_, i) => i).filter((i) => i >= from && i < to);
+  };
+  const set = (a: Axis, at: number[], f: (n: number, i: number) => number) => {
+    const next = now[a].map((n, i) => (at.includes(i) ? Math.max(MIN[a], f(n, i)) : n));
+    return { [a]: a === "col" ? squeeze(next, max, at) : next };
+  };
+  const spot = area ?? cur;
+  if (ch.w) return set("col", list("col", spot), (n) => stepped(n, ch.w!, MIN.col));
+  if (ch.h) return set("row", list("row", spot), (n) => stepped(n, ch.h!, MIN.row));
+  if (ch.even) {
+    const at = list(ch.even, area);
+    const mean = sum(at.map((i) => now[ch.even!][i])) / at.length;
+    return set(ch.even, at, () => mean);
+  }
+  if (ch.fit) return { ...set("col", list("col", area), (_, i) => fit("col", i)), ...set("row", list("row", area), (_, i) => fit("row", i)) };
+  return null;
+}
+
+/** 整欄還是整列；只選了幾格是 null */
+export const axisOf = (a: Area, rows: number, cols: number): Axis | null => (a.t === 0 && a.b === rows ? "col" : a.l === 0 && a.r === cols ? "row" : null);
+export const lineArea = (axis: Axis, a: number, b: number, rows: number, cols: number): Area => (axis === "col" ? { t: 0, b: rows, l: a, r: b } : { t: a, b, l: 0, r: cols });

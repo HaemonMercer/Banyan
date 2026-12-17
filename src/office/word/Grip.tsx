@@ -190,6 +190,74 @@ function menuOf(v: EditorView, f: WordFile, b: BlockAt, onNote?: (from: number, 
   ];
 }
 
+interface Carry {
+  /** 會放下的位置；null 是沒有 */
+  line(l: DropAt["line"] | null): void;
+  out?(blocks: JSONContent[], x: number, y: number): void;
+  /** moved：有沒有拖動；ok：正常放開，不是按 Esc */
+  end?(moved: boolean, ok: boolean): void;
+}
+/** 拖著一段走：放在別的段落之間，或放到白板上 */
+export function carryBlock(root: HTMLElement, view: EditorView, file: WordFile, pos: number, e: { clientX: number; clientY: number }, go: Carry) {
+  const node = view.state.doc.nodeAt(pos)!;
+  const start = { x: e.clientX, y: e.clientY };
+  let ghost: HTMLElement | null = null;
+  let to: DropAt | null = null;
+  let out = false;
+  const mv = (m: PointerEvent) => {
+    if (!ghost) {
+      if (Math.hypot(m.clientX - start.x, m.clientY - start.y) < 4) return;
+      const d = view.nodeDOM(pos) as HTMLElement;
+      ghost = document.createElement("div");
+      ghost.className = "block-ghost wd-ghost";
+      ghost.style.width = `${d.offsetWidth}px`;
+      const copy = d.cloneNode(true) as HTMLElement;
+      copy.querySelectorAll(".wd-gap").forEach((g) => g.remove());
+      ghost.append(copy);
+      document.body.append(ghost);
+      document.body.classList.add("block-dragging");
+    }
+    m.preventDefault();
+    const z = root.getBoundingClientRect().width / root.offsetWidth || 1;
+    ghost.style.transform = `translate(${m.clientX + 8}px, ${m.clientY - 12 * z}px) scale(${z})`;
+    const r = root.getBoundingClientRect();
+    out = m.clientX < r.left || m.clientX > r.right || m.clientY < r.top || m.clientY > r.bottom;
+    to = out ? null : dropSpot(root, view, file, m.clientX, m.clientY);
+    go.line(to?.line ?? null);
+  };
+  const end = (m: Event) => {
+    window.removeEventListener("pointermove", mv, true);
+    window.removeEventListener("pointerup", end, true);
+    window.removeEventListener("pointercancel", end, true);
+    window.removeEventListener("keydown", esc, true);
+    document.body.classList.remove("block-dragging");
+    const moved = !!ghost;
+    ghost?.remove();
+    go.line(null);
+    go.end?.(moved, m.type === "pointerup");
+    // 拖曳途中內容換了：不動
+    if (!moved || m.type !== "pointerup" || view.isDestroyed || view.state.doc.nodeAt(pos) !== node) return;
+    if (to) {
+      moveBlock(view, file, pos, to.pos);
+      view.focus();
+    } else if (out && go.out) {
+      const { clientX: x, clientY: y } = m as PointerEvent;
+      const add = async (blob: Blob) => (await mediaHub()?.add([{ blob }]))?.ids[0] ?? null;
+      void fromWord(file, node, add).then((blocks) => blocks.length && go.out!(blocks, x, y));
+    }
+  };
+  const esc = (k: KeyboardEvent) => {
+    if (k.key !== "Escape") return;
+    k.preventDefault();
+    k.stopPropagation();
+    end(new Event("pointercancel"));
+  };
+  window.addEventListener("pointermove", mv, true);
+  window.addEventListener("pointerup", end, true);
+  window.addEventListener("pointercancel", end, true);
+  window.addEventListener("keydown", esc, true);
+}
+
 export function Grip({ root, view, file, onOut, onNote }: { root: HTMLElement; view: EditorView; file: WordFile; onOut?(blocks: JSONContent[], x: number, y: number): void; onNote?(from: number, to: number): void }) {
   const [hover, setHover] = useState<BlockAt | null>(null);
   const [line, setLine] = useState<DropAt["line"] | null>(null);
@@ -205,6 +273,9 @@ export function Grip({ root, view, file, onOut, onNote }: { root: HTMLElement; v
       if (!root.contains(t)) return setHover(null);
       // 參考文獻是自動產生的，不能一篇一篇搬
       const b = blocksOn(root, view, e.clientX, e.clientY)?.list.find(({ node, r }) => (node.attrs.bib ?? null) === null && e.clientY >= r.top - 2 && e.clientY <= r.bottom + 2) ?? null;
+      // 游標在表格裡：左上角的圓圈代替 ⋮⋮
+      const { from } = view.state.selection;
+      if (b?.node.type.name === "table" && from > b.pos && from < b.pos + b.node.nodeSize) return setHover(null);
       setHover((h) => (h && b && h.node === b.node && h.pos === b.pos && h.r.top === b.r.top && h.r.left === b.r.left ? h : b));
     };
     const hide = () => !busy.current && setHover(null);
@@ -224,68 +295,16 @@ export function Grip({ root, view, file, onOut, onNote }: { root: HTMLElement; v
     const b = hover;
     if (!b || e.button !== 0 || menu) return;
     const grip = e.currentTarget.getBoundingClientRect();
-    const start = { x: e.clientX, y: e.clientY };
-    let ghost: HTMLElement | null = null;
-    let to: DropAt | null = null;
-    let out = false;
     busy.current = true;
-    const mv = (m: PointerEvent) => {
-      if (!ghost) {
-        if (Math.hypot(m.clientX - start.x, m.clientY - start.y) < 4) return;
-        const d = view.nodeDOM(b.pos) as HTMLElement;
-        ghost = document.createElement("div");
-        ghost.className = "block-ghost wd-ghost";
-        ghost.style.width = `${d.offsetWidth}px`;
-        const copy = d.cloneNode(true) as HTMLElement;
-        copy.querySelectorAll(".wd-gap").forEach((g) => g.remove());
-        ghost.append(copy);
-        document.body.append(ghost);
-        document.body.classList.add("block-dragging");
-      }
-      m.preventDefault();
-      const z = root.getBoundingClientRect().width / root.offsetWidth || 1;
-      ghost.style.transform = `translate(${m.clientX + 8}px, ${m.clientY - 12 * z}px) scale(${z})`;
-      const r = root.getBoundingClientRect();
-      out = m.clientX < r.left || m.clientX > r.right || m.clientY < r.top || m.clientY > r.bottom;
-      to = out ? null : dropSpot(root, view, file, m.clientX, m.clientY);
-      setLine(to?.line ?? null);
-    };
-    const end = (m: Event) => {
-      window.removeEventListener("pointermove", mv, true);
-      window.removeEventListener("pointerup", end, true);
-      window.removeEventListener("pointercancel", end, true);
-      window.removeEventListener("keydown", esc, true);
-      document.body.classList.remove("block-dragging");
-      const moved = !!ghost;
-      ghost?.remove();
-      setLine(null);
-      busy.current = false;
-      if (!moved) {
-        if (m.type === "pointerup") setMenu({ x: grip.left, y: grip.bottom + 4, items: menuOf(view, file, b, onNote) });
-        return;
-      }
-      setHover(null);
-      // 拖曳途中內容換了：不動
-      if (m.type !== "pointerup" || view.isDestroyed || view.state.doc.nodeAt(b.pos) !== b.node) return;
-      if (to) {
-        moveBlock(view, file, b.pos, to.pos);
-        view.focus();
-      } else if (out && onOut) {
-        const { clientX: x, clientY: y } = m as PointerEvent;
-        const add = async (blob: Blob) => (await mediaHub()?.add([{ blob }]))?.ids[0] ?? null;
-        void fromWord(file, b.node, add).then((blocks) => blocks.length && onOut(blocks, x, y));
-      }
-    };
-    const esc = (k: KeyboardEvent) => {
-      if (k.key !== "Escape") return;
-      k.preventDefault();
-      k.stopPropagation();
-      end(new Event("pointercancel"));
-    };
-    window.addEventListener("pointermove", mv, true);
-    window.addEventListener("pointerup", end, true);
-    window.addEventListener("pointercancel", end, true);
-    window.addEventListener("keydown", esc, true);
+    carryBlock(root, view, file, b.pos, e, {
+      line: setLine,
+      out: onOut,
+      end: (moved, ok) => {
+        busy.current = false;
+        if (moved) setHover(null);
+        else if (ok) setMenu({ x: grip.left, y: grip.bottom + 4, items: menuOf(view, file, b, onNote) });
+      },
+    });
   };
 
   return createPortal(

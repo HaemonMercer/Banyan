@@ -5,7 +5,7 @@ import { table } from "./insert";
 import { restyle, styleNow } from "./paint";
 import { colorOf, ctxOf, type Ctx } from "./style";
 import { tableOf } from "./table";
-import { addLineTo, dropLineFrom, markOf, rowSpot } from "./tableStyle";
+import { addLinesTo, dropLinesFrom, markOf, rowSpot } from "./tableStyle";
 import type { TableChange } from "../tables";
 
 const open = async () => {
@@ -35,7 +35,7 @@ describe("PowerPoint 的表格樣式", () => {
     const c = await open();
     const go = (e: El, ch: TableChange, line: Parameters<typeof restyle>[3] = null) => restyle(e, { table: ch }, c, line);
     const t = table(B, 3, 4)(5);
-    const own = go(t, { fill: "#fff2cc" }, { axis: "row", at: 2 });
+    const own = go(t, { fill: "#fff2cc" }, { t: 2, b: 3, l: 0, r: 3 });
     expect(styleNow([own], c).table!.own).toBe(true);
     const next = cells(go(own, { style: "band" }));
     expect([fill(next[0][0]), fill(next[1][0]), fill(next[2][0]), fill(next[3][0])]).toEqual(["tx1", "bg1", "FFF2CC", "bg1"]);
@@ -53,7 +53,7 @@ describe("PowerPoint 的表格樣式", () => {
     expect(styleNow([off], c).table!.grid).toEqual({ out: true, h: true, v: false, headV: true, colH: true, footV: true });
     expect(styleNow([go(off, { grid: { kind: "v", on: true } })], c).table!.grid.v).toBe(true);
     // 選了一列：外框是那一列的四邊
-    const row = go(t, { grid: { kind: "out", on: false } }, { axis: "row", at: 2 });
+    const row = go(t, { grid: { kind: "out", on: false } }, { t: 2, b: 3, l: 0, r: 3 });
     expect([ln(cells(row)[1][0], "a:lnB"), ln(cells(row)[2][0], "a:lnT"), ln(cells(row)[2][2], "a:lnR"), ln(cells(row)[1][0], "a:lnT")]).toEqual([undefined, undefined, undefined, 0.75]);
   });
 
@@ -62,12 +62,12 @@ describe("PowerPoint 的表格樣式", () => {
     const go = (e: El, ch: TableChange) => restyle(e, { table: ch }, c);
     const t = go(table(B, 2, 4)(5), { flags: { foot: true, band: true } });
     expect(rowSpot(t, "row", 4)).toBe(3);
-    const more = addLineTo(t, "row", 3, 2);
+    const more = addLinesTo(t, "row", 3);
     expect(cells(more).map((r) => bold(r[0]))).toEqual(["1", undefined, undefined, undefined, "1"]);
     expect(cells(more).map((r) => !!fill(r[0]))).toEqual([true, true, false, true, true]);
-    expect(xml(dropLineFrom(more, "row", 3)!)).toBe(xml(t));
+    expect(xml(dropLinesFrom(more, "row", 3, 4)!)).toBe(xml(t));
     // 刪掉標題列：下一列變成標題列
-    expect(fill(cells(dropLineFrom(t, "row", 0)!)[0][0])).toBe("accent1");
+    expect(fill(cells(dropLinesFrom(t, "row", 0, 1)!)[0][0])).toBe("accent1");
   });
 
   it("檔案原有的表格：沒選樣式前不動，選了就全部重來", async () => {

@@ -1,8 +1,8 @@
 // 表格的三個選單（設計圖 100、100b、100c）：表格樣式、底色、框線。Word 和 PowerPoint 共用。
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { ColorRows, Dots, LineOptions, Panel, Row } from "./slides/StyleMenus";
 import type { Swatch } from "./slides/paint";
-import { cellLook, GRID_KINDS, partsOf, SIDES, TABLE_STYLES, baseColor, type Base, type GridKind, type Ink, type TableChange, type TableNow, type TableStyleId } from "./tables";
+import { cellLook, GRID_KINDS, partsOf, SIDES, TABLE_STYLES, baseColor, type Step, type Base, type GridKind, type Ink, type TableChange, type TableNow, type TableStyleId } from "./tables";
 
 export interface TableTools {
   now: TableNow;
@@ -13,6 +13,8 @@ export interface TableTools {
   palette: Swatch[];
   /** more：接著上一步，⌘Z 一起復原 */
   set(c: TableChange, more?: boolean): void;
+  /** 輸入完數字，游標回到內容 */
+  focus(): void;
 }
 
 const FLAGS = [["head", "標題列"], ["col", "標題欄"], ["foot", "合計列"], ["band", "交替底色"]] as const;
@@ -144,6 +146,79 @@ function GridPanel({ t }: { t: TableTools }) {
   );
 }
 
+const CM = 96 / 2.54;
+const tenth = (px: number) => Math.round((px / CM) * 10) / 10;
+/** 公分：輸入，或按 − ＋ 一次 0.1 */
+function Size({ name, now, go, focus }: { name: string; now: number | null; go(s: Step, more: boolean): void; focus(): void }) {
+  const [text, setText] = useState<string | null>(null);
+  const done = () => {
+    const n = parseFloat(text ?? "");
+    if (text !== null && n >= 0 && (now === null || n !== tenth(now))) go({ to: Math.min(n, 100) * CM }, false);
+    setText(null);
+  };
+  const by = (d: number) => {
+    setText(null);
+    // 好幾個不一樣：各自加減
+    go(now === null ? { by: d * CM } : { to: Math.max(0, tenth(now) + d) * CM }, true);
+  };
+  return (
+    <div className="tb-size">
+      <span>{name}</span>
+      <div>
+        <button aria-label={`${name}減少`} onClick={() => by(-0.1)}>−</button>
+        <input aria-label={name} inputMode="decimal" value={text ?? (now === null ? "多種" : tenth(now).toFixed(1))} onFocus={(e) => e.target.select()} onChange={(e) => setText(e.target.value)} onBlur={done} onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === "Enter") (e.preventDefault(), e.stopPropagation(), focus());
+          else if (e.key === "ArrowUp" || e.key === "ArrowDown") (e.preventDefault(), by(e.key === "ArrowUp" ? 0.1 : -0.1));
+        }} />
+        <button aria-label={`${name}增加`} onClick={() => by(0.1)}>＋</button>
+      </div>
+    </div>
+  );
+}
+function Pick<T extends string>({ name, list, now, set }: { name: string; list: readonly (readonly [T, string])[]; now: T | null; set(v: T): void }) {
+  return (
+    <Row name={name}>
+      <div className="st-pair">
+        {list.map(([k, label]) => <button key={k} className={k === now ? "on" : ""} aria-pressed={k === now} onClick={() => set(k)}>{label}</button>)}
+      </div>
+    </Row>
+  );
+}
+function BoxPanel({ t }: { t: TableTools }) {
+  const { box } = t.now;
+  /** 連按同一個 − ＋ 是同一步 */
+  const last = useRef("");
+  const go = (c: TableChange, key = "") => {
+    t.set(c, !!key && key === last.current);
+    last.current = key;
+  };
+  /** 按鈕：數字框不留著游標，⌘Z 才復原得到 */
+  const press = (c: TableChange, key?: string) => (t.focus(), go(c, key));
+  const size = (k: "w" | "h" | "padX" | "padY", name: string) => <Size name={name} now={box[k]} focus={t.focus} go={(s, more) => go({ [k]: s }, more ? k : "")} />;
+  return (
+    <div className="tb-box">
+      {size("w", "欄寬")}
+      {size("h", "列高")}
+      <button className="st-act" onClick={() => press({ even: "col" })}>平均分配欄寬</button>
+      <button className="st-act" onClick={() => press({ even: "row" })}>平均分配列高</button>
+      <button className="st-act" onClick={() => press({ fit: true })}>配合內容</button>
+      <hr />
+      <Pick name="垂直" list={[["t", "上"], ["ctr", "中"], ["b", "下"]]} now={box.anchor} set={(anchor) => press({ anchor })} />
+      <h5>內距</h5>
+      {size("padY", "上下")}
+      {size("padX", "左右")}
+      {box.wide !== undefined && (
+        <>
+          <hr />
+          <Pick name="寬度" list={[["wide", "和內文一樣寬"], ["own", "自訂"]]} now={box.wide ? "wide" : "own"} set={(v) => press({ wide: v === "wide" })} />
+          <Pick name="位置" list={[["left", "靠左"], ["center", "置中"], ["right", "靠右"]]} now={box.place ?? null} set={(place) => press({ place })} />
+        </>
+      )}
+    </div>
+  );
+}
+
 export function TableButtons({ t }: { t: TableTools }) {
   const { now, set } = t;
   return (
@@ -158,6 +233,7 @@ export function TableButtons({ t }: { t: TableTools }) {
         )}
       </Panel>
       <Panel label="框線">{() => <GridPanel t={t} />}</Panel>
+      <Panel label="大小">{() => <BoxPanel t={t} />}</Panel>
     </>
   );
 }

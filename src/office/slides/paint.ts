@@ -3,8 +3,7 @@ import { attr, child, el, els, path as down, setChild, withAttrs, withKids, walk
 import { addRelTo, isShape, type Layout, type Slide } from "./file";
 import { background, colorOf, fillOf, isOpen, lineOf, shapeFill, type Ctx } from "./style";
 import { tableOf } from "./table";
-import type { Line as Pick } from "./TableMarks";
-import type { TableChange, TableNow } from "../tables";
+import type { Area, TableChange, TableNow } from "../tables";
 import { changeStyle, changeTableStyle, markOf, TABLE_COLORS, tableNow as styleOfTable } from "./tableStyle";
 
 /** key：主題色的名字、"#rrggbb"、"none"；清單以外的（例如調過深淺）是空的 */
@@ -126,8 +125,8 @@ const on = (e: El | undefined, k: string) => ["1", "true"].includes(attr(e, k) ?
 export const PLAIN = ["{2D5ABB26-0587-4C30-8999-92F81FD0307C}", "{5940675A-B579-460E-94D1-54222C63F5DA}"];
 const styleId = (t: El) => String(child(child(t, "a:tblPr"), "a:tableStyleId")?.kids[0] ?? PLAIN[0]);
 export const isPlain = (e: El) => PLAIN.includes(styleId(tableOf(e)!));
-/** 選了欄、列就是那幾格；沒有的話是全部，底色不含標題列 */
-const chosen = (t: El, line: Pick | null, skipHead: boolean) => (y: number, x: number) => (line ? (line.axis === "col" ? x : y) === line.at : !(skipHead && y === 0 && on(child(t, "a:tblPr"), "firstRow") && els(t, "a:tr").length > 1));
+/** 選了幾格就是那幾格；沒有的話是全部，底色不含標題列 */
+const chosen = (t: El, line: Area | null, skipHead: boolean) => (y: number, x: number) => (line ? y >= line.t && y < line.b && x >= line.l && x < line.r : !(skipHead && y === 0 && on(child(t, "a:tblPr"), "firstRow") && els(t, "a:tr").length > 1));
 const EDGES = [["a:lnL", 0, -1], ["a:lnR", 0, 1], ["a:lnT", -1, 0], ["a:lnB", 1, 0]] as const;
 
 export function mapCells(e: El, f: (tc: El, y: number, x: number) => El, pr?: (p: El) => El): El {
@@ -158,7 +157,7 @@ function inked(tc: El, color: string, b: boolean): El {
     return withKids(p, child(p, "a:endParaRPr") ? kids : [...kids, rpr(el("a:endParaRPr"))]);
   })));
 }
-function tableNow(e: El, c: Ctx, line: Pick | null): StyleNow {
+function tableNow(e: El, c: Ctx, line: Area | null): StyleNow {
   const t = tableOf(e)!;
   const list: StyleNow[] = [];
   const has = chosen(t, line, true);
@@ -169,7 +168,7 @@ function tableNow(e: El, c: Ctx, line: Pick | null): StyleNow {
   }));
   return { ...merged(list), head: on(child(t, "a:tblPr"), "firstRow") };
 }
-function changeTable(e: El, ch: StyleChange, line: Pick | null): El {
+function changeTable(e: El, ch: StyleChange, line: Area | null): El {
   const t = tableOf(e)!;
   if (ch.table) return changeTable(changeTableStyle(e, ch.table, line), { ...(ch.table.flags?.head !== undefined && !markOf(e) && !ch.table.style && { head: ch.table.flags.head }) }, line);
   let next = e;
@@ -201,7 +200,7 @@ function changeTable(e: El, ch: StyleChange, line: Pick | null): El {
 
 // ---------- 圖形 ----------
 
-function leafNow(e: El, c: Ctx, line: Pick | null): StyleNow[] {
+function leafNow(e: El, c: Ctx, line: Area | null): StyleNow[] {
   if (e.name === "p:grpSp") return e.kids.filter(isShape).flatMap((k) => leafNow(k, c, null));
   if (tableOf(e)) return [{ ...tableNow(e, c, line), only: "table" }];
   if (!["p:sp", "p:pic", "p:cxnSp"].includes(e.name)) return [{}];
@@ -231,9 +230,9 @@ function merged(list: StyleNow[]): StyleNow {
   };
 }
 /** 選的東西現在的樣子；群組看裡面的 */
-export const styleNow = (list: El[], c: Ctx, line: Pick | null = null): StyleNow => ({ ...merged(list.flatMap((e) => leafNow(e, c, line))), ...(list.length === 1 && tableOf(list[0]) && { table: { ...styleOfTable(list[0], c, line), colors: TABLE_COLORS.map((k) => ({ key: k, css: colorOf(solid(k), c) ?? "#000" })) } }) });
+export const styleNow = (list: El[], c: Ctx, line: Area | null = null): StyleNow => ({ ...merged(list.flatMap((e) => leafNow(e, c, line))), ...(list.length === 1 && tableOf(list[0]) && { table: { ...styleOfTable(list[0], c, line), colors: TABLE_COLORS.map((k) => ({ key: k, css: colorOf(solid(k), c) ?? "#000" })) } }) });
 
-export function restyle(e: El, ch: StyleChange, c: Ctx, line: Pick | null = null): El {
+export function restyle(e: El, ch: StyleChange, c: Ctx, line: Area | null = null): El {
   if (e.name === "p:grpSp") return withKids(e, e.kids.map((k) => (isShape(k) ? restyle(k, ch, c) : k)));
   if (tableOf(e)) return changeTable(e, ch, line);
   let pr = child(e, "p:spPr");

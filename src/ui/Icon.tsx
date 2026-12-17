@@ -77,6 +77,7 @@ const PATHS = {
   database: '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M3.5 10h17M9.5 10v9M3.5 14.5h17"/>',
   kanban: '<rect x="4" y="5" width="4.5" height="14" rx="1.5"/><rect x="10" y="5" width="4.5" height="9" rx="1.5"/><rect x="16" y="5" width="4.5" height="11.5" rx="1.5"/>',
   table: '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M3.5 10h17M9.5 10v9"/>',
+  eraser: '<path d="M8.5 19.5L4 15a1.5 1.5 0 0 1 0-2.1l8.4-8.4a1.5 1.5 0 0 1 2.1 0l5 5a1.5 1.5 0 0 1 0 2.1l-7.9 7.9zM8.5 9l6.5 6.5M8.5 19.5h11"/>',
   tableGrid: '<rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M4 9.5h16M4 14.5h16M9.5 4v16M14.5 4v16"/>',
   headRow: '<rect x="4" y="5" width="16" height="14" rx="2.5"/><path d="M4.500 6h15v4h-15z" fill="currentColor"/><path d="M12 10v9"/>',
   headCol: '<rect x="4" y="5" width="16" height="14" rx="2.5"/><path d="M5 5.500h4v13H5z" fill="currentColor"/><path d="M9 12h11"/>',

@@ -27,9 +27,12 @@ import { endsOf, inside, isLine, line as lineShape, lineAt, setEnds, sizeAt, siz
 import InsertBar, { PLAN_TOOLS, TOOLS, type MenuKind } from "./InsertBar";
 import { anchored, changeFrame, changeTop, copyPlan, emptyPic, filled, follow, frame, frameKind, frameText, freshPlan, hasTitle, isNum, lookers, named, numbered, numOn, planNumbered, prompted, relayout, restore, sameLooks, setNumbers, setShared, settle, sharedOn, usedBy } from "./plan";
 import PlanList from "./PlanList";
-import { countOf, nextCell, sizeLine, tableOf, type Axis } from "./table";
-import { addLineTo, dropLineFrom, markOf, rowSpot } from "./tableStyle";
-import TableMarks, { type Line } from "./TableMarks";
+import { cellsOf, clearCells, copyLines, countOf, cuts, hasMerged, mergeCells, moveLines, nextCell, sizesOf, spare, splitCells, tableOf, wholeArea, type Axis } from "./table";
+import { addLinesTo, changeTableStyle, dropLinesFrom, keeping, markOf, rowSpot } from "./tableStyle";
+import TableMarks from "./TableMarks";
+import { tableMenu, type FrameActs, type MenuActs } from "../TableFrame";
+import { fitOf, gridOf, highOf } from "../measure";
+import { axisOf, lineArea, one, sizing, type Area, type Sizes } from "../tables";
 import { inner, SlideArt } from "./SlideArt";
 import { bgNow, bgToAll, gradients, paletteOf, restyle, setBg, setBgImage, styleNow } from "./paint";
 import { animsOf, canSplit, clearAnims, entriesOf, moveAnim, nameOf, noteOf, placesOf, setAnim, setTurn, spOf, tidy, turnOf } from "./anim";
@@ -127,8 +130,9 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
   const shut = useRef(0);
   /** 選了表格的一欄、一列 */
   const tableLook = useRef<ReturnType<typeof markOf>>(null);
-  const [line_, setLine] = useState<(Line & { key: string; id: string }) | null>(null);
-  const line = line_ && line_.key === pick && sel.length === 1 && sel[0] === line_.id ? line_ : null;
+  /** 表格裡選了哪幾格 */
+  const [part_, setPart] = useState<{ area: Area; key: string; id: string } | null>(null);
+  const part = part_ && part_.key === pick && sel.length === 1 && sel[0] === part_.id ? part_ : null;
   /** 「出現」的選單開著：顯示號碼 */
   const [nums, setNums] = useState(false);
   const [demo, setDemo] = useState<{ key: string; kind: "anim" | "turn" } | null>(null);
@@ -494,27 +498,103 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     setSel(r.ids);
   };
 
-  // ---------- 表格的欄、列（設計圖 96c） ----------
-  const inTable = (id: string, f: (e: El) => El | null, next: Line | null) => {
-    const s = now();
-    const r = editAt(s.root, id, f);
-    const kept = shapeAt(s.root, id) && f(shapeAt(s.root, id)!);
-    edit({ ...s, root: r });
+  // ---------- 表格的欄、列、格子（設計圖 101） ----------
+  const tableEl = (id: string) => root.current?.querySelector(".sl-marks")?.closest("[data-slide]")?.querySelector<HTMLElement>(`.sl-own [data-shape="${id}"] table`) ?? null;
+  /** 表格最寬：到投影片右邊 */
+  const room = (id: string) => {
+    const b = boxOf(shapeAt(now().root, id)!, undefined);
+    return parentOf(id) ? Infinity : Math.max(b.w, file.w - Math.max(0, b.x));
+  };
+  const pickCells = (id: string, area: Area | null) => {
     setTyping(null);
-    setSel(kept ? [id] : []);
-    setLine(kept && next ? { ...next, id, key: s.key } : null);
+    setPart(area && { area, id, key: pickRef.current! });
     root.current?.focus({ preventScroll: true });
   };
-  const addLine = (id: string, axis: Axis, spot: number, like?: number, copy = false) => {
+  const inTable = (id: string, f: (e: El) => El | null, next: ((e: El) => Area) | null = null) => {
     const s = now();
-    const e = shapeAt(s.root, id)!;
-    const at = rowSpot(e, axis, spot);
-    const b = boxOf(e, undefined);
-    // 標題列下面的新列照內容的樣式
-    const by = like ?? (axis === "row" && at === 1 && countOf(e, "row") > 1 ? 1 : Math.max(0, at - 1));
-    inTable(id, (x) => addLineTo(x, axis, at, by, copy, parentOf(id) ? undefined : Math.max(b.w, file.w - Math.max(0, b.x))), { axis, at });
+    const was = shapeAt(s.root, id)!;
+    const made = f(was);
+    if (made !== was) edit({ ...s, root: editAt(s.root, id, () => made) });
+    setSel(made ? [id] : []);
+    pickCells(id, made && next && next(made));
   };
-  const dropLine = (id: string, axis: Axis, at: number) => inTable(id, (e) => dropLineFrom(e, axis, at), null);
+  const linesOf = (axis: Axis, a: number, b: number) => (e: El) => lineArea(axis, a, b, countOf(e, "row"), countOf(e, "col"));
+  const tableActs = (id: string): MenuActs & Pick<FrameActs, "move"> => ({
+    add: (axis, spot, n) => {
+      const at = rowSpot(shapeAt(now().root, id)!, axis, spot);
+      inTable(id, (e) => addLinesTo(e, axis, at, n, undefined, room(id)), linesOf(axis, at, at + n));
+    },
+    copy: (axis, a, b) => inTable(id, (e) => keeping(e, (x) => copyLines(x, axis, a, b, room(id))), linesOf(axis, b, 2 * b - a)),
+    drop: (axis, a, b) => inTable(id, (e) => dropLinesFrom(e, axis, a, b)),
+    move: (axis, a, b, at) => inTable(id, (e) => keeping(e, (x) => moveLines(x, axis, a, b, at)), linesOf(axis, at > a ? at - (b - a) : at, at > a ? at : at + b - a)),
+    clear: () => {},
+  });
+  const frameActs = (id: string): FrameActs => {
+    const put_ = (sizes: Sizes) => (e: El) => changeTableStyle(e, { sizes }, null);
+    return {
+      ...tableActs(id),
+      pick: (area) => pickCells(id, area),
+      menu: (area, axis, x, y) => (pickCells(id, area), setMenu({ x, y, items: cellMenu(id, area, axis) })),
+      size: (sizes, done) => {
+        const s = now();
+        if (!sizes) return setDrag(null);
+        const root = editAt(s.root, id, put_(sizes));
+        if (!done) return setDrag({ root });
+        setDrag(null);
+        edit({ ...s, root });
+      },
+      fit: (axis, at) => {
+        const t = tableEl(id);
+        const e = shapeAt(now().root, id)!;
+        const ch = t && sizing({ fit: true }, { col: sizesOf(e, "col"), row: highOf(t) }, lineArea(axis, at[0], at[at.length - 1] + 1, countOf(e, "row"), countOf(e, "col")), null, room(id), (a, i) => fitOf(t, a, i));
+        if (ch) inTable(id, put_({ [axis]: ch[axis] }), part && (() => part.area));
+      },
+      grab: (e) => {
+        if (e.button) return;
+        e.preventDefault();
+        e.stopPropagation();
+        pickCells(id, null);
+        carry([id], { x: e.clientX, y: e.clientY }, (e.currentTarget.closest("[data-slide]") as HTMLElement).getBoundingClientRect().width / file.w);
+      },
+      cuts: (axis, at) => cuts(shapeAt(now().root, id)!, axis, at),
+      spare: (axis) => spare(shapeAt(now().root, id)!, axis),
+      max: () => room(id),
+      texts: () => gridOf(tableEl(id)!),
+    };
+  };
+  const cellMenu = (id: string, area: Area, axis: Axis | null): CtxItem[] => {
+    const e = shapeAt(now().root, id)!;
+    const a = wholeArea(e, area);
+    const keep = () => a;
+    return tableMenu(axis ? area : a, axis, {
+      ...tableActs(id),
+      ...(cellsOf(e).filter((c) => c.y < a.b && c.y + c.rs > a.t && c.x < a.r && c.x + c.cs > a.l).length > 1 && { merge: () => inTable(id, (x) => keeping(x, (y) => mergeCells(y, a)), keep) }),
+      ...(hasMerged(e, a) && { split: () => inTable(id, (x) => keeping(x, (y) => splitCells(y, a)), keep) }),
+      clear: () => inTable(id, (x) => clearCells(x, a), keep),
+    });
+  };
+  /** 在表格裡拖曳：選幾格。typing：從正在打字的那一格開始，離開那一格才算 */
+  const pullCells = (e: React.PointerEvent, id: string, cell: string, typing_: boolean) => {
+    const [y, x] = cell.split(",").map(Number);
+    const at = { x: e.clientX, y: e.clientY };
+    let on = false;
+    const mv = (m: PointerEvent) => {
+      if (!on && Math.hypot(m.clientX - at.x, m.clientY - at.y) < 4) return;
+      const h = hit(m.clientX, m.clientY);
+      const to = h.shape === id && h.cell ? h.cell.split(",").map(Number) : null;
+      if (!to || (!on && typing_ && h.cell === cell)) return;
+      on = true;
+      getSelection()?.removeAllRanges();
+      const t = shapeAt(now().root, id);
+      if (t) pickCells(id, wholeArea(t, { t: Math.min(y, to[0]), l: Math.min(x, to[1]), b: Math.max(y, to[0]) + 1, r: Math.max(x, to[1]) + 1 }));
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", mv);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", mv);
+    window.addEventListener("pointerup", up);
+  };
   const tab = (by: 1 | -1) => {
     const t = typingRef.current;
     const s = now();
@@ -524,29 +604,8 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     if (cell) return setTyping({ id: t.id, cell, at: null });
     if (by < 0) return;
     const n = rowSpot(e, "row", countOf(e, "row"));
-    edit({ ...s, root: editAt(s.root, t.id, (x) => addLineTo(x, "row", n, n - 1)) });
+    edit({ ...s, root: editAt(s.root, t.id, (x) => addLinesTo(x, "row", n, 1, n - 1)) });
     setTyping({ id: t.id, cell: `${n},0`, at: null });
-  };
-  const lineMenu = (id: string, l: Line): CtxItem[] => {
-    const col = l.axis === "col";
-    const what = col ? "欄" : "列";
-    return [
-      { label: col ? "左邊新增欄" : "上面新增列", icon: "plus", onSelect: () => addLine(id, l.axis, l.at, l.at) },
-      { label: col ? "右邊新增欄" : "下面新增列", icon: "plus", onSelect: () => addLine(id, l.axis, l.at + 1) },
-      { label: `再製這一${what}`, icon: "copy", sep: true, onSelect: () => addLine(id, l.axis, l.at + 1, l.at, true) },
-      { label: `刪除這一${what}`, icon: "trash", danger: true, onSelect: () => dropLine(id, l.axis, l.at) },
-    ];
-  };
-  const sizeOfLine = (e: React.PointerEvent, id: string, axis: Axis, at: number, size: number) => {
-    e.stopPropagation();
-    e.preventDefault();
-    setTyping(null);
-    const s = now();
-    const k = (e.currentTarget.closest("[data-slide]") as HTMLElement).getBoundingClientRect().width / file.w;
-    track(
-      (m) => ({ root: editAt(s.root, id, (x) => sizeLine(x, axis, at, size + (axis === "col" ? m.clientX - e.clientX : m.clientY - e.clientY) / k)) }),
-      (d) => edit({ ...s, root: d.root }),
-    );
   };
 
   /** type：放好就開始打字；字串是表格的哪一格 */
@@ -690,7 +749,11 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
       if (!h.key || !h.card) return rest();
       return h.thumb ? setPick(h.key) : place(tool, h.card, e);
     }
-    if ((e.target as Element).closest(".ProseMirror")) return e.stopPropagation();
+    if ((e.target as Element).closest(".ProseMirror")) {
+      const t = typingRef.current;
+      if (t?.cell) pullCells(e, t.id, t.cell, true);
+      return e.stopPropagation();
+    }
     const h = hit(e.clientX, e.clientY);
     if (!h.key || !h.card) {
       if (!isFull) return; // 框的空白處：移動整份
@@ -718,8 +781,15 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     let ids = same && sel.includes(id) ? sel : [id];
     if (multi && same && parentOf(id) === parentOf(sel[0] ?? id)) ids = sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id];
     setSel(ids);
-    setLine(null);
-    const s = find(h.key)!;
+    setPart(null);
+    // 已經選取的表格：在裡面拖曳是選格子，搬動用左上角的圓圈
+    if (h.cell && same && !multi && id === h.shape && sel.length === 1 && sel[0] === id) return pullCells(e, id, h.cell, false);
+    // 只是點一下：好幾個裡面改選這一個
+    carry(ids, start, k, (u) => u.type === "pointerup" && !multi && setSel([id]));
+  };
+  /** 拖曳搬動 */
+  const carry = (ids: string[], start: Pt, k: number, none?: (u: Event) => void) => {
+    const s = find(pickRef.current)!;
     const l = file.layoutOf(s);
     const go = ids.filter((x) => movable(shapeAt(s.root, x)));
     if (!go.length) return;
@@ -743,8 +813,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
         return { root: nudge(s.root, go, dx, dy, l), guides };
       },
       (d) => edit({ ...s, root: d.root }),
-      // 只是點一下：好幾個裡面改選這一個
-      (u) => u.type === "pointerup" && !multi && setSel([id]),
+      none,
     );
   };
   /** 從空白處拖曳：碰到的都選；⇧ 加到原本的 */
@@ -757,7 +826,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     const at = (m: { clientX: number; clientY: number }): Pt => ({ x: (m.clientX - r.left) / k, y: (m.clientY - r.top) / k });
     const a = at(e);
     setSel(was);
-    setLine(null);
+    setPart(null);
     track(
       (m) => {
         if (Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) < 4) return null;
@@ -915,16 +984,9 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     };
     const [ty, tx] = (target.cell ?? "").split(",").map(Number);
     const table_ = target.cell && target.shapes.length === 1 ? target.shapes[0] : null;
-    const cellItems: CtxItem[] = !table_
-      ? []
-      : line && line.at === (line.axis === "col" ? tx : ty)
-        ? lineMenu(table_, line)
-        : [
-            ...lineMenu(table_, { axis: "col", at: tx }).slice(0, 2),
-            ...lineMenu(table_, { axis: "row", at: ty }).slice(0, 2).map((x, i) => ({ ...x, sep: !i })),
-            { ...lineMenu(table_, { axis: "col", at: tx })[3], sep: true },
-            lineMenu(table_, { axis: "row", at: ty })[3],
-          ];
+    const inside = part && ty >= part.area.t && ty < part.area.b && tx >= part.area.l && tx < part.area.r;
+    if (!inside) setPart(null);
+    const cellItems = table_ ? cellMenu(table_, inside ? part.area : { t: ty, l: tx, b: ty + 1, r: tx + 1 }, inside ? axisOf(part.area, countOf(shapeAt(now().root, table_)!, "row"), countOf(shapeAt(now().root, table_)!, "col")) : null) : [];
     const l = file.layoutOf(now());
     const n = target.shapes.length;
     const restored = plan ? null : restore(now(), sel, l);
@@ -942,7 +1004,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
       { label: cellItems.length ? "刪除表格" : "刪除", icon: "trash", shortcut: "⌫", danger: true, onSelect: removeShapes },
     ];
     const items: CtxItem[] = n
-      ? line && cellItems.length === 4 ? cellItems : [...cellItems, ...shapeItems()]
+      ? inside ? cellItems : [...cellItems, ...shapeItems()]
       : [
           ...(target.pic ? [{ label: "選圖片放進這裡", icon: "image" as const, onSelect: () => void fillPic(target.key, target.pic!) }] : []),
           ...(plan && !top ? (["title", "body", "pic"] as const).filter((k) => k !== "title" || !hasTitle(now().root)).map((k): CtxItem => {
@@ -1005,11 +1067,11 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     else if (e.key === "Escape") {
       if (performance.now() - shut.current < 100) void 0; // 這一下是關選單
       else if (tool || tools) rest();
-      else if (line) setLine(null);
+      else if (part) setPart(null);
       else if (sel.length) setSel(parentOf(sel[0]) ? [parentOf(sel[0])] : []);
       else if (plan) leavePlan();
       else onExit();
-    } else if (e.key === "Backspace" || e.key === "Delete") line ? dropLine(line.id, line.axis, line.at) : sel.length ? removeShapes() : top ? void 0 : plan ? removePlan(pick!) : removeSlide();
+    } else if (e.key === "Backspace" || e.key === "Delete") part ? inTable(part.id, (x) => clearCells(x, part.area), () => part.area) : sel.length ? removeShapes() : top ? void 0 : plan ? removePlan(pick!) : removeSlide();
     else if (e.key === "Enter" && sel.length === 1 && !plan && emptyPic(slide && shapeAt(slide.root, sel[0]))) void fillPic(pick!, sel[0]);
     else if (e.key === "Enter" && sel.length === 1 && canType(slide, sel[0])) setTyping({ id: sel[0], at: null });
     else if (dir && sel.length) move(dir[0] * step, dir[1] * step, e.repeat);
@@ -1255,7 +1317,11 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     const l = file.layoutOf(slide);
     const c = colors(l);
     const picked = sel.flatMap((id) => shapeAt(slide.root, id) ?? []);
-    const at = line && { axis: line.axis, at: line.at };
+    const at = part?.area ?? null;
+    const style = picked.length ? styleNow(picked, c, at) : null;
+    const box = style?.table && tableEl(sel[0]);
+    // 列高照畫面：字多的時候會比檔案裡寫的高
+    if (box) style.table!.box.h = one(at ? highOf(box).slice(at.t, at.b) : highOf(box));
     setActive({
       kind: "slides",
       itemId,
@@ -1263,9 +1329,12 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
       set: () => {},
       ...frameTools(slide, l, c),
       palette: paletteOf(c),
-      style: picked.length ? styleNow(picked, c, at) : null,
+      style,
       paint: (p, more) => {
         const s = now();
+        const tb = p.table && tableEl(sel[0]);
+        const sizes = tb && sizing(p.table!, { col: sizesOf(shapeAt(s.root, sel[0])!, "col"), row: highOf(tb) }, at, null, room(sel[0]), (a, i) => fitOf(tb, a, i, true));
+        if (sizes) p = { table: { sizes } };
         edit({ ...s, root: sel.reduce((r, id) => editShape(r, id, (e) => restyle(e, p, c, at)), s.root) }, more);
         const t = (p.table?.style || p.table?.color) && shapeAt(now().root, sel[0]);
         if (t) tableLook.current = markOf(t);
@@ -1303,7 +1372,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
       },
       focus: () => root.current?.focus({ preventScroll: true }),
     });
-  }, [editing, typing, slide, look, sel.join(), line?.axis, line?.at, itemId, file, plan, level_, snap.slideThemes]);
+  }, [editing, typing, slide, look, sel.join(), part?.area, itemId, file, plan, level_, snap.slideThemes]);
   // 沒有東西可以改的時候才收掉；換內容時不收，打開的選單才不會關掉
   const barOn = editing && (!typing || prompting) && !!slide;
   useEffect(() => (barOn ? () => setActive(null, itemId) : undefined), [barOn, itemId]);
@@ -1440,7 +1509,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
         {many && !drag?.band && <div className="sl-sel" style={css(union(ids.map((id) => bounds(placed(s.root, id, l)))))}>{ids.every((id) => movable(shapeAt(s.root, id))) && corners(ids[0])}</div>}
         {!many && (
           <div className={`sl-sel${typing ? " typing" : ""}${isLine(e, b) ? " line" : ""}`} style={css(b)}>
-            {!typing && movable(e) && !drag?.band && (isLine(e, b) ? endsOf(b).map((p, n) => <i key={n} className="sl-h" style={{ left: p.x - b.x, top: p.y - b.y, cursor: "move" }} onPointerDown={(ev) => resize(ev, ids[0], n ? "b" : "a")} />) : corners(ids[0]))}
+            {!typing && movable(e) && !drag?.band && (isLine(e, b) ? endsOf(b).map((p, n) => <i key={n} className="sl-h" style={{ left: p.x - b.x, top: p.y - b.y, cursor: "move" }} onPointerDown={(ev) => resize(ev, ids[0], n ? "b" : "a")} />) : !tbl && corners(ids[0]))}
             {!typing && movable(e) && e.name !== "p:graphicFrame" && !isLine(e, b) && !drag?.band && <i className="sl-turn" title="旋轉" onPointerDown={(ev) => rotate(ev, ids[0])} />}
           </div>
         )}
@@ -1450,11 +1519,8 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
             id={ids[0]}
             e={tbl}
             b={b}
-            line={line}
-            onPick={(x) => (setTyping(null), setLine({ ...x, id: ids[0], key: s.key }), root.current?.focus({ preventScroll: true }))}
-            onMenu={(x, cx, cy) => (setTyping(null), setLine({ ...x, id: ids[0], key: s.key }), setMenu({ x: cx, y: cy, items: lineMenu(ids[0], x) }))}
-            onAdd={(axis, at) => addLine(ids[0], axis, at)}
-            onSize={(ev, axis, at, size) => sizeOfLine(ev, ids[0], axis, at, size)}
+            area={part?.area ?? null}
+            acts={frameActs(ids[0])}
           />
         )}
       </>

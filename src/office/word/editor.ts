@@ -13,12 +13,13 @@ import { bodyPpr, boxOf, CODE_RUN, doneRun, isCode, isQuote, isRule, listOf, pai
 import { attr, child, els } from "../xml";
 import { citePlugin, eraseCite } from "./cite";
 import { PLAIN, trackedJoin } from "./changes";
+import { rowH } from "./tableEdit";
 import type { WordFile } from "./file";
 import { enterMark, isMono, leaveBlock, monoPlugin, rules, undoRule } from "./markdown";
 import { colW, keepSect, pageAt, regionsOf } from "./cols";
 import { bodyW, pageOfSection, rprOf } from "./schema";
 import { border, changePara, changeRun, formatNumber, runCss, shadeOf, withoutSect, type ParaChange, type RunChange } from "./styles";
-import { cellPlugin, freshPr, repeats } from "./tableStyle";
+import { addRow, cellPlugin, freshPr, repeats } from "./tableStyle";
 import { hasSect } from "./write";
 
 
@@ -50,7 +51,11 @@ export function looks(doc: PMNode, f: WordFile): Decoration[] {
       // 每頁重複標題列：瀏覽器分欄時會自己重複表頭
       const rep = n.childCount > 1 && repeats(n.firstChild!);
       out.push(Decoration.node(pos, pos + n.nodeSize, { style: w, ...(rep && { class: "wd-rep" }) }));
-      if (rep) out.push(Decoration.node(pos + 1, pos + 1 + n.firstChild!.nodeSize, { class: "wd-rep-head" }));
+      n.forEach((r, o, y) => {
+        const h = rowH(r);
+        const head = rep && !y;
+        if (h || head) out.push(Decoration.node(pos + 1 + o, pos + 1 + o + r.nodeSize, { ...(h && { style: `height:${h}px` }), ...(head && { class: "wd-rep-head" }) }));
+      });
       prev = null;
       return true;
     }
@@ -131,6 +136,9 @@ interface CellStyle {
   style: string;
   b: Record<string, string | undefined>;
   shade?: string;
+  /** 內距：上右下左 */
+  pad: number[];
+  va: "t" | "ctr" | "b";
 }
 const looked = new WeakMap<PMNode, Map<number, CellStyle>>();
 /** 每一格的樣子；key 是格子在表格裡的位置 */
@@ -148,7 +156,6 @@ export function tableLook(n: PMNode, f: WordFile): Map<number, CellStyle> {
   const edge = { top: side("top"), left: side("left") ?? side("start"), bottom: side("bottom"), right: side("right") ?? side("end"), h: side("insideH"), v: side("insideV") };
   const mar = [...chain.map((s) => child(child(s, "w:tblPr"), "w:tblCellMar")), child(pr, "w:tblCellMar")].filter(Boolean).pop();
   const pad = (k: string, d: number) => Number(attr(child(mar, `w:${k}`), "w:w") ?? d) / 15;
-  const padding = `padding:${pad("top", 0)}px ${pad("right", 108)}px ${pad("bottom", 0)}px ${pad("left", 108)}px`;
   const rows = n.childCount;
   n.forEach((r, ro, y) => {
     r.forEach((c, co, x) => {
@@ -175,10 +182,16 @@ export function tableLook(n: PMNode, f: WordFile): Map<number, CellStyle> {
       for (const k of ["top", "bottom", "left", "right"]) b[k] = border(child(tb, `w:${k}`)) ?? b[k];
       shade = shadeOf(own) ?? shade;
       const va = attr(child(own, "w:vAlign"), "w:val");
+      const tm = child(own, "w:tcMar");
+      const side = (k: string, d: number, alias = "") => {
+        const w = attr(child(tm, `w:${k}`) ?? child(tm, `w:${alias}`), "w:w");
+        return w === undefined ? pad(k, d) : Number(w) / 15;
+      };
+      const pads = [side("top", 0), side("right", 108, "end"), side("bottom", 0), side("left", 108, "start")];
       const cw = c.attrs.colwidth as number[] | null;
       out.set(
         ro + 1 + co,
-        { b, shade, style: [padding, cw && `width:${cw.reduce((p, q) => p + q, 0)}px`, ...Object.entries(b).map(([k, v]) => v && `border-${k}:${v}`), shade && `background:${shade}`,
+        { b, shade, pad: pads, va: va === "center" ? "ctr" : va === "bottom" ? "b" : "t", style: [`padding:${pads.map((n) => `${n}px`).join(" ")}`, cw && `width:${cw.reduce((p, q) => p + q, 0)}px`, ...Object.entries(b).map(([k, v]) => v && `border-${k}:${v}`), shade && `background:${shade}`,
         // 縮放後相鄰兩格的底色中間會露出一條縫
         shade && !lastCol && (b.right ?? "none") === "none" && `box-shadow:0.6px 0 0 ${shade}`, va && `vertical-align:${va === "center" ? "middle" : va}`, text.slice(1)].filter(Boolean).join(";") },
       );
@@ -429,7 +442,7 @@ export function plugins(f: WordFile, exit: () => void): Plugin[] {
       Enter: chainCommands(enterMark(f), split(f)),
       "Shift-Enter": (s, d) => (d?.(s.tr.replaceSelectionWith(s.schema.nodes.br.create(), true).scrollIntoView()), true),
       "Mod-Enter": pageBreak(f),
-      Tab: chainCommands(goToNextCell(1), shiftLevel(f, 1), (s, d) => (d?.(s.tr.replaceSelectionWith(s.schema.nodes.tab.create(), true).scrollIntoView()), true)),
+      Tab: chainCommands(goToNextCell(1), addRow, shiftLevel(f, 1), (s, d) => (d?.(s.tr.replaceSelectionWith(s.schema.nodes.tab.create(), true).scrollIntoView()), true)),
       "Shift-Tab": chainCommands(goToNextCell(-1), shiftLevel(f, -1), () => true),
       Backspace: chainCommands(eraseCite(-1), leaveBlock(f), deleteSelection, trackedJoin(-1), keepBreak, joinBackward, selectNodeBackward),
       Delete: chainCommands(eraseCite(1), deleteSelection, trackedJoin(1), joinForward, selectNodeForward),

@@ -3,7 +3,8 @@ import { attr, child, els, path, textOf, withAttrs, withKids, type El } from "..
 import { align, angleAt, bounds, canGroup, distribute, drop, flat, group, lift, nudge, place, placed, pulled, removeAt, scaled, touched, ungroup } from "./arrange";
 import { addShape, blankSlides, editShape, figure, moveLayer, shapeAt, shapesOf, SlideFile, type Box } from "./file";
 import { table } from "./insert";
-import { countOf, insertLine, nextCell, removeLine, sizeLine, sizesOf, tableOf } from "./table";
+import { clearCells, copyLines, countOf, cuts, insertLine, insertLines, mergeCells, moveLines, nextCell, removeLine, removeLines, setSizes, sizesOf, spare, splitCells, tableOf } from "./table";
+import { dragged, sizing } from "../tables";
 
 const PAGE = { x: 0, y: 0, w: 1280, h: 720 };
 const near = (b: Partial<Box>, want: Partial<Box>) => Object.entries(want).forEach(([k, v]) => (typeof v === "number" ? expect(b[k as "x"], k).toBeCloseTo(v, 1) : expect(b[k as "x"], k).toBe(v)));
@@ -130,7 +131,7 @@ describe("表格加減欄列", () => {
     expect([countOf(e, "row"), attr(path(e, "p:xfrm", "a:ext"), "cy")]).toEqual([3, String(120 * 9525)]);
     expect(countOf(removeLine(e, "col", 0)!, "col")).toBe(3);
     expect(sizesOf(insertLine(make(), "col", 3, 2, false, 320), "col").map(Math.round)).toEqual([80, 80, 80, 80]);
-    expect(sizesOf(sizeLine(make(), "col", 1, 150), "col")).toEqual([100, 150, 100]);
+    expect(sizesOf(setSizes(make(), "col", [100, 150, 100]), "col")).toEqual([100, 150, 100]);
     const one = removeLine(removeLine(make(), "col", 0)!, "col", 0)!;
     expect(removeLine(one, "col", 0)).toBeNull();
   });
@@ -148,5 +149,47 @@ describe("表格加減欄列", () => {
     expect(attr(cells(removeLine(m, "col", 1)!)[0][0], "gridSpan")).toBeUndefined();
     expect(nextCell(m, "0,0", 1)).toBe("0,2");
     expect(nextCell(m, "1,2", 1)).toBeNull();
+  });
+});
+
+describe("表格細部調整", () => {
+  const make = () => {
+    const e = table({ x: 0, y: 0, w: 300, h: 120 }, 3, 3)(5);
+    const fill = (k: El | string, at = { n: 0 }): El | string => (typeof k === "string" ? k : k.name === "a:p" ? { ...k, raw: undefined, kids: [{ name: "a:r", attrs: {}, kids: [{ name: "a:t", attrs: {}, kids: [`${"abc"[at.n % 3]}${Math.floor(at.n++ / 3) + 1}`] }] }, ...k.kids] } : { ...k, raw: undefined, kids: k.kids.map((x) => fill(x, at)) });
+    return fill(e) as El;
+  };
+  const text = (e: El) => els(tableOf(e), "a:tr").map((r) => els(r, "a:tc").map((c) => els(child(c, "a:txBody"), "a:p").map(textOf).join("/")).join(" "));
+
+  it("好幾欄一起新增、再製、刪除、搬動；空的欄數得出來", () => {
+    const e = insertLines(make(), "col", 1, 2, 0);
+    expect(text(e)[0]).toBe("a1   b1 c1");
+    expect(text(removeLines(e, "col", 1, 3)!)).toEqual(text(make()));
+    expect(removeLines(e, "col", 0, 5)).toBeNull();
+    expect(text(copyLines(make(), "row", 0, 2))).toEqual(["a1 b1 c1", "a2 b2 c2", "a1 b1 c1", "a2 b2 c2", "a3 b3 c3"]);
+    expect(text(moveLines(make(), "col", 0, 1, 3))[0]).toBe("b1 c1 a1");
+    expect(text(moveLines(make(), "row", 1, 3, 0))).toEqual(["a2 b2 c2", "a3 b3 c3", "a1 b1 c1"]);
+    expect(spare(insertLines(make(), "row", 3, 2, 2), "row")).toBe(2);
+  });
+
+  it("合併與取消：字留著，切開合併格的地方不能搬", () => {
+    const m = mergeCells(make(), { t: 1, b: 3, l: 0, r: 2 });
+    expect(text(m)).toEqual(["a1 b1 c1", "a2/b2/a3/b3  c2", "  c3"]);
+    const g = els(tableOf(m), "a:tr").map((r) => els(r, "a:tc").map((c) => ({ ...c.attrs })));
+    expect([g[1][0], g[1][1], g[2][0], g[2][1]]).toEqual([{ gridSpan: "2", rowSpan: "2" }, { hMerge: "1", rowSpan: "2" }, { gridSpan: "2", vMerge: "1" }, { hMerge: "1", vMerge: "1" }]);
+    expect([cuts(m, "col", 1), cuts(m, "col", 2), cuts(m, "row", 2)]).toEqual([true, false, true]);
+    expect(moveLines(m, "col", 2, 3, 1)).toBe(m);
+    expect(els(tableOf(splitCells(m, { t: 2, b: 3, l: 0, r: 1 })), "a:tr").every((r) => els(r, "a:tc").every((c) => !Object.keys(c.attrs).length))).toBe(true);
+    expect(text(clearCells(make(), { t: 0, b: 1, l: 0, r: 2 }))[0]).toBe("  c1");
+  });
+
+  it("拖邊線：太寬時右邊讓；⌥ 只移動線；平均分配", () => {
+    expect(dragged([100, 100, 100], "col", [0], 150, false, 300)).toEqual([150, 50, 100]);
+    expect(dragged([100, 100, 100], "col", [0], 290, false, 300)).toEqual([252, 24, 24]);
+    expect(dragged([100, 100, 100], "col", [0], 150, true)).toEqual([150, 50, 100]);
+    expect(dragged([100, 100, 100], "col", [0, 1], 60, false)).toEqual([60, 60, 100]);
+    const now = { col: [50, 100, 150], row: [20, 40] };
+    expect(sizing({ even: "col" }, now, null, null, 300, () => 0)).toEqual({ col: [100, 100, 100] });
+    expect(sizing({ h: { by: 4 } }, now, { t: 1, b: 2, l: 0, r: 3 }, null, 300, () => 0)).toEqual({ row: [20, 44] });
+    expect(sizing({ fit: true }, now, { t: 0, b: 2, l: 0, r: 1 }, null, 300, (a) => (a === "col" ? 70 : 30))).toEqual({ col: [70, 80, 150], row: [30, 30] });
   });
 });

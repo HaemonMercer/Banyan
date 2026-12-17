@@ -117,7 +117,7 @@ describe("表格", () => {
     const t = table(B, 3, 3)(5);
     const all = cells(restyle(t, { fill: "accent2" }, c));
     expect([key(all[0][0]), key(all[1][0])]).toEqual(["accent1", "accent2"]);
-    const col = cells(restyle(t, { fill: "accent3" }, c, { axis: "col", at: 1 }));
+    const col = cells(restyle(t, { fill: "accent3" }, c, { t: 0, b: 9, l: 1, r: 2 }));
     expect([key(col[0][1]), key(col[2][1]), key(col[2][0])]).toEqual(["accent3", "accent3", undefined]);
   });
   it("標題列開關；框線兩邊一起改", async () => {
@@ -127,7 +127,7 @@ describe("表格", () => {
     expect(styleNow([off], c).head).toBe(false);
     expect(key(cells(off)[0][0])).toBeUndefined();
     expect(styleNow([restyle(off, { head: true }, c)], c).head).toBe(true);
-    const n = cells(restyle(off, { line: null }, c, { axis: "col", at: 1 }));
+    const n = cells(restyle(off, { line: null }, c, { t: 0, b: 9, l: 1, r: 2 }));
     expect([child(path(n[0][0], "a:tcPr", "a:lnR"), "a:noFill"), child(path(n[0][0], "a:tcPr", "a:lnL"), "a:noFill")].map(Boolean)).toEqual([true, false]);
     expect(els(child(n[0][1], "a:tcPr")).map((k) => k.name)).toEqual(["a:lnL", "a:lnR", "a:lnT", "a:lnB"]);
     expect(textOf(n[0][0])).toBe("");

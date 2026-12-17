@@ -1,11 +1,12 @@
 // PowerPoint 的表格樣式（設計圖 100）：底色、框線、標題的字直接寫在格子裡，每個軟體看到的才一樣。
 // 用的是哪一種記在表格的 extLst；格子和樣式算出來的不一樣，就是自己改過的，換樣式時留著。
+import { one, stepped, type Anchor, type Step } from "../tables";
 import { baseColor, cellLook, edgeKind, freshFlags, isTableStyle, mergeLines, nextStyle, partsOf, SIDES, type Area, type Base, type Cell, type CellLook, type Flags, type GridKind, type Ink, type Rule, type Shape, type Side, type TableChange, type TableNow, type TableStyleId } from "../tables";
 import { attr, child, el, els, setChild, withAttrs, withKids, type El } from "../xml";
 import { changeLine, fillEl, isPlain, LN, lineNow, mapCells, PLAIN, RPR, setFill, swatch, TC, tcPr } from "./paint";
+import { PX } from "./file";
 import { fillOf, type Ctx } from "./style";
-import { countOf, insertLine, removeLine, tableOf, type Axis } from "./table";
-import type { Line as Pick } from "./TableMarks";
+import { countOf, insertLines, removeLines, setSizes, sizesOf, tableOf, type Axis } from "./table";
 
 export const BASE: Base = { text: "tx1", paper: "bg1", accent: "accent1" };
 export const TABLE_COLORS = ["tx1", "accent1", "accent2", "accent3", "accent4", "accent5"];
@@ -150,37 +151,52 @@ export const freshTable = (e: El, m: Mark | null): El => {
   const s = m ?? { style: "color" as const, color: BASE.accent };
   return dress(write(e, s, freshFlags(s.style)));
 };
-/** 加減欄列：自己改過的跟著格子走，樣式照新的位置重新算 */
-const keeping = (e: El, f: (e: El) => El | null): El | null => {
+/** 加減欄列、搬動、合併：自己改過的跟著格子走，樣式照新的位置重新算 */
+export function keeping(e: El, f: (e: El) => El): El;
+export function keeping(e: El, f: (e: El) => El | null): El | null;
+export function keeping(e: El, f: (e: El) => El | null): El | null {
   const next = f(strip(e));
   return next && dress(next);
-};
+}
 /** 合計列永遠在最後：加在它下面的改放上面 */
 export const rowSpot = (e: El, axis: Axis, at: number) => (axis === "row" && markOf(e) && flagsOf(prOf(e)).foot && at > 1 && at === countOf(e, "row") ? at - 1 : at);
-export const addLineTo = (e: El, axis: Axis, at: number, like: number, copy = false, max?: number) => keeping(e, (x) => insertLine(x, axis, at, like, copy, max))!;
-export const dropLineFrom = (e: El, axis: Axis, at: number) => keeping(e, (x) => removeLine(x, axis, at));
+/** 新的欄、列照哪一個：標題列下面的新列照內容的樣式 */
+export const likeOf = (e: El, axis: Axis, at: number) => (axis === "row" && at === 1 && countOf(e, "row") > 1 ? 1 : Math.max(0, at - 1));
+export const addLinesTo = (e: El, axis: Axis, at: number, n = 1, like = likeOf(e, axis, at), max?: number) => keeping(e, (x) => insertLines(x, axis, at, n, like, max));
+export const dropLinesFrom = (e: El, axis: Axis, a: number, b: number) => keeping(e, (x) => removeLines(x, axis, a, b));
 
-const areaOf = (s: Shape, line: Pick | null): Area | null => line && (line.axis === "col" ? { t: 0, b: s.rows, l: line.at, r: line.at + 1 } : { t: line.at, b: line.at + 1, l: 0, r: s.cols });
 const inArea = (c: Cell, a: Area) => c.y < a.b && c.y + c.rs > a.t && c.x < a.r && c.x + c.cs > a.l;
 
+const some = <T,>(list: T[], r: [number, number] | null) => (r ? list.slice(...r) : list);
+/** 內距：左右 0.1 吋、上下 0.05 吋是格式的預設值 */
+const PADS = { padX: ["marL", "marR"], padY: ["marT", "marB"] } as const;
+const padOf = (p: El | undefined, k: string) => Number(attr(p, k) ?? (k === "marL" || k === "marR" ? 91440 : 45720)) / PX;
 const sizeOf = (r: El | undefined) => Number(attr(r, "sz") ?? 1800) / 100;
 
-export function tableNow(e: El, c: Ctx, line: Pick | null): TableNow {
+export function tableNow(e: El, c: Ctx, area: Area | null): TableNow {
   const m = markOf(e);
   const s = shapeOf(e);
-  const area = areaOf(s, line);
   const look = m && looker(e, m);
   const sizes = new Set<number>();
   const fills: ReturnType<typeof swatch>[] = [];
   const grid: TableNow["grid"] = {};
   const lines: TableNow["line"][] = [];
   let own = false;
+  const anchors = new Set<Anchor>();
+  const padX: number[] = [];
+  const padY: number[] = [];
   els(tableOf(e), "a:tr").forEach((r, y) =>
     els(r, "a:tc").forEach((tc, x) => {
       if (hidden(tc)) return;
       const cell = cellOf(tc, y, x);
       const p = child(tc, "a:tcPr");
       eachRun(tc, (q) => void sizes.add(sizeOf(q)));
+      if (!area || inArea(cell, area)) {
+        const a = attr(p, "anchor");
+        anchors.add(a === "ctr" || a === "b" ? a : "t");
+        padX.push(...PADS.padX.map((k) => padOf(p, k)));
+        padY.push(...PADS.padY.map((k) => padOf(p, k)));
+      }
       if (area ? inArea(cell, area) : !(s.head && !y && s.rows > 1)) fills.push(swatch(p, fillOf(p, c)?.css ?? "none"));
       for (const side of SIDES) {
         const k = edgeKind(side, cell, s, area);
@@ -208,7 +224,8 @@ export function tableNow(e: El, c: Ctx, line: Pick | null): TableNow {
     fill: fills.length && fills.every((f) => f.css === fills[0].css && f.key === fills[0].key) ? fills[0] : null,
     grid,
     line: mergeLines(lines),
-    part: !!line,
+    part: !!area,
+    box: { w: one(some(sizesOf(e, "col"), area && [area.l, area.r])), h: one(some(sizesOf(e, "row"), area && [area.t, area.b])), anchor: anchors.size === 1 ? [...anchors][0] : null, padX: one(padX), padY: one(padY) },
   };
 }
 
@@ -236,10 +253,9 @@ export function changeStyle(e: El, ch: TableChange): El | null {
   const next = nextStyle(was, flagsOf(prOf(e)), ch, BASE, countOf(e, "row"));
   return next && dress(write(was ? strip(e) : wipe(e, true), next, next.flags));
 }
-export function changeTableStyle(e: El, ch: TableChange, line: Pick | null): El {
+export function changeTableStyle(e: El, ch: TableChange, area: Area | null): El {
   let next = e;
   const s = shapeOf(e);
-  const area = areaOf(s, line);
   if (ch.style || ch.color || ch.flags) {
     const done = changeStyle(e, ch);
     if (done) next = done;
@@ -267,5 +283,11 @@ export function changeTableStyle(e: El, ch: TableChange, line: Pick | null): El 
     mapEdges(next, area, (ln) => ((any ||= visible(ln)), ln));
     next = mapEdges(next, area, (ln) => (any && !visible(ln) ? ln : changeLine(ln, line, visible(ln))));
   }
+  if (ch.sizes) for (const axis of ["col", "row"] as const) if (ch.sizes[axis]) next = setSizes(next, axis, ch.sizes[axis]);
+  const each = (f: (p: El) => El) => (next = mapCells(next, (tc, y, x) => (!area || inArea(cellOf(tc, y, x), area) ? tcPr(tc, f) : tc)));
+  if (ch.anchor) each((p) => withAttrs(p, { anchor: ch.anchor }));
+  const pad = (step: Step, keys: readonly string[]) => each((p) => withAttrs(p, Object.fromEntries(keys.map((k) => [k, Math.round(stepped(padOf(p, k), step, 0) * PX)]))));
+  if (ch.padX) pad(ch.padX, PADS.padX);
+  if (ch.padY) pad(ch.padY, PADS.padY);
   return next;
 }
