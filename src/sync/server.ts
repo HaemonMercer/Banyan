@@ -2,8 +2,8 @@
 import { isDemo } from "../demo/mode";
 import { loadLocal, saveLocal } from "../ui/app-state";
 
-/** 這一版 Banyan 的資料格式；伺服器的比較新就只能檢視 */
-export const SCHEMA = 1;
+/** 這一版 Banyan 的資料格式；伺服器的比較新就只能檢視。2：工作區拆成個人空間、白板、分享的東西 */
+export const SCHEMA = 2;
 
 export type Role = "owner" | "editor" | "viewer";
 export const ROLE_NAMES: Record<Role, string> = { owner: "擁有者", editor: "編輯者", viewer: "檢視者" };
@@ -40,6 +40,8 @@ export interface RemoteWs {
   archived?: number | null;
   /** 有幾個成員 */
   members?: number;
+  /** 權限已經分開（個人的卡片庫與媒體庫、白板分享）；沒有是舊的工作區，大家看得到全部 */
+  split?: boolean;
 }
 export type Ws = LocalWs | RemoteWs;
 
@@ -243,6 +245,7 @@ export interface WsInfo {
   archived?: number | null;
   members?: number;
   deletedAt?: number;
+  split?: boolean;
 }
 const toWs = (s: ServerInfo, w: WsInfo): RemoteWs => ({ kind: "remote", db: `banyan:${new URL(s.url).host}:${s.user.id}:${w.id}`, server: s.url, ...w });
 
@@ -267,6 +270,8 @@ export async function forget(ws: Ws) {
   indexedDB.deleteDatabase(`${ws.db}:media`);
   // 本地歷史
   indexedDB.deleteDatabase(`${ws.db}:history`);
+  // 拆開的工作區的每一份文件
+  indexedDB.deleteDatabase(`${ws.db}:parts`);
 }
 
 /** 向伺服器問最新的工作區清單。不在清單上的回傳在 gone（還沒刪掉副本） */

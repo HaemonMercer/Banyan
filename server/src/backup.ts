@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { DatabaseSync } from "node:sqlite";
 import * as Y from "yjs";
-import type { Docs } from "./docs.ts";
+import type { Manifest, Permissions } from "./access.ts";
 
 const KEEP = 30;
 const DAY = 86400_000;
@@ -19,16 +19,16 @@ export const localDate = (t = Date.now()) => {
 export class Backups {
   private dir: string;
   private db: DatabaseSync;
-  private docs: Docs;
+  private perms: Permissions;
   private timer?: NodeJS.Timeout;
   /** 最近一次備份失敗了 */
   failed = false;
   private onResult: (ok: boolean) => void;
 
-  constructor(dataDir: string, db: DatabaseSync, docs: Docs, onResult: (ok: boolean) => void = () => {}) {
+  constructor(dataDir: string, db: DatabaseSync, perms: Permissions, onResult: (ok: boolean) => void = () => {}) {
     this.dir = join(dataDir, "backups");
     this.db = db;
-    this.docs = docs;
+    this.perms = perms;
     this.onResult = onResult;
   }
 
@@ -74,12 +74,19 @@ export class Backups {
       const files = readdirSync(dir).filter((f) => FILE.test(f)).sort();
       const today = files.filter((f) => f.startsWith(date));
       if (today.length && !force) continue;
-      const doc = this.docs.load(id);
+      const doc = this.perms.merged(id);
       const name = `${date}_${doc.getMap("cards").size}.ybin.gz`;
       write(join(dir, name), gzipSync(Y.encodeStateAsUpdate(doc)));
+      // 拆開的工作區：另外記下每份文件放了哪些東西、誰的、分享給誰，還原時照原樣拆回去
+      const manifest = join(dir, `${date}.units.json.gz`);
+      if (this.perms.isSplit(id)) write(manifest, gzipSync(JSON.stringify(this.perms.manifest(id))));
+      else rmSync(manifest, { force: true });
       for (const f of today) if (f !== name) rmSync(join(dir, f));
       const old = files.filter((f) => !today.includes(f));
-      for (const f of old.slice(0, Math.max(0, old.length + 1 - KEEP))) rmSync(join(dir, f));
+      for (const f of old.slice(0, Math.max(0, old.length + 1 - KEEP))) {
+        rmSync(join(dir, f));
+        rmSync(join(dir, `${FILE.exec(f)![1]}.units.json.gz`), { force: true });
+      }
     }
     // 整個資料庫（帳號、成員）也備份一份，伺服器壞掉時可以整份搬回去
     const dir = join(this.dir, "database");
@@ -107,6 +114,17 @@ export class Backups {
   read(ws: string, date: string): Uint8Array | null {
     const b = this.list(ws).find((x) => x.date === date);
     return b ? gunzipSync(readFileSync(join(this.dir, ws, `${b.date}_${b.cards}.ybin.gz`))) : null;
+  }
+
+  /** 拆開的工作區那天的分法；拆開前的備份沒有 */
+  manifest(ws: string, date: string): Manifest | null {
+    const f = join(this.dir, ws, `${date}.units.json.gz`);
+    if (!existsSync(f)) return null;
+    try {
+      return JSON.parse(gunzipSync(readFileSync(f)).toString("utf8")) as Manifest;
+    } catch {
+      return null;
+    }
   }
 }
 

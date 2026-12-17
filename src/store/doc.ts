@@ -34,6 +34,7 @@ import { toTheme } from "./themeData";
 import type { Board, Card, Collection, DbView, Doc, Item, Media, Project, PropDef, PropOption, PropValue, SlideTheme, Template } from "./model";
 import type { Csl } from "../refs/csl";
 import type { History } from "./history";
+import { copyInto, joinDoc, MultiUndo, ROOT_NAMES, Roots, type PartHost, type RootName } from "./parts";
 import { P as REF_PROPS, REFS_BOARD, REFS_DB } from "../refs/ids";
 
 export const LOCAL = "local";
@@ -60,18 +61,30 @@ export interface Snapshot {
 export const LOOSE = "loose:";
 export const isLoose = (boardId: string) => boardId.startsWith(LOOSE);
 
-export class Store {
+export class Store implements PartHost {
+  /** 個人空間（本機工作區、還沒拆開的工作區只有這一份） */
   readonly doc: Y.Doc;
-  readonly cards: Y.Map<Y.Map<unknown>>;
-  readonly boards: Y.Map<Y.Map<unknown>>;
-  readonly docs: Y.Map<Y.Map<unknown>>;
-  readonly projects: Y.Map<Y.Map<unknown>>;
-  readonly media: Y.Map<Y.Map<unknown>>;
-  readonly collections: Y.Map<Y.Map<unknown>>;
+  readonly cards: Roots;
+  readonly boards: Roots;
+  readonly docs: Roots;
+  readonly projects: Roots;
+  readonly media: Roots;
+  readonly collections: Roots;
   /** 自己的模板（spec「模板」）；裡面的卡片和文件不在 cards、docs */
-  readonly templates: Y.Map<Y.Map<unknown>>;
-  readonly slideThemes: Y.Map<Y.Map<unknown>>;
-  readonly undo: Y.UndoManager;
+  readonly templates: Roots;
+  readonly slideThemes: Roots;
+  readonly undo: MultiUndo;
+  /** 組成這個工作區的文件："" 是個人空間，其他見 parts.ts */
+  private parts = new Map<string, Y.Doc>();
+  private partKeys = new WeakMap<Y.Doc, string>();
+  private partListeners = new Set<(key: string, doc: Y.Doc, added: boolean) => void>();
+  private txListeners = new Set<(tx: Y.Transaction, part: string) => void>();
+  /** 唯讀的文件（可檢視的白板、分享的東西） */
+  private readOnlyParts = new Set<string>();
+  /** 新的白板、卡片…要放在哪一份；沒設定就是個人空間 */
+  route: ((root: RootName, id: string) => string) | null = null;
+  /** 要新增文件時（伺服器的工作區由 session 接上同步） */
+  makePart: ((key: string) => Y.Doc) | null = null;
   private snap: Snapshot | null = null;
   /** 上次算完快照之後變動的地方 */
   private dirty = newDirty();
@@ -85,34 +98,144 @@ export class Store {
   /** 連結的資料庫：名稱和屬性跟著來源 */
   private linkedDbs = new Map<string, { board: string; item: string }>();
   private listeners = new Set<() => void>();
+  private originStack: unknown[] = [];
 
   constructor(doc = new Y.Doc()) {
     this.doc = doc;
-    this.cards = doc.getMap("cards");
-    this.boards = doc.getMap("boards");
-    this.docs = doc.getMap("docs");
-    this.projects = doc.getMap("projects");
-    this.media = doc.getMap("media");
-    this.collections = doc.getMap("collections");
-    this.templates = doc.getMap("templates");
-    this.slideThemes = doc.getMap("slideThemes");
-    this.undo = new Y.UndoManager([this.cards, this.boards, this.docs, this.projects, this.media, this.collections, this.templates, this.slideThemes], {
+    this.cards = new Roots(this, "cards");
+    this.boards = new Roots(this, "boards");
+    this.docs = new Roots(this, "docs");
+    this.projects = new Roots(this, "projects");
+    this.media = new Roots(this, "media");
+    this.collections = new Roots(this, "collections");
+    this.templates = new Roots(this, "templates");
+    this.slideThemes = new Roots(this, "slideThemes");
+    this.undo = new MultiUndo({
       // 編輯器打的字由編輯器自己復原；只有表格的格子也記在這裡，因為換一格編輯器就換一個
       trackedOrigins: new Set<unknown>([LOCAL, ySyncPluginKey]),
       captureTransaction: (tx) => tx.origin !== ySyncPluginKey || [...tx.changed.keys()].some((t) => inTable(t as Y.AbstractType<unknown>)),
       captureTimeout: 500,
     });
+    this.addPart("", doc);
+  }
+
+  // ---------- 組成工作區的文件 ----------
+
+  docsInOrder(): Y.Doc[] {
+    return [...this.parts.values()];
+  }
+
+  get origin(): unknown {
+    return this.originStack[this.originStack.length - 1] ?? null;
+  }
+
+  partList(): string[] {
+    return [...this.parts.keys()];
+  }
+
+  part(key: string): Y.Doc | undefined {
+    return this.parts.get(key);
+  }
+
+  /** 這個型別或文件屬於哪一份；不是這個工作區的是 null */
+  partOf(x: Y.Doc | Y.AbstractType<unknown> | null | undefined): string | null {
+    const d = x instanceof Y.Doc ? x : x?.doc;
+    return d ? (this.partKeys.get(d) ?? null) : null;
+  }
+
+  addPart(key: string, doc: Y.Doc) {
+    if (this.parts.has(key)) return this.parts.get(key)!;
+    for (const n of ROOT_NAMES) doc.getMap(n);
+    this.parts.set(key, doc);
+    this.partKeys.set(doc, key);
+    joinDoc(doc, (n) => this[n]);
+    this.undo.add(doc);
     doc.on("afterTransaction", (tx: Y.Transaction) => {
-      if (!tx.changed.size) return;
+      if (!this.parts.has(key) || this.parts.get(key) !== doc || !tx.changed.size) return;
       tx.changed.forEach((keys, type) => this.mark(type as Y.AbstractType<unknown>, keys));
+      this.txListeners.forEach((l) => l(tx, key));
       this.listeners.forEach((l) => l());
     });
+    // 已經有內容（從裝置讀出來的）：快照要算進去
+    if (this.snap) this.markAll(doc);
+    this.partListeners.forEach((l) => l(key, doc, true));
+    if (this.snap) this.listeners.forEach((l) => l());
+    return doc;
+  }
+
+  /** 拿掉一份（沒有權限了）；裡面的東西從畫面消失 */
+  removePart(key: string) {
+    const doc = this.parts.get(key);
+    if (!doc || key === "") return;
+    if (this.snap) this.markAll(doc);
+    this.parts.delete(key);
+    this.readOnlyParts.delete(key);
+    this.undo.remove(doc);
+    this.partListeners.forEach((l) => l(key, doc, false));
+    this.listeners.forEach((l) => l());
+  }
+
+  /** 文件加入或拿掉（session 用來接上同步） */
+  onParts(l: (key: string, doc: Y.Doc, added: boolean) => void) {
+    this.partListeners.add(l);
+    return () => void this.partListeners.delete(l);
+  }
+
+  /** 每一次修改（哪一份文件）；本地歷史、同步用 */
+  onTransaction(l: (tx: Y.Transaction, part: string) => void) {
+    this.txListeners.add(l);
+    return () => void this.txListeners.delete(l);
+  }
+
+  setPartReadOnly(key: string, ro: boolean) {
+    if (ro === this.readOnlyParts.has(key)) return;
+    if (ro) this.readOnlyParts.add(key);
+    else this.readOnlyParts.delete(key);
+    this.listeners.forEach((l) => l());
+  }
+
+  /** 這份文件現在能不能改 */
+  canEditPart(key: string | null): boolean {
+    return !this.locked && key !== null && !this.readOnlyParts.has(key);
+  }
+
+  /** 整個工作區（拆開的話是看得到的每一份）合成一份；只有一份就是它 */
+  whole(): Y.Doc {
+    const keys = this.partList();
+    if (keys.length === 1) return this.doc;
+    const out = new Y.Doc();
+    for (const k of keys) copyInto(this.part(k)!, out);
+    return out;
+  }
+
+  /** 這個白板能不能改（只能檢視的白板不行） */
+  canEditBoard(boardId: string): boolean {
+    const d = this.boards.docOf(boardId);
+    return this.canEditPart(d ? this.partOf(d) : "");
+  }
+
+  homeFor(root: RootName, id: string): Y.Doc {
+    const key = this.route?.(root, id) ?? "";
+    return this.parts.get(key) ?? (key && this.makePart ? this.addPart(key, this.makePart(key)) : this.doc);
+  }
+
+  private markAll(doc: Y.Doc) {
+    for (const n of ROOT_NAMES) {
+      const keys = new Set<string>(doc.getMap(n).keys());
+      if (keys.size) this.mark(doc.getMap(n) as Y.AbstractType<unknown>, keys);
+    }
   }
 
   subscribe = (l: () => void) => {
     this.listeners.add(l);
     return () => this.listeners.delete(l);
   };
+
+  /** 不是資料、但會影響畫面的東西變了（例如誰是卡片的主人）：換一份快照讓畫面重畫 */
+  touch() {
+    if (this.snap) this.snap = { ...this.snap, cards: { ...this.snap.cards }, media: { ...this.snap.media }, docs: { ...this.snap.docs } };
+    this.listeners.forEach((l) => l());
+  }
 
   getSnapshot = (): Snapshot => {
     if (!this.snap) {
@@ -136,14 +259,41 @@ export class Store {
   };
 
   /** 檢視者，或版本太舊：所有修改都不做 */
-  readOnly = false;
+  private locked = false;
+  /** 別人的卡片、文件組件、媒體：回傳主人的名字；自己的、本機工作區是 null（spec「權限」，同步設定） */
+  ownerName: (id: string) => string | null = () => null;
+  /** 這個白板有分享給別人（同步設定） */
+  isSharedBoard: (id: string) => boolean = () => false;
+  /** 正在看的白板（App 設定）；只能檢視的白板上整個畫面都不能改 */
+  viewing: string | null = null;
+  get readOnly(): boolean {
+    return this.locked || (this.viewing !== null && this.boards.has(this.viewing) && !this.canEditBoard(this.viewing));
+  }
+  set readOnly(v: boolean) {
+    this.locked = v;
+  }
 
   /** 本地歷史；預覽用的、還沒打開的沒有 */
   history: History | null = null;
 
   transact(fn: () => void) {
     if (this.readOnly) return;
-    this.doc.transact(fn, LOCAL);
+    this.run(fn, LOCAL);
+  }
+
+  /** 在每一份文件的同一個 transaction 裡做（取代 doc.transact） */
+  run(fn: () => void, origin: unknown = null) {
+    const docs = this.docsInOrder();
+    this.originStack.push(origin);
+    try {
+      const step = (i: number): void => {
+        if (i === docs.length) fn();
+        else docs[i].transact(() => step(i + 1), origin);
+      };
+      step(0);
+    } finally {
+      this.originStack.pop();
+    }
   }
 
   /** 記下這個 Yjs 型別的變動落在哪張卡片、哪個白板的哪個物件 */
@@ -157,28 +307,28 @@ export class Store {
     }
     const d = this.dirty;
     const changed = path.length ? null : keys;
-    if ((t as unknown) === this.cards) {
+    if (this.cards.owns(t)) {
       if (changed) changed.forEach((k) => k && d.cards.add(k));
       else d.cards.add(path[0]!);
-    } else if ((t as unknown) === this.projects) {
+    } else if (this.projects.owns(t)) {
       if (changed) changed.forEach((k) => k && d.projects.add(k));
       else d.projects.add(path[0]!);
-    } else if ((t as unknown) === this.collections) {
+    } else if (this.collections.owns(t)) {
       if (changed) changed.forEach((k) => k && d.collections.add(k));
       else d.collections.add(path[0]!);
-    } else if ((t as unknown) === this.templates) {
+    } else if (this.templates.owns(t)) {
       if (changed) changed.forEach((k) => k && d.templates.add(k));
       else d.templates.add(path[0]!);
-    } else if ((t as unknown) === this.slideThemes) {
+    } else if (this.slideThemes.owns(t)) {
       if (changed) changed.forEach((k) => k && d.slideThemes.add(k));
       else d.slideThemes.add(path[0]!);
-    } else if ((t as unknown) === this.media) {
+    } else if (this.media.owns(t)) {
       if (changed) changed.forEach((k) => k && d.media.add(k));
       else d.media.add(path[0]!);
-    } else if ((t as unknown) === this.docs) {
+    } else if (this.docs.owns(t)) {
       if (changed) changed.forEach((k) => k && d.docs.add(k));
       else d.docs.add(path[0]!);
-    } else if ((t as unknown) === this.boards) {
+    } else if (this.boards.owns(t)) {
       if (changed) changed.forEach((k) => k && d.boards.add(k));
       else if (path.length === 1) (keys.has("items") ? d.boards : d.meta).add(path[0]!);
       else {
@@ -371,7 +521,7 @@ function addTo(map: Map<string, Set<string>>, key: string, value: string) {
   else map.set(key, new Set([value]));
 }
 
-function cardOf(m: Y.Map<unknown>, id: string, media: Y.Map<Y.Map<unknown>>): Card {
+function cardOf(m: Y.Map<unknown>, id: string, media: Roots): Card {
   const r = m.get("ref");
   const ref = r instanceof Y.Map ? (r.toJSON() as Csl) : undefined;
   const at = m.get("attach");
@@ -518,3 +668,6 @@ function plain(v: unknown): string {
   if (v instanceof Y.Text) return v.toString();
   return typeof v === "string" ? v : "";
 }
+
+/** 自己的（卡片庫、媒體庫只列這些）：別人放在分享白板上的不算（spec「權限」） */
+export const own = <T extends { id: string }>(s: Store, all: Record<string, T>): T[] => Object.values(all).filter((x) => !s.ownerName(x.id));

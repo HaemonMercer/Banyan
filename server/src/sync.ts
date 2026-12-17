@@ -3,10 +3,13 @@ import type { DatabaseSync } from "node:sqlite";
 import { Server, type Connection } from "@hocuspocus/server";
 import { cookieToken, hashToken, userOfToken } from "./auth.ts";
 import type { Role } from "./db.ts";
-import { MAX_WORKSPACE, type Docs } from "./docs.ts";
+import { isUnit, MAX_WORKSPACE, type Docs } from "./docs.ts";
+import { parseUnit, type Permissions } from "./access.ts";
 
 /** 資料格式的版本；改了格式就加一，舊版的 Banyan 會變成唯讀 */
 export const SCHEMA = 1;
+/** 拆開的工作區要這一版以上的 Banyan 才能打開 */
+export const SPLIT_SCHEMA = 2;
 export const MAX_MESSAGE = 20 * 1024 * 1024;
 
 interface Ctx {
@@ -37,9 +40,13 @@ export const desktopOrigin = (origin: string | undefined, host: string | undefin
 export interface SyncHooks {
   edited(ws: string): void;
   writeFailed(): void;
+  /** 白板用到的東西或上層變了：誰看得到什麼可能跟著變 */
+  accessChanged(ws: string): void;
 }
 
-export function createSync(db: DatabaseSync, docs: Docs, hooks: SyncHooks) {
+export function createSync(db: DatabaseSync, docs: Docs, perms: Permissions, hooks: SyncHooks) {
+  /** 文件所屬的工作區 */
+  const wsOf = (name: string) => parseUnit(name)?.ws ?? name;
   const server = new Server<Ctx>({
     quiet: true,
     stopOnSignals: false,
@@ -62,11 +69,23 @@ export function createSync(db: DatabaseSync, docs: Docs, hooks: SyncHooks) {
       if (!t && sameOrigin(origin, requestHeaders.get("host"))) t = cookieToken(requestHeaders.get("cookie"));
       const user = userOfToken(db, t);
       if (!user || !t) throw new Error("unauthorized");
+      if (isUnit(documentName)) {
+        // 拆開的工作區：看這份文件的權限（spec「權限：個人的卡片庫與媒體庫、白板分享」）
+        const role = perms.roleOf(documentName, user.id);
+        if (!role) throw new Error("forbidden");
+        const color = (db.prepare("SELECT color FROM members WHERE workspace_id = ? AND user_id = ?").get(wsOf(documentName), user.id) as { color: string }).color;
+        // 卡片放上分享的白板後才建立的「分享的東西」：看得到白板的人要馬上知道有這一份
+        if (perms.ensure(documentName, user.id) && parseUnit(documentName)?.kind === "s") hooks.accessChanged(wsOf(documentName));
+        const locked = v < SPLIT_SCHEMA || docs.size(wsOf(documentName)) > MAX_WORKSPACE;
+        connectionConfig.readOnly = role === "viewer" || locked;
+        return { user: { id: user.id, name: user.name, color }, session: hashToken(t), locked } satisfies Ctx;
+      }
       const m = db
-        .prepare("SELECT m.role, m.color, w.archived_at archived FROM members m JOIN workspaces w ON w.id = m.workspace_id WHERE m.workspace_id = ? AND m.user_id = ? AND w.deleted_at IS NULL")
-        .get(documentName, user.id) as { role: Role; color: string; archived: number | null } | undefined;
+        .prepare("SELECT m.role, m.color, w.archived_at archived, w.split_at split FROM members m JOIN workspaces w ON w.id = m.workspace_id WHERE m.workspace_id = ? AND m.user_id = ? AND w.deleted_at IS NULL")
+        .get(documentName, user.id) as { role: Role; color: string; archived: number | null; split: number | null } | undefined;
       if (!m) throw new Error("forbidden");
-      const locked = v < SCHEMA || docs.size(documentName) > MAX_WORKSPACE;
+      // 已經拆開的工作區，原本那一份只能看（舊版的 Banyan 看到的是拆開前的樣子）
+      const locked = v < SCHEMA || docs.size(documentName) > MAX_WORKSPACE || !!m.split;
       connectionConfig.readOnly = m.role === "viewer" || !!m.archived || locked;
       return { user: { id: user.id, name: user.name, color: m.color }, session: hashToken(t), locked } satisfies Ctx;
     },
@@ -75,10 +94,11 @@ export function createSync(db: DatabaseSync, docs: Docs, hooks: SyncHooks) {
       docs.load(documentName, document);
     },
 
-    async onChange({ documentName, update, document }) {
+    async onChange({ documentName, update, document, context }) {
       try {
         docs.append(documentName, update);
-        hooks.edited(documentName);
+        hooks.edited(wsOf(documentName));
+        if (isUnit(documentName) && perms.noteChange(documentName, document, (context as Ctx | undefined)?.user?.id ?? null)) hooks.accessChanged(wsOf(documentName));
       } catch (e) {
         // 寫不進去（例如硬碟滿了）：斷線，讓各裝置知道還沒同步；之後會整份重寫
         console.error("寫入失敗", e);
@@ -89,7 +109,7 @@ export function createSync(db: DatabaseSync, docs: Docs, hooks: SyncHooks) {
 
     async onStoreDocument({ documentName, document }) {
       try {
-        if (db.prepare("SELECT 1 FROM workspaces WHERE id = ?").get(documentName)) docs.compact(documentName, document);
+        if (db.prepare("SELECT 1 FROM workspaces WHERE id = ?").get(wsOf(documentName))) docs.compact(documentName, document);
       } catch (e) {
         hooks.writeFailed();
         throw e;
@@ -109,32 +129,43 @@ export function createSync(db: DatabaseSync, docs: Docs, hooks: SyncHooks) {
 
   const connections = (): Connection<Ctx>[] => [...server.hocuspocus.documents.values()].flatMap((d) => d.getConnections() as Connection<Ctx>[]);
 
-  /** 這個人現在能不能改：看角色和工作區有沒有歸檔 */
-  const viewOnly = (ws: string, userId: string) => {
-    const m = db.prepare("SELECT m.role, w.archived_at archived FROM members m JOIN workspaces w ON w.id = m.workspace_id WHERE m.workspace_id = ? AND m.user_id = ?").get(ws, userId) as { role: Role; archived: number | null } | undefined;
-    return !m || m.role === "viewer" || !!m.archived;
+  /** 這個人現在對這份文件的權限；null 是不能再連 */
+  const accessOf = (doc: string, userId: string): "editor" | "viewer" | null => {
+    if (isUnit(doc)) return perms.roleOf(doc, userId);
+    const m = db.prepare("SELECT m.role, w.archived_at archived, w.split_at split FROM members m JOIN workspaces w ON w.id = m.workspace_id WHERE m.workspace_id = ? AND m.user_id = ?").get(doc, userId) as { role: Role; archived: number | null; split: number | null } | undefined;
+    if (!m) return null;
+    return m.role === "viewer" || m.archived || m.split ? "viewer" : "editor";
+  };
+  /** 重新算這個工作區每一條連線的權限：沒權限的斷線、唯讀跟著改，並通知重新讀清單 */
+  const recheck = (ws: string, only?: string) => {
+    for (const c of connections()) {
+      if (wsOf(c.document.name) !== ws || (only && c.context.user.id !== only)) continue;
+      const a = accessOf(c.document.name, c.context.user.id);
+      if (!a) {
+        c.sendStateless(JSON.stringify({ type: "access" }));
+        drop(c);
+        continue;
+      }
+      c.readOnly = a === "viewer" || c.context.locked;
+      c.sendStateless(JSON.stringify({ type: "access" }));
+    }
   };
 
   return {
     server,
     /** 現在的每一條連線：誰、在哪個工作區 */
-    online: () => connections().map((c) => ({ ws: c.document.name, user: c.context.user.id })),
+    online: () => connections().map((c) => ({ ws: wsOf(c.document.name), user: c.context.user.id, socket: c.webSocket as unknown })),
     /** 角色改了或被移除：馬上生效 */
-    memberChanged(ws: string, userId: string, role: Role | null) {
-      for (const c of connections()) {
-        if (c.document.name !== ws || c.context.user.id !== userId) continue;
-        c.readOnly = viewOnly(ws, userId) || c.context.locked;
-        c.sendStateless(JSON.stringify({ type: "access" }));
-        if (!role) drop(c);
-      }
+    memberChanged(ws: string, userId: string, _role: Role | null) {
+      recheck(ws, userId);
     },
     /** 工作區歸檔或取消歸檔：馬上生效 */
     archiveChanged(ws: string) {
-      for (const c of connections()) {
-        if (c.document.name !== ws) continue;
-        c.readOnly = viewOnly(ws, c.context.user.id) || c.context.locked;
-        c.sendStateless(JSON.stringify({ type: "access" }));
-      }
+      recheck(ws);
+    },
+    /** 白板分享改了、白板用到的東西變了：馬上生效 */
+    accessChanged(ws: string) {
+      recheck(ws);
     },
     /** 改名字：在線狀態跟著換 */
     renamed(userId: string, name: string) {
@@ -142,7 +173,7 @@ export function createSync(db: DatabaseSync, docs: Docs, hooks: SyncHooks) {
     },
     /** 工作區被刪除 */
     closeWorkspace(ws: string) {
-      for (const c of connections()) if (c.document.name === ws) drop(c);
+      for (const c of connections()) if (wsOf(c.document.name) === ws) drop(c);
     },
     /** 登出、改密碼 */
     closeSessions(match: (session: string, userId: string) => boolean) {
@@ -150,7 +181,7 @@ export function createSync(db: DatabaseSync, docs: Docs, hooks: SyncHooks) {
     },
     /** 工作區改名、成員變動：通知在線的人重新讀 */
     notify(ws: string) {
-      for (const c of connections()) if (c.document.name === ws) c.sendStateless(JSON.stringify({ type: "access" }));
+      for (const c of connections()) if (wsOf(c.document.name) === ws) c.sendStateless(JSON.stringify({ type: "access" }));
     },
   };
 }

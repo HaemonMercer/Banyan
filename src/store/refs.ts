@@ -62,7 +62,7 @@ export function ensureRefs(s: Store) {
   repair(s);
 
   function build() {
-    s.doc.transact(() => {
+    s.run(() => {
       let board = s.boards.get(REFS_BOARD);
       if (!board) s.boards.set(REFS_BOARD, (board = toYMap({ parent: "loose:", items: new Y.Map() })));
       let items = board.get("items") as Y.Map<YMap> | undefined;
@@ -96,7 +96,7 @@ function repair(s: Store) {
   });
   if (!ids.length) return;
   const snap = s.getSnapshot();
-  s.doc.transact(() => ids.forEach((id) => toRef(s.cards.get(id)!, snap.cards[id]?.name)), UNTRACKED);
+  s.run(() => ids.forEach((id) => toRef(s.cards.get(id)!, snap.cards[id]?.name)), UNTRACKED);
 }
 
 /** 卡片變成文獻：書目資料空白、標題用原本的名字；文獻不能同時是想法（spec 待確認 9） */

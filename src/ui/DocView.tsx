@@ -1,5 +1,6 @@
 // 白板上的文件（spec「文件在白板上的樣貌：頁面按章節」，設計圖 55、55b）：固定大小的紙，每章一列，內容在 store.docs。
 // 分頁用 CSS 多欄：一章是一個固定高度的多欄容器，寫滿一欄就往右接下一欄，一欄就是一頁的內容；紙畫在後面。
+import { isPartial } from "../store/parts";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { RichEditor, RichView, type CaretAt } from "../editor/RichEditor";
@@ -168,7 +169,7 @@ export function DocView({ item, editing, watched, caretAt, onMeasure, picked, do
           e.stopPropagation();
           e.preventDefault();
           if (store.cards.has(src)) setOpenCard(src);
-          else toast("已刪除的卡片");
+          else toast(isPartial(store.doc) ? "這張卡片沒有分享給你" : "已刪除的卡片");
         }}
         onPointerDown={(e) => {
           // 編輯中也可以拖名稱

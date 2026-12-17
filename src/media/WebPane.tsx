@@ -174,7 +174,7 @@ function Pane({ id, onClose }: { id: string; onClose(): void }) {
             () => {
               const y = hub?.store.media.get(id);
               if (!y) return;
-              hub!.store.doc.transact(() => {
+              hub!.store.run(() => {
                 y.set("url", current);
                 y.set("name", hostOf(current));
                 y.set("fetchedAt", 0);

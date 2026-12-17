@@ -384,7 +384,7 @@ function BoardPreview({ id, data, docs }: { id: string; data: BoardData; docs?: 
   const app = useApp();
   const store = useMemo(() => {
     const doc = new Y.Doc();
-    Y.applyUpdate(doc, Y.encodeStateAsUpdate(app.store.doc));
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(app.store.whole()));
     const s = new Store(doc);
     restoreBoard(s, id, data, { docs });
     s.readOnly = true;

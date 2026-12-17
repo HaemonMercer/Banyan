@@ -110,9 +110,10 @@ const cellExtension = (keys: { current: CellKeys | undefined }) =>
   });
 
 /** 別人的文字游標（設計圖 40）；自己的其他視窗不顯示 */
-const carets = (sync: Sync) =>
+const carets = (sync: Sync, fragment: Y.XmlFragment) =>
   CollaborationCaret.configure({
-    provider: sync.provider,
+    // 拆開的工作區：內容在哪份文件就用那份的連線
+    provider: sync.providerOf(fragment.doc),
     user: { id: sync.userId, name: "", color: "#9b9a97" },
     render: (user) => {
       const el = document.createElement("span");
@@ -222,7 +223,7 @@ export function RichEditor({ fragment, docId, watch, className, placeholder, aut
         ...(inline ? inlineExtensions : doc ? docExtensions : syntaxExtensions).filter((e) => e.name !== CARD_LINK),
         editorCardLink(store),
         Collaboration.configure({ fragment }),
-        ...(sync ? [carets(sync)] : []),
+        ...(sync ? [carets(sync, fragment)] : []),
         Placeholder.configure({
           placeholder: ({ editor, node }) =>
             node.type.name === "heading" ? `標題 ${node.attrs.level}` : editor.isEmpty ? (placeholder ?? "") : "",

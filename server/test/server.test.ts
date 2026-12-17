@@ -44,7 +44,18 @@ const join2 = async (owner: string, ws: string, role: string, email: string) => 
   const { url } = await call("POST", `/api/workspaces/${ws}/invites`, { role }, owner);
   return call("POST", `/api/invites/${url.split("/i/")[1]}/accept`, { name: "陳", email, password: PW });
 };
-function connect(ws: string, token: string, doc = new Y.Doc(), v = 1) {
+/** 拆開的工作區裡一個分享給整個工作區（可編輯）的白板；同步的測試都連它 */
+const B = (ws: string) => `${ws}/b/main`;
+function sharedBoard(ws: string) {
+  const owner = app.db.prepare("SELECT user_id id FROM members WHERE workspace_id = ? AND role = 'owner' ORDER BY joined_at").get(ws) as { id: string } | undefined;
+  if (!owner) return;
+  app.db.prepare("INSERT OR IGNORE INTO units (name, workspace_id, kind, key, owner_id, everyone, created_at) VALUES (?, ?, 'b', 'main', ?, 'editor', ?)").run(B(ws), ws, owner.id, Date.now());
+}
+function connect(ws: string, token: string, doc = new Y.Doc(), v = 2) {
+  if (!ws.includes("/")) {
+    sharedBoard(ws);
+    ws = B(ws);
+  }
   const failed = vi.fn();
   const stateless = vi.fn();
   const socket = new HocuspocusProviderWebsocket({ url: `${base.replace("http", "ws")}/sync`, delay: 50, minDelay: 50, maxDelay: 100 });
@@ -121,8 +132,8 @@ it("合併更新紀錄之後內容不變", async () => {
   await until(() => !a.p.hasUnsyncedChanges);
   a.close();
   await until(() => app.sync.server.hocuspocus.documents.size === 0);
-  expect((app.db.prepare("SELECT count(*) n FROM doc_updates").get() as any).n).toBe(0);
-  expect(app.docs.load(id).getMap("cards").size).toBe(250);
+  expect((app.db.prepare("SELECT count(*) n FROM unit_updates").get() as any).n).toBe(0);
+  expect(app.docs.load(B(id)).getMap("cards").size).toBe(250);
 });
 
 it("寫入中強制關掉伺服器，已經確認同步的資料不會不見", async () => {
@@ -137,7 +148,8 @@ it("寫入中強制關掉伺服器，已經確認同步的資料不會不見", a
   const code = /設定碼：(\S+)/.exec(out)![1];
   const { token } = await call("POST", "/api/setup", { code, name: "林", email: "a@x.tw", password: PW });
   const { id } = await call("POST", "/api/workspaces", { name: "小組" }, token);
-  const a = connect(id, token);
+  const me = (await call("GET", "/api/me", undefined, token)).user.id;
+  const a = connect(`${id}/u/${me}`, token);
   await until(() => a.p.isSynced);
   for (let i = 0; i < 50; i++) a.map.set(String(i), i);
   await until(() => !a.p.hasUnsyncedChanges);
@@ -147,7 +159,7 @@ it("寫入中強制關掉伺服器，已經確認同步的資料不會不見", a
   const { openDb } = await import("../src/db.ts");
   const { Docs } = await import("../src/docs.ts");
   const db = openDb(d);
-  expect(new Docs(db).load(id).getMap("cards").size).toBe(50);
+  expect(new Docs(db).load(`${id}/u/${me}`).getMap("cards").size).toBe(50);
   db.close();
   const link = execFileSync(process.execPath, ["src/main.ts", "reset-password", "a@x.tw"], { env: { ...process.env, DATA_DIR: d } }).toString();
   expect(link).toMatch(/\/reset\/\S{40}/);
@@ -166,7 +178,7 @@ it("檢視者送修改被拒絕；升成編輯者馬上可以改；移除馬上�
   a.map.set("好", 1);
   await until(() => b.map.get("好") === 1);
   expect(a.map.get("壞")).toBeUndefined();
-  expect(app.docs.load(id).getMap("cards").has("壞")).toBe(false);
+  expect(app.docs.load(B(id)).getMap("cards").has("壞")).toBe(false);
   // 離線改完再連上，一樣不收
   await offline(b);
   b.map.set("壞2", 1);
@@ -261,14 +273,17 @@ it("上傳、刪除與復原、備份還原成新的工作區", async () => {
   expect(w).toMatchObject({ name: "我的研究", role: "owner" });
   expect((await call("POST", "/api/workspaces?name=x", new Uint8Array([9, 9, 9]), t)).status).toBe(400);
   app.backups.run("2026-12-10");
-  const a = connect(w.id, t);
+  const me = (await call("GET", "/api/me", undefined, t)).user.id;
+  // 上傳的內容全部在自己的個人空間
+  const a = connect(`${w.id}/u/${me}`, t);
   await until(() => a.map.get("1") === "甲");
   a.map.delete("1");
   await until(() => !a.p.hasUnsyncedChanges);
   expect((await call("GET", `/api/workspaces/${w.id}/backups`, undefined, t)).backups).toEqual([{ date: "2026-12-10", cards: 1 }]);
   const r = await call("POST", `/api/workspaces/${w.id}/backups/2026-12-10/restore`, {}, t);
   expect(r.name).toBe("我的研究（12月10日）");
-  expect(app.docs.load(r.id).getMap("cards").get("1")).toBe("甲");
+  expect(app.perms.merged(r.id).getMap("cards").get("1")).toBe("甲");
+  expect(app.docs.load(`${r.id}/u/${me}`).getMap("cards").get("1")).toBe("甲");
   for (let d = 1; d <= 31; d++) app.backups.run(`2027-01-${String(d).padStart(2, "0")}`);
   expect((await call("GET", `/api/workspaces/${w.id}/backups`, undefined, t)).backups).toHaveLength(30);
 
@@ -326,7 +341,7 @@ it("監控：在線、修改、備份、紀錄", async () => {
 
   expect((await call("POST", "/api/admin/backup", {}, owner)).status).toBe(200);
   c.map.set("y", 1);
-  await until(() => app.docs.load(ws).getMap("cards").size === 2);
+  await until(() => app.docs.load(B(ws)).getMap("cards").size === 2);
   expect((await call("POST", "/api/admin/backup", {}, owner)).status).toBe(200);
   // 今天那份換成新的，不會變成兩份
   expect(app.backups.list(ws)).toMatchObject([{ cards: 2 }]);
@@ -367,7 +382,7 @@ it("用戶權限：改身分、改角色、加入、移出，馬上生效", asyn
   await until(() => c.stateless.mock.calls.length);
   c.map.set("no", 1);
   await new Promise((r) => setTimeout(r, 200));
-  expect(app.docs.load(ws).getMap("cards").size).toBe(0);
+  expect(app.docs.load(B(ws)).getMap("cards").size).toBe(0);
 
   // 不用邀請就加入
   const ws2 = (await call("POST", "/api/workspaces", { name: "另一個" }, owner)).id;
@@ -567,12 +582,16 @@ it("媒體庫的圖片：上傳、下載、檢視者不能傳、檢查內容、�
   expect(new Uint8Array(await (await raw("GET", `/api/media/${ws}/${id}?thumb=1`)).arrayBuffer())).toEqual(new Uint8Array([7, 7]));
   expect((await raw("GET", `/api/media/${ws}/${"a".repeat(64)}`)).status).toBe(404);
 
-  // 檢視者看得到、不能傳；不是成員看不到
+  // 別人的媒體庫看不到；檢視者也可以傳到自己的媒體庫；不是成員看不到
   const viewer = (await join2(t, ws, "viewer", "v@x.tw")).token as string;
-  expect((await raw("GET", `/api/media/${ws}/${id}`, undefined, viewer)).status).toBe(200);
+  expect((await raw("GET", `/api/media/${ws}/${id}`, undefined, viewer)).status).toBe(404);
   const png2 = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 9]);
   const id2 = createHash("sha256").update(png2).digest("hex");
-  expect((await raw("PUT", `/api/media/${ws}/${id2}?type=image/png`, png2, viewer)).status).toBe(403);
+  const png3 = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 8]);
+  const id3 = createHash("sha256").update(png3).digest("hex");
+  expect((await raw("PUT", `/api/media/${ws}/${id3}?type=image/png`, png3, viewer)).status).toBe(200);
+  expect((await raw("GET", `/api/media/${ws}/${id3}`, undefined, viewer)).status).toBe(200);
+  expect((await raw("GET", `/api/media/${ws}/${id3}`)).status).toBe(404);
   const other = await setupOther(t);
   expect((await raw("GET", `/api/media/${ws}/${id}`, undefined, other)).status).toBe(404); // 不是成員：當作沒有這個工作區
 
@@ -710,4 +729,158 @@ it("控制臺改工作區的圖片空間：比已用的小也可以存，之後�
   expect((await call("PUT", `/api/admin/workspaces/${ws}/media-quota`, { gb: null }, t)).status).toBe(200);
   expect(await row()).toMatchObject({ mediaQuota: 5 * 1024 ** 3, mediaDefault: true });
   expect((await put(new Uint8Array(10).fill(2))).status).toBe(200);
+});
+
+// ---------- 權限：個人的卡片庫與媒體庫、白板分享 ----------
+/** 白板文件：boards 裡一個白板，items 放卡片 */
+function boardDoc(doc: Y.Doc, id: string, o: { parent?: string | null; cards?: string[] } = {}) {
+  doc.transact(() => {
+    const b = new Y.Map<unknown>();
+    doc.getMap("boards").set(id, b);
+    b.set("title", id);
+    b.set("parent", o.parent ?? null);
+    const items = new Y.Map<unknown>();
+    b.set("items", items);
+    for (const c of o.cards ?? []) items.set(`i-${c}`, new Y.Map<unknown>([["type", "card"], ["cardId", c]]));
+  });
+}
+
+it("個人空間只有自己；白板預設只有建立者，分享後照權限，取消馬上斷線", async () => {
+  const t = await setup();
+  const { id } = await call("POST", "/api/workspaces", { name: "小組" }, t);
+  const me = (await call("GET", "/api/me", undefined, t)).user.id;
+  const u = await join2(t, id, "editor", "e@x.tw");
+  // 別人的個人空間連不上，自己的可以
+  const peek = connect(`${id}/u/${me}`, u.token);
+  await until(() => peek.failed.mock.calls.length);
+  const mine = connect(`${id}/u/${u.user.id}`, u.token);
+  await until(() => mine.p.isSynced);
+
+  // 建立者第一次連上就建立白板
+  const a = connect(`${id}/b/X`, t);
+  await until(() => a.p.isSynced);
+  boardDoc(a.doc, "X");
+  await until(() => !a.p.hasUnsyncedChanges);
+  const no = connect(`${id}/b/X`, u.token);
+  await until(() => no.failed.mock.calls.length);
+  expect((await call("GET", `/api/workspaces/${id}/parts`, undefined, u.token)).boards).toEqual([]);
+  // 只有建立者能分享
+  expect((await call("PUT", `/api/workspaces/${id}/boards/X/share`, { everyone: "editor" }, u.token)).status).toBe(403);
+
+  // 分享成可檢視：連得上但不能改
+  expect((await call("PUT", `/api/workspaces/${id}/boards/X/share`, { members: { [u.user.id]: "viewer" } }, t)).status).toBe(200);
+  const b = connect(`${id}/b/X`, u.token);
+  await until(() => b.p.isSynced && b.doc.getMap("boards").has("X"));
+  b.doc.getMap("cards").set("壞", 1);
+  a.doc.getMap("cards").set("好", 1);
+  await until(() => b.doc.getMap("cards").get("好") === 1);
+  expect(app.docs.load(`${id}/b/X`).getMap("cards").has("壞")).toBe(false);
+  const parts = await call("GET", `/api/workspaces/${id}/parts`, undefined, u.token);
+  expect(parts.boards).toMatchObject([{ id: "X", owner: me, role: "viewer", shared: true }]);
+
+  // 整個工作區可編輯：比較大的算（換一條乾淨的連線：上面被拒絕的修改之後的修改會接在它後面）
+  b.close();
+  const b2 = connect(`${id}/b/X`, u.token);
+  await until(() => b2.p.isSynced && b2.doc.getMap("cards").has("好"));
+  await call("PUT", `/api/workspaces/${id}/boards/X/share`, { everyone: "editor" }, t);
+  await until(() => b2.stateless.mock.calls.length);
+  b2.doc.getMap("cards").set("可以", 1);
+  await until(() => a.doc.getMap("cards").get("可以") === 1);
+
+  // 都拿掉：馬上斷線
+  await call("PUT", `/api/workspaces/${id}/boards/X/share`, { everyone: "none", members: { [u.user.id]: null } }, t);
+  await until(() => b2.failed.mock.calls.length);
+  expect((await call("GET", `/api/workspaces/${id}/parts`, undefined, u.token)).boards).toEqual([]);
+});
+
+it("分享的卡片：看得到放它的白板才連得上；子白板跟上層", async () => {
+  const t = await setup();
+  const { id } = await call("POST", "/api/workspaces", { name: "小組" }, t);
+  const u = await join2(t, id, "editor", "e@x.tw");
+  const a = connect(`${id}/b/X`, t);
+  const card = connect(`${id}/s/C`, t);
+  const sub = connect(`${id}/b/Y`, t);
+  await until(() => a.p.isSynced && card.p.isSynced && sub.p.isSynced);
+  card.doc.getMap("cards").set("C", new Y.Map<unknown>([["createdAt", 1]]));
+  boardDoc(a.doc, "X");
+  boardDoc(sub.doc, "Y", { parent: "X", cards: ["C"] });
+  await until(() => !a.p.hasUnsyncedChanges && !card.p.hasUnsyncedChanges && !sub.p.hasUnsyncedChanges);
+
+  const no = connect(`${id}/s/C`, u.token);
+  await until(() => no.failed.mock.calls.length);
+  // 分享上層：子白板和上面的卡片都看得到
+  await call("PUT", `/api/workspaces/${id}/boards/X/share`, { members: { [u.user.id]: "editor" } }, t);
+  const parts = await call("GET", `/api/workspaces/${id}/parts`, undefined, u.token);
+  expect(parts.boards.map((x: any) => x.id).sort()).toEqual(["X", "Y"]);
+  expect(parts.shared).toMatchObject([{ id: "C", role: "editor" }]);
+  const c = connect(`${id}/s/C`, u.token);
+  await until(() => c.p.isSynced && c.doc.getMap("cards").has("C"));
+
+  // 子白板改成自己設定、拿掉這個人：卡片也看不到了
+  await call("PUT", `/api/workspaces/${id}/boards/Y/share`, { follow: false }, t);
+  expect((await call("GET", `/api/workspaces/${id}/parts`, undefined, u.token)).boards.map((x: any) => x.id).sort()).toEqual(["X", "Y"]);
+  await call("PUT", `/api/workspaces/${id}/boards/Y/share`, { members: { [u.user.id]: null } }, t);
+  await until(() => c.failed.mock.calls.length);
+  expect((await call("GET", `/api/workspaces/${id}/parts`, undefined, u.token)).shared).toEqual([]);
+});
+
+it("轉讓建立者；成員離開時有分享的白板轉給擁有者", async () => {
+  const t = await setup();
+  const { id } = await call("POST", "/api/workspaces", { name: "小組" }, t);
+  const me = (await call("GET", "/api/me", undefined, t)).user.id;
+  const u = await join2(t, id, "editor", "e@x.tw");
+  for (const k of ["P", "Q"]) {
+    const c = connect(`${id}/b/${k}`, u.token);
+    await until(() => c.p.isSynced);
+  }
+  await call("PUT", `/api/workspaces/${id}/boards/P/share`, { everyone: "viewer" }, u.token);
+  expect((await call("PUT", `/api/workspaces/${id}/boards/Q/share`, { owner: me }, u.token)).status).toBe(200);
+  let parts = await call("GET", `/api/workspaces/${id}/parts`, undefined, t);
+  expect(parts.boards.find((b: any) => b.id === "Q")).toMatchObject({ role: "owner" });
+  expect((await call("GET", `/api/workspaces/${id}/parts`, undefined, u.token)).boards.find((b: any) => b.id === "Q")).toMatchObject({ role: "editor" });
+  await call("DELETE", `/api/workspaces/${id}/members/${u.user.id}`, undefined, t);
+  parts = await call("GET", `/api/workspaces/${id}/parts`, undefined, t);
+  expect(parts.boards.find((b: any) => b.id === "P")).toMatchObject({ owner: me, role: "owner" });
+});
+
+it("舊的工作區：擁有者按開始才拆開，全部給第一位擁有者，白板整個工作區可編輯", async () => {
+  const t = await setup();
+  const me = (await call("GET", "/api/me", undefined, t)).user.id;
+  const id = "legacy-ws";
+  app.db.prepare("INSERT INTO workspaces (id, name, schema, created_at) VALUES (?, '舊的', 1, ?)").run(id, Date.now());
+  app.db.prepare("INSERT INTO members VALUES (?, ?, 'owner', '#000', ?)").run(id, me, Date.now());
+  const full = new Y.Doc();
+  boardDoc(full, "X", { cards: ["C"] });
+  full.getMap("cards").set("C", new Y.Map<unknown>([["createdAt", 1]]));
+  full.getMap("cards").set("D", new Y.Map<unknown>([["createdAt", 2]]));
+  full.getMap("boards").set("loose:refs", new Y.Map<unknown>());
+  app.docs.replace(id, Y.encodeStateAsUpdate(full));
+  const u = await join2(t, id, "editor", "e@x.tw");
+  expect((await call("GET", "/api/workspaces", undefined, t)).workspaces[0]).toMatchObject({ split: false });
+  expect((await call("POST", `/api/workspaces/${id}/split`, {}, u.token)).status).toBe(403);
+  expect((await call("POST", `/api/workspaces/${id}/split`, {}, t)).status).toBe(200);
+  expect((await call("GET", "/api/workspaces", undefined, t)).workspaces[0]).toMatchObject({ split: true, schema: 2 });
+  expect(app.docs.load(`${id}/u/${me}`).getMap("cards").has("D")).toBe(true);
+  expect(app.docs.load(`${id}/u/${me}`).getMap("boards").has("loose:refs")).toBe(true);
+  expect(app.docs.load(`${id}/s/C`).getMap("cards").has("C")).toBe(true);
+  const parts = await call("GET", `/api/workspaces/${id}/parts`, undefined, u.token);
+  expect(parts).toMatchObject({ split: true, boards: [{ id: "X", owner: me, role: "editor", everyone: "editor" }], shared: [{ id: "C", role: "editor" }] });
+});
+
+it("分享之後才建立的卡片文件：看得到白板的人馬上收到通知", async () => {
+  const t = await setup();
+  const { id } = await call("POST", "/api/workspaces", { name: "小組" }, t);
+  const u = await join2(t, id, "editor", "e@x.tw");
+  const a = connect(`${id}/b/X`, t);
+  await until(() => a.p.isSynced);
+  boardDoc(a.doc, "X", { cards: ["C"] });
+  await until(() => !a.p.hasUnsyncedChanges);
+  await call("PUT", `/api/workspaces/${id}/boards/X/share`, { members: { [u.user.id]: "editor" } }, t);
+  const b = connect(`${id}/b/X`, u.token);
+  await until(() => b.p.isSynced);
+  const before = b.stateless.mock.calls.length;
+  const c = connect(`${id}/s/C`, t);
+  await until(() => c.p.isSynced);
+  await until(() => b.stateless.mock.calls.length > before);
+  expect((await call("GET", `/api/workspaces/${id}/parts`, undefined, u.token)).shared).toMatchObject([{ id: "C" }]);
 });

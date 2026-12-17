@@ -17,7 +17,7 @@ import { linkName, linkTarget } from "./markdown";
 
 function fillLink(dom: HTMLElement, doc: Y.Doc | null, id: string) {
   const target = linkTarget(doc, id);
-  const text = linkName(target);
+  const text = linkName(target, doc);
   dom.className = `card-link${target === null ? " dead" : target ? "" : " unnamed"}`;
   dom.dataset.cardLink = id;
   if (dom.title !== text) dom.title = text;
@@ -40,7 +40,7 @@ export function linkSerializer(schema: Schema, doc: Y.Doc | null, mode: "view" |
       if (mode === "view") fillLink(dom, doc, node.attrs.id);
       else {
         dom.dataset.cardLink = node.attrs.id;
-        dom.textContent = `@${linkName(linkTarget(doc, node.attrs.id))}`;
+        dom.textContent = `@${linkName(linkTarget(doc, node.attrs.id), doc)}`;
       }
       return dom;
     },

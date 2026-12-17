@@ -1,4 +1,5 @@
 // 白板右欄的「媒體」分頁（設計圖 78b、81e）：搜尋、類型、兩欄縮圖；已經在這個白板上的打勾；拖到畫布上放上去。
+import { own } from "../store/doc";
 import { useMemo, useState } from "react";
 import { useApp, useSnapshot } from "../ui/app-state";
 import { MEDIA_DRAG } from "../ui/Canvas";
@@ -13,7 +14,7 @@ export function MediaColumn() {
   const snap = useSnapshot(store);
   const [q, setQ] = useState("");
   const [kind, setKind] = useState<MediaKind | "all">("all");
-  const kinds = KINDS.filter((k) => Object.values(snap.media).some((m) => m.kind === k));
+  const kinds = KINDS.filter((k) => own(store, snap.media).some((m) => m.kind === k));
   const onBoard = useMemo(() => {
     const ids = new Set<string>();
     for (const it of Object.values(snap.items[boardId] ?? {})) if (it.type === "image") ids.add(it.media);
@@ -21,7 +22,7 @@ export function MediaColumn() {
   }, [snap.items, boardId]);
   const list = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    return Object.values(snap.media)
+    return own(store, snap.media)
       .filter((m) => kind === "all" || m.kind === kind)
       .filter((m) => !needle || m.name.toLowerCase().includes(needle) || !!m.url?.toLowerCase().includes(needle))
       .sort((a, b) => b.createdAt - a.createdAt);

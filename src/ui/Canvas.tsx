@@ -1164,7 +1164,8 @@ export function Canvas() {
   };
   /** 永久刪除選取裡的卡片（spec「白板上的卡片：兩種刪除」）；其他東西不動 */
   const deleteForever = async (ids: string[]) => {
-    const cards = [...new Set(ids.flatMap((id) => { const it = items[id] ?? foreign.get(id); return it?.type === "card" ? [it.cardId] : []; }))];
+    // 只有主人能刪除卡片（spec「權限」）
+    const cards = [...new Set(ids.flatMap((id) => { const it = items[id] ?? foreign.get(id); return it?.type === "card" ? [it.cardId] : []; }))].filter((c) => !store.ownerName(c));
     if (!cards.length || store.readOnly) return;
     if (await confirmDeleteCards(app, cards)) {
       const now = store.getSnapshot().items[boardId] ?? {};
@@ -2732,6 +2733,10 @@ export function Canvas() {
             rename: (id) => setEditing(id),
             remove: removeSelected,
             deleteCards: () => void deleteForever([...selection]),
+            copyCards: (ids) => {
+              store.undo.stopCapturing();
+              if (A.copyCards(store, ids).length) app.toast("已複製到你的卡片庫");
+            },
             wrap: wrapSelected,
             writeUp: Docs.canWriteUp([...selection].map((id) => items[id]).filter((i): i is BoxItem => !!i && isBox(i))) ? writeUp : undefined,
             makeDeck: innerWidth >= 768 && hasCards(deckParts().parts) ? makeDeck : undefined,

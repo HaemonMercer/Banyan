@@ -48,6 +48,7 @@ import { writeFragment } from "./editor/markdown";
 import { useSync } from "./sync/ctx";
 import { isDesktop, SCHEMA, type Ws } from "./sync/server";
 import { TopStatus } from "./sync/TopStatus";
+import { useAccessMap } from "./sync/ShareDialog";
 import { QuickCapture } from "./ui/QuickCapture";
 import { Sidebar } from "./ui/Sidebar";
 import { DeletedView, HistoryView, type HistoryAt } from "./ui/HistoryView";
@@ -117,11 +118,16 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
   const pendingFocus = useRef<{ card?: string; item?: string; at?: { x: number; y: number } } | null>(null);
 
   const boardId = page.kind === "board" ? page.id : "";
+  // 只能檢視的白板：整個畫面都不能改（spec「權限」）
+  store.viewing = boardId || null;
 
   // 打開的白板被刪掉（或第一次打開）時回到白板頁
+  // 拆開的工作區：看不到的白板（別人給的連結、被拿掉權限）顯示「你沒有這個白板的權限」（設計圖 96d）
+  const accessMap = useAccessMap(sync);
+  const noAccess = page.kind === "board" && !snap.boards[page.id] && !!sync?.listedOnce && !accessMap?.has(page.id);
   useEffect(() => {
-    if (page.kind === "board" && !snap.boards[page.id]) setPage({ kind: "boards" });
-  }, [page, snap.boards]);
+    if (page.kind === "board" && !snap.boards[page.id] && !sync?.split) setPage({ kind: "boards" });
+  }, [page, snap.boards, sync]);
   useEffect(() => saveLocal(PAGE, page), [page]);
   useEffect(() => sync?.setPresence({ page }), [sync, page]);
   useEffect(() => saveLocal(RECENT, recent), [recent]);
@@ -486,7 +492,8 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
     [store, page, boardId, openBoard, openDatabase, openPage, showDatabase, showRefs, showMedia, jumpTo, selection, openCard, setOpenCard, tool, focus, openFocus, closeFocus, openLink, docFocus, openDocFocus, closeDocFocus, openOffice, openOfficeFile, layout, libOpen, setLibOpen, recentAlive, touchRecent, forgetRecent, confirm, toast, openHistory, openDeleted, saveTemplate],
   );
 
-  if (page.kind === "board" && !snap.boards[page.id]) return null;
+  // 白板不在了：等上面的 effect 回到白板頁；拆開的工作區照樣畫出側欄和「沒有權限」頁
+  if (page.kind === "board" && !snap.boards[page.id] && !noAccess) return null;
 
   const shownDb = page.kind === "databases" && page.db ? allDatabases(store).find(({ db }) => db.id === page.db) : undefined;
   const crumbs: { label: string; icon?: IconName; mark?: "W" | "P"; go?: () => void; board?: string }[] =
@@ -659,7 +666,16 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
               )}
             </div>
           )}
-          {page.kind === "board" ? <Canvas /> : page.kind === "boards" ? <BoardsPage /> : page.kind === "databases" ? <DatabasesPage /> : page.kind === "refs" ? <RefsPage /> : page.kind === "calendar" ? <CalendarPage /> : page.kind === "media" ? <MediaPage /> : <CardsPage />}
+          {noAccess ? (
+            <div className="page no-access">
+              <Icon name="lock" size={28} />
+              <h2>你沒有這個白板的權限</h2>
+              <p>白板的建立者沒有分享給你，或已經拿掉你的權限。</p>
+              <button className="btn primary" onClick={() => setPage({ kind: "boards" })}>
+                回到白板頁
+              </button>
+            </div>
+          ) : page.kind === "board" ? (snap.boards[page.id] ? <Canvas /> : null) : page.kind === "boards" ? <BoardsPage /> : page.kind === "databases" ? <DatabasesPage /> : page.kind === "refs" ? <RefsPage /> : page.kind === "calendar" ? <CalendarPage /> : page.kind === "media" ? <MediaPage /> : <CardsPage />}
           {/* 專注畫面只佔滿導航列下面的區域，蓋住畫布或卡片庫頁；右欄收起（方案 A，設計圖 16a） */}
           {focused && !tmpl && (
             <CardFocus

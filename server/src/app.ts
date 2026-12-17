@@ -7,6 +7,7 @@ import { createApi } from "./api.ts";
 import { Backups } from "./backup.ts";
 import { openDb } from "./db.ts";
 import { Docs } from "./docs.ts";
+import { Permissions } from "./access.ts";
 import { MediaFiles } from "./media.ts";
 import { Monitor } from "./monitor.ts";
 import { createSync, desktopOrigin, sameOrigin } from "./sync.ts";
@@ -26,11 +27,18 @@ export function createBanyan(o: AppOpts) {
   const docs = new Docs(db);
   // 監控要問同步誰在線上，同步要告訴監控有人修改：監控先建立，晚一點才問
   const monitor: Monitor = new Monitor(o.dataDir, () => new Set(sync.online().map((c) => c.user)).size);
-  const sync = createSync(db, docs, { edited: (ws) => monitor.edit(ws), writeFailed: () => monitor.log("bad", "write", "有資料寫不進去") });
-  const backups = new Backups(o.dataDir, db, docs, (ok) => monitor.log(ok ? "ok" : "bad", "backup", ok ? "備份成功" : "備份失敗"));
-  const media = new MediaFiles(o.dataDir, db, docs);
+  const perms = new Permissions(db, docs);
+  // 白板用到的東西變了：等一下再一起通知（連續修改不用每次都算）
+  const pending = new Map<string, ReturnType<typeof setTimeout>>();
+  const accessChanged = (ws: string) => {
+    if (pending.has(ws)) return;
+    pending.set(ws, setTimeout(() => (pending.delete(ws), sync.accessChanged(ws)), 300));
+  };
+  const sync = createSync(db, docs, perms, { edited: (ws) => monitor.edit(ws), writeFailed: () => monitor.log("bad", "write", "有資料寫不進去"), accessChanged });
+  const backups = new Backups(o.dataDir, db, perms, (ok) => monitor.log(ok ? "ok" : "bad", "backup", ok ? "備份成功" : "備份失敗"));
+  const media = new MediaFiles(o.dataDir, db, perms);
   const setupCode = code();
-  const api = createApi({ db, docs, sync, backups, monitor, media, setupCode, publicUrl: o.publicUrl, trustProxy: !!o.trustProxy });
+  const api = createApi({ db, docs, perms, sync, backups, monitor, media, setupCode, publicUrl: o.publicUrl, trustProxy: !!o.trustProxy });
 
   const http = sync.server.httpServer;
   http.removeAllListeners("request");
@@ -62,6 +70,7 @@ export function createBanyan(o: AppOpts) {
   return {
     db,
     docs,
+    perms,
     sync,
     backups,
     monitor,
@@ -73,6 +82,7 @@ export function createBanyan(o: AppOpts) {
       return sync.server.address.port;
     },
     async close() {
+      pending.forEach((t) => clearTimeout(t));
       backups.stop();
       media.stop();
       await sync.server.destroy();

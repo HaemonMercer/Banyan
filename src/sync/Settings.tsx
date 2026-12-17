@@ -479,6 +479,7 @@ function WsPanel(p: Props & { ws: Ws; onBack?(): void }) {
           )}
         </div>
       )}
+      {ws.kind === "remote" && server && !ws.split && !ws.archived && <SplitBanner ws={ws} owner={owner} p={p} onBackups={() => setDialog("backups")} />}
       {ws.kind === "local" && (
         <>
           <p>{isDemo ? "只存在這個瀏覽器，清除瀏覽器資料就會不見。" : "只存在這台裝置。"}</p>
@@ -508,5 +509,47 @@ function WsPanel(p: Props & { ws: Ws; onBack?(): void }) {
       )}
       {ws.kind === "remote" && server && dialog === "backups" && <BackupsDialog ws={ws} server={server} onClose={close} onRestored={(w) => (close(), p.onRestored(server, w))} />}
     </section>
+  );
+}
+
+/** 舊的工作區：大家看得到全部。擁有者按「開始」才改成個人空間＋分享的白板（spec「權限」的資料搬移） */
+function SplitBanner({ ws, owner, p, onBackups }: { ws: RemoteWs; owner: boolean; p: Props; onBackups(): void }) {
+  const [busy, setBusy] = useState(false);
+  const start = async () => {
+    const ok = await p.ask({
+      title: "改成個人的卡片庫與媒體庫？",
+      body: "白板、卡片、媒體會全部給你，白板設成「整個工作區可編輯」，大家看到的和現在一樣；之後新建的白板預設只有建立者看得到。沒放在白板上的卡片和媒體只有你看得到。這個動作不能復原，建議先下載備份。",
+      confirmLabel: "開始",
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await call(serverOf(ws)!.url, "POST", `/api/workspaces/${ws.id}/split`, {});
+      p.say("已改成個人的卡片庫與媒體庫");
+      p.onChanged(ws);
+    } catch (e) {
+      p.say(messageOf(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="set-split">
+      <Icon name="lock" size={16} />
+      <span>
+        <b>每個人的卡片庫和媒體庫還沒分開</b>
+        <small>{owner ? "改了之後，每個成員有自己的卡片庫和媒體庫，白板由建立者決定分享給誰。" : "工作區的擁有者可以在這裡改成個人的卡片庫和媒體庫。"}</small>
+      </span>
+      {owner && (
+        <>
+          <button className="btn" onClick={onBackups}>
+            備份
+          </button>
+          <button className="btn primary" disabled={busy} onClick={() => void start()}>
+            開始
+          </button>
+        </>
+      )}
+    </div>
   );
 }

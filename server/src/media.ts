@@ -7,7 +7,7 @@ import { appendFileSync, closeSync, copyFileSync, createReadStream, existsSync, 
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { ServerResponse } from "node:http";
-import type { Docs } from "./docs.ts";
+import type { Permissions } from "./access.ts";
 
 const DAY = 86400_000;
 const MB = 1024 * 1024;
@@ -35,11 +35,11 @@ export class MediaFiles {
   quota: number;
   private timer: ReturnType<typeof setInterval> | null = null;
   private db: DatabaseSync;
-  private docs: Docs;
+  private perms: Permissions;
 
-  constructor(dataDir: string, db: DatabaseSync, docs: Docs, quotaGb = Number(process.env.MEDIA_QUOTA_GB ?? 5)) {
+  constructor(dataDir: string, db: DatabaseSync, perms: Permissions, quotaGb = Number(process.env.MEDIA_QUOTA_GB ?? 5)) {
     this.db = db;
-    this.docs = docs;
+    this.perms = perms;
     this.dir = join(dataDir, "media");
     this.quota = quotaGb * 1024 * 1024 * 1024;
     db.exec(`
@@ -189,7 +189,7 @@ export class MediaFiles {
     this.sweepParts(now);
     const wss = this.db.prepare("SELECT DISTINCT workspace_id ws FROM media").all() as { ws: string }[];
     for (const { ws } of wss) {
-      const doc = this.docs.load(ws);
+      const doc = this.perms.merged(ws);
       const live = new Set<string>();
       doc.getMap("media").forEach((m, id) => {
         live.add(id);

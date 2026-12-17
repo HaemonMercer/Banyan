@@ -1,5 +1,6 @@
 // 斜線命令「圖片」「影片」「PDF」「網頁書籤」「檔案」打開的選媒體視窗（設計圖 78d、81c）：
 // 只列那種類型；搜尋媒體庫、上傳（或貼網址）、方向鍵選、↵ 放進去、Esc 關掉。
+import { own } from "../store/doc";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useApp, useSnapshot } from "../ui/app-state";
@@ -39,7 +40,7 @@ export function MediaPicker({ place, kinds = ["image"], onPick, onClose }: { pla
 
   const list = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    return Object.values(snap.media)
+    return own(store, snap.media)
       .filter((m) => kinds.includes(m.kind))
       .filter((m) => !needle || m.name.toLowerCase().includes(needle) || !!m.url?.toLowerCase().includes(needle))
       .sort((a, b) => b.createdAt - a.createdAt);
@@ -145,7 +146,7 @@ export function MediaPicker({ place, kinds = ["image"], onPick, onClose }: { pla
           ))}
         </div>
       ) : (
-        <div className="slash-none">{typedUrl ? "按 ↵ 加入這個網址" : Object.values(snap.media).some((m) => kinds.includes(m.kind)) ? `沒有符合的${name}` : linkable ? `媒體庫還沒有${name}，可以貼上網址` : `媒體庫還沒有${name}`}</div>
+        <div className="slash-none">{typedUrl ? "按 ↵ 加入這個網址" : own(store, snap.media).some((m) => kinds.includes(m.kind)) ? `沒有符合的${name}` : linkable ? `媒體庫還沒有${name}，可以貼上網址` : `媒體庫還沒有${name}`}</div>
       )}
     </div>,
     document.body,

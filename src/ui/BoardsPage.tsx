@@ -1,5 +1,5 @@
 // 白板頁（設計圖 09、10、10b、13）：樹狀清單，可以展開收合、拖曳換位置與換上層。
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import * as A from "../store/actions";
 import type { Board } from "../store/model";
 import { confirmDeleteBoard, formatTime, loadLocal, saveLocal, useApp, useSnapshot } from "./app-state";
@@ -8,6 +8,8 @@ import { MoreMenu, Tip } from "./Menu";
 import { FromTemplateButton, fromTemplate } from "./Templates";
 import { applyBoard } from "../store/templates";
 import { fitOnOpen } from "./Canvas";
+import { useSync, useSyncApi } from "../sync/ctx";
+import { ShareDialog, shareSummary, useAccessMap } from "../sync/ShareDialog";
 
 const COLLAPSED = "banyan.collapsed";
 const TREE_DRAG = "application/x-banyan-tree";
@@ -34,6 +36,12 @@ export function BoardsPage() {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState<Over | null>(null);
+  const sync = useSync();
+  const { ws } = useSyncApi();
+  // 拆開的工作區（spec「權限」）：分「我的白板」「分享給我的」兩段，寫明分享給誰
+  const access = useAccessMap(sync);
+  const [sharing, setSharing] = useState<string | null>(null);
+  const mine = (id: string) => !access || (access.get(id)?.role ?? "owner") === "owner";
 
   const toggle = (id: string) => {
     const next = new Set(collapsed);
@@ -47,8 +55,8 @@ export function BoardsPage() {
     toggle(id);
   };
 
-  /** 依層級排好的列。搜尋時只留符合的白板和它們的上層，全部展開。 */
-  const rows = useMemo<Row[]>(() => {
+  /** 依層級排好的列。搜尋時只留符合的白板和它們的上層，全部展開。拆開的工作區：別人建立的最上層白板放後面一段 */
+  const { rows, sharedAt } = useMemo(() => {
     const kids: Record<string, Board[]> = {};
     for (const b of Object.values(snap.boards)) {
       const p = b.parentId && snap.boards[b.parentId] ? b.parentId : "";
@@ -66,17 +74,21 @@ export function BoardsPage() {
       }
     }
     const out: Row[] = [];
-    const walk = (p: string, depth: number) => {
-      for (const b of kids[p] ?? []) {
+    const walk = (list: Board[], depth: number) => {
+      for (const b of list) {
         if (keep && !keep.has(b.id)) continue;
         const hasKids = !!kids[b.id]?.length;
         out.push({ board: b, depth, hasKids });
-        if (hasKids && (keep || !collapsed.has(b.id))) walk(b.id, depth + 1);
+        if (hasKids && (keep || !collapsed.has(b.id))) walk(kids[b.id], depth + 1);
       }
     };
-    walk("", 0);
-    return out;
-  }, [snap.boards, collapsed, query, store]);
+    const top = kids[""] ?? [];
+    const isMine = (id: string) => !access || (access.get(id)?.role ?? "owner") === "owner";
+    walk(top.filter((b) => isMine(b.id)), 0);
+    const at = access ? out.length : -1;
+    if (access) walk(top.filter((b) => !isMine(b.id)), 0);
+    return { rows: out, sharedAt: at };
+  }, [snap.boards, collapsed, query, store, access]);
 
   const cardCount = (id: string) => Object.values(snap.items[id] ?? {}).filter((i) => i.type === "card").length;
 
@@ -180,7 +192,7 @@ export function BoardsPage() {
           </div>
         ) : (
           <div
-            className="tree"
+            className={`tree${access ? " split" : ""}`}
             onDragOver={(e) => {
               if (!dragging) return;
               e.preventDefault();
@@ -190,10 +202,11 @@ export function BoardsPage() {
           >
             <div className="tree-head">
               <span className="col-name">名稱</span>
+              {access && <span className="col-share">分享</span>}
               <span className="col-num">卡片</span>
               <span className="col-time">最後修改</span>
             </div>
-            {rows.map(({ board: b, depth, hasKids }) => {
+            {rows.map(({ board: b, depth, hasKids }, i) => {
               const o = over?.id === b.id ? over : null;
               const cls = [
                 "tree-row",
@@ -206,10 +219,12 @@ export function BoardsPage() {
                 .filter(Boolean)
                 .join(" ");
               return (
+                <Fragment key={b.id}>
+                {access && i === 0 && sharedAt > 0 && <div className="tree-section">我的白板<small>{sharedAt}</small></div>}
+                {access && i === sharedAt && <div className="tree-section">分享給我的<small>{rows.length - sharedAt}</small></div>}
                 <div
-                  key={b.id}
                   className={cls}
-                  draggable={renaming !== b.id}
+                  draggable={renaming !== b.id && mine(b.id)}
                   onDragStart={(e) => {
                     e.dataTransfer.setData(TREE_DRAG, b.id);
                     e.dataTransfer.effectAllowed = "move";
@@ -288,20 +303,39 @@ export function BoardsPage() {
                                 { label: "從模板新增子白板", icon: "template", onSelect: () => newFromTemplate(b.id) },
                                 { label: "歷史", icon: "clock", onSelect: () => app.openHistory("board", b.id) },
                                 { label: "存成模板", icon: "template", onSelect: () => app.saveTemplate("board", b.id) },
-                                { label: "刪除白板", icon: "trash", danger: true, sep: true, onSelect: () => remove(b.id) },
+                                ...(access?.get(b.id) ? [{ label: "分享", icon: "people" as const, onSelect: () => setSharing(b.id) }] : []),
+                                // 只有建立者能刪除白板
+                                ...(mine(b.id) ? [{ label: "刪除白板", icon: "trash" as const, danger: true, sep: true, onSelect: () => remove(b.id) }] : []),
                               ]
                         }
                       />
                     </span>
                   </span>
+                  {access && sync && (
+                    <span className="col-share">
+                      {(() => {
+                        const a = access.get(b.id);
+                        if (!a) return null;
+                        const t = shareSummary(sync, a, !!(b.parentId && snap.boards[b.parentId]));
+                        return (
+                          <>
+                            <Icon name={t.icon} size={14} />
+                            <span>{t.text}</span>
+                          </>
+                        );
+                      })()}
+                    </span>
+                  )}
                   <span className="col-num">{cardCount(b.id)}</span>
                   <span className="col-time">{formatTime(b.updatedAt)}</span>
                 </div>
+                </Fragment>
               );
             })}
             {!L && <div className="page-none">沒有符合的白板</div>}
           </div>
         )}
+        {sharing && sync && ws.kind === "remote" && <ShareDialog ws={ws} sync={sync} boardId={sharing} onClose={() => setSharing(null)} />}
       </div>
     </div>
   );

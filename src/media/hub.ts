@@ -105,7 +105,7 @@ export class MediaHub {
     }
     const y = this.store.media.get(id);
     if (!y || y.get("kind") !== "file") return;
-    this.store.doc.transact(() => {
+    this.store.run(() => {
       y.set("kind", "image");
       y.set("mime", SVG);
       y.set("w", p.w);
@@ -432,7 +432,7 @@ export class MediaHub {
     const set = (fields: Record<string, unknown>) => {
       const cur = this.store.media.get(id);
       if (!cur) return;
-      this.store.doc.transact(() => {
+      this.store.run(() => {
         for (const [k, v] of Object.entries(fields))
           if (v === undefined) cur.delete(k);
           else cur.set(k, v);

@@ -51,7 +51,7 @@ const sameCites = (a: Record<string, number> = {}, b: Record<string, number> = {
 export function setCites(s: Store, id: string, cites: Record<string, number>) {
   const m = s.media.get(id);
   if (!m || s.readOnly || sameCites(m.get("cites") as Record<string, number> | undefined, cites)) return;
-  s.doc.transact(() => writeCites(m, cites), UNTRACKED);
+  s.run(() => writeCites(m, cites), UNTRACKED);
 }
 const writeCites = (m: Y.Map<unknown>, cites: Record<string, number>) => (Object.keys(cites).length ? m.set("cites", cites) : m.delete("cites"));
 

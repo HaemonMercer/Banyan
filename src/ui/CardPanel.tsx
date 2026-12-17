@@ -26,7 +26,9 @@ export async function confirmDeleteCards(app: DeleteApp, ids: string[]): Promise
   if (!ids.length) return false;
   const one = ids.length === 1;
   const title = store.getSnapshot().cards[ids[0]]?.name || "未命名卡片";
-  if (loadLocal(ASK_DELETE_CARD, true)) {
+  // 放在分享的白板上：別人也會看不到，就算勾過「不再詢問」也問（spec「權限」）
+  const shared = new Set(ids.flatMap((id) => A.boardsWithCard(store, id)).filter((b) => store.isSharedBoard(b))).size;
+  if (shared || loadLocal(ASK_DELETE_CARD, true)) {
     const n = new Set(ids.flatMap((id) => A.boardsWithCard(store, id))).size;
     // 一起刪掉的卡片之間的連結不算
     const links = new Set(ids.flatMap((id) => A.backlinksOf(store, id).filter((l) => l.boardId || !ids.includes(l.id)).map((l) => l.id))).size;
@@ -37,12 +39,12 @@ export async function confirmDeleteCards(app: DeleteApp, ids: string[]): Promise
       body: one
         ? n ? `它出現在 ${n} 個白板上，會從這些白板一起移除。` : "它不在任何白板上。"
         : n ? `它們出現在 ${n} 個白板上，會從這些白板一起移除。` : "它們不在任何白板上。",
-      detail: where || undefined,
+      detail: [shared && `${one ? `「${title}」` : "它們"}放在 ${shared} 個分享的白板上，刪除後其他人也看不到。`, where].filter(Boolean).join("") || undefined,
       // 文獻的附件留在媒體庫（spec「文獻的附件」）
       note: ids.some((id) => store.getSnapshot().cards[id]?.attach) ? "附件會留在媒體庫。刪除後可以用 ⌘Z 復原。" : "刪除後可以用 ⌘Z 復原。",
       confirmLabel: "刪除",
       danger: true,
-      dontAsk: () => saveLocal(ASK_DELETE_CARD, false),
+      dontAsk: shared ? undefined : () => saveLocal(ASK_DELETE_CARD, false),
     });
     if (!ok) return false;
     store.undo.stopCapturing();

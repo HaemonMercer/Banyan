@@ -1,4 +1,5 @@
 // 左側欄（設計圖 09、39b、75、76）：搜尋、「白板」「卡片庫」「文獻庫」「媒體庫」「資料庫」「行事曆」的入口、「最近」打開的白板、卡片和文件。
+import { own } from "../store/doc";
 import { useMemo, useState } from "react";
 import { allDatabases } from "../store/dbActions";
 import { refIds } from "../store/refs";
@@ -73,7 +74,7 @@ export function Sidebar({ onCollapse, className }: { onCollapse(): void; classNa
       <button className={`side-nav${page.kind === "cards" ? " on" : ""}`} onClick={() => openPage("cards")}>
         <Icon name="cards" />
         <span>卡片庫</span>
-        <span className="count">{Object.keys(snap.cards).length}</span>
+        <span className="count">{own(store, snap.cards).length}</span>
       </button>
       <button className={`side-nav${page.kind === "refs" ? " on" : ""}`} onClick={() => showRefs()}>
         <Icon name="ref" />
@@ -83,7 +84,7 @@ export function Sidebar({ onCollapse, className }: { onCollapse(): void; classNa
       <button className={`side-nav${page.kind === "media" ? " on" : ""}`} onClick={() => openPage("media")}>
         <Icon name="image" />
         <span>媒體庫</span>
-        <span className="count">{Object.keys(snap.media).length}</span>
+        <span className="count">{own(store, snap.media).length}</span>
       </button>
       <button className={`side-nav${page.kind === "databases" ? " on" : ""}`} onClick={() => openPage("databases")}>
         <Icon name="database" />

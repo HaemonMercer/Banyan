@@ -89,6 +89,8 @@ export function itemMenu(opts: {
   remove(): void;
   /** 永久刪除選取裡的卡片 */
   deleteCards(): void;
+  /** 別人的卡片複製成自己的 */
+  copyCards?(ids: string[]): void;
   /** 選的東西可以寫成文件時才有 */
   writeUp?(): void;
   /** 選取裡有卡片時才有 */
@@ -190,11 +192,16 @@ export function itemMenu(opts: {
       out.push({ label: "垂直平均分布", icon: "distV", onSelect: () => distributeItems(store, boardId, placed(), "y") });
     }
   }
+  // 別人的卡片（spec「權限」，設計圖 96c）：只有主人能刪除，換成「複製成自己的卡片」
+  const pickedCards = [...new Set(picked.flatMap((i) => (i.type === "card" ? [i.cardId] : [])))];
+  const others = pickedCards.filter((id) => store.ownerName(id));
+  if (others.length && opts.copyCards) out.push({ label: others.length === 1 ? "複製成自己的卡片" : `複製 ${others.length} 張成自己的卡片`, icon: "copy", onSelect: () => opts.copyCards!(others) });
+  const forever = pickedCards.length - others.length;
+  if (pickedCards.length === 1 && others.length === 1) out.unshift({ label: `${store.ownerName(others[0])}的卡片`, icon: "user", disabled: true });
   // 子白板沒有「只拿掉入口」：刪除就是刪除白板（spec「刪除子白板」）
   const removeLabel =
     single?.type === "section" ? "移除區塊" : single?.type === "doc" ? "移除文件" : single?.type === "board" ? "刪除白板" : picked.some((i) => i.type === "board") ? "刪除" : "從白板移除";
   out.push({ label: removeLabel, icon: "trash", shortcut: "⌫", danger: true, sep: out.length > 0, onSelect: opts.remove });
-  const forever = new Set(picked.flatMap((i) => (i.type === "card" ? [i.cardId] : []))).size;
   if (forever) out.push({ label: forever === 1 ? "永久刪除卡片" : `永久刪除 ${forever} 張卡片`, icon: "trash", shortcut: "⌘⌫", danger: true, onSelect: opts.deleteCards });
   if (opts.removeWithContents) out.push({ label: "移除區塊與內容", icon: "trash", danger: true, onSelect: opts.removeWithContents });
   return out;

@@ -234,7 +234,7 @@ export function migrateBoardTree(s: Store) {
   if (!todo.length) return;
   const created = (id: string) => (s.boards.get(id)?.get("createdAt") as number) ?? 0;
   todo.sort((a, b) => created(a) - created(b));
-  s.doc.transact(() => {
+  s.run(() => {
     for (const id of todo) {
       const holders: string[] = [];
       s.boards.forEach((_, bid) => bid !== id && entriesOf(s, bid, id).length && holders.push(bid));
@@ -259,6 +259,25 @@ export function migrateBoardTree(s: Store) {
 // ---------- 卡片 ----------
 
 /** body 是 Markdown 文字，或要複製的內文；不給就是空的標題 1（打字就是名字）。idea：一開始就有想法標籤 */
+/** 複製成自己的卡片（別人的卡片，spec「權限」）：內容、屬性一樣，放進自己的卡片庫 */
+export function copyCards(s: Store, ids: string[]): string[] {
+  const out: string[] = [];
+  s.transact(() => {
+    for (const id of ids) {
+      const src = s.cards.get(id);
+      if (!src) continue;
+      const m = new Y.Map<unknown>();
+      src.forEach((v, k) => m.set(k, v instanceof Y.AbstractType ? v.clone() : v));
+      m.set("createdAt", now());
+      m.set("updatedAt", now());
+      const nid = uid();
+      s.cards.set(nid, m);
+      out.push(nid);
+    }
+  });
+  return out;
+}
+
 export function createCard(s: Store, body?: string | Y.XmlFragment, opts: { idea?: boolean } = {}): string {
   const id = uid();
   s.transact(() => {
@@ -422,7 +441,7 @@ function replaceFragment(frag: Y.XmlFragment, markdown: string) {
 /** 編輯器改了內文：只更新最後修改時間，不進復原紀錄（內文的復原由編輯器自己處理） */
 export function touchCard(s: Store, id: string) {
   if (s.readOnly) return;
-  s.doc.transact(() => s.cards.get(id)?.set("updatedAt", now()), UNTRACKED);
+  s.run(() => s.cards.get(id)?.set("updatedAt", now()), UNTRACKED);
 }
 
 /**
@@ -430,7 +449,7 @@ export function touchCard(s: Store, id: string) {
  * 有標題的卡片，內容最前面加一個標題 1；然後拿掉 title。要在 migrateRichText 之後跑。不進復原紀錄。
  */
 export function migrateCardTitles(s: Store) {
-  s.doc.transact(() => {
+  s.run(() => {
     s.cards.forEach((m) => {
       if (!m.has("title")) return;
       const title = String(m.get("title") ?? "").trim();
@@ -461,7 +480,7 @@ export function setCardBody(s: Store, id: string, markdown: string) {
  * 舊內容當成 Markdown 轉換。不進復原紀錄。
  */
 export function migrateRichText(s: Store) {
-  s.doc.transact(() => {
+  s.run(() => {
     s.cards.forEach((m) => {
       const b = m.get("body");
       if (!(b instanceof Y.XmlFragment)) m.set("body", fragmentFromMarkdown(b instanceof Y.Text ? b.toString() : ""));

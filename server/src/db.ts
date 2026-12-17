@@ -55,6 +55,45 @@ export function openDb(dataDir: string): DatabaseSync {
       workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, data BLOB NOT NULL
     );
     CREATE INDEX IF NOT EXISTS doc_updates_ws ON doc_updates (workspace_id, seq);
+    -- 拆開的工作區（spec「權限：個人的卡片庫與媒體庫、白板分享」）：一份文件是一筆
+    -- name 是「工作區/u/成員」「工作區/b/白板」「工作區/s/卡片、文件組件或媒體」
+    CREATE TABLE IF NOT EXISTS units (
+      name TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL, key TEXT NOT NULL, owner_id TEXT NOT NULL,
+      -- 白板才有：上層白板、跟不跟上層、整個工作區的權限（none、viewer、editor）
+      parent TEXT, follow INTEGER NOT NULL DEFAULT 1, everyone TEXT NOT NULL DEFAULT 'none',
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS units_ws ON units (workspace_id, kind);
+    CREATE TABLE IF NOT EXISTS unit_members (
+      name TEXT NOT NULL REFERENCES units(name) ON DELETE CASCADE,
+      user_id TEXT NOT NULL, role TEXT NOT NULL,
+      PRIMARY KEY (name, user_id)
+    );
+    -- 白板（或分享的卡片）用到哪些卡片、文件組件、媒體：判斷分享的東西誰看得到
+    CREATE TABLE IF NOT EXISTS unit_refs (
+      name TEXT NOT NULL REFERENCES units(name) ON DELETE CASCADE,
+      ref TEXT NOT NULL,
+      PRIMARY KEY (name, ref)
+    );
+    CREATE INDEX IF NOT EXISTS unit_refs_ref ON unit_refs (ref);
+    CREATE TABLE IF NOT EXISTS unit_snapshots (
+      name TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      state BLOB NOT NULL, updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS unit_updates (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, data BLOB NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS unit_updates_name ON unit_updates (name, seq);
+    -- 誰傳過這個媒體檔（同一個檔案的 id 一樣，可能有好幾個人）
+    CREATE TABLE IF NOT EXISTS media_owners (
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      id TEXT NOT NULL, user_id TEXT NOT NULL,
+      PRIMARY KEY (workspace_id, id, user_id)
+    );
   `);
   // 之後才加的欄位：舊的資料庫補上
   const cols = db.prepare("PRAGMA table_info(users)").all() as { name: string }[];
@@ -63,6 +102,9 @@ export function openDb(dataDir: string): DatabaseSync {
   if (!wsCols.some((c) => c.name === "archived_at")) db.exec("ALTER TABLE workspaces ADD COLUMN archived_at INTEGER");
   // 媒體庫的空間上限（位元組）；空的代表用伺服器的預設值
   if (!wsCols.some((c) => c.name === "media_quota")) db.exec("ALTER TABLE workspaces ADD COLUMN media_quota INTEGER");
+  // 拆開的時間；空的是還沒拆（整個工作區一份文件，大家看得到全部）
+  if (!wsCols.some((c) => c.name === "split_at")) db.exec("ALTER TABLE workspaces ADD COLUMN split_at INTEGER");
+  // 成員離開時間：個人空間保留 30 天，這段時間重新加入會回來
   return db;
 }
 

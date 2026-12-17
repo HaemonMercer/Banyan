@@ -6,6 +6,7 @@ import { Icon } from "../ui/Icon";
 import { Tip } from "../ui/Menu";
 import { usePeers, useSync, useSyncApi } from "./ctx";
 import type { Peer, Sync } from "./session";
+import { ShareDialog, useBoardAccess } from "./ShareDialog";
 
 const MAX = 4;
 
@@ -18,9 +19,11 @@ const faces = (s: Sync) => {
 };
 
 export function TopStatus() {
-  const { store } = useApp();
+  const { store, boardId } = useApp();
   const { ws, archive } = useSyncApi();
   const sync = useSync();
+  const [sharing, setSharing] = useState(false);
+  const access = useBoardAccess(sync, boardId);
   return (
     <>
       {ws.archived ? (
@@ -42,7 +45,15 @@ export function TopStatus() {
         )
       )}
       {sync && <Avatars sync={sync} />}
+      {/* 分享白板（設計圖 96）：拆開的工作區、看得到的白板才有 */}
+      {sync && ws.kind === "remote" && access && (
+        <button className="btn small share-btn" onClick={() => setSharing(true)}>
+          <Icon name={access.shared ? "people" : "upload"} size={14} />
+          分享
+        </button>
+      )}
       {sync && <Cloud sync={sync} />}
+      {sharing && sync && ws.kind === "remote" && <ShareDialog ws={ws} sync={sync} boardId={boardId} onClose={() => setSharing(false)} />}
     </>
   );
 }

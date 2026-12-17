@@ -43,14 +43,14 @@ export function createDoc(s: Store, boardId: string, box: { x: number; y: number
 /** 編輯器改了內容：只更新修改時間，不進復原紀錄 */
 export function touchDoc(s: Store, docId: string) {
   if (s.readOnly) return;
-  s.doc.transact(() => docMap(s, docId)?.set("updatedAt", Date.now()), UNTRACKED);
+  s.run(() => docMap(s, docId)?.set("updatedAt", Date.now()), UNTRACKED);
 }
 
 /** 舊的內容沒有分章節：補上，名字用原本的標題 */
 export function ensureChapters(s: Store, docId: string) {
   const b = docBody(s, docId);
   if (!b || s.readOnly) return;
-  s.doc.transact(() => {
+  s.run(() => {
     const m = docMap(s, docId)!;
     if (m.get("title") === undefined && b.toArray().some((n) => n instanceof Y.XmlElement && n.nodeName !== "chapter")) m.set("title", fragmentTitle(b));
     if (!b.length) b.insert(0, blocksFromJSON([{ type: "heading", attrs: { level: 1 } }]));

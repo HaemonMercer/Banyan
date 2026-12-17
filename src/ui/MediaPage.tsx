@@ -10,7 +10,7 @@ import { openPdfReader } from "../media/PdfReader";
 import { newOffice, OFFICE_NEW } from "../office/OfficePick";
 import { deleteMedia, mediaUses, officeKind, renameMedia, type MediaUse } from "../store/media";
 import type { Media, MediaKind } from "../store/model";
-import type { Store } from "../store/doc";
+import { own, type Store } from "../store/doc";
 import { formatTime, loadLocal, saveLocal, useApp, useSnapshot, type AppState } from "./app-state";
 import { Icon, type IconName } from "./Icon";
 import { MoreMenu, Popover, Tip } from "./Menu";
@@ -174,7 +174,7 @@ export function MediaPage() {
     start.setHours(0, 0, 0, 0);
     const since = vs.time === "today" ? start.getTime() : vs.time === "7d" ? now - 7 * DAY : vs.time === "30d" ? now - 30 * DAY : 0;
     const needle = q.trim().toLowerCase();
-    const out = Object.values(snap.media).filter((m) => {
+    const out = own(store, snap.media).filter((m) => {
       if (needle && !m.name.toLowerCase().includes(needle) && !m.url?.toLowerCase().includes(needle)) return false;
       if (vs.kind !== "all" && m.kind !== vs.kind) return false;
       if (m.createdAt < since) return false;
@@ -438,7 +438,7 @@ export function MediaPage() {
     </div>
   );
 
-  const kinds = KINDS.filter((k) => Object.values(snap.media).some((m) => m.kind === k));
+  const kinds = KINDS.filter((k) => own(store, snap.media).some((m) => m.kind === k));
   const kindPill = kinds.length > 1 || vs.kind !== "all" ? (
     <Popover
       button={(_, toggle) => (

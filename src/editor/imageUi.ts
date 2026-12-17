@@ -385,7 +385,7 @@ export function usedFresh(store: Store): Set<string> {
 export function settleFresh(store: Store, before: Set<string>) {
   if (store.readOnly || !freshMedia.size) return;
   const uses = mediaUses(store);
-  store.doc.transact(() => {
+  store.run(() => {
     for (const [id, m] of freshMedia) {
       const used = (uses.get(id)?.length ?? 0) > 0;
       if (!used && before.has(id) && store.media.has(id) && !undone.has(id)) {

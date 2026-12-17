@@ -418,7 +418,7 @@ async function removeTemplate(app: AppState, t: { id: string; kind: Kind; name: 
 
 /** 改了就更新修改時間；不進復原紀錄 */
 export function touchTemplate(store: AppState["store"], id: string) {
-  if (!store.readOnly) store.doc.transact(() => store.templates.get(id)?.set("updatedAt", Date.now()), UNTRACKED);
+  if (!store.readOnly) store.run(() => store.templates.get(id)?.set("updatedAt", Date.now()), UNTRACKED);
 }
 
 /** 卡片模板：和卡片的專注編輯一樣的畫面 */

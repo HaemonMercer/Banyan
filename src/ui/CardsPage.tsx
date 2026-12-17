@@ -3,7 +3,7 @@ import { DateField } from "./database/DatePicker";
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent } from "react";
 import { RichView } from "../editor/RichEditor";
 import * as A from "../store/actions";
-import { isLoose } from "../store/doc";
+import { isLoose, own } from "../store/doc";
 import type { Card, Color } from "../store/model";
 import { formatTime, loadLocal, saveLocal, useApp, useSnapshot } from "./app-state";
 import { ContextMenu, type CtxItem } from "./ContextMenu";
@@ -105,7 +105,7 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
   const boardsOf = (id: string) => usage[id]?.boards ?? [];
   const boardName = (id: string) => snap.boards[id]?.title || "未命名白板";
   const list = useMemo(
-    () => applyCards(Object.values(snap.cards), (id) => usage[id]?.boards ?? [], { query, filters: vs.filters, sort: vs.sort, onlyIdeas }),
+    () => applyCards(own(store, snap.cards), (id) => usage[id]?.boards ?? [], { query, filters: vs.filters, sort: vs.sort, onlyIdeas }),
     [snap.cards, usage, query, vs.filters, vs.sort, onlyIdeas],
   );
   const filtering = vs.filters.some(isActive);
@@ -570,7 +570,7 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
   );
 
   const content =
-        Object.keys(snap.cards).length === 0 ? (
+        own(store, snap.cards).length === 0 ? (
           <div className="page-empty">
             <div>還沒有卡片</div>
             <Tip label="新卡片">

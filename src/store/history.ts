@@ -140,13 +140,14 @@ export class History {
   private dead = false;
   private total = 0;
   private cleaner: ReturnType<typeof setInterval>;
+  private unlisten: () => void;
 
   constructor(
     private readonly store: Store,
     private readonly db: Backend,
     private readonly max = MAX_BYTES,
   ) {
-    store.doc.on("afterTransaction", this.onTransaction);
+    this.unlisten = store.onTransaction(this.onTransaction);
     store.history = this;
     this.cleaner = setInterval(() => void this.clean(), 60 * MIN);
     (this.cleaner as unknown as { unref?(): void }).unref?.();
@@ -179,7 +180,7 @@ export class History {
         t = t._item.parent as Y.AbstractType<unknown>;
       }
       const root = t as unknown;
-      const kind: Kind | null = root === cards ? "card" : root === docs ? "doc" : root === boards ? "board" : null;
+      const kind: Kind | null = cards.owns(root) ? "card" : docs.owns(root) ? "doc" : boards.owns(root) ? "board" : null;
       if (!kind) return;
       for (const id of (type as unknown) === root ? keys : [top]) {
         if (!id || (kind === "board" && isLoose(id))) continue;
@@ -372,7 +373,7 @@ export class History {
   async close() {
     if (this.dead) return;
     this.dead = true;
-    this.store.doc.off("afterTransaction", this.onTransaction);
+    this.unlisten();
     if (this.store.history === this) this.store.history = null;
     clearInterval(this.cleaner);
     if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onHide);

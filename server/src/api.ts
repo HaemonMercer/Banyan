@@ -11,7 +11,8 @@ import { MAX_WORKSPACE, type Docs } from "./docs.ts";
 import { MAX_MEDIA, type MediaFiles } from "./media.ts";
 import { fetchForLookup, unfurl, UnfurlError } from "./unfurl.ts";
 import type { Monitor } from "./monitor.ts";
-import { desktopOrigin, sameOrigin, SCHEMA, type Sync } from "./sync.ts";
+import { desktopOrigin, sameOrigin, SPLIT_SCHEMA, type Sync } from "./sync.ts";
+import { unitName, type Access, type Everyone, type Permissions } from "./access.ts";
 
 const DAY = 86400_000;
 const INVITE_MS = 7 * DAY;
@@ -33,6 +34,7 @@ export const RAW = Symbol("raw");
 export interface ApiOpts {
   db: DatabaseSync;
   docs: Docs;
+  perms: Permissions;
   sync: Sync;
   backups: Backups;
   monitor: Monitor;
@@ -56,7 +58,7 @@ export interface Req {
 }
 
 export function createApi(o: ApiOpts) {
-  const { db, docs, sync, backups, monitor, media } = o;
+  const { db, docs, perms, sync, backups, monitor, media } = o;
   const loginByIp = new RateLimit(30);
   const loginByMail = new RateLimit(10);
   const inviteByIp = new RateLimit(60);
@@ -117,14 +119,26 @@ export function createApi(o: ApiOpts) {
     const color = [...COLORS].sort((a, b) => count(a) - count(b))[0];
     run("INSERT INTO members VALUES (?, ?, ?, ?, ?)", ws, userId, role, color, Date.now());
   };
-  const createWorkspace = (name: string, owner: string, state: Uint8Array | null) => {
+  /** 新的工作區一開始就拆開（spec「權限：個人的卡片庫與媒體庫、白板分享」）：內容全部是建立者的，白板沒有分享 */
+  const createWorkspace = (name: string, owner: string, state: Uint8Array | null, split: ((id: string) => void) | null = null) => {
     const id = randomUUID();
     tx(db, () => {
-      run("INSERT INTO workspaces (id, name, schema, created_at) VALUES (?, ?, ?, ?)", id, name, SCHEMA, Date.now());
+      run("INSERT INTO workspaces (id, name, schema, created_at) VALUES (?, ?, ?, ?)", id, name, SPLIT_SCHEMA, Date.now());
       addMember(id, owner, "owner");
     });
-    if (state) docs.replace(id, state);
-    return { id, name, role: "owner" as Role, schema: SCHEMA };
+    if (split) split(id);
+    else {
+      const doc = new Y.Doc();
+      if (state) Y.applyUpdate(doc, state);
+      perms.split(id, owner, doc, "none");
+      claimMedia(id, owner, doc);
+    }
+    return { id, name, role: "owner" as Role, schema: SPLIT_SCHEMA, split: true };
+  };
+  /** 內容裡的媒體記成這個人的（下載時看） */
+  const claimMedia = (ws: string, user: string, doc: Y.Doc) => {
+    const ins = db.prepare("INSERT OR IGNORE INTO media_owners (workspace_id, id, user_id) VALUES (?, ?, ?)");
+    doc.getMap("media").forEach((_, k) => ins.run(ws, k, user));
   };
 
   const roleOf = (ws: string, user: string) => one<{ role: Role }>("SELECT role FROM members WHERE workspace_id = ? AND user_id = ?", ws, user)?.role;
@@ -160,7 +174,7 @@ export function createApi(o: ApiOpts) {
   };
 
   on("GET /api/health", () => ({ ok: !!one("SELECT 1") }), false);
-  on("GET /api/status", () => ({ banyan: true, needsSetup: needsSetup(), schema: SCHEMA }), false);
+  on("GET /api/status", () => ({ banyan: true, needsSetup: needsSetup(), schema: SPLIT_SCHEMA }), false);
 
   on("POST /api/setup", async (r) => {
     limited(setupByIp, r.ip);
@@ -262,9 +276,10 @@ export function createApi(o: ApiOpts) {
 
   // ---------- 工作區 ----------
   on("GET /api/workspaces", (r) => {
-    const rows = all<{ id: string; name: string; schema: number; role: Role; members: number; archived: number | null; deletedAt: number | null }>(
-      "SELECT w.id, w.name, w.schema, m.role, w.archived_at archived, w.deleted_at deletedAt, (SELECT count(*) FROM members x WHERE x.workspace_id = w.id) members FROM workspaces w JOIN members m ON m.workspace_id = w.id WHERE m.user_id = ? ORDER BY m.joined_at", r.user.id);
-    return { workspaces: rows.filter((w) => !w.deletedAt), deleted: rows.filter((w) => w.deletedAt && w.role === "owner") };
+    const rows = all<{ id: string; name: string; schema: number; role: Role; members: number; archived: number | null; deletedAt: number | null; split: number | null }>(
+      "SELECT w.id, w.name, w.schema, m.role, w.archived_at archived, w.deleted_at deletedAt, w.split_at split, (SELECT count(*) FROM members x WHERE x.workspace_id = w.id) members FROM workspaces w JOIN members m ON m.workspace_id = w.id WHERE m.user_id = ? ORDER BY m.joined_at", r.user.id);
+    const out = rows.map((w) => ({ ...w, split: !!w.split }));
+    return { workspaces: out.filter((w) => !w.deletedAt), deleted: out.filter((w) => w.deletedAt && w.role === "owner") };
   });
   // 內容是 JSON {name} 就新增空的；是 octet-stream 就連 Yjs 文件一起上傳（名稱在網址的 name）
   on("POST /api/workspaces", (r) => {
@@ -302,6 +317,62 @@ export function createApi(o: ApiOpts) {
     return {};
   });
 
+  // ---------- 權限：白板分享（spec「權限：個人的卡片庫與媒體庫、白板分享」） ----------
+  /** 打開工作區時要連哪些文件、每個白板的分享設定 */
+  on("GET /api/workspaces/:id/parts", (r) => {
+    const ws = need(r, false);
+    if (!perms.isSplit(ws.id)) return { split: false, boards: [], shared: [] };
+    return { split: true, ...perms.visible(ws.id, r.user.id) };
+  });
+  on("PUT /api/workspaces/:id/boards/:board/share", (r) => {
+    const ws = need(r, false);
+    const board = r.params[1];
+    if (!perms.isSplit(ws.id)) throw new Fail(409, "not_split", "這個工作區還沒有分開權限");
+    const b = r.body;
+    const access = (v: unknown): v is Access => v === "editor" || v === "viewer";
+    const everyone = b.everyone === undefined ? undefined : b.everyone === "none" || access(b.everyone) ? (b.everyone as Everyone) : null;
+    if (everyone === null) throw new Fail(400, "invalid", "格式不對");
+    if (b.follow !== undefined && typeof b.follow !== "boolean") throw new Fail(400, "invalid", "格式不對");
+    const members: Record<string, Access | null> = {};
+    if (b.members !== undefined) {
+      if (!b.members || typeof b.members !== "object") throw new Fail(400, "invalid", "格式不對");
+      for (const [u, role] of Object.entries(b.members as Record<string, unknown>)) {
+        if (role !== null && !access(role)) throw new Fail(400, "invalid", "沒有這個權限");
+        if (role && !roleOf(ws.id, u)) throw new Fail(404, "not_found", "找不到這個成員");
+        members[u] = role;
+      }
+    }
+    const owner = b.owner === undefined ? undefined : typeof b.owner === "string" ? b.owner : null;
+    if (owner === null) throw new Fail(400, "invalid", "格式不對");
+    try {
+      perms.share(ws.id, board, r.user.id, { everyone, follow: b.follow as boolean | undefined, members, owner });
+    } catch (e) {
+      const m = (e as Error).message;
+      if (m === "not_found") throw new Fail(404, "not_found", "找不到這個白板");
+      if (m === "forbidden") throw new Fail(403, "forbidden", "只有建立者可以分享");
+      if (m === "not_member") throw new Fail(404, "not_found", "找不到這個成員");
+      throw e;
+    }
+    sync.accessChanged(ws.id);
+    return { split: true, ...perms.visible(ws.id, r.user.id) };
+  });
+  /** 拆開舊的工作區（擁有者按「開始」）：白板、卡片、媒體都給第一位擁有者，白板整個工作區可編輯 */
+  on("POST /api/workspaces/:id/split", (r) => {
+    const ws = need(r, true);
+    if (perms.isSplit(ws.id)) return {};
+    const first = one<{ id: string }>("SELECT user_id id FROM members WHERE workspace_id = ? AND role = 'owner' ORDER BY joined_at", ws.id)!.id;
+    const full = docs.load(ws.id);
+    perms.split(ws.id, first, full, "editor");
+    claimMedia(ws.id, first, full);
+    // 伺服器上已經有、但內容裡沒有記的檔案（例如版本）也給他
+    db.prepare("INSERT OR IGNORE INTO media_owners SELECT workspace_id, id, ? FROM media WHERE workspace_id = ?").run(first, ws.id);
+    run("UPDATE workspaces SET schema = ? WHERE id = ?", SPLIT_SCHEMA, ws.id);
+    full.destroy();
+    monitor.log("info", "workspace", `${r.user.name}分開了工作區「${ws.name}」的權限`);
+    sync.accessChanged(ws.id);
+    return {};
+  });
+
   // ---------- 成員 ----------
   on("GET /api/workspaces/:id/members", (r) => {
     need(r, false);
@@ -326,8 +397,11 @@ export function createApi(o: ApiOpts) {
     const ws = need(r, userId !== r.user.id);
     if (!roleOf(ws.id, userId)) throw new Fail(404, "not_found", "找不到這個成員");
     keepOwner(ws.id, userId);
+    // 他建立、有分享出去的白板轉給一位擁有者（spec「成員離開或被移除」）
+    perms.memberLeft(ws.id, userId);
     run("DELETE FROM members WHERE workspace_id = ? AND user_id = ?", ws.id, userId);
     sync.memberChanged(ws.id, userId, null);
+    sync.accessChanged(ws.id);
     return {};
   });
 
@@ -370,9 +444,10 @@ export function createApi(o: ApiOpts) {
     const i = inviteOf(r.params[0]);
     if (!roleOf(i.workspace_id, user.id)) {
       addMember(i.workspace_id, user.id, i.role);
-      sync.notify(i.workspace_id);
+      sync.accessChanged(i.workspace_id);
     }
-    return { ...out, workspace: { id: i.workspace_id, name: i.name, role: roleOf(i.workspace_id, user.id), schema: SCHEMA, archived: one<{ a: number | null }>("SELECT archived_at a FROM workspaces WHERE id = ?", i.workspace_id)!.a } };
+    const w = one<{ a: number | null; schema: number; split: number | null }>("SELECT archived_at a, schema, split_at split FROM workspaces WHERE id = ?", i.workspace_id)!;
+    return { ...out, workspace: { id: i.workspace_id, name: i.name, role: roleOf(i.workspace_id, user.id), schema: w.schema, archived: w.a, split: !!w.split } };
   }, false);
 
   // ---------- 備份 ----------
@@ -383,7 +458,21 @@ export function createApi(o: ApiOpts) {
     const state = backups.read(ws.id, date);
     if (!state) throw new Fail(404, "not_found", "找不到這份備份");
     const [, m, d] = date.split("-").map(Number);
-    const made = createWorkspace(`${ws.name}（${m}月${d}日）`, r.user.id, state);
+    const manifest = backups.manifest(ws.id, date);
+    const made = createWorkspace(`${ws.name}（${m}月${d}日）`, r.user.id, null, (id) => {
+      const full = new Y.Doc();
+      Y.applyUpdate(full, state);
+      if (manifest) {
+        // 拆開後的備份：成員一起帶過去，每個人的個人空間和白板權限照那一天
+        for (const x of all<{ user_id: string; role: Role }>("SELECT user_id, role FROM members WHERE workspace_id = ? AND user_id <> ?", ws.id, r.user.id)) addMember(id, x.user_id, x.role);
+        perms.restore(id, full, manifest, r.user.id);
+        db.prepare("INSERT OR IGNORE INTO media_owners SELECT ?, id, user_id FROM media_owners WHERE workspace_id = ?").run(id, ws.id);
+      } else {
+        // 拆開前的備份：和搬移一樣，全部給還原的人，白板整個工作區可編輯
+        perms.split(id, r.user.id, full, "editor");
+        claimMedia(id, r.user.id, full);
+      }
+    });
     media.copyWorkspace(ws.id, made.id);
     return made;
   });
@@ -392,13 +481,28 @@ export function createApi(o: ApiOpts) {
   /** 能加圖片的：編輯者以上，工作區沒有歸檔 */
   const editable = (r: Req) => {
     need(r, false);
-    const ws = one<{ archived_at: number | null }>("SELECT archived_at FROM workspaces WHERE id = ?", r.params[0])!;
-    if (roleOf(r.params[0], r.user.id) === "viewer" || ws.archived_at) throw new Fail(403, "forbidden", "檢視者不能加圖片");
+    const ws = one<{ archived_at: number | null; split_at: number | null }>("SELECT archived_at, split_at FROM workspaces WHERE id = ?", r.params[0])!;
+    // 拆開的工作區：檢視者也可以加到自己的媒體庫
+    if ((roleOf(r.params[0], r.user.id) === "viewer" && !ws.split_at) || ws.archived_at) throw new Fail(403, "forbidden", "檢視者不能加圖片");
+    if (ws.split_at) run("INSERT OR IGNORE INTO media_owners (workspace_id, id, user_id) VALUES (?, ?, ?)", r.params[0], r.params[1], r.user.id);
+  };
+  /** 拆開的工作區：自己傳過的，或放在看得到的白板上（分享出去的）才能下載 */
+  const canSeeMedia = (ws: string, id: string, user: string) => {
+    if (!perms.isSplit(ws)) return true;
+    if (one("SELECT 1 FROM media_owners WHERE workspace_id = ? AND id = ? AND user_id = ?", ws, id, user)) return true;
+    return !!perms.unit(unitName(ws, "s", id)) && !!perms.roleOf(unitName(ws, "s", id), user);
   };
   on("POST /api/media/:ws/missing", (r) => {
     need(r, false);
+    const ws = r.params[0];
     const ids = Array.isArray(r.body.ids) ? r.body.ids.filter((x): x is string => typeof x === "string").slice(0, 1000) : [];
-    return { missing: media.missing(r.params[0], ids) };
+    const missing = media.missing(ws, ids);
+    // 伺服器已經有的檔案（別人傳過一樣的內容）：拿得出 id 的人本來就有這個檔案，記成也是他的
+    if (perms.isSplit(ws)) {
+      const ins = db.prepare("INSERT OR IGNORE INTO media_owners (workspace_id, id, user_id) VALUES (?, ?, ?)");
+      for (const id of ids) if (!missing.includes(id)) ins.run(ws, id, r.user.id);
+    }
+    return { missing };
   });
   const mediaFail = (err: string) => new Fail(err === "伺服器空間不夠" ? 507 : 400, "media", err);
   on("PUT /api/media/:ws/:id", (r) => {
@@ -424,6 +528,7 @@ export function createApi(o: ApiOpts) {
   });
   on("GET /api/media/:ws/:id", (r) => {
     need(r, false);
+    if (!canSeeMedia(r.params[0], r.params[1], r.user.id)) throw new Fail(404, "not_found", "伺服器上沒有這個檔案");
     if (!media.send(r.res, r.params[0], r.params[1], r.query.has("thumb"), r.req.headers.range)) throw new Fail(404, "not_found", "伺服器上沒有這個檔案");
     return RAW;
   });

@@ -16,7 +16,7 @@ import {
 import { isDemo } from "../demo/mode";
 import { seedMedia, seedView } from "../demo/seed";
 import { MediaHub, mediaHub, setMediaHub } from "../media/hub";
-import { emptyState, openWorkspace, saveAsLocal, viewOnly, type Opened, type Sync, type SyncEvent } from "./session";
+import { emptyState, openWorkspace, saveAsLocal, viewOnly, wholeDoc, type Opened, type Sync, type SyncEvent } from "./session";
 import { Settings, type SettingsTab } from "./Settings";
 import { WorkspaceMenu } from "./WorkspaceMenu";
 import { setAiWorkspace } from "../ai/bridge";
@@ -102,15 +102,17 @@ export function Root() {
       if (e.type === "gone") {
         const title = `你已經不在「${ws.name}」`;
         const asked = hasUnsynced(ws.db);
-        const copy = (await keep(title)) ? await saveAsLocal(ws.name, o.store.doc) : null;
+        const copy = (await keep(title)) ? await saveAsLocal(ws.name, wholeDoc(o.store)) : null;
         setDialog(null);
         setRemoving(null);
         await open(copy ?? nextWs(ws));
         await forget(ws);
         if (!asked) say(title);
-      } else if (e.ws.role !== ws.role || e.ws.schema !== ws.schema || !e.ws.archived !== !ws.archived) {
-        if (viewOnly(e.ws) && !viewOnly(ws) && hasUnsynced(ws.db)) {
-          const copy = (await keep(e.ws.archived ? `「${ws.name}」已歸檔` : `你在「${ws.name}」改成檢視者`)) ? await saveAsLocal(ws.name, o.store.doc) : null;
+      } else if (e.ws.role !== ws.role || e.ws.schema !== ws.schema || !e.ws.archived !== !ws.archived || !e.ws.split !== !ws.split) {
+        // 拆開的工作區改成檢視者：個人空間照常可以改，白板的修改伺服器會拒絕，不用另存
+        const lost = e.ws.split && !ws.split ? false : e.ws.split ? !!e.ws.archived && !ws.archived : viewOnly(e.ws) && !viewOnly(ws);
+        if (lost && hasUnsynced(ws.db)) {
+          const copy = (await keep(e.ws.archived ? `「${ws.name}」已歸檔` : `你在「${ws.name}」改成檢視者`)) ? await saveAsLocal(ws.name, wholeDoc(o.store)) : null;
           await open(copy ?? anyLocal());
           await forget(ws);
           const s = serverOf(ws);
@@ -443,7 +445,7 @@ export function Root() {
           onSubmit={async (v) => {
             // 沒有打開的先在背後打開，讀出內容
             const it = dialog.ws.db === cur.current?.ws.db ? null : await openWorkspace(dialog.ws);
-            const state = Y.encodeStateAsUpdate((it ?? cur.current!).store.doc);
+            const state = Y.encodeStateAsUpdate(wholeDoc((it ?? cur.current!).store));
             await it?.close();
             await create(v, state);
             say("已上傳");

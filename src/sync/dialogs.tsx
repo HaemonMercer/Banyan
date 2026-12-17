@@ -231,7 +231,7 @@ export function MembersPanel({ ws, server, sync, ask, onGone }: {
                             className="danger"
                             onClick={async () => {
                               close();
-                              if (await ask({ title: `移除${m.name}？`, body: "對方會馬上失去這個工作區。", confirmLabel: "移除", danger: true }))
+                              if (await ask({ title: `移除${m.name}？`, body: ws.split ? "對方會馬上失去這個工作區。他建立、有分享出去的白板會轉給工作區的擁有者，權限照舊。" : "對方會馬上失去這個工作區。", confirmLabel: "移除", danger: true }))
                                 void act(() => call(server.url, "DELETE", `${base}/members/${m.id}`).then(onGone));
                             }}
                           >
