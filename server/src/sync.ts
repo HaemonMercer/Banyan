@@ -33,9 +33,11 @@ export const sameOrigin = (origin: string | null | undefined, host: string | nul
 
 /** 開發中的桌面版（npm run tauri dev） */
 const DEV_ORIGIN = "http://localhost:1420";
-/** 是不是桌面版；開發中的只有架在本機的伺服器才收 */
+/** 對外網址不是 localhost（例如 Tailscale 的 https）也收開發中的桌面版：只給本機測試用，要明確打開 */
+const ALLOW_DEV = process.env.ALLOW_DEV_DESKTOP === "1";
+/** 是不是桌面版；開發中的只有架在本機的伺服器（或 ALLOW_DEV_DESKTOP=1）才收 */
 export const desktopOrigin = (origin: string | undefined, host: string | undefined, publicUrl: string) =>
-  !!origin && !sameOrigin(origin, host) && (DESKTOP_ORIGINS.includes(origin) || (origin === DEV_ORIGIN && new URL(publicUrl).hostname === "localhost"));
+  !!origin && !sameOrigin(origin, host) && (DESKTOP_ORIGINS.includes(origin) || (origin === DEV_ORIGIN && (ALLOW_DEV || new URL(publicUrl).hostname === "localhost")));
 
 export interface SyncHooks {
   edited(ws: string): void;

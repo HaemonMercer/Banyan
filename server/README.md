@@ -81,6 +81,7 @@ docker compose exec banyan node src/main.ts reset-password someone@example.com
 | `DATA_DIR` | `data` | 資料放哪裡 |
 | `WEB_DIR` | `../dist` | 網頁版的檔案 |
 | `TRUST_PROXY` | | 前面有 Caddy 之類的代理時設 `1` |
+| `ALLOW_DEV_DESKTOP` | | 設 `1` 時，`PUBLIC_URL` 不是 localhost 也收開發中的桌面版（`npm run tauri dev`）。只給本機測試用，正式伺服器不要設 |
 
 ## 不用 Docker
 需要 Node 24.7 以上。在專案最上層 `npm ci && npm run build`（會一起產生 `server/gen/ai.js`），再到 `server/` 執行 `npm ci && npm start`。
