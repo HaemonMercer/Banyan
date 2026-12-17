@@ -1,5 +1,5 @@
-// read_pdf（spec「AI 管理資料（MCP）」批次 1）：讀附件 PDF 的文字，每頁標明頁碼。
-// PDF 檔案從媒體庫拿（desktop、網頁都一樣）；讀不到時分別說明原因。
+// read_pdf（spec「伺服器的 MCP」）：讀附件 PDF 的文字，每頁標明頁碼。
+// 檔案和打開 PDF 的方式由伺服器給（load、open）；讀不到時分別說明原因。
 import type { Store } from "../store/doc";
 import { notFound, PART, ToolError, viewOf } from "./tools";
 
@@ -14,24 +14,8 @@ export interface PdfDoc {
   pageText(n: number): Promise<string>;
   close(): void;
 }
-export type OpenPdf = (blob: Blob) => Promise<PdfDoc>;
-export type LoadBlob = (mediaId: string) => Promise<Blob | null>;
-
-/** 真的打開 PDF（pdf.js） */
-export const openRealPdf: OpenPdf = async (blob) => {
-  const { openPdf } = await import("../media/pdf");
-  const doc = await openPdf(blob);
-  return {
-    numPages: doc.numPages,
-    labels: () => doc.getPageLabels().catch(() => null),
-    pageText: async (n) => {
-      const c = await (await doc.getPage(n)).getTextContent();
-      // 同一行的字接起來，換行的地方換行
-      return c.items.map((it) => ("str" in it ? it.str + (it.hasEOL ? "\n" : "") : "")).join("");
-    },
-    close: () => void doc.loadingTask.destroy(),
-  };
-};
+export type OpenPdf = (data: Uint8Array) => Promise<PdfDoc>;
+export type LoadFile = (mediaId: string) => Promise<Uint8Array | null>;
 
 /** "3"、"3-7"、"3-" → 第幾頁到第幾頁 */
 function parsePages(spec: string | undefined, total: number): [number, number] {
@@ -45,7 +29,7 @@ function parsePages(spec: string | undefined, total: number): [number, number] {
   return [a, Math.min(b, total)];
 }
 
-export async function readPdf(s: Store, args: { id: string; pages?: string }, load: LoadBlob, open: OpenPdf = openRealPdf): Promise<string> {
+export async function readPdf(s: Store, args: { id: string; pages?: string }, load: LoadFile, open: OpenPdf): Promise<string> {
   const v = viewOf(s);
   let id = args.id;
   // 給的是文獻卡片：找它的 PDF 附件
@@ -62,16 +46,11 @@ export async function readPdf(s: Store, args: { id: string; pages?: string }, lo
   if (!media || v.h.media.has(id)) throw notFound(args.id);
   if (media.kind !== "pdf") throw new ToolError(`「${media.name || "未命名"}」不是 PDF（是 ${media.kind}），讀不到內文。`);
 
-  const blob = await load(id).catch(() => null);
-  if (!blob)
-    throw new ToolError(
-      typeof navigator !== "undefined" && !navigator.onLine
-        ? `「${media.name}」還沒下載到這台裝置，現在又沒有網路。連上網路後再試。`
-        : `找不到「${media.name}」的檔案：可能還沒下載到這台裝置，或檔案已經不在了。請在 Banyan 打開這份 PDF 一次，再試。`,
-    );
+  const data = await load(id).catch(() => null);
+  if (!data) throw new ToolError(`「${media.name}」的檔案還沒傳到伺服器（可能還在上傳），或已經不在了。等一下再試。`);
   let doc: PdfDoc;
   try {
-    doc = await open(blob);
+    doc = await open(data);
   } catch (e) {
     if ((e as { name?: string })?.name === "PasswordException") throw new ToolError(`「${media.name}」有密碼，Banyan 讀不到內文。`);
     throw new ToolError(`「${media.name}」打不開，檔案可能壞了。`);

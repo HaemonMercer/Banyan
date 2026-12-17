@@ -12,8 +12,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   - `src/store/`：資料層。`doc.ts` 是 Yjs 文件結構與快照，`actions.ts` 是所有修改操作（畫面不直接改 Yjs），`model.ts` 是型別。
   - `src/ui/`：畫面元件。`Canvas.tsx` 是白板畫布，`FloatingBar.tsx` 是下方的 Floating Bar。
   - `src/sync/`：同步與多人協作。`Root.tsx` 決定打開哪個工作區，`session.ts` 是本機副本與連線，`Settings.tsx` 是設定頁（帳號、工作區），`server.ts` 是伺服器 API 與這台裝置記得的清單。
-  - `src/ai/`：AI 管理資料（MCP）。`tools.json` 是工具定義（桌面版的 `src-tauri/src/mcp.rs` 也讀），`mcp.ts` 處理訊息，`tools.ts` 是工具本身，`bridge.ts` 接桌面版轉來的訊息。`scope.ts` 是「不給 AI 讀」，`pdf.ts` 是 read_pdf，`AiSettings.tsx` 是設定 › AI（開關存在這台裝置，有工作區開啟才接受連線）。`banyan --mcp` 是給 Claude 的轉送程式。
   - `src/admin/`：伺服器控制臺（網址 `/admin`），監控與用戶權限；對應伺服器的 `monitor.ts`、`admin.ts`。
+  - `src/ai/`：伺服器的 MCP（Claude 讀資料）。`tools.ts`、`pdf.ts` 是讀資料的工具，`npm run build:ai` 把 `node.ts` 打包成 `server/gen/ai.js` 給伺服器用；`Consent.tsx` 是同意畫面（`/oauth/authorize`），`AiSettings.tsx` 是設定 › AI。伺服器那邊是 `oauth.ts`、`mcp.ts`。
 - 伺服器：`server/`，Node 24.7+ 直接執行 TypeScript、Hocuspocus、內建 SQLite；有自己的 package.json，安裝見 `server/README.md`。檢視者（`store.readOnly`）的限制由伺服器和 `Store.transact` 把關。
 - 桌面版：Tauri 2，在 `src-tauri/`。
 

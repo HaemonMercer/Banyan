@@ -191,7 +191,7 @@ export function isEmpty(kind: Kind, d: Data): boolean {
 // ---------- 寫回 ----------
 
 /** 內容換成這一份：沒變的區塊不動，別人的游標才不會跑掉 */
-function writeBody(frag: Y.XmlFragment, json: JSONContent, as = schema) {
+export function writeBody(frag: Y.XmlFragment, json: JSONContent, as = schema) {
   prosemirrorJSONToYXmlFragment(as, json, frag);
   if (stable(fragmentToJSON(frag)) === stable(json)) return;
   if (frag.length) frag.delete(0, frag.length);

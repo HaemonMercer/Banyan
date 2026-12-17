@@ -1,71 +1,376 @@
 [
   {
+    "name": "list_workspaces",
+    "title": "List Banyan workspaces",
+    "description": "List the Banyan workspaces you may read: the ones the user allowed when connecting. Gives each workspace's id, name, the user's role and how many cards it has. Other tools search all of them unless you give `workspace`.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "search",
     "title": "Search Banyan",
-    "description": "Search the Banyan workspace that is open right now. Finds cards (notes), ideas, references (bibliography entries), documents (long drafts), boards (whiteboards), databases and PDFs; text is usually Traditional Chinese. Every word in the query must appear in the name or text; when nothing matches, try other words or synonyms. An empty query lists the most recently edited items. Give `database` to search only the rows of one database, and `where` to filter its rows by column values. Returns ids, names, kinds and short snippets; use `read` with an id to get the whole item.",
+    "description": "Search the user's Banyan workspaces. Finds cards (notes), ideas, references (bibliography entries), documents (long drafts), boards (whiteboards), databases and PDFs; text is usually Traditional Chinese. Every word in the query must appear in the name or text; when nothing matches, try other words or synonyms. An empty query lists the most recently edited items. Without `workspace` it searches every workspace you may read, and each result says which workspace it is in. Give `database` to search only the rows of one database, and `where` to filter its rows by column values. Returns ids, names, kinds and short snippets; use `read` with an id to get the whole item.",
     "inputSchema": {
       "type": "object",
       "properties": {
-        "query": { "type": "string", "description": "Words to look for, separated by spaces. Case does not matter. Can be empty." },
+        "query": {
+          "type": "string",
+          "description": "Words to look for, separated by spaces. Case does not matter. Can be empty."
+        },
+        "workspace": {
+          "type": "string",
+          "description": "A workspace id from list_workspaces: only search this workspace. Default: all."
+        },
         "kind": {
           "type": "array",
-          "items": { "type": "string", "enum": ["card", "idea", "reference", "doc", "board", "database", "pdf"] },
+          "items": {
+            "type": "string",
+            "enum": [
+              "card",
+              "idea",
+              "reference",
+              "doc",
+              "board",
+              "database",
+              "pdf"
+            ]
+          },
           "description": "Only these kinds. Default: all."
         },
-        "database": { "type": "string", "description": "A database id (from search or read): only search its rows." },
+        "database": {
+          "type": "string",
+          "description": "A database id (from search or read): only search its rows."
+        },
         "where": {
           "type": "object",
-          "additionalProperties": { "type": "string" },
+          "additionalProperties": {
+            "type": "string"
+          },
           "description": "Needs `database`. Column name → text the cell must contain, e.g. {\"狀態\": \"讀完\"}. An empty string finds rows where that column is empty."
         },
-        "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "How many results to return at most. Default 20." }
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "How many results to return at most. Default 20."
+        }
       },
       "additionalProperties": false
     },
-    "annotations": { "readOnlyHint": true, "openWorldHint": false }
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
   },
   {
     "name": "read",
     "title": "Read an item",
-    "description": "Read one item from the open Banyan workspace by id. Cards, ideas and documents come as Markdown; links to other cards are written as [@name](card:ID), so you can read the linked card with that ID. References also give the bibliographic fields (CSL-JSON) and their attachments (use `read_pdf` for PDF text). Boards list their cards, text, sections, mind maps, tables, databases and connections. Databases give their columns and every row as a table. Long items come in parts: when the result says there is more, call again with the given offset.",
+    "description": "Read one item from Banyan by id. Cards, ideas and documents come as Markdown; links to other cards are written as [@name](card:ID), so you can read the linked card with that ID. References also give the bibliographic fields (CSL-JSON) and their attachments (use `read_pdf` for PDF text). Boards list their cards, text, sections, mind maps, tables, databases and connections. Databases give their columns and every row as a table. Long items come in parts: when the result says there is more, call again with the given offset.",
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "The id of a card, idea, reference, document, board, database or media file." },
-        "offset": { "type": "integer", "minimum": 0, "description": "Where to continue a long item, in characters. Default 0." }
+        "id": {
+          "type": "string",
+          "description": "The id of a card, idea, reference, document, board, database or media file."
+        },
+        "workspace": {
+          "type": "string",
+          "description": "The workspace id the item is in (search results give it). Optional: without it, Banyan looks in every workspace you may read."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Where to continue a long item, in characters. Default 0."
+        }
       },
-      "required": ["id"],
+      "required": [
+        "id"
+      ],
       "additionalProperties": false
     },
-    "annotations": { "readOnlyHint": true, "openWorldHint": false }
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
   },
   {
     "name": "read_pdf",
     "title": "Read a PDF",
-    "description": "Read the text of a PDF in the open Banyan workspace, page by page. Each page is marked with its page number in the file and, when the PDF prints different numbers on its pages, the printed page number too: cite the printed one when it exists. Give a reference id to read its PDF attachment, or a PDF id from `search` or `read`. Reads at most 20 pages per call; the result says where to continue. Scanned PDFs without a text layer cannot be read.",
+    "description": "Read the text of a PDF in Banyan, page by page. Each page is marked with its page number in the file and, when the PDF prints different numbers on its pages, the printed page number too: cite the printed one when it exists. Give a reference id to read its PDF attachment, or a PDF id from `search` or `read`. Reads at most 20 pages per call; the result says where to continue. Scanned PDFs without a text layer cannot be read.",
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "A reference id or a PDF id." },
-        "pages": { "type": "string", "description": "Which pages, counted in the file from 1: \"5\", \"3-7\" or \"12-\". Default: the first 10 pages." }
+        "id": {
+          "type": "string",
+          "description": "A reference id or a PDF id."
+        },
+        "workspace": {
+          "type": "string",
+          "description": "The workspace id. Optional, as in `read`."
+        },
+        "pages": {
+          "type": "string",
+          "description": "Which pages, counted in the file from 1: \"5\", \"3-7\" or \"12-\". Default: the first 10 pages."
+        }
       },
-      "required": ["id"],
+      "required": [
+        "id"
+      ],
       "additionalProperties": false
     },
-    "annotations": { "readOnlyHint": true, "openWorldHint": false }
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
   },
   {
     "name": "links",
     "title": "Links of a card",
-    "description": "What connects to one card in the open Banyan workspace: other cards and board text that mention it (with the sentence that mentions it), and connections (lines) drawn to or from it on boards, with direction and label.",
+    "description": "What connects to one card in Banyan: other cards and board text that mention it (with the sentence that mentions it), and connections (lines) drawn to or from it on boards, with direction and label.",
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "The card id." }
+        "id": {
+          "type": "string",
+          "description": "The card id."
+        },
+        "workspace": {
+          "type": "string",
+          "description": "The workspace id. Optional, as in `read`."
+        }
       },
-      "required": ["id"],
+      "required": [
+        "id"
+      ],
       "additionalProperties": false
     },
-    "annotations": { "readOnlyHint": true, "openWorldHint": false }
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "create_cards",
+    "title": "Create cards",
+    "description": "Create new cards (notes) or ideas in one workspace. Write each card as Markdown; the first heading becomes its name. Link to existing cards with [@name](card:ID). Optionally put each card on a board (Banyan places it to the right of the board's content) and/or in a database, with column values as text (see set_values for how values are read). References cannot be created here: use add_references. Everything is checked first; if anything is wrong nothing is created and all problems are listed. At most 100 cards per call. The user can undo every change in Banyan (AI changes).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "workspace": {
+          "type": "string",
+          "description": "The id of the workspace to change (from list_workspaces or search results). Required: writing never guesses the workspace."
+        },
+        "cards": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "properties": {
+              "markdown": {
+                "type": "string",
+                "description": "The card's content in Markdown. Start with a heading for its name, e.g. \"# Self-compassion\\n\\nNeff (2003) defines…\"."
+              },
+              "idea": {
+                "type": "boolean",
+                "description": "Mark it as an idea instead of a plain card."
+              },
+              "board": {
+                "type": "string",
+                "description": "A board id: also put the card on this board."
+              },
+              "database": {
+                "type": "string",
+                "description": "A database id: also put the card in this database as a row."
+              },
+              "values": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Needs database. Column name → value as text."
+              }
+            },
+            "required": [
+              "markdown"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "workspace",
+        "cards"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "edit_card",
+    "title": "Edit a card",
+    "description": "Change the text of one existing card, idea or reference note. `replace` swaps passages: copy `old` exactly from the Markdown that read returned (it must appear exactly once); untouched parts keep their formatting and links. `append` adds Markdown at the end. To add a two-way link, write [@name](card:ID) in the new text. If `old` is not found, the card was probably changed after you read it: read it again. Documents (long drafts) cannot be edited.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "workspace": {
+          "type": "string",
+          "description": "The id of the workspace to change (from list_workspaces or search results). Required: writing never guesses the workspace."
+        },
+        "id": {
+          "type": "string",
+          "description": "The card id."
+        },
+        "replace": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "old": {
+                "type": "string"
+              },
+              "new": {
+                "type": "string",
+                "description": "Replacement Markdown; empty removes the passage."
+              }
+            },
+            "required": [
+              "old",
+              "new"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "append": {
+          "type": "string",
+          "description": "Markdown to add at the end of the card."
+        }
+      },
+      "required": [
+        "workspace",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_values",
+    "title": "Fill database cells",
+    "description": "Fill cells of one database: each row is a card id and column name → value. A card not yet in the database is added to it. Values are text and read by the column type: numbers; dates like 2026-12-17, 2026-12-17 14:30 or 2026-12-17 → 2026-12-20; checkboxes 是/否 (or yes/no); select and multi-select take option names (multi-select separated by 、 or commas), and unknown names become new options; relations take card ids separated by commas. An empty string clears the cell. Computed columns (formulas, rollups, bibliographic fields) cannot be filled. At most 100 rows per call.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "workspace": {
+          "type": "string",
+          "description": "The id of the workspace to change (from list_workspaces or search results). Required: writing never guesses the workspace."
+        },
+        "database": {
+          "type": "string",
+          "description": "The database id."
+        },
+        "rows": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The card id of the row."
+              },
+              "values": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "values"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "workspace",
+        "database",
+        "rows"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "add_references",
+    "title": "Add references",
+    "description": "Add references to the workspace's library by DOI, ISBN or arXiv id; Banyan looks up the bibliographic data itself and never takes metadata written by you. References already in the library are not added again (their ids are returned). With `id`, fills only the empty fields of that existing reference. At most 20 items per call.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "workspace": {
+          "type": "string",
+          "description": "The id of the workspace to change (from list_workspaces or search results). Required: writing never guesses the workspace."
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "properties": {
+              "identifier": {
+                "type": "string",
+                "description": "A DOI (10.xxxx/…), ISBN or arXiv id."
+              },
+              "id": {
+                "type": "string",
+                "description": "Optional: an existing reference to fill in."
+              }
+            },
+            "required": [
+              "identifier"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "workspace",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
   }
 ]

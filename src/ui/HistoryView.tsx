@@ -27,7 +27,7 @@ const KIND_NAME: Record<Kind, string> = { card: "卡片", doc: "文件", board: 
 const UNNAMED: Record<Kind, string> = { card: "未命名卡片", doc: "未命名文件", board: "未命名白板" };
 
 const DAY = 86400000;
-function dayName(t: number): string {
+export function dayName(t: number): string {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const d = new Date(t);
@@ -37,10 +37,10 @@ function dayName(t: number): string {
   if (back === 1) return "昨天";
   return `${d.getFullYear() === today.getFullYear() ? "" : `${d.getFullYear()}年`}${d.getMonth() + 1}月${d.getDate()}日`;
 }
-const clock = (t: number) => new Date(t).toTimeString().slice(0, 5);
+export const clock = (t: number) => new Date(t).toTimeString().slice(0, 5);
 
 /** 依日期分組，順序不變 */
-function groups<T>(list: T[], at: (x: T) => number): [string, T[]][] {
+export function groups<T>(list: T[], at: (x: T) => number): [string, T[]][] {
   const out: [string, T[]][] = [];
   for (const x of list) {
     const name = dayName(at(x));
@@ -359,7 +359,7 @@ function Values({ id, data }: { id: string; data: CardData }) {
   );
 }
 
-function Content({ json, doc }: { json: JSONContent; doc?: boolean }) {
+export function Content({ json, doc }: { json: JSONContent; doc?: boolean }) {
   const { store } = useApp();
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {

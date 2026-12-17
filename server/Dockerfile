@@ -3,7 +3,7 @@ FROM node:24-slim AS web
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
-COPY index.html vite.config.ts tsconfig*.json ./
+COPY index.html vite.config.ts vite.ai.config.ts tsconfig*.json ./
 COPY public* ./public/
 COPY src ./src
 RUN npm run build
@@ -14,6 +14,7 @@ COPY server/package.json server/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts
 COPY server/src ./src
 COPY --from=web /app/dist ./web
+COPY --from=web /app/server/gen ./gen
 ENV NODE_ENV=production PORT=8787 DATA_DIR=/data WEB_DIR=/app/web
 RUN mkdir /data && chown node:node /data
 USER node

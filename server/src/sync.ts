@@ -179,6 +179,12 @@ export function createSync(db: DatabaseSync, docs: Docs, perms: Permissions, hoo
     closeSessions(match: (session: string, userId: string) => boolean) {
       for (const c of connections()) if (match(c.context.session, c.context.user.id)) drop(c);
     },
+    /** AI 改了工作區（spec「伺服器的 MCP 第二批」設計圖 98e）：開著的人顯示提示和紫色外框 */
+    aiActivity(ws: string, info: { batch: string; user: string; userName: string; client: string; cards: string[] }) {
+      const msg = JSON.stringify({ type: "ai", ...info });
+      // 拆開的工作區：每個視窗連好幾份文件，只送到個人空間那條（一個視窗收到一次）
+      for (const c of connections()) if (c.document.name === ws || c.document.name.startsWith(`${ws}/u/`)) c.sendStateless(msg);
+    },
     /** 工作區改名、成員變動：通知在線的人重新讀 */
     notify(ws: string) {
       for (const c of connections()) if (wsOf(c.document.name) === ws) c.sendStateless(JSON.stringify({ type: "access" }));

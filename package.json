@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build": "tsc && vite build && npm run build:ai",
+    "build:ai": "vite build --config vite.ai.config.ts",
     "build:demo": "tsc && vite build --mode demo --outDir dist-demo",
     "preview:demo": "vite preview --mode demo --outDir dist-demo --port 1431",
     "preview": "vite preview",

@@ -1,4 +1,7 @@
 import { Lightbox } from "./media/MediaImage";
+import { AiActivityBar } from "./ai/AiActivityBar";
+import { AiChanges } from "./ai/AiChanges";
+import { onOpenAiChanges } from "./ai/activity";
 import { MediaPage } from "./ui/MediaPage";
 import { mediaNav } from "./media/hub";
 import { openWebPane, WebPane } from "./media/WebPane";
@@ -112,6 +115,9 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
   const closeTmpl = useCallback(() => setTmplId(null), []);
   const openHistory = useCallback((kind: Kind, id: string) => setHistory({ kind, id }), []);
   const openDeleted = useCallback(() => setHistory("deleted"), []);
+  // AI 的修改（spec「伺服器的 MCP 第二批」）：設定頁、選單、進行中的提示都會要求打開；只有伺服器上的工作區有
+  const [aiAt, setAiAt] = useState<{ batch?: string } | null>(null);
+  useEffect(() => (ws.kind === "remote" ? onOpenAiChanges(ws.db, (batch) => (setHistory(null), setAiAt({ batch }))) : undefined), [ws]);
   const saveTemplate = useCallback((kind: Kind, id: string) => setSaving({ kind, id }), []);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const canvas = useRef<CanvasApi | null>(null);
@@ -580,7 +586,7 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
     <AppCtx.Provider value={state}>
       <div className={`app${store.readOnly ? " read-only" : ""}`}>
         {/* 看歷史時先藏起來：畫面和選取留著，快捷鍵停用 */}
-        <Activity mode={history ? "hidden" : "visible"}>
+        <Activity mode={history || aiAt ? "hidden" : "visible"}>
         {(sideDocked || sideFloat) && (
           <Sidebar
             className={sideFloat ? `over${away ? " away" : ""}` : undefined}
@@ -708,7 +714,8 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
           )}
           {tmpl?.kind === "card" && <TemplateFocus key={tmpl.id} id={tmpl.id} onClose={closeTmpl} />}
           {tmpl?.kind === "doc" && <DocFocus key={tmpl.id} focus={{ itemId: "", docId: tmpl.id }} onClose={closeTmpl} backLabel="" />}
-          {!history && toastEl}
+          {!history && !aiAt && toastEl}
+          {ws.kind === "remote" && <AiActivityBar />}
         </main>
         {focused || docFocus || office || tmpl ? null : page.kind === "board" ? (
           talking ? <OfficeSide /> : <LibraryColumn away={away} />
@@ -719,6 +726,12 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
         <PdfReader />
         <WebPane />
         </Activity>
+        {aiAt && ws.kind === "remote" && !history && (
+          <>
+            <AiChanges key={aiAt.batch ?? ""} ws={ws} batch={aiAt.batch} onClose={() => setAiAt(null)} />
+            {toastEl}
+          </>
+        )}
         {history && (
           <>
             {history === "deleted" ? <DeletedView onClose={closeHistory} /> : <HistoryView key={history.id} kind={history.kind} id={history.id} onClose={closeHistory} />}

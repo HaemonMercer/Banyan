@@ -1,4 +1,4 @@
-// 設定頁：帳號、工作區（設計圖 44、44b、44c、44d）、AI（設計圖 95）。
+// 設定頁：帳號、工作區（設計圖 44、44b、44c、44d）、AI（設計圖 97b）。
 import { isDemo } from "../demo/mode";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { ASK_DELETE_CARD, loadLocal, saveLocal, type ConfirmOpts } from "../ui/app-state";
@@ -60,12 +60,12 @@ export function Settings(p: Props) {
         <nav>
           {isDemo ? nav("account", "settings", "偏好") : nav("account", "user", "帳號")}
           {nav("workspaces", "board", "工作區")}
-          {/* AI（MCP）只有桌面版有 */}
-          {isDesktop && !isDemo && nav("ai", "sparkle", "AI")}
+          {/* 伺服器的 MCP：試用版沒有伺服器 */}
+          {!isDemo && nav("ai", "sparkle", "AI")}
         </nav>
       </aside>
       <main className="set-main">
-        {p.tab === "account" ? <AccountTab {...p} /> : p.tab === "ai" ? <AiTab now={p.now} ask={p.ask} say={p.say} /> : <WorkspacesTab {...p} narrow={narrow} />}
+        {p.tab === "account" ? <AccountTab {...p} /> : p.tab === "ai" ? <AiTab now={p.now} ask={p.ask} say={p.say} open={p.onOpen} close={p.onClose} /> : <WorkspacesTab {...p} narrow={narrow} />}
       </main>
     </div>
   );

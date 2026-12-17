@@ -94,6 +94,36 @@ export function openDb(dataDir: string): DatabaseSync {
       id TEXT NOT NULL, user_id TEXT NOT NULL,
       PRIMARY KEY (workspace_id, id, user_id)
     );
+    -- 伺服器的 MCP（spec「伺服器的 MCP」）：Claude 註冊的 client、使用者的授權、權杖、呼叫紀錄
+    CREATE TABLE IF NOT EXISTS oauth_clients (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, redirect_uris TEXT NOT NULL, created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS oauth_codes (
+      hash TEXT PRIMARY KEY, client_id TEXT NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      redirect_uri TEXT NOT NULL, challenge TEXT NOT NULL, workspaces TEXT NOT NULL, expires_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS oauth_grants (
+      id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      client_id TEXT NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE,
+      workspaces TEXT NOT NULL, created_at INTEGER NOT NULL, used_at INTEGER,
+      UNIQUE (user_id, client_id)
+    );
+    CREATE TABLE IF NOT EXISTS oauth_tokens (
+      hash TEXT PRIMARY KEY, grant_id TEXT NOT NULL REFERENCES oauth_grants(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL, expires_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS ai_calls (
+      at INTEGER NOT NULL, user_id TEXT NOT NULL, grant_id TEXT NOT NULL, tool TEXT NOT NULL, workspace TEXT
+    );
+    CREATE INDEX IF NOT EXISTS ai_calls_at ON ai_calls (at);
+    -- AI 的修改（spec「伺服器的 MCP 第二批」）：一批一列，內容（改到的卡片修改前後）是 JSON
+    CREATE TABLE IF NOT EXISTS ai_batches (
+      id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      grant_id TEXT NOT NULL, user_id TEXT NOT NULL, client TEXT NOT NULL,
+      at INTEGER NOT NULL, undone INTEGER, data TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ai_batches_ws ON ai_batches (workspace_id, at);
   `);
   // 之後才加的欄位：舊的資料庫補上
   const cols = db.prepare("PRAGMA table_info(users)").all() as { name: string }[];
@@ -104,7 +134,14 @@ export function openDb(dataDir: string): DatabaseSync {
   if (!wsCols.some((c) => c.name === "media_quota")) db.exec("ALTER TABLE workspaces ADD COLUMN media_quota INTEGER");
   // 拆開的時間；空的是還沒拆（整個工作區一份文件，大家看得到全部）
   if (!wsCols.some((c) => c.name === "split_at")) db.exec("ALTER TABLE workspaces ADD COLUMN split_at INTEGER");
-  // 成員離開時間：個人空間保留 30 天，這段時間重新加入會回來
+  // 擁有者關掉「成員可以用 AI」（spec「伺服器的 MCP」）
+  if (!wsCols.some((c) => c.name === "ai_off")) db.exec("ALTER TABLE workspaces ADD COLUMN ai_off INTEGER NOT NULL DEFAULT 0");
+  // 第二批：擁有者關掉「成員的 AI 可以修改」；授權裡可以修改的工作區
+  if (!wsCols.some((c) => c.name === "ai_write_off")) db.exec("ALTER TABLE workspaces ADD COLUMN ai_write_off INTEGER NOT NULL DEFAULT 0");
+  for (const t of ["oauth_grants", "oauth_codes"]) {
+    const c = db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[];
+    if (!c.some((x) => x.name === "writable")) db.exec(`ALTER TABLE ${t} ADD COLUMN writable TEXT NOT NULL DEFAULT '[]'`);
+  }
   return db;
 }
 

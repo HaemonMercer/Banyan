@@ -10,7 +10,9 @@ import { ROLES, tx, type Role, type User } from "./db.ts";
 import { MAX_WORKSPACE, type Docs } from "./docs.ts";
 import { MAX_MEDIA, type MediaFiles } from "./media.ts";
 import { fetchForLookup, unfurl, UnfurlError } from "./unfurl.ts";
+import type { Mcp } from "./mcp.ts";
 import type { Monitor } from "./monitor.ts";
+import { OAuthError, type OAuth } from "./oauth.ts";
 import { desktopOrigin, sameOrigin, SPLIT_SCHEMA, type Sync } from "./sync.ts";
 import { unitName, type Access, type Everyone, type Permissions } from "./access.ts";
 
@@ -39,6 +41,8 @@ export interface ApiOpts {
   backups: Backups;
   monitor: Monitor;
   media: MediaFiles;
+  oauth: OAuth;
+  mcp: Mcp;
   publicUrl: string;
   trustProxy: boolean;
   setupCode: string;
@@ -58,7 +62,7 @@ export interface Req {
 }
 
 export function createApi(o: ApiOpts) {
-  const { db, docs, perms, sync, backups, monitor, media } = o;
+  const { db, docs, perms, sync, backups, monitor, media, oauth, mcp } = o;
   const loginByIp = new RateLimit(30);
   const loginByMail = new RateLimit(10);
   const inviteByIp = new RateLimit(60);
@@ -295,8 +299,22 @@ export function createApi(o: ApiOpts) {
   });
   on("PATCH /api/workspaces/:id", (r) => {
     const ws = need(r, true);
-    const { archived } = r.body;
+    const { archived, aiOff, aiWriteOff } = r.body;
     if (archived !== undefined && typeof archived !== "boolean") throw new Fail(400, "invalid", "格式不對");
+    // 成員可以用 AI（spec「伺服器的 MCP」）：下一次 AI 呼叫就生效
+    if (aiOff !== undefined) {
+      if (typeof aiOff !== "boolean") throw new Fail(400, "invalid", "格式不對");
+      run("UPDATE workspaces SET ai_off = ? WHERE id = ?", aiOff ? 1 : 0, ws.id);
+      monitor.log("info", "workspace", `${r.user.name}${aiOff ? "關掉" : "打開"}工作區「${ws.name}」的成員 AI`);
+      return {};
+    }
+    // 成員的 AI 可以修改（第二批）
+    if (aiWriteOff !== undefined) {
+      if (typeof aiWriteOff !== "boolean") throw new Fail(400, "invalid", "格式不對");
+      run("UPDATE workspaces SET ai_write_off = ? WHERE id = ?", aiWriteOff ? 1 : 0, ws.id);
+      monitor.log("info", "workspace", `${r.user.name}${aiWriteOff ? "關掉" : "打開"}工作區「${ws.name}」的成員 AI 修改`);
+      return {};
+    }
     if (r.body.name !== undefined || archived === undefined) run("UPDATE workspaces SET name = ? WHERE id = ?", str(r.body.name, "名稱"), ws.id);
     if (archived !== undefined) {
       run("UPDATE workspaces SET archived_at = ? WHERE id = ?", archived ? Date.now() : null, ws.id);
@@ -378,6 +396,10 @@ export function createApi(o: ApiOpts) {
     need(r, false);
     return {
       members: all("SELECT u.id, u.name, u.email, m.role, m.color FROM members m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? ORDER BY m.joined_at", r.params[0]),
+      ai: (() => {
+        const w = one<{ ai_off: number; ai_write_off: number }>("SELECT ai_off, ai_write_off FROM workspaces WHERE id = ?", r.params[0]);
+        return { off: !!w?.ai_off, writeOff: !!w?.ai_write_off, connected: oauth.connectedIn(r.params[0]) };
+      })(),
     };
   });
   on("PATCH /api/workspaces/:id/members/:user", (r) => {
@@ -554,6 +576,103 @@ export function createApi(o: ApiOpts) {
     } catch (e) {
       throw new Fail(422, "lookup", e instanceof UnfurlError ? e.message : "連不上查詢服務");
     }
+  });
+
+  // ---------- AI（spec「伺服器的 MCP」） ----------
+  const oauthFail = (e: unknown) => (e instanceof OAuthError ? new Fail(400, e.code, e.message) : e);
+  /** 同意畫面的參數原樣從網址帶過來 */
+  const authQuery = (q: unknown) => Object.fromEntries(new URLSearchParams(typeof q === "string" ? q : ""));
+  on("GET /api/oauth/authorize", async (r) => {
+    try {
+      const out = oauth.request(Object.fromEntries(r.query), r.user.id);
+      const hidden = await mcp.hiddenBoards(out.workspaces.map((w) => w.id), r.user.id).catch(() => ({}) as Record<string, number>);
+      return { ...out, user: pub(r.user), workspaces: out.workspaces.map((w) => ({ ...w, hiddenBoards: hidden[w.id] ?? 0 })) };
+    } catch (e) {
+      throw oauthFail(e);
+    }
+  });
+  on("POST /api/oauth/authorize", (r) => {
+    try {
+      const redirect = oauth.decide(authQuery(r.body.query), r.user.id, r.body.allow === true, r.body.workspaces, r.body.writable);
+      if (r.body.allow === true) monitor.log("info", "account", `${r.user.name}讓 AI 連線`);
+      return { redirect };
+    } catch (e) {
+      throw oauthFail(e);
+    }
+  });
+  on("GET /api/ai", async (r) => {
+    const list = oauth.workspacesOf(r.user.id);
+    const hidden = await mcp.hiddenBoards(list.map((w) => w.id), r.user.id).catch(() => ({}) as Record<string, number>);
+    // 「AI 的修改」那一列：今天幾批、最近一批（所有工作區）
+    const start = new Date().setHours(0, 0, 0, 0);
+    const today = await mcp.today(list.map((w) => w.id), start, r.user.id);
+    const names = new Map(list.map((w) => [w.id, w.name]));
+    return {
+      url: oauth.resource,
+      grants: oauth.grantsOf(r.user.id),
+      workspaces: list.map((w) => ({ ...w, hiddenBoards: hidden[w.id] ?? 0 })),
+      changes: { today: today.count, latest: today.latest && { ...today.latest, wsName: names.get(today.latest.ws) ?? "" } },
+    };
+  });
+  on("PATCH /api/ai/grants/:id", (r) => {
+    try {
+      if (!oauth.setGrantWorkspaces(r.user.id, r.params[0], r.body.workspaces, r.body.writable)) throw new Fail(404, "not_found", "找不到這個連線");
+    } catch (e) {
+      throw oauthFail(e);
+    }
+    return {};
+  });
+  on("DELETE /api/ai/grants/:id", (r) => {
+    if (!oauth.revokeGrant(r.user.id, r.params[0])) throw new Fail(404, "not_found", "找不到這個連線");
+    return {};
+  });
+
+  // ---------- AI 的修改（spec「伺服器的 MCP 第二批」設計圖 98d、98f） ----------
+  /** 能不能還原這一批：連線的本人，或工作區的擁有者；檢視者、歸檔的工作區都不行 */
+  const canUndo = (r: Req, batchUser: string) => {
+    const role = roleOf(r.params[0], r.user.id);
+    const archived = one<{ a: number | null }>("SELECT archived_at a FROM workspaces WHERE id = ?", r.params[0])?.a;
+    return !archived && role !== "viewer" && (role === "owner" || batchUser === r.user.id);
+  };
+  const userNames = (ids: string[]) => {
+    const out = new Map<string, string>();
+    for (const id of new Set(ids)) out.set(id, one<{ name: string }>("SELECT name FROM users WHERE id = ?", id)?.name ?? "");
+    return out;
+  };
+  on("GET /api/workspaces/:id/ai/batches", async (r) => {
+    need(r, false);
+    const list = await mcp.batches(r.params[0], r.user.id);
+    const names = userNames(list.map((b) => b.user));
+    return { batches: list.map((b) => ({ ...b, userName: names.get(b.user) ?? "", mine: b.user === r.user.id, canUndo: canUndo(r, b.user) })) };
+  });
+  on("GET /api/workspaces/:id/ai/batches/:batch", (r) => {
+    need(r, false);
+    const b = mcp.batch(r.params[0], r.params[1]);
+    // 拆開的工作區：別人的批次是私人的
+    if (!b || (perms.isSplit(r.params[0]) && b.user !== r.user.id)) throw new Fail(404, "not_found", "找不到這一批");
+    return { batch: b, userName: userNames([b.user]).get(b.user) ?? "", mine: b.user === r.user.id, canUndo: canUndo(r, b.user) };
+  });
+  on("PATCH /api/workspaces/:id/ai/batches/:batch", async (r) => {
+    const ws = need(r, false);
+    const b = mcp.batch(ws.id, r.params[1]);
+    if (!b || (perms.isSplit(ws.id) && b.user !== r.user.id)) throw new Fail(404, "not_found", "找不到這一批");
+    if (!canUndo(r, b.user)) throw new Fail(403, "forbidden", "只有連線的本人和工作區的擁有者可以還原");
+    const at = Number(r.body.at);
+    if (typeof r.body.undone !== "boolean" || !Number.isFinite(at)) throw new Fail(400, "invalid", "格式不對");
+    const only = typeof r.body.only === "string" ? r.body.only : undefined;
+    return { batch: await mcp.mark(ws.id, b.id, only, r.body.undone, at) };
+  });
+  on("POST /api/workspaces/:id/ai/batches/:batch/undo", async (r) => {
+    const ws = need(r, false);
+    const b = mcp.batch(ws.id, r.params[1]);
+    if (!b || (perms.isSplit(ws.id) && b.user !== r.user.id)) throw new Fail(404, "not_found", "找不到這一批");
+    if (!canUndo(r, b.user)) throw new Fail(403, "forbidden", "只有連線的本人和工作區的擁有者可以還原");
+    const only = typeof r.body.only === "string" ? r.body.only : undefined;
+    const out = await mcp.undo(ws.id, r.user.id, b.id, only, r.body.force === true);
+    if ("missing" in out) throw new Fail(404, "not_found", "找不到這一批");
+    if ("later" in out) return { later: out.later };
+    monitor.log("info", "workspace", `${r.user.name}還原了「${ws.name}」的一批 AI 修改`);
+    return { batch: out.batch, skipped: out.skipped };
   });
 
   adminRoutes({ on: (spec, fn) => on(spec, fn, "admin"), Fail, db, docs, sync, backups, monitor, media, roleOf, keepOwner, addMember, addUser, person, publicUrl: o.publicUrl });

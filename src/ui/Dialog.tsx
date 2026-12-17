@@ -1,7 +1,6 @@
 // 確認對話框（設計圖 13）。
 import { useEffect, useRef, useState } from "react";
 import type { ConfirmOpts } from "./app-state";
-import { Icon } from "./Icon";
 
 export function ConfirmDialog({ opts, onClose: close }: { opts: ConfirmOpts; onClose(ok: boolean): void }) {
   const [quiet, setQuiet] = useState(false);
@@ -25,17 +24,7 @@ export function ConfirmDialog({ opts, onClose: close }: { opts: ConfirmOpts; onC
       <div className="dialog" role="dialog" aria-modal>
         <div className="dialog-title">{opts.title}</div>
         {opts.body && <div className="dialog-body">{opts.body}</div>}
-        {opts.detail && (
-          <div className="dialog-detail">
-            {opts.detail}
-            {opts.detailHint && (
-              <div className="dialog-hint">
-                <Icon name={opts.detailHint.icon} size={14} />
-                {opts.detailHint.text}
-              </div>
-            )}
-          </div>
-        )}
+        {opts.detail && <div className="dialog-detail">{opts.detail}</div>}
         {opts.choice && (
           <select className="dialog-choice" aria-label={opts.choice.label} defaultValue={opts.choice.value} onChange={(e) => opts.choice!.set(e.target.value)}>
             {opts.choice.options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}

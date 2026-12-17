@@ -1,4 +1,5 @@
 // 卡片庫頁（設計圖 11、11b、11c、11d）與白板右欄的卡片庫（設計圖 27、27b）共用：Notion 式的檢視工具列、清單／圖示兩種檢視、篩選、排序、搜尋。
+import { aiMenu, useRemote } from "../ai/activity";
 import { DateField } from "./database/DatePicker";
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent } from "react";
 import { RichView } from "../editor/RichEditor";
@@ -60,6 +61,7 @@ interface LibraryProps {
 
 export function CardLibrary({ query, setQuery, column }: LibraryProps) {
   const app = useApp();
+  const remote = useRemote();
   const { store, boardId, openCard, setOpenCard } = app;
   const snap = useSnapshot(store);
   const [vs, setVs] = useState<ViewState>(() => ({
@@ -700,7 +702,9 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
       <div className="page-inner">
         <div className="page-head">
           <h1 className="page-title">卡片庫</h1>
-          {!store.readOnly && <MoreMenu title="更多" items={[{ label: "最近刪除", icon: "trash", onSelect: app.openDeleted }]} />}
+          {(!store.readOnly || remote) && (
+            <MoreMenu title="更多" items={[...(store.readOnly ? [] : [{ label: "最近刪除", icon: "trash" as const, onSelect: app.openDeleted }]), ...aiMenu(remote)]} />
+          )}
         </div>
         {bar}
         {pills}

@@ -1,4 +1,4 @@
-// 「不給 AI 讀」（spec「AI 管理資料（MCP）」）：白板設了之後，上面的東西 AI 一律看不到，
+// 「不給 AI 讀」（spec「伺服器的 MCP」）：白板設了之後，上面的東西 AI 一律看不到，
 // 就算卡片、媒體也在別的白板上；底下的子白板也一樣。
 import type { Snapshot } from "../store/doc";
 import type { Board } from "../store/model";

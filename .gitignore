@@ -34,3 +34,6 @@ server/docker-compose.override.yml
 
 # 網頁試用版的建置結果
 dist-demo
+
+# 伺服器用的 AI 工具（npm run build:ai 產生）
+server/gen
