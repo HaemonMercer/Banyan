@@ -125,7 +125,7 @@ input, textarea { font: inherit; color: inherit; }
 .crumb.current { color: var(--text); cursor: default; }
 .crumb.current .icon { color: var(--text); }
 .crumb-sep { color: var(--muted); padding: 0 2px; }
-/* 不給 AI 讀的白板（spec「AI 管理資料（MCP）」設計圖 95d） */
+/* 不給 AI 讀的白板（spec「伺服器的 MCP」，設計圖 95d） */
 .ai-hidden { display: inline-flex; vertical-align: -2px; margin-left: 6px; color: var(--muted); }
 .crumb-wrap > .ai-hidden { margin-left: 0; }
 .crumb span { overflow: hidden; text-overflow: ellipsis; }
@@ -431,7 +431,6 @@ input, textarea { font: inherit; color: inherit; }
 .dialog-body { color: var(--text-2); line-height: 1.6; }
 .dialog-detail { margin-top: 8px; padding: 10px 12px; background: var(--sidebar); border-radius: var(--radius-sm); color: var(--text); font-size: 14px; line-height: 1.6; }
 .dialog-note { margin-top: 12px; color: var(--muted); font-size: 13px; }
-.dialog-hint { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: var(--muted); font-size: 13px; }
 .dialog-choice { display: block; width: 100%; height: 36px; margin-top: 14px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); font: inherit; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; }
 .dialog-actions .btn { min-width: 0; height: 34px; }
@@ -689,8 +688,9 @@ button.twisty:hover { background: var(--active); color: var(--text); }
 .menu-up { top: auto; bottom: calc(100% + 10px); }
 .menu button { display: flex; align-items: center; gap: 10px; }
 .menu button .icon { color: var(--text-2); }
-.menu button .menu-check { margin-left: auto; padding-left: 16px; box-sizing: content-box; color: var(--accent); }
 .menu button.danger .icon { color: var(--danger); }
+.menu button .menu-check { margin-left: auto; padding-left: 16px; box-sizing: content-box; color: var(--accent); }
+.menu button:has(> .menu-check) { white-space: nowrap; }
 .color-btn { display: flex; align-items: center; gap: 4px; height: 32px; padding: 0 6px; color: var(--muted); }
 .color-btn:hover, .color-btn.on { background: var(--hover); }
 .color-btn .swatch { width: 20px; height: 20px; }
@@ -2316,25 +2316,90 @@ input.media-panel-name { width: 100%; border: 0; outline: none; padding: 0 4px; 
 .new-group .btn.icon-only:not(.new-more):not(.small) { min-width: 36px; }
 .row-actions .menu-list button { white-space: nowrap; }
 
-/* 設定 › AI（spec「AI 管理資料（MCP）」設計圖 95） */
-.set-ai { max-width: 960px; display: flex; flex-direction: column; gap: 16px; }
-.set-ai h1 { margin-bottom: 8px !important; }
+/* 設定 › AI（spec「伺服器的 MCP」設計圖 97b） */
+.set-page.set-ai { max-width: 960px; }
+.ai-server { align-self: flex-start; }
 .ai-card { padding: 20px 28px; display: flex; flex-direction: column; }
-.ai-label, .ai-ws-head { font-size: 13px; color: var(--muted); }
-.ai-label { margin-bottom: 8px; }
-.ai-conn, .ai-ws { display: flex; align-items: center; gap: 12px; min-height: 52px; }
-.ai-conn > .icon, .ai-ws > .icon { flex: none; color: var(--text-2); }
-.ai-conn .set-row-text small, .ai-ws .set-row-text small { display: flex; align-items: center; gap: 6px; }
-.ai-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
-.ai-sep { height: 1px; background: var(--line); margin: 10px 0; }
+.ai-label { font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+.ai-conn, .ai-grant { display: flex; align-items: center; gap: 12px; min-height: 44px; }
+.ai-conn > .icon, .ai-grant > .icon, .ws-ai > .icon { flex: none; color: var(--text-2); }
+.ai-grant > .icon, .ws-ai > .icon { color: #9065b0; }
+.ai-grant { min-height: 56px; }
+.ai-grant + .ai-grant { border-top: 1px solid var(--line); }
+.ai-sep { height: 1px; background: var(--line); margin: 14px 0 6px; }
 .ai-cmd { display: flex; gap: 12px; margin: 2px 0 4px 32px; }
 .ai-cmd code { flex: 1; min-width: 0; height: 32px; line-height: 32px; padding: 0 12px; border-radius: var(--radius-sm); background: var(--sidebar); box-shadow: inset 0 0 0 1px var(--line); font-family: inherit; font-size: 14px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: all; }
-.ai-cmd .btn { min-width: 96px; }
-.ai-error { color: var(--danger) !important; font-size: 13px; margin-bottom: 8px !important; }
-.ai-ws-head { display: flex; justify-content: space-between; padding-right: 208px; margin-bottom: 4px; }
-.ai-ws + .ai-ws { border-top: 1px solid var(--line); }
-.ai-ws .ai-perm { width: 140px; max-width: none; margin-right: 32px; }
-.ai-ws .ai-perm:disabled { color: var(--muted); }
-.ai-empty { color: var(--muted); font-size: 14px; padding: 12px 0; }
-.settings.narrow .ai-ws .ai-perm { width: 110px; margin-right: 8px; }
-.settings.narrow .ai-ws-head { padding-right: 160px; }
+.ai-cmd .btn { min-width: 96px; justify-content: center; }
+.ai-note { margin: 6px 0 0 32px; font-size: 13px; color: var(--muted); }
+.ai-empty { color: var(--muted); font-size: 14px; padding: 8px 0; }
+.settings.narrow .ai-cmd { margin-left: 0; flex-direction: column; }
+/* 勾選工作區：同意畫面、修改工作區 */
+.ai-pick { display: flex; flex-direction: column; gap: 4px; }
+.ai-pick-row { display: flex; align-items: center; gap: 12px; min-height: 48px; cursor: pointer; }
+.ai-pick-row input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.ai-pick-row { cursor: default; }
+.ai-pick-row.off { opacity: 0.5; }
+.ai-pick-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; min-height: 48px; cursor: pointer; }
+.ai-pick-row.off .ai-pick-main { cursor: default; }
+.ai-pick-head { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); }
+.ai-pick-ro { flex: none; font-size: 13px; color: var(--muted); }
+.ai-pick .db-switch:disabled { opacity: 0.45; cursor: default; }
+/* 工作區設定的「成員可以用 AI」（設計圖 97c） */
+.ws-ai { display: flex; align-items: center; gap: 12px; padding: 16px 0; margin-bottom: 16px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.ws-ai .db-switch:disabled { opacity: 0.45; cursor: default; }
+/* 成員的 AI 可以修改（設計圖 98c）：緊接在上面那一列下面 */
+.ws-ai + .ws-ai { margin-top: -16px; border-top: 0; }
+.ws-ai.dim .set-row-text, .ws-ai.dim > .icon { opacity: 0.45; }
+
+/* 設定 › AI 的「AI 的修改」（設計圖 98b） */
+.ai-changes-row { display: flex; flex-direction: row; align-items: center; gap: 12px; min-height: 64px; width: 100%; text-align: left; cursor: pointer; }
+.ai-changes-row:hover { background: var(--hover); }
+.ai-changes-row > .icon { flex: none; color: var(--text-2); }
+.ai-changes-row .set-row-text { flex: 1; min-width: 0; }
+
+/* AI 的修改（設計圖 98d、98f-D） */
+.ai-none { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: var(--muted); }
+.ai-none .icon { color: #c9c6c0; }
+.ai-batch { min-height: 0; padding: 40px; }
+.ai-batch h2 { font-size: 22px; font-weight: 700; line-height: 1.35; }
+.ai-batch h3 { margin: 28px 0 8px; font-size: 13px; font-weight: 400; color: var(--muted); }
+.ai-meta { margin: 6px 0 24px; font-size: 13px; color: var(--muted); }
+.ai-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.ai-table th { height: 32px; padding: 0 8px; text-align: left; font-size: 12px; font-weight: 400; color: var(--muted); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.ai-table td { height: 40px; padding: 0 4px; border-bottom: 1px solid var(--line); }
+.ai-table td:last-child, .ai-table th:last-child { width: 36px; }
+.ai-table tr:hover { background: var(--hover); }
+.ai-new { display: flex; align-items: center; min-height: 28px; padding: 0 8px; border-radius: var(--radius-sm); background: #edf3ec; color: var(--accent); }
+.ai-dash { padding: 0 8px; color: var(--muted); }
+.ai-name { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; padding: 0 4px; text-align: left; }
+.ai-name .icon { flex: none; color: var(--text-2); }
+.ai-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-name:hover span { text-decoration: underline; }
+.ai-undo { visibility: hidden; color: var(--text-2); }
+tr:hover .ai-undo, .ai-change-head:hover .ai-undo, .ai-undo:focus-visible { visibility: visible; }
+.ai-more { margin-top: 12px; font-size: 13px; color: var(--muted); }
+.ai-change { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.ai-change-head { display: flex; align-items: center; gap: 10px; min-height: 32px; }
+.ai-change .md { min-height: 0; margin: 6px 0 4px 30px; font-size: 14px; }
+.ai-tag { flex: none; font-size: 12px; color: var(--muted); }
+.ai-undone, .hist-row.ai-undone .hist-row-name { color: var(--muted); }
+.ai-undone .ai-new { background: var(--sidebar); color: var(--muted); }
+.ai-changes .hist-row-time { flex: none; }
+
+/* AI 正在修改（設計圖 98e）：紫色外框 2 秒，上方中間的提示 */
+.item.ai-glow { box-shadow: 0 0 0 2px #9065b0, var(--shadow-card); transition: box-shadow 0.6s; }
+.ai-bar { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); z-index: 25; display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 16px; border-radius: var(--radius-sm); background: #2f2f2f; color: #fff; font-size: 13px; box-shadow: var(--shadow-float); white-space: nowrap; }
+.ai-bar button { margin-left: 20px; color: #8fd1a6; }
+
+/* 同意畫面（設計圖 97） */
+.consent { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; background: var(--bg); }
+.consent-card { width: 100%; max-width: 460px; padding: 26px 24px 24px; background: var(--panel); border-radius: var(--radius-lg); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12), inset 0 0 0 1px var(--line); }
+.consent-logo { width: 36px; height: 36px; border-radius: 8px; background: #37352f; color: #fff; font-weight: 700; font-size: 18px; display: flex; align-items: center; justify-content: center; margin-bottom: 22px; }
+.consent-card h1 { font-size: 20px; margin-bottom: 8px; }
+.consent-lead { color: var(--text-2); font-size: 14px; }
+.consent-who { margin-top: 6px; color: var(--muted); font-size: 13px; }
+.consent-who .link-btn { font-size: 13px; }
+.consent-sep { height: 1px; background: var(--line); margin: 14px 0; }
+.consent-note { color: var(--muted); font-size: 13px; }
+.consent .dialog-actions { margin-top: 18px; }
+.consent .dialog-actions .btn { min-width: 96px; justify-content: center; }

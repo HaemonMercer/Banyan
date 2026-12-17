@@ -74,14 +74,17 @@ export function MembersPanel({ ws, server, sync, ask, onGone }: {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
   const [offline, setOffline] = useState(false);
+  /** 成員可以用 AI（spec「伺服器的 MCP」設計圖 97c） */
+  const [ai, setAi] = useState<{ off: boolean; writeOff?: boolean; connected: number } | null>(null);
   const online = usePeers(sync, onlineKey).split(",");
 
   const load = useCallback(async () => {
     const [m, i] = await Promise.all([
-      call<{ members: Member[] }>(server.url, "GET", `${base}/members`),
+      call<{ members: Member[]; ai?: { off: boolean; writeOff?: boolean; connected: number } }>(server.url, "GET", `${base}/members`),
       owner ? call<{ invites: Invite[] }>(server.url, "GET", `${base}/invites`) : { invites: [] },
     ]);
     setMembers(m.members);
+    setAi(m.ai ?? null);
     setInvites(i.invites);
     setOffline(false);
   }, [server.url, base, owner]);
@@ -176,6 +179,43 @@ export function MembersPanel({ ws, server, sync, ask, onGone }: {
               </button>
             </div>
           ))}
+        </div>
+      )}
+      {ai && (
+        <div className="ws-ai">
+          <Icon name="sparkle" />
+          <span className="set-row-text">
+            <b>成員可以用 AI</b>
+            <small>{owner ? `關掉後，所有成員的 AI 都讀不到這個工作區。現在有 ${ai.connected} 位成員連了 AI。` : "擁有者決定成員能不能用 AI"}</small>
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={!ai.off}
+            aria-label="成員可以用 AI"
+            disabled={!owner}
+            className={`db-switch${ai.off ? "" : " on"}`}
+            onClick={() => act(() => call(server.url, "PATCH", base, { aiOff: !ai.off }))}
+          />
+        </div>
+      )}
+      {ai && (
+        // 成員的 AI 可以修改（spec「伺服器的 MCP 第二批」設計圖 98c）：「成員可以用 AI」關掉時一起變灰
+        <div className={`ws-ai${ai.off ? " dim" : ""}`}>
+          <Icon name="pencil" />
+          <span className="set-row-text">
+            <b>成員的 AI 可以修改</b>
+            <small>{owner ? "關掉後，成員的 AI 只能讀。擁有者自己的 AI 不受影響。" : "擁有者決定成員的 AI 能不能修改"}</small>
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={!ai.off && !ai.writeOff}
+            aria-label="成員的 AI 可以修改"
+            disabled={!owner || ai.off}
+            className={`db-switch${!ai.off && !ai.writeOff ? " on" : ""}`}
+            onClick={() => act(() => call(server.url, "PATCH", base, { aiWriteOff: !ai.writeOff }))}
+          />
         </div>
       )}
       {error && <div className="form-error">{error}</div>}

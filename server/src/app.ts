@@ -1,14 +1,17 @@
 // 把資料庫、API、同步、網頁檔案組成一個伺服器。
 import { randomInt } from "node:crypto";
-import { createReadStream, statSync } from "node:fs";
+import { createReadStream, readFileSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, join, normalize, sep } from "node:path";
+import { createAiLog } from "./aiBatches.ts";
 import { createApi } from "./api.ts";
 import { Backups } from "./backup.ts";
 import { openDb } from "./db.ts";
 import { Docs } from "./docs.ts";
 import { MediaFiles } from "./media.ts";
+import { createMcp } from "./mcp.ts";
 import { Monitor } from "./monitor.ts";
+import { createOAuth } from "./oauth.ts";
 import { createSync, desktopOrigin, sameOrigin } from "./sync.ts";
 
 export interface AppOpts {
@@ -16,6 +19,8 @@ export interface AppOpts {
   publicUrl: string;
   webDir?: string;
   trustProxy?: boolean;
+  /** 查書目（測試換成假的，不連到外面） */
+  fetcher?: (url: string, accept: string) => Promise<{ ok: boolean; status: number; text: string }>;
 }
 
 /** 好認的設定碼：不含容易看錯的字 */
@@ -30,7 +35,14 @@ export function createBanyan(o: AppOpts) {
   const backups = new Backups(o.dataDir, db, docs, (ok) => monitor.log(ok ? "ok" : "bad", "backup", ok ? "備份成功" : "備份失敗"));
   const media = new MediaFiles(o.dataDir, db, docs);
   const setupCode = code();
-  const api = createApi({ db, docs, sync, backups, monitor, media, setupCode, publicUrl: o.publicUrl, trustProxy: !!o.trustProxy });
+  // 伺服器的 MCP（spec「伺服器的 MCP」）
+  const oauth = createOAuth(db, o.publicUrl);
+  const version = (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;
+  const aiLog = createAiLog(db);
+  const mcp = createMcp({ oauth, aiLog, docs, sync, media, version, fetcher: o.fetcher });
+  const api = createApi({ db, docs, sync, backups, monitor, media, oauth, mcp, setupCode, publicUrl: o.publicUrl, trustProxy: !!o.trustProxy });
+  const ipOf = (req: IncomingMessage) =>
+    (o.trustProxy ? String(req.headers["x-forwarded-for"] ?? "").split(",").pop()?.trim() : "") || req.socket.remoteAddress || "";
 
   const http = sync.server.httpServer;
   http.removeAllListeners("request");
@@ -46,6 +58,10 @@ export function createBanyan(o: AppOpts) {
     // 邀請與重設連結的代碼在網址裡，不能跟著連結流出去
     res.setHeader("Referrer-Policy", "no-referrer");
     if (url.pathname.startsWith("/api/")) void api(req, res, url);
+    else if (url.pathname === "/mcp") void mcp.handle(req, res).catch((e) => (console.error("MCP", e), res.headersSent || res.writeHead(500).end()));
+    else if (url.pathname.startsWith("/.well-known/") || (url.pathname.startsWith("/oauth/") && url.pathname !== "/oauth/authorize"))
+      void oauth.handle(req, res, url, ipOf(req)).then((done) => done || res.writeHead(404).end());
+    // 同意畫面（/oauth/authorize）是前端的頁面
     else serveFile(o.webDir, req, res, url.pathname);
   });
 
@@ -66,6 +82,7 @@ export function createBanyan(o: AppOpts) {
     backups,
     monitor,
     media,
+    oauth,
     setupCode,
     needsSetup: () => !db.prepare("SELECT 1 FROM users LIMIT 1").get(),
     async listen(port: number): Promise<number> {

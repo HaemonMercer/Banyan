@@ -1,7 +1,8 @@
-// AI 讀資料的工具（spec「AI 管理資料（MCP）」批次 1：search、read、links；read_pdf 在 pdf.ts）。
-// 只看目前打開的工作區，不給 AI 讀的白板上的東西一律看不到（scope.ts）。
-// 工具的名稱、說明、參數在 tools.json，桌面版的轉送程式（src-tauri/src/mcp.rs）也讀同一份。
-import { fragmentText, fragmentToMarkdown } from "../editor/markdown";
+// AI 讀資料的工具（spec「伺服器的 MCP」第一批：search、read、links；read_pdf 在 pdf.ts）。
+// 每次看一個工作區（Store），不給 AI 讀的白板上的東西一律看不到（scope.ts）。
+// 伺服器（server/src/mcp.ts）透過打包好的 server/gen/ai.js 呼叫這裡；工具的名稱、說明、參數在 tools.json。
+import type { JSONContent } from "@tiptap/core";
+import { fragmentText, fragmentToMarkdown, jsonToMarkdown } from "../editor/markdown";
 import { backlinksOf, boardsWithCard, cardBody, edgeLinksOf } from "../store/actions";
 import { computedCards, listText } from "../store/compute";
 import { homeOf, rowsOf, textOf, valueOf } from "../store/database";
@@ -43,10 +44,10 @@ export const viewOf = (s: Store): View => {
 
 const words = (q: string) => q.toLowerCase().split(/\s+/).filter(Boolean);
 const iso = (t: number) => (t ? new Date(t).toISOString() : "");
-const cardName = (v: View, id: string) => v.snap.cards[id]?.name || "未命名卡片";
+export const cardName = (v: View, id: string) => v.snap.cards[id]?.name || "未命名卡片";
 const boardName = (v: View, id: string) => v.snap.boards[id]?.title || "未命名白板";
 const docName = (v: View, id: string) => v.snap.docs[id]?.name || "未命名文件";
-const dbName = (db: DatabaseItem) => db.title || "未命名資料庫";
+export const dbName = (db: DatabaseItem) => db.title || "未命名資料庫";
 export const notFound = (id: string) => new ToolError(`找不到這個項目（id: ${id}），可能已經刪除，或不給 AI 讀。請用 search 重新找。`);
 const oneLine = (t: string) => t.replace(/\s+/g, " ").trim();
 
@@ -55,10 +56,11 @@ const oneLine = (t: string) => t.replace(/\s+/g, " ").trim();
 const [L0, L1, L2] = ["\uE000", "\uE001", "\uE002"];
 const linkOf = (v: View) => (id: string, name: string) =>
   v.h.cards.has(id) ? "@（不給 AI 讀的卡片）" : v.snap.cards[id] ? `${L0}${name}${L1}${id}${L2}` : `@${name}`;
-const markdownOf = (v: View, body: Parameters<typeof fragmentToMarkdown>[0]) =>
-  fragmentToMarkdown(body, linkOf(v))
-    .replace(/\uE000([^\uE001]*)\uE001([^\uE002]*)\uE002/g, (_, name: string, id: string) => `[@${name.replace(/\\([\\`*_[\]#+\-.!<>])/g, "$1")}](card:${id})`)
-    .trim();
+const withLinks = (md: string) =>
+  md.replace(/\uE000([^\uE001]*)\uE001([^\uE002]*)\uE002/g, (_, name: string, id: string) => `[@${name.replace(/\\([\\`*_[\]#+\-.!<>])/g, "$1")}](card:${id})`).trim();
+const markdownOf = (v: View, body: Parameters<typeof fragmentToMarkdown>[0]) => withLinks(fragmentToMarkdown(body, linkOf(v)));
+/** 內容（JSON）轉成 AI 讀到的 Markdown：和 read 的一樣，edit_card 用來對照 */
+export const jsonMarkdown = (v: View, json: JSONContent) => withLinks(jsonToMarkdown(json, null, linkOf(v)));
 
 /** 找到第一個詞附近的一段文字 */
 function snippetOf(text: string, terms: string[]): string {
@@ -94,7 +96,7 @@ function findDb(v: View, id: string): { boardId: string; db: DatabaseItem } | nu
 }
 
 /** 連結的資料庫換成來源；來源不在或不給讀是 null */
-function sourceDb(v: View, id: string): { ref: DbRef; db: DatabaseItem } | null {
+export function sourceDb(v: View, id: string): { ref: DbRef; db: DatabaseItem } | null {
   const at = findDb(v, id);
   if (!at || v.h.dbs.has(id)) return null;
   const ref = homeOf(at.boardId, at.db);
@@ -494,4 +496,21 @@ export function links(s: Store, id: string) {
     return [{ kind: e.kind, id: e.id, name, direction: e.dir, label: e.label, boards: boards.map((b) => ({ id: b, name: boardName(v, b) })) }];
   });
   return { card: { id, name: cardName(v, id) }, mentionedBy, boardLinks, ...(hidden ? { note: hiddenNote(hidden) } : {}) };
+}
+
+// ---------- 給伺服器用的 ----------
+
+/** 這個工作區有沒有這個項目（不給讀的也算有，讀的時候再說找不到） */
+export function owns(s: Store, id: string): boolean {
+  const v = viewOf(s);
+  return !!(v.snap.cards[id] || v.snap.docs[id] || v.snap.boards[id] || v.snap.media[id] || findDb(v, id));
+}
+
+/** 工作區的概況：AI 讀得到幾張卡片、幾個白板設了不給 AI 讀（同意畫面、list_workspaces） */
+export function summary(s: Store) {
+  const v = viewOf(s);
+  return {
+    cards: Object.keys(v.snap.cards).filter((id) => !v.h.cards.has(id)).length,
+    hiddenBoards: Object.values(v.snap.boards).filter((b) => b.aiHidden).length,
+  };
 }

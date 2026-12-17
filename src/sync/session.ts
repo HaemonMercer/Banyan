@@ -1,4 +1,5 @@
 // 打開一個工作區：本機副本（IndexedDB）＋和伺服器同步（Hocuspocus）。
+import { noteActivity, type AiMessage } from "../ai/activity";
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from "@hocuspocus/provider";
 import { IndexeddbPersistence } from "y-indexeddb";
 import * as Y from "yjs";
@@ -79,7 +80,12 @@ export class Sync {
       onUnsyncedChanges: () => this.update(),
       onStatus: () => this.update(),
       onClose: () => this.update(),
-      onStateless: ({ payload }) => JSON.parse(payload).type === "access" && void this.check(),
+      onStateless: ({ payload }) => {
+        const m = JSON.parse(payload) as { type?: string } & AiMessage;
+        if (m.type === "access") void this.check();
+        // AI 改了這個工作區（spec「伺服器的 MCP 第二批」設計圖 98e）
+        else if (m.type === "ai") noteActivity(m, this.userId);
+      },
       onAwarenessChange: () => this.updatePeers(),
     });
     this.setPresence({ user: { id: this.userId, name: "", color: "" } });

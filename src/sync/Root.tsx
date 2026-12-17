@@ -19,7 +19,6 @@ import { MediaHub, mediaHub, setMediaHub } from "../media/hub";
 import { emptyState, openWorkspace, saveAsLocal, viewOnly, type Opened, type Sync, type SyncEvent } from "./session";
 import { Settings, type SettingsTab } from "./Settings";
 import { WorkspaceMenu } from "./WorkspaceMenu";
-import { setAiWorkspace } from "../ai/bridge";
 
 type Dialog = { kind: "new" } | { kind: "upload"; ws: LocalWs };
 const LOCAL_ONLY = "banyan.localOnly";
@@ -48,9 +47,6 @@ export function Root() {
   const booted = useRef(false);
   /** 登入之後接著做的事 */
   const after = useRef<((s: ServerInfo) => void) | null>(null);
-  // AI（MCP）讀的是現在打開的工作區；放在這裡而不是 App，打開設定頁時 App 被藏起來也照樣讀得到
-  const aiWs = opened && ready ? opened : null;
-  useEffect(() => (aiWs ? setAiWorkspace(aiWs.store, { db: aiWs.ws.db, name: aiWs.ws.name }) : undefined), [aiWs, aiWs?.ws.name]);
 
   const show = (a: Auth, from: Auth | "app" | null = null) => {
     setBack(from);

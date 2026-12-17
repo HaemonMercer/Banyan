@@ -6,7 +6,6 @@ import { Store } from "../store/doc";
 import { createDoc } from "../store/docs";
 import { addMedia } from "../store/media";
 import { addAttachments, makeRefs, setRefField } from "../store/refs";
-import { handle, type Ctx } from "./mcp";
 import { readPdf, type OpenPdf } from "./pdf";
 import { aiHiddenBy, hiddenOf } from "./scope";
 import { links, PART, read, search } from "./tools";
@@ -20,11 +19,6 @@ const setup = () => {
   A.addItem(s, b, { type: "card", cardId: a, x: 0, y: 0, w: 200, h: 100 });
   return { s, b, a, c };
 };
-const ctx = (s: Store | null, more: Partial<Ctx> = {}): Ctx => ({ store: s, workspace: "我的研究", enabled: true, version: "0.1.0", ...more });
-const rpc = async (c: Ctx, method: string, params?: object, id: number | undefined = 1) =>
-  (await handle(c, JSON.stringify({ jsonrpc: "2.0", id, method, params }))) as Record<string, any> | null;
-const call = async (c: Ctx, name: string, args: object) => (await rpc(c, "tools/call", { name, arguments: args }))!.result;
-
 /** 文件物件 → 文件 id */
 const docOf = (s: Store, b: string, item: string) => {
   const it = s.getSnapshot().items[b][item];
@@ -242,7 +236,7 @@ describe("read_pdf", () => {
     addAttachments(s, c, ["pdf1"]);
     return { s, c };
   };
-  const blob = async () => new Blob(["x"]);
+  const blob = async () => new Uint8Array([1]);
 
   it("每頁標明頁碼，有印的頁碼也附上", async () => {
     const { s, c } = withPdf();
@@ -263,58 +257,11 @@ describe("read_pdf", () => {
   it("讀不到時說明原因", async () => {
     const { s, c } = withPdf();
     await expect(readPdf(s, { id: c }, blob, fake(["", "", ""]))).rejects.toThrow(/掃描檔/);
-    await expect(readPdf(s, { id: c }, async () => null, fake(["a"]))).rejects.toThrow(/還沒下載|找不到/);
+    await expect(readPdf(s, { id: c }, async () => null, fake(["a"]))).rejects.toThrow(/還沒傳到伺服器/);
     const locked: OpenPdf = async () => {
       throw Object.assign(new Error("x"), { name: "PasswordException" });
     };
     await expect(readPdf(s, { id: c }, blob, locked)).rejects.toThrow(/有密碼/);
     await expect(readPdf(s, { id: c, pages: "9" }, blob, fake(["a", "b", "c"]))).rejects.toThrow(/只有 3 頁/);
-  });
-});
-
-describe("MCP", () => {
-  it("initialize 照 AI 要的版本回答，不認得的用最新的", async () => {
-    const c = ctx(null);
-    expect((await rpc(c, "initialize", { protocolVersion: "2025-06-18" }))!.result.protocolVersion).toBe("2025-06-18");
-    expect((await rpc(c, "initialize", { protocolVersion: "1999-01-01" }))!.result.protocolVersion).toBe("2025-11-25");
-  });
-  it("通知不回覆；不認得的方法回錯誤", async () => {
-    expect(await handle(ctx(null), JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }))).toBeNull();
-    expect((await rpc(ctx(null), "nope"))!.error.code).toBe(-32601);
-    expect(((await handle(ctx(null), "{壞掉")) as any).error.code).toBe(-32700);
-  });
-  it("列出四個工具、呼叫工具", async () => {
-    const { s, a } = setup();
-    const c = ctx(s);
-    expect((await rpc(c, "tools/list"))!.result.tools.map((t: { name: string }) => t.name)).toEqual(["search", "read", "read_pdf", "links"]);
-    const found = JSON.parse((await call(c, "search", { query: "定義" })).content[0].text);
-    expect(found.workspace).toBe("我的研究");
-    expect(found.results[0].id).toBe(a);
-    expect((await call(c, "read", { id: a })).content[0].text).toContain("明知會有壞處");
-    expect(JSON.parse((await call(c, "links", { id: a })).content[0].text).card.id).toBe(a);
-  });
-  it("沒開啟 AI 的工作區、沒打開工作區、找不到，都回傳說明並標成錯誤", async () => {
-    const { s } = setup();
-    const off = await call(ctx(s, { enabled: false }), "search", { query: "x" });
-    expect(off.isError).toBe(true);
-    expect(off.content[0].text).toContain("沒有開啟 AI");
-    const r = await call(ctx(s), "read", { id: "nope" });
-    expect(r.isError).toBe(true);
-    expect((await call(ctx(null), "search", { query: "x" })).content[0].text).toContain("沒有打開任何工作區");
-    expect((await call(ctx(s), "write", {})).isError).toBe(true);
-  });
-  it("換了工作區時告訴 AI", async () => {
-    const { s } = setup();
-    const r = await call(ctx(s, { note: "工作區換了" }), "search", { query: "" });
-    expect(r.content[0].text).toBe("工作區換了");
-  });
-  it("讀不會改到資料", async () => {
-    const { s, a } = setup();
-    let changed = 0;
-    s.doc.on("update", () => changed++);
-    await call(ctx(s), "search", { query: "拖延" });
-    await call(ctx(s), "read", { id: a });
-    await call(ctx(s), "links", { id: a });
-    expect(changed).toBe(0);
   });
 });

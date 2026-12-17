@@ -1,4 +1,5 @@
 // 白板頁（設計圖 09、10、10b、13）：樹狀清單，可以展開收合、拖曳換位置與換上層。
+import { aiMenu, useRemote } from "../ai/activity";
 import { useMemo, useState } from "react";
 import * as A from "../store/actions";
 import type { Board } from "../store/model";
@@ -27,6 +28,7 @@ interface Over {
 
 export function BoardsPage() {
   const app = useApp();
+  const remote = useRemote();
   const { store, openBoard, toast } = app;
   const snap = useSnapshot(store);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(loadLocal<string[]>(COLLAPSED, [])));
@@ -161,7 +163,7 @@ export function BoardsPage() {
                 </Tip>
                 <FromTemplateButton onClick={() => newFromTemplate(null)} />
               </span>
-              <MoreMenu title="更多" items={[{ label: "最近刪除", icon: "trash", onSelect: app.openDeleted }]} />
+              <MoreMenu title="更多" items={[{ label: "最近刪除", icon: "trash", onSelect: app.openDeleted }, ...aiMenu(remote)]} />
             </div>
           )}
         </div>

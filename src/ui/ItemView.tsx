@@ -1,4 +1,5 @@
 // 白板上的一個方塊物件：卡片、文字、區塊、子白板入口（照設計圖 01–05）。
+import { useAiGlow } from "../ai/activity";
 import { lazy, memo, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as A from "../store/actions";
 import type { BoxItem, Color, NodeItem, Rect, Side } from "../store/model";
@@ -117,6 +118,8 @@ export const ItemView = memo(function ItemView(p: Props) {
     return () => ro.disconnect();
   }, [auto, fit, item.id, p.onMeasure]);
 
+  // AI 剛改到的卡片亮起紫色外框（spec「伺服器的 MCP 第二批」設計圖 98e）
+  const glowing = useAiGlow(item.type === "card" ? item.cardId : undefined);
   const cls = [
     "item",
     open ? "item-office" : `item-${item.type}`,
@@ -125,6 +128,7 @@ export const ItemView = memo(function ItemView(p: Props) {
     p.selected && "selected",
     p.editing && "editing",
     p.flash && "flash",
+    glowing && "ai-glow",
     p.dragging && "dragging",
     (p.into || p.mindInto) && "into",
     node && `node-d${Math.min(p.mind?.depth ?? 0, 2)}`,

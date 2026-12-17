@@ -1,6 +1,3 @@
-mod mcp;
-pub use mcp::relay as mcp_relay;
-
 // 登入伺服器的權杖存在系統的鑰匙圈；server 是伺服器的網址。
 fn entry(server: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new("Banyan", server).map_err(|e| e.to_string())
@@ -110,12 +107,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         // 抓網址的標題、封面（spec「媒體庫：影片、嵌入影片、PDF、網頁與其他檔案」）
         .plugin(tauri_plugin_http::init())
-        // AI 管理資料（MCP）：設定 › AI 開啟時，在本機 socket 等 AI 連線
-        .setup(|app| {
-            mcp::setup(app.handle());
-            Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![token_get, token_set, token_delete, open_temp_file, web_cmd, mcp::mcp_reply, mcp::mcp_listen, mcp::mcp_exe])
+        .invoke_handler(tauri::generate_handler![token_get, token_set, token_delete, open_temp_file, web_cmd])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

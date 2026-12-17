@@ -56,6 +56,13 @@ export class MediaFiles {
     return join(this.dir, ws, id.slice(0, 2), thumb ? `${id}.thumb` : id);
   }
 
+  /** 伺服器上有的檔案的路徑；沒有（還在上傳或已經刪掉）是 null */
+  fileOf(ws: string, id: string): string | null {
+    if (!isMediaId(id) || !this.row(ws, id)) return null;
+    const f = this.path(ws, id);
+    return existsSync(f) ? f : null;
+  }
+
   private row(ws: string, id: string) {
     return this.db.prepare("SELECT type, size, thumb FROM media WHERE workspace_id = ? AND id = ?").get(ws, id) as { type: string; size: number; thumb: number } | undefined;
   }
