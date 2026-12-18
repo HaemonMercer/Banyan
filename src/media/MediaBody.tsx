@@ -8,7 +8,8 @@ import { mediaHub, mediaNav, openExternal, useHubVersion, useMedia, type MediaVi
 import { fileExt, fileGroup, fmtBytes, fmtDuration, hostOf, isExecutable, type FileGroup } from "./kinds";
 import { embedSrc, fallbackCover, videoOf } from "./links";
 import { MediaImage } from "./MediaImage";
-import { openPdfReader } from "./PdfReader";
+import { openPdfReader } from "./readerNav";
+import { AnnoCount } from "./Annotate";
 
 const noop = () => () => {};
 const none = () => null;
@@ -225,6 +226,7 @@ export function PdfBoard({ m }: { m: Media }) {
           <div className="pdf-sub">{m.pages ? `${m.pages} 頁` : m.pages === 0 ? "有密碼" : ""}</div>
         </div>
       </div>
+      <AnnoCount media={m.id} onOpen={() => openPdfReader(m.id)} />
       <UploadBadge v={v} />
     </div>
   );

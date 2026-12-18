@@ -1,0 +1,143 @@
+/* 標註（spec「標註（Annotation）」，設計圖 104～104g） */
+.pdf-reader, .anno-scope {
+  --anno-yellow: #f6d860;
+  --anno-green: #8fd19e;
+  --anno-blue: #8db8ee;
+  --anno-pink: #f4a0be;
+  --anno-purple: #c3a5ee;
+}
+.c-yellow { --c: var(--anno-yellow); }
+.c-green { --c: var(--anno-green); }
+.c-blue { --c: var(--anno-blue); }
+.c-pink { --c: var(--anno-pink); }
+.c-purple { --c: var(--anno-purple); }
+
+/* 頁面上：標註畫在文字層下面，點擊由頁面判斷 */
+.anno-layer { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+.pdf-pg canvas { position: relative; z-index: 0; }
+.anno-mark { position: absolute; border-radius: 2px; }
+.anno-mark.highlight { background: var(--c); opacity: 0.5; mix-blend-mode: multiply; }
+.anno-mark.underline::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2.5px; border-radius: 2px; background: var(--c); filter: saturate(1.6) brightness(0.85); }
+.anno-mark.area { border: 2px solid var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); border-radius: 3px; }
+.anno-mark.sel { outline: 2px solid color-mix(in srgb, var(--c) 70%, #000); outline-offset: 1px; opacity: 0.75; }
+.anno-mark.area.sel { opacity: 1; }
+.anno-mark.flash, .anno-pin.flash { animation: anno-flash 1.2s ease-out 1; }
+@keyframes anno-flash { 0%, 40% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--c) 80%, transparent); } 100% { box-shadow: 0 0 0 0 transparent; } }
+.anno-pins { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.anno-pin, .anno-bubble { position: absolute; pointer-events: auto; display: grid; place-items: center; padding: 0; color: #37352f; }
+.anno-pin { width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 4px; background: var(--c); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); }
+.anno-pin.sel { outline: 2px solid #37352f; }
+.anno-bubble { width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px var(--c), 0 1px 2px rgba(0, 0, 0, 0.25); }
+
+/* 框選 */
+.anno-area-catch { position: absolute; inset: 0; z-index: 3; cursor: crosshair; }
+.anno-area-draft { position: absolute; border: 2px solid #e0b400; background: rgba(246, 216, 96, 0.15); pointer-events: none; }
+.pdf-reader.area-mode .textLayer { pointer-events: none; }
+.pdf-btn { height: 30px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: var(--radius-sm); color: rgba(255, 255, 255, 0.85); font-size: 13px; white-space: nowrap; }
+.pdf-btn:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+.pdf-btn.on { background: rgba(255, 255, 255, 0.16); color: #fff; }
+.pdf-btn kbd { font: inherit; font-size: 11px; opacity: 0.6; }
+
+/* 標註工具列（深色，跟著選取） */
+.anno-tools { position: absolute; z-index: 30; height: 36px; display: flex; align-items: center; gap: 2px; padding: 0 8px; border-radius: 8px; background: #1f1e1d; box-shadow: 0 0 0 1px #3a3936, 0 6px 18px rgba(0, 0, 0, 0.35); transform: translateY(-100%); white-space: nowrap; }
+.anno-dot { width: 18px; height: 18px; margin: 0 3px; padding: 0; border-radius: 50%; background: var(--c); flex: none; }
+.anno-dot:hover { transform: scale(1.15); }
+.anno-dot.on { box-shadow: 0 0 0 2px #1f1e1d, 0 0 0 4px #fff; }
+.anno-dot.small { width: 13px; height: 13px; margin: 0 2px; }
+.anno-dot.small.on { box-shadow: 0 0 0 1.5px #232221, 0 0 0 3px #fff; }
+.anno-sep { width: 1px; height: 20px; margin: 0 6px; background: #3a3936; flex: none; }
+.anno-tool { width: 30px; height: 28px; display: grid; place-items: center; padding: 0; border-radius: 6px; color: #fff; font-size: 14px; }
+.anno-tool:hover { background: rgba(255, 255, 255, 0.12); }
+.anno-tool.u { text-decoration: underline; text-underline-offset: 3px; font-weight: 600; }
+.anno-tool.on { background: rgba(255, 255, 255, 0.18); }
+.anno-tool.idea { color: #7fb896; }
+.anno-tool.lock.on { background: var(--accent); }
+
+/* 附註框（淺色） */
+.anno-note-pop { position: absolute; z-index: 31; width: 320px; padding: 12px 14px 10px; border-radius: 10px; background: #fff; color: #37352f; box-shadow: 0 0 0 1px #e9e9e7, 0 8px 24px rgba(0, 0, 0, 0.28); }
+.anno-note-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.anno-avatar { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: #fff; font-size: 11px; flex: none; }
+.anno-note-who { font-size: 12px; color: #787774; }
+.anno-lock-chip { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 6px 0 8px; border-radius: 12px; background: #f1f1ef; color: #787774; font-size: 12px; }
+.anno-switch { width: 22px; height: 13px; border-radius: 7px; background: #c7c6c3; position: relative; transition: background 0.15s; }
+.anno-switch::after { content: ""; position: absolute; left: 2px; top: 2px; width: 9px; height: 9px; border-radius: 50%; background: #fff; transition: transform 0.15s; }
+.anno-lock-chip.on { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, #fff); }
+.anno-lock-chip.on .anno-switch { background: var(--accent); }
+.anno-lock-chip.on .anno-switch::after { transform: translateX(9px); }
+.anno-note-pop textarea { width: 100%; min-height: 72px; max-height: 240px; resize: vertical; border: 0; outline: none; padding: 0; font: inherit; font-size: 14px; line-height: 1.5; color: #37352f; background: transparent; }
+.anno-note-read { font-size: 14px; line-height: 1.5; white-space: pre-wrap; }
+.anno-note-foot { margin-top: 6px; font-size: 11px; color: #9b9a97; }
+
+/* 頁面的右鍵選單 */
+.anno-ctx { position: absolute; z-index: 32; padding: 4px; border-radius: 8px; background: #fff; box-shadow: 0 0 0 1px #e9e9e7, 0 8px 24px rgba(0, 0, 0, 0.28); }
+.anno-ctx button { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border-radius: 6px; color: #37352f; font-size: 13px; white-space: nowrap; }
+.anno-ctx button:hover { background: #f1f1ef; }
+
+/* 右欄的標註清單（深色） */
+.anno-panel { flex: none; width: 380px; display: flex; flex-direction: column; min-height: 0; background: #232221; border-left: 1px solid #3a3936; color: #e8e6e1; }
+.anno-panel-head { display: flex; align-items: center; gap: 8px; padding: 14px 12px 8px 20px; }
+.anno-panel-title { font-weight: 600; font-size: 14px; color: #fff; }
+.anno-panel .more .icon-btn { color: rgba(255, 255, 255, 0.7); }
+.anno-panel .more .icon-btn:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+.anno-search { display: flex; align-items: center; gap: 6px; margin: 0 16px; height: 30px; padding: 0 10px; border-radius: 6px; background: #3a3936; color: #8e8c87; }
+.anno-search input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: #fff; font-size: 13px; }
+.anno-chips { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 10px 16px 6px; }
+.anno-chip { height: 24px; display: inline-flex; align-items: center; gap: 4px; padding: 0 10px; border-radius: 12px; background: #2f2e2c; color: #e8e6e1; font-size: 12px; }
+.anno-chip:hover { background: #3a3936; }
+.anno-chip.on { background: var(--accent); color: #fff; }
+.anno-chip-dots { display: inline-flex; align-items: center; margin-left: 2px; }
+.anno-list { flex: 1; min-height: 0; overflow: auto; padding: 4px 16px 24px; }
+.anno-empty { padding: 24px 8px; color: #8e8c87; font-size: 13px; line-height: 1.6; text-align: center; }
+.anno-group { padding: 12px 4px 6px; font-size: 11px; font-weight: 600; color: #8e8c87; }
+.anno-item { position: relative; margin-bottom: 8px; padding: 10px 34px 10px 16px; border-radius: 8px; background: #2a2927; cursor: pointer; box-shadow: inset 4px 0 0 var(--c); outline: none; }
+.anno-item:hover { background: #302f2c; }
+.anno-item.sel { background: #33322f; box-shadow: inset 4px 0 0 var(--c), 0 0 0 1px #5a5955; }
+.anno-item:focus-visible { box-shadow: inset 4px 0 0 var(--c), 0 0 0 2px var(--accent); }
+.anno-item-q { font-size: 13px; line-height: 1.4; color: #e8e6e1; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.anno-item-q.u { text-decoration: underline; text-decoration-color: var(--c); text-underline-offset: 3px; }
+.anno-item-q.dim { color: #b5b3ae; font-size: 12px; }
+.anno-item-q .icon, .anno-item-note .icon { display: inline-block; vertical-align: -1px; margin-right: 4px; }
+.anno-item-note { margin-top: 6px; font-size: 13px; line-height: 1.4; font-weight: 600; color: #fff; white-space: pre-wrap; }
+.anno-item-q + .anno-item-note { margin-top: 6px; }
+.anno-item-shot { display: flex; align-items: flex-start; gap: 10px; }
+.anno-shot { width: 96px; height: 60px; flex: none; border-radius: 3px; background: #fff; overflow: hidden; display: grid; place-items: center; }
+.anno-shot img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.anno-item-meta { margin-top: 6px; font-size: 11px; color: #8e8c87; }
+.anno-item-idea { position: absolute; right: 8px; top: 8px; width: 22px; height: 22px; display: grid; place-items: center; padding: 0; border-radius: 6px; color: #7fb896; }
+.anno-item-idea:hover { background: rgba(255, 255, 255, 0.1); }
+.anno-item-more { position: absolute; right: 4px; bottom: 4px; opacity: 0; }
+.anno-item:hover .anno-item-more, .anno-item-more:has(.open), .anno-item.sel .anno-item-more { opacity: 1; }
+.anno-item-more .icon-btn { width: 24px; height: 24px; color: rgba(255, 255, 255, 0.7); }
+.anno-item-more .icon-btn:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+.anno-item-more .menu { color: var(--text); }
+
+/* 記成想法：在右欄打開卡片 */
+.anno-card { flex: none; width: 440px; display: flex; flex-direction: column; min-height: 0; background: var(--panel, #fff); color: var(--text, #37352f); border-left: 1px solid #3a3936; }
+.anno-card-head { display: flex; align-items: center; gap: 6px; height: 48px; padding: 0 10px; border-bottom: 1px solid var(--line, #e9e9e7); font-size: 13px; color: var(--text-2, #787774); }
+.anno-card-body { flex: 1; min-height: 0; overflow: auto; padding: 8px 20px 40px; }
+
+/* 縮圖上有標註的頁 */
+.pdf-thumb { position: relative; }
+.pdf-thumb-dot { position: absolute; right: 6px; bottom: 22px; width: 8px; height: 8px; border-radius: 50%; background: var(--anno-yellow); box-shadow: 0 0 0 1.5px #242424; }
+
+/* 標註連結：卡片內文裡像 @ 連結的小標籤 */
+a[href^="banyan:anno/"] { display: inline-block; padding: 0 6px; border-radius: 5px; background: #fbeaea; color: #b0403c; text-decoration: none; font-size: 0.92em; line-height: 1.6; cursor: pointer; }
+a[href^="banyan:anno/"]:hover { background: #f7dcdb; }
+
+/* 白板物件、媒體庫格子上的標註數 */
+.anno-count { position: absolute; right: 8px; bottom: 8px; z-index: 2; display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 8px; border-radius: 11px; background: rgba(55, 53, 47, 0.85); color: #fff; font-size: 11px; cursor: pointer; }
+.anno-count:hover { background: #37352f; }
+
+/* 窄的視窗：工具列的按鈕只留圖示，搜尋框縮短，不和中間的頁碼、縮放疊在一起 */
+@media (max-width: 1180px) {
+  .pdf-bar-r .pdf-search { width: 160px; }
+  .pdf-btn .pdf-btn-lbl, .pdf-btn kbd { display: none; }
+  .pdf-btn { padding: 0 8px; }
+}
+@media (max-width: 900px) {
+  .pdf-bar-name { display: none; }
+  .pdf-bar-r .pdf-search { width: 120px; }
+  .pdf-fit { display: none; }
+  .anno-panel { width: 300px; }
+  .anno-card { width: 340px; }
+}

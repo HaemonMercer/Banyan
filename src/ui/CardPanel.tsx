@@ -60,7 +60,7 @@ export async function confirmDeleteCards(app: DeleteApp, ids: string[]): Promise
 }
 
 /** 卡片內容：「出現在」、內文、反向連結。右側面板和專注編輯畫面共用。 */
-function CardBody({ cardId, autoFocus }: { cardId: string; autoFocus?: boolean }) {
+export function CardBody({ cardId, autoFocus }: { cardId: string; autoFocus?: boolean }) {
   const { store, openBoard, closeFocus, focusCard } = useApp();
   const snap = useSnapshot(store);
   const card = snap.cards[cardId];

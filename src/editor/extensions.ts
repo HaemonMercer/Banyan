@@ -142,7 +142,14 @@ const COMMON = {
   undoRedo: false,
   trailingNode: false,
   dropcursor: false,
-  link: { openOnClick: false, autolink: true, linkOnPaste: true, defaultProtocol: "https" },
+  link: {
+    openOnClick: false,
+    autolink: true,
+    linkOnPaste: true,
+    defaultProtocol: "https",
+    // 標註連結 banyan:anno/… 要留著（spec「標註」）；不用 protocols，免得 linkify 自動把 banyan: 變連結
+    isAllowedUri: (url: string, ctx: { defaultValidate(url: string): boolean }) => url.startsWith("banyan:anno/") || ctx.defaultValidate(url),
+  },
 } as const;
 
 /** 表格的格子：只有段落和行內格式 */

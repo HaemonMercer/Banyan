@@ -20,6 +20,7 @@ import { editorCardLink, linkAt, linkSerializer, MentionMenu } from "./cardLinkU
 import { docExtensions, docSchema, fragmentToJSON, jsonToMarkdown, linkIds, linkTarget, MARKDOWN_HINT, markdownToJSON, schema } from "./markdown";
 import { markSources, sourceDecorations } from "./sourceUi";
 import { openUrl } from "./openUrl";
+import { openAnnoLink } from "../media/readerNav";
 import { BlockHandles, caretOnPage, SlashMenu, type DragOut } from "./BlockTools";
 import { useSync } from "../sync/ctx";
 import type { Sync } from "../sync/session";
@@ -60,9 +61,11 @@ const editorOnly = (doc: Y.Doc, inline: boolean) => Extension.create({
           },
           clipboardSerializer: linkSerializer(editor.schema, doc, "copy"),
           handleClick(_view, _pos, event) {
-            if (!(event.metaKey || event.ctrlKey)) return false;
             const a = (event.target as HTMLElement).closest("a");
             const href = a?.getAttribute("href");
+            // 標註連結：點一下就打開檔案、跳到那則標註（spec「記成想法」）
+            if (openAnnoLink(href)) return true;
+            if (!(event.metaKey || event.ctrlKey)) return false;
             if (!href) return false;
             openUrl(href);
             return true;

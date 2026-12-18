@@ -15,6 +15,8 @@
 //
 //   slideThemes: Y.Map<themeId, Y.Map{ name, bg, text, bg2, text2, accents, major, minor, sheet?, layouts?, createdAt }>（簡報的「我的主題」，見 slideThemes.ts）
 //
+//   annotations: Y.Map<annotationId, Y.Map{ media, … }>（「只有我」的標註，只放在個人空間；公開的標註在媒體的 annos 裡，見 annotations.ts）
+//
 // 白板組成一棵樹：parent 是上層白板的 id（最上層是 null），order 是同一層裡的順序。
 //
 // 資料庫物件的 props 是 Y.Map<屬性 id, 定義>，views 是 Y.Map<檢視 id, Y.Map<設定>>；
@@ -73,6 +75,8 @@ export class Store implements PartHost {
   /** 自己的模板（spec「模板」）；裡面的卡片和文件不在 cards、docs */
   readonly templates: Roots;
   readonly slideThemes: Roots;
+  /** 「只有我」的標註（spec「標註」） */
+  readonly annotations: Roots;
   readonly undo: MultiUndo;
   /** 組成這個工作區的文件："" 是個人空間，其他見 parts.ts */
   private parts = new Map<string, Y.Doc>();
@@ -110,6 +114,7 @@ export class Store implements PartHost {
     this.collections = new Roots(this, "collections");
     this.templates = new Roots(this, "templates");
     this.slideThemes = new Roots(this, "slideThemes");
+    this.annotations = new Roots(this, "annotations");
     this.undo = new MultiUndo({
       // 編輯器打的字由編輯器自己復原；只有表格的格子也記在這裡，因為換一格編輯器就換一個
       trackedOrigins: new Set<unknown>([LOCAL, ySyncPluginKey]),
