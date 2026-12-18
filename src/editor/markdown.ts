@@ -257,6 +257,12 @@ export function cardOutline(frag: Y.XmlFragment, depth = 0): { name: string; res
   return out;
 }
 
+/** 內容裡第一個有字的標題；沒有是空字串（標註卡片用來判斷有沒有自己取名字） */
+export function cardHeading(frag: Y.XmlFragment): string {
+  const h = paragraphs(frag, 0).find((p) => p.heading && p.text.trim());
+  return h ? h.text.split("\n")[0].trim() : "";
+}
+
 export function fragmentToJSON(frag: Y.XmlFragment): JSONContent {
   return yXmlFragmentToProsemirrorJSON(frag);
 }

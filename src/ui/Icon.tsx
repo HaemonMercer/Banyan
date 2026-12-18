@@ -40,6 +40,7 @@ const PATHS = {
   chevD: '<path d="M6 9l6 6 6-6"/>',
   grip: '<circle cx="9" cy="6" r="1" fill="currentColor"/><circle cx="15" cy="6" r="1" fill="currentColor"/><circle cx="9" cy="12" r="1" fill="currentColor"/><circle cx="15" cy="12" r="1" fill="currentColor"/><circle cx="9" cy="18" r="1" fill="currentColor"/><circle cx="15" cy="18" r="1" fill="currentColor"/>',
   list: '<path d="M8 7h12M8 12h12M8 17h12"/><circle cx="4.5" cy="7" r="0.8" fill="currentColor"/><circle cx="4.5" cy="12" r="0.8" fill="currentColor"/><circle cx="4.5" cy="17" r="0.8" fill="currentColor"/>',
+  graph: '<path d="M6.5 16.5l5-9M12.5 7.5l5 8M7 18h10"/><circle cx="5.5" cy="18" r="2"/><circle cx="12" cy="6" r="2"/><circle cx="18.5" cy="17.5" r="2"/>',
   grid: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
   filter: '<path d="M4 6h16M7 12h10M10 18h4"/>',
   sort: '<path d="M7 4v16M4 17l3 3 3-3M17 20V4M14 7l3-3 3 3"/>',

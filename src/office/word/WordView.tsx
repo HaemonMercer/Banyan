@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { closeHistory, redo, undo } from "@tiptap/pm/history";
-import { EditorState, NodeSelection, TextSelection, type Command, type Transaction } from "@tiptap/pm/state";
+import { EditorState, NodeSelection, Selection as PMSelection, TextSelection, type Command, type Transaction } from "@tiptap/pm/state";
 import { EditorView } from "@tiptap/pm/view";
 import { keepBlocks } from "../../editor/keepBlocks";
 import { openUrl } from "../../editor/openUrl";
@@ -34,7 +34,7 @@ import { talkKey, talkPlugin, type Range } from "./comments";
 import { boxOf, isCode, quoteId, tick, turn } from "./blocks";
 import type { TableTools } from "../TableMenus";
 import { baseOf, changeTable, dressSlice, tableAt, tableColors, tableNow } from "./tableStyle";
-import { insertTable, pageBreak, plugins, putTable, setList, setPara, setRun, textState, wordAt } from "./editor";
+import { insertTable, pageBreak, plugins, putTable, tableTails, setList, setPara, setRun, textState, wordAt } from "./editor";
 import { copyText, makeRule, pasteText } from "./markdown";
 import { plain, type WordFile } from "./file";
 import { dropSpot, Grip, nearText } from "./Grip";
@@ -536,6 +536,15 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
     v.dispatch(v.state.tr.setNodeAttribute(s.pos, "pr", withDesc(s.node.attrs.pr as string, null)).setMeta(SYNC_META, true));
     toast("已取消同步，現在是一般的表格");
   };
+  const dropSynced = (src: SyncSrc) => {
+    const v = view.current;
+    const s = findSynced(src);
+    if (!v || !s) return;
+    const $p = v.state.doc.resolve(s.pos);
+    const tr = $p.parent.childCount > 1 ? v.state.tr.delete(s.pos, s.pos + s.node.nodeSize) : v.state.tr.replaceWith(s.pos, s.pos + s.node.nodeSize, v.state.schema.nodes.paragraph.create());
+    v.dispatch(tr.setSelection(PMSelection.near(tr.doc.resolve(Math.min(s.pos, tr.doc.content.size)))).scrollIntoView());
+    v.focus();
+  };
   const openSrc = (src: SyncSrc) => openDatabase({ boardId: src.board, dbId: src.db });
   const warned = useRef(0);
   const syncWarn = (src: SyncSrc) => {
@@ -609,6 +618,12 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
     const t = setTimeout(() => void syncNowRef.current(), first ? 0 : 1000);
     return () => clearTimeout(t);
   }, [snap, editing]);
+  // 開始編輯時：以前存的檔案最後是表格的話，補一個段落（editor.ts tableTails）
+  useEffect(() => {
+    const v = view.current;
+    const fix = editing && !store.readOnly && v && tableTails(v.state);
+    if (fix) v.dispatch(fix);
+  }, [editing, store]);
   // 下載之前：正在編輯的檔案由這裡更新再存（refreshSync.ts）
   useEffect(() => {
     if (!editing || store.readOnly) return;
@@ -640,6 +655,7 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
       items.push({ label: "換檢視", icon: "table", sub: views.map((x) => ({ label: x.name, icon: x.id === src.view ? "check" : undefined, disabled: x.id === src.view, onSelect: () => void syncNow({ only: src, view: x.id }) })) });
     }
     items.push({ label: "取消同步", icon: "x", sep: items.length > 0, onSelect: () => unsync(src) });
+    items.push({ label: "刪除表格", icon: "trash", danger: true, onSelect: () => dropSynced(src) });
     const title = st.kind === "ok" ? `從「${st.table.title}」的「${st.view.name}」檢視同步` : st.kind === "deleted" ? "資料庫已刪除：表格保留最後的樣子" : st.kind === "view" ? "用的檢視已刪除：選另一個檢視，或取消同步" : "你看不到這個資料庫所在的白板：有權限的人打開時才會更新";
     return { text, tone, title, items, warn: () => syncWarn(src) };
   };
@@ -725,6 +741,10 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
       // 等圖片時換了一份、內容改了：放棄
       if (!nodes.length || view.current !== v || v.state.doc !== before) return;
       if (empty) pos = 1;
+      // 最後是表格、後面沒有段落：補一個空的段落，游標才離得開表格（分節的記號跟著移過去）
+      const { paragraph } = v.state.schema.nodes;
+      const next = empty ? null : v.state.doc.resolve(pos).nodeAfter;
+      if (nodes[nodes.length - 1].type.name === "table" && next?.type !== paragraph) nodes.push(paragraph.create({ ppr: empty ? keepSect(s.firstChild!) : null }));
       v.dispatch(empty ? v.state.tr.replaceWith(1, 1 + s.firstChild!.nodeSize, nodes) : v.state.tr.insert(pos, nodes));
       if (live.current.editing) return;
       changed.current = false;

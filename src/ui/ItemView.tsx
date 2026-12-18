@@ -6,6 +6,7 @@ import type { BoxItem, Color, NodeItem, Rect, Side } from "../store/model";
 import { useApp, useSnapshot } from "./app-state";
 import type { ChapterAt } from "../editor/chapters";
 import { RichEditor, RichView, type CaretAt } from "../editor/RichEditor";
+import { AnnoLine, isAnnoCard } from "../media/AnnoSource";
 import { byline } from "../refs/csl";
 import { DocView } from "./DocView";
 import { DatabaseView } from "./database/DatabaseView";
@@ -250,6 +251,7 @@ function Body(p: Props & { caretAt: CaretAt | null }) {
         />
         {item.collapsed ? null : p.editing ? (
           <div className={p.autoHeight ? "" : "scrollable"} onPointerDown={stop}>
+            {isAnnoCard(card) && <AnnoLine card={card} withName />}
             {body && (
               <RichEditor
                 fragment={body}
@@ -264,7 +266,9 @@ function Body(p: Props & { caretAt: CaretAt | null }) {
         ) : (
           <div className={p.autoHeight ? "" : "scrollable"}>
             {/* 名字就是內容的第一個標題，內容整份顯示；沒有內容時顯示淡色的「未命名卡片」 */}
-            {p.watched && body ? (
+            {/* 標註卡片：名字（原文）與來源在上面，內文是附註 */}
+            {isAnnoCard(card) && <AnnoLine card={card} withName />}
+            {isAnnoCard(card) && !card.rest.trim() && !card.anno.named ? null : p.watched && body ? (
               <RichEditor key="watch" watch fragment={body} className="card-body" handles={false} />
             ) : card.body.trim() && body ? (
               <RichView fragment={body} className="card-body" />

@@ -6,7 +6,7 @@ import { keymap } from "@tiptap/pm/keymap";
 import type { Mark, Node as PMNode, ResolvedPos } from "@tiptap/pm/model";
 import { Plugin, PluginKey, Selection, TextSelection, type Command, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { ReplaceStep } from "@tiptap/pm/transform";
-import { cellAround, goToNextCell, nextCell, TableMap } from "@tiptap/pm/tables";
+import { CellSelection, cellAround, goToNextCell, nextCell, TableMap } from "@tiptap/pm/tables";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import type { TextState } from "../ui";
 import { bodyPpr, boxOf, CODE_RUN, doneRun, isCode, isQuote, isRule, listOf, paint, paras, splitAt, todoInd, todoLevel, turn } from "./blocks";
@@ -444,8 +444,40 @@ const mono = (f: WordFile): Command => (s, d, v) => isCode(f.look.styles, s.sele
 
 const toggle = (f: WordFile, k: "b" | "i" | "u"): Command => (s, d, v) => setRun(f, { [k]: !textState(s, f)[k] })(s, d, v);
 
+/** 選了整個表格時按 ⌫ 或 Delete：刪掉整個表格（不然只會清掉格子的字）。同步的表格也可以這樣刪 */
+export const dropWholeTable: Command = (state, dispatch) => {
+  const sel = state.selection;
+  if (!(sel instanceof CellSelection) || !sel.isRowSelection() || !sel.isColSelection()) return false;
+  const $t = sel.$anchorCell;
+  const depth = (() => {
+    for (let d = $t.depth; d > 0; d--) if ($t.node(d).type.name === "table") return d;
+    return -1;
+  })();
+  if (depth < 0) return false;
+  const from = $t.before(depth);
+  const to = $t.after(depth);
+  if (dispatch) {
+    // 分節裡只有這個表格：換成空的段落
+    const tr = $t.node(depth - 1).childCount > 1 ? state.tr.delete(from, to) : state.tr.replaceWith(from, to, state.schema.nodes.paragraph.create());
+    dispatch(tr.setSelection(Selection.near(tr.doc.resolve(Math.min(from, tr.doc.content.size)))).scrollIntoView());
+  }
+  return true;
+};
+
+/** 分節最後是表格：後面補一個空的段落，游標才離得開表格（Word 也是這樣）。不算一步 ⌘Z */
+export function tableTails(state: EditorState): Transaction | null {
+  const ends: number[] = [];
+  state.doc.forEach((sec, off) => void (sec.lastChild?.type.name === "table" && ends.push(off + sec.nodeSize - 1)));
+  if (!ends.length) return null;
+  const tr = state.tr;
+  for (const at of ends.reverse()) tr.insert(at, state.schema.nodes.paragraph.create());
+  return tr.setMeta("addToHistory", false);
+}
+const tailPlugin = () => new Plugin({ appendTransaction: (trs, _old, state) => (trs.some((t) => t.docChanged) ? tableTails(state) : null) });
+
 export function plugins(f: WordFile, exit: () => void): Plugin[] {
   return [
+    tailPlugin(),
     citePlugin(f),
     rules(f),
     keymap({
@@ -462,8 +494,8 @@ export function plugins(f: WordFile, exit: () => void): Plugin[] {
       "Mod-Enter": pageBreak(f),
       Tab: chainCommands(goToNextCell(1), addRow, shiftLevel(f, 1), (s, d) => (d?.(s.tr.replaceSelectionWith(s.schema.nodes.tab.create(), true).scrollIntoView()), true)),
       "Shift-Tab": chainCommands(goToNextCell(-1), shiftLevel(f, -1), () => true),
-      Backspace: chainCommands(eraseCite(-1), leaveBlock(f), deleteSelection, trackedJoin(-1), keepBreak, joinBackward, selectNodeBackward),
-      Delete: chainCommands(eraseCite(1), deleteSelection, trackedJoin(1), joinForward, selectNodeForward),
+      Backspace: chainCommands(dropWholeTable, eraseCite(-1), leaveBlock(f), deleteSelection, trackedJoin(-1), keepBreak, joinBackward, selectNodeBackward),
+      Delete: chainCommands(dropWholeTable, eraseCite(1), deleteSelection, trackedJoin(1), joinForward, selectNodeForward),
       ArrowDown: rowKey(1),
       ArrowUp: rowKey(-1),
       "Mod-s": () => true,

@@ -12,10 +12,12 @@ import {
   COLOR_NAME,
   addAnnotation,
   annoRights,
-  annotationToIdea,
   annotationsMarkdown,
   canEditAnno,
   deleteAnnotation,
+  getAnnotation,
+  migrateAnnotations,
+  setAnnoIdea,
   privacyOf,
   setAnnotationPrivate,
   updateAnnotation,
@@ -25,7 +27,7 @@ import {
   type PdfAnchor,
   type PdfRect,
 } from "../store/annotations";
-import { AnnoLayer, AnnoPanel, AnnoToolbar, NotePop, ShotThumb, cropPage, hitAnno, lastColor, me, placeOf, rememberColor, selectionAnchor, useAnnotations, type ToolbarActions } from "./Annotate";
+import { AnnoLayer, AnnoPanel, AnnoToolbar, CardPop, ShotThumb, cropPage, hitAnno, lastColor, me, placeOf, rememberColor, selectionAnchor, useAnnotations, type ToolbarActions } from "./Annotate";
 import { mediaHub } from "./hub";
 import { onReader, openPdfReader, readerTarget } from "./readerNav";
 import { isPasswordError, openPdf, pdfjs } from "./pdf";
@@ -107,6 +109,22 @@ function Reader({ id, jump, onClose }: { id: string; jump: { id: string; n: numb
   const canAnno = rights.public || rights.private;
   const privacy = privacyOf(store, id);
   const sel = annos.find((a) => a.id === selected) ?? null;
+
+  // 第 1 批的舊標註搬成卡片（spec「標註就是卡片」）
+  useEffect(() => {
+    if (canAnno) migrateAnnotations(store, id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store, id]);
+
+  // 單獨的附註關掉時還是空的：連同卡片刪掉
+  const lastPop = useRef<string | null>(null);
+  useEffect(() => {
+    const prev = lastPop.current;
+    lastPop.current = notePop?.id ?? null;
+    if (!prev || prev === notePop?.id) return;
+    const a = getAnnotation(store, id, prev);
+    if (a && a.kind === "note" && !a.note && canEditAnno(store, a, me())) deleteAnnotation(store, id, prev);
+  }, [store, id, notePop?.id]);
 
   const say = (msg: string) => {
     setNote(msg);
@@ -335,7 +353,7 @@ function Reader({ id, jump, onClose }: { id: string; jump: { id: string; n: numb
     if (!b || !root) return;
     setToolAt(null);
     setSelected(a.id);
-    setNotePop({ id: a.id, at: { x: Math.max(8, Math.min(b.x - 160, root.clientWidth - 328)), y: b.bottom + 10 } });
+    setNotePop({ id: a.id, at: { x: Math.max(8, Math.min(b.x - 200, root.clientWidth - 408)), y: b.bottom + 10 } });
   };
 
   const add = (f: Omit<AnnoFields, "author">): string | null => {
@@ -350,7 +368,7 @@ function Reader({ id, jump, onClose }: { id: string; jump: { id: string; n: numb
   const mark = (kind: "highlight" | "underline", color: AnnoColor, withNote = false) => {
     if (!pending) return;
     rememberColor(color);
-    const aid = add({ kind, color, anchor: pending.anchor, quote: pending.quote, note: "" });
+    const aid = add({ kind, color, anchor: pending.anchor, quote: pending.quote });
     window.getSelection()?.removeAllRanges();
     setPending(null);
     if (!aid) return;
@@ -366,24 +384,34 @@ function Reader({ id, jump, onClose }: { id: string; jump: { id: string; n: numb
     });
   };
 
-  const toIdea = (a: Annotation) => {
-    store.undo.stopCapturing();
-    const card = annotationToIdea(store, id, a.id, m?.name ? `${m.name}.pdf`.replace(/\.pdf\.pdf$/i, ".pdf") : "PDF", canEditAnno(store, a, me()));
-    store.undo.stopCapturing();
-    if (!card) return say("沒辦法新增想法");
+  /** 在右欄打開這則的卡片（spec「標註就是卡片」） */
+  const openCard = (a: Pick<Annotation, "id">) => {
     setToolAt(null);
-    setCardView(card);
+    setNotePop(null);
+    togglePanel(true);
+    setCardView(a.id);
   };
 
-  /** 選字之後：記成想法、複製也可以不先標註 */
+  /** ✦ 想法：這則的卡片加上或拿掉想法標籤 */
+  const toggleIdea = (a: Pick<Annotation, "id" | "idea">) => {
+    store.undo.stopCapturing();
+    setAnnoIdea(store, a.id, !a.idea);
+    say(a.idea ? "拿掉想法標籤" : "標成想法");
+  };
+
+  /** 選字之後按 ✦ 想法：塗上螢光，卡片標成想法 */
   const pendingIdea = () => {
     if (!pending) return;
-    const aid = add({ kind: "highlight", color: lastColor(), anchor: pending.anchor, quote: pending.quote, note: "" });
+    const aid = add({ kind: "highlight", color: lastColor(), anchor: pending.anchor, quote: pending.quote });
     window.getSelection()?.removeAllRanges();
     setPending(null);
     if (!aid) return;
     setSelected(aid);
-    toIdea({ id: aid } as Annotation);
+    setAnnoIdea(store, aid, true);
+    requestAnimationFrame(() => {
+      const b = boxOf({ id: aid } as Annotation);
+      setToolAt(b ? { x: b.x, y: b.top - 8 } : null);
+    });
   };
 
   const remove = (a: Annotation) => {
@@ -424,7 +452,7 @@ function Reader({ id, jump, onClose }: { id: string; jump: { id: string; n: numb
         : undefined,
       underline: edit && (a.kind === "highlight" || a.kind === "underline") ? () => updateAnnotation(store, id, a.id, { kind: a.kind === "underline" ? "highlight" : "underline" }) : undefined,
       note: () => openNote(a),
-      idea: () => toIdea(a),
+      idea: edit ? { on: a.idea, toggle: () => toggleIdea(a) } : undefined,
       copy: a.quote || a.note ? () => copy(a.quote || a.note) : undefined,
       lock: lockOf(a),
       remove: edit ? () => remove(a) : undefined,
@@ -481,7 +509,7 @@ function Reader({ id, jump, onClose }: { id: string; jump: { id: string; n: numb
 
   const addPin = () => {
     if (!ctx) return;
-    const aid = add({ kind: "note", color: lastColor(), anchor: { page: ctx.page, rects: [{ p: ctx.page, x: ctx.x, y: ctx.y, w: 0, h: 0 }] }, quote: "", note: "" });
+    const aid = add({ kind: "note", color: lastColor(), anchor: { page: ctx.page, rects: [{ p: ctx.page, x: ctx.x, y: ctx.y, w: 0, h: 0 }] }, quote: "" });
     setCtx(null);
     if (aid) requestAnimationFrame(() => openNote({ id: aid } as Annotation));
   };
@@ -494,7 +522,7 @@ function Reader({ id, jump, onClose }: { id: string; jump: { id: string; n: numb
       const blob = await cropPage(canvas, cssW, r, s);
       if (blob) shot = (await hub.add([{ blob, name: `${m?.name ?? "PDF"} 第 ${page} 頁 區域.png` }])).ids[0];
     }
-    const aid = add({ kind: "area", color: lastColor(), anchor: { page, rects: [r] }, quote: "", note: "", ...(shot ? { shot } : {}) } as Omit<AnnoFields, "author">);
+    const aid = add({ kind: "area", color: lastColor(), anchor: { page, rects: [r] }, quote: "", ...(shot ? { shot } : {}) } as Omit<AnnoFields, "author">);
     if (!aid) return;
     setSelected(aid);
     requestAnimationFrame(() => {
@@ -512,21 +540,13 @@ function Reader({ id, jump, onClose }: { id: string; jump: { id: string; n: numb
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
 
-  const ideaAll = () => {
-    store.undo.stopCapturing();
-    let n = 0;
-    for (const a of annos) if (!a.idea && annotationToIdea(store, id, a.id, `${m?.name ?? "PDF"}.pdf`, canEditAnno(store, a, me()))) n++;
-    store.undo.stopCapturing();
-    say(n ? `已記成 ${n} 則想法` : "都已經記成想法了");
-  };
-
   const menuOf = (a: Annotation): MenuItem[] => {
     const lock = lockOf(a);
     return [
-      { label: "編輯附註", icon: "comment", onSelect: () => (show(a), requestAnimationFrame(() => openNote(a))) },
+      { label: "打開卡片", icon: "card", onSelect: () => openCard(a) },
       ...ANNO_COLORS.filter((c) => c !== a.color).map((c) => ({ label: `換成${COLOR_NAME[c]}色`, icon: "circle" as const, onSelect: () => updateAnnotation(store, id, a.id, { color: c }) })),
       ...(lock ? [{ label: a.private ? "改成公開" : "改成只有我", icon: "lock" as const, onSelect: lock.toggle }] : []),
-      { label: a.idea && store.cards.has(a.idea) ? "打開想法" : "記成想法", icon: "idea", sep: true, onSelect: () => toIdea(a) },
+      { label: a.idea ? "拿掉想法標籤" : "標成想法", icon: "idea", sep: true, onSelect: () => toggleIdea(a) },
       ...(a.quote ? [{ label: "複製原文", icon: "copy" as const, onSelect: () => copy(a.quote) }] : []),
       { label: "刪除", icon: "trash", danger: true, sep: true, onSelect: () => remove(a) },
     ];
@@ -723,29 +743,21 @@ function Reader({ id, jump, onClose }: { id: string; jump: { id: string; n: numb
                     color: (c) => mark("highlight", c),
                     underline: () => mark("underline", lastColor()),
                     note: () => mark("highlight", lastColor(), true),
-                    idea: pendingIdea,
+                    idea: { on: false, toggle: pendingIdea },
                     copy: () => copy(pending.quote),
                   }}
                 />
               )}
               {sel && toolAt && !pending && !notePop && <AnnoToolbar at={toolAt} current={sel.color} kind={sel.kind} acts={actsFor(sel)} />}
               {noteAnno && notePop && (
-                <NotePop
+                <CardPop
                   key={noteAnno.id}
                   at={notePop.at}
                   anno={noteAnno}
+                  store={store}
                   editable={canEditAnno(store, noteAnno, me())}
                   lock={lockOf(noteAnno)}
-                  onSave={(text) => {
-                    const a = annos.find((x) => x.id === noteAnno.id) ?? noteAnno;
-                    if (!canEditAnno(store, a, me())) return;
-                    // 空的附註不存
-                    if (a.kind === "note" && !text) deleteAnnotation(store, id, a.id);
-                    else if (text !== a.note) {
-                      store.undo.stopCapturing();
-                      updateAnnotation(store, id, a.id, { note: text });
-                    }
-                  }}
+                  onOpen={() => openCard(noteAnno)}
                   onClose={() => setNotePop(null)}
                 />
               )}
@@ -761,7 +773,7 @@ function Reader({ id, jump, onClose }: { id: string; jump: { id: string; n: numb
           )}
         </div>
         {doc && panel && cardView && (
-          <aside className="anno-card" aria-label="想法">
+          <aside className="anno-card" aria-label="標註卡片">
             <div className="anno-card-head">
               <button className="icon-btn" title="回到標註清單" aria-label="回到標註清單" onClick={() => setCardView(null)}>
                 <Icon name="chevL" size={16} />
@@ -787,11 +799,10 @@ function Reader({ id, jump, onClose }: { id: string; jump: { id: string; n: numb
               requestAnimationFrame(() => requestAnimationFrame(() => pick(a)));
             }}
             menuOf={menuOf}
-            onIdea={(a) => (a.idea && store.cards.has(a.idea) ? setCardView(a.idea) : toIdea(a))}
+            onOpen={openCard}
             extraMenu={[
               { label: "匯出 Markdown", icon: "download", onSelect: exportMd },
               { label: "全部複製", icon: "copy", onSelect: () => copy(annotationsMarkdown(fileName, annos)) },
-              { label: "全部記成想法", icon: "idea", onSelect: ideaAll },
             ]}
           />
         )}

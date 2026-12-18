@@ -13,6 +13,7 @@ import { Icon } from "./Icon";
 import { EdgeLinks } from "./EdgeLinks";
 import { MoreMenu, Tip, type MenuItem } from "./Menu";
 import { useFocusKeys } from "./focusKeys";
+import { AnnoHead, isAnnoCard } from "../media/AnnoSource";
 
 type DeleteApp = Pick<AppState, "store" | "confirm" | "toast">;
 
@@ -110,10 +111,12 @@ export function CardBody({ cardId, autoFocus }: { cardId: string; autoFocus?: bo
       )}
       {/* 沒有另外的標題欄：內容的第一個標題就是名字，用大字顯示（設計圖 22b） */}
       {card.ref && <div className="ref-notes-head">筆記</div>}
+      {/* 標註卡片：來源與原文在內文上面，內文就是附註（spec「標註就是卡片」） */}
+      {isAnnoCard(card) && <AnnoHead card={card} />}
       {body && (
         <div className={`card-doc${links.length ? " linked" : ""}${card.ref ? " ref-notes" : ""}`}>
           <RichEditor key={cardId} docId={cardId} fragment={body} className="panel-text" autoFocus={autoFocus} onChange={() => A.touchCard(store, cardId)}
-            placeholder={card.ref ? "寫下讀書筆記…" : undefined}
+            placeholder={card.ref ? "寫下讀書筆記…" : card.anno ? "寫下附註…" : undefined}
             below={
               // 文獻的屬性放在書目資料下面（RefHead），內文全部是筆記
               card.ref ? undefined : (

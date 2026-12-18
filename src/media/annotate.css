@@ -1,5 +1,5 @@
 /* 標註（spec「標註（Annotation）」，設計圖 104～104g） */
-.pdf-reader, .anno-scope {
+.pdf-reader, .anno-scope, :root {
   --anno-yellow: #f6d860;
   --anno-green: #8fd19e;
   --anno-blue: #8db8ee;
@@ -50,7 +50,8 @@
 .anno-tool:hover { background: rgba(255, 255, 255, 0.12); }
 .anno-tool.u { text-decoration: underline; text-underline-offset: 3px; font-weight: 600; }
 .anno-tool.on { background: rgba(255, 255, 255, 0.18); }
-.anno-tool.idea { color: #7fb896; }
+.anno-tool.idea { width: auto; display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; color: #9fd4b4; font-size: 13px; }
+.anno-tool.idea.on { background: #2f4f3d; }
 .anno-tool.lock.on { background: var(--accent); }
 
 /* 附註框（淺色） */
@@ -64,7 +65,12 @@
 .anno-lock-chip.on { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, #fff); }
 .anno-lock-chip.on .anno-switch { background: var(--accent); }
 .anno-lock-chip.on .anno-switch::after { transform: translateX(9px); }
-.anno-note-pop textarea { width: 100%; min-height: 72px; max-height: 240px; resize: vertical; border: 0; outline: none; padding: 0; font: inherit; font-size: 14px; line-height: 1.5; color: #37352f; background: transparent; }
+.anno-note-pop { width: 400px; }
+.anno-note-editor, .anno-note-editor.panel-text { min-height: 72px; max-height: 280px; overflow: auto; font-size: 15px; line-height: 1.6; }
+.anno-note-editor .ProseMirror { outline: none; }
+.anno-open { height: 24px; padding: 0 8px; border-radius: 6px; box-shadow: inset 0 0 0 1px #dcdbd7; color: #37352f; font-size: 12px; white-space: nowrap; }
+.anno-open:hover { background: #f1f1ef; }
+.anno-close { width: 24px; height: 24px; color: #9b9a97; }
 .anno-note-read { font-size: 14px; line-height: 1.5; white-space: pre-wrap; }
 .anno-note-foot { margin-top: 6px; font-size: 11px; color: #9b9a97; }
 
@@ -104,7 +110,9 @@
 .anno-shot img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .anno-item-meta { margin-top: 6px; font-size: 11px; color: #8e8c87; }
 .anno-item-idea { position: absolute; right: 8px; top: 8px; width: 22px; height: 22px; display: grid; place-items: center; padding: 0; border-radius: 6px; color: #7fb896; }
-.anno-item-idea:hover { background: rgba(255, 255, 255, 0.1); }
+.anno-item-open { position: absolute; right: 30px; bottom: 4px; width: 24px; height: 24px; display: grid; place-items: center; padding: 0; border-radius: 6px; color: rgba(255, 255, 255, 0.7); opacity: 0; }
+.anno-item-open:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+.anno-item:hover .anno-item-open, .anno-item.sel .anno-item-open { opacity: 1; }
 .anno-item-more { position: absolute; right: 4px; bottom: 4px; opacity: 0; }
 .anno-item:hover .anno-item-more, .anno-item-more:has(.open), .anno-item.sel .anno-item-more { opacity: 1; }
 .anno-item-more .icon-btn { width: 24px; height: 24px; color: rgba(255, 255, 255, 0.7); }
@@ -141,3 +149,27 @@ a[href^="banyan:anno/"]:hover { background: #f7dcdb; }
   .anno-panel { width: 300px; }
   .anno-card { width: 340px; }
 }
+
+/* 標註卡片：卡片面板最上面的來源與原文（設計圖 104h） */
+.anno-head { margin: 4px 0 12px; }
+.anno-head-tag { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); font-size: 12px; }
+.anno-head-name { margin: 10px 0 8px; font-size: 22px; font-weight: 700; line-height: 1.25; color: var(--text); }
+.anno-head-src { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
+.anno-head-bar { width: 4px; height: 22px; border-radius: 2px; background: var(--c); }
+.anno-src-chip { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: 5px; background: #fbeaea; color: #b0403c; font-size: 13px; }
+.anno-src-chip:hover { background: #f7dcdb; }
+.anno-ref-chip { height: 24px; padding: 0 8px; border-radius: 5px; background: #f1f1ef; color: var(--text); font-size: 13px; }
+.anno-ref-chip:hover { background: #e9e9e7; }
+.anno-head-quote { margin: 0 0 12px; padding: 2px 0 2px 14px; border-left: 3px solid var(--text); color: var(--text-2); font-size: 15px; line-height: 1.5; white-space: pre-wrap; user-select: text; }
+.anno-head-shot { margin: 0 0 12px; border-radius: 4px; overflow: hidden; box-shadow: 0 0 0 1px var(--line); }
+.anno-head-shot img { display: block; max-width: 100%; }
+.anno-head::after { content: ""; display: block; height: 1px; background: var(--line); }
+
+/* 卡片庫、白板上的標註卡片：名字與一行來源（設計圖 104i） */
+.anno-line { padding: 0 0 4px; }
+.anno-line-name { font-weight: 700; line-height: 1.3; margin-bottom: 4px; }
+.anno-line-src { display: inline-flex; align-items: center; gap: 4px; padding: 0; color: #9b9a97; font-size: 12px; text-align: left; }
+.anno-line-src:hover { color: #b0403c; }
+.anno-line-src::before { content: ""; width: 3px; height: 12px; margin-right: 2px; border-radius: 2px; background: var(--c); }
+.anno-line-shot { margin-top: 6px; max-height: 120px; overflow: hidden; border-radius: 4px; box-shadow: 0 0 0 1px var(--line); }
+.anno-line-shot img { display: block; max-width: 100%; }

@@ -1,5 +1,7 @@
 // 卡片庫頁（設計圖 11、11b、11c、11d）與白板右欄的卡片庫（設計圖 27、27b）共用：Notion 式的檢視工具列、清單／圖示兩種檢視、篩選、排序、搜尋。
+// 卡片庫頁另外有關係圖檢視（spec「卡片庫：關係圖」，GraphView.tsx）。
 import { aiMenu, useRemote } from "../ai/activity";
+import { AnnoLine, isAnnoCard } from "../media/AnnoSource";
 import { DateField } from "./database/DatePicker";
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent } from "react";
 import { RichView } from "../editor/RichEditor";
@@ -31,6 +33,7 @@ import {
 import { Icon } from "./Icon";
 import { MoreMenu, Popover, Tip } from "./Menu";
 import { FromTemplateButton, fromTemplate } from "./Templates";
+import { GraphView } from "./GraphView";
 import { applyCard } from "../store/templates";
 
 const IS_MAC = /Mac/.test(navigator.platform);
@@ -40,7 +43,8 @@ const VIEW = "banyan.cardsView";
 const COLUMN_VIEW = "banyan.libraryView";
 
 interface ViewState {
-  view: "list" | "grid";
+  /** 關係圖只在卡片庫頁 */
+  view: "list" | "grid" | "graph";
   sort: Sort;
   filters: Filter[];
 }
@@ -69,6 +73,12 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
     ...(column && { view: "grid" }),
     ...loadLocal<Partial<ViewState>>(column ? COLUMN_VIEW : VIEW, {}),
   }));
+  // 右欄沒有關係圖
+  const view = column && vs.view === "graph" ? "grid" : vs.view;
+  const graph = view === "graph";
+  // 關係圖搜尋時 Enter 跳到第幾個符合的
+  const [hitIdx, setHitIdx] = useState(0);
+  useEffect(() => setHitIdx(0), [query]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   // 只看想法：臨時的，不記下來（spec「文獻庫與想法」）
@@ -106,10 +116,16 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
 
   const boardsOf = (id: string) => usage[id]?.boards ?? [];
   const boardName = (id: string) => snap.boards[id]?.title || "未命名白板";
+  // 關係圖：搜尋不拿掉點，只讓不符合的變淡
   const list = useMemo(
-    () => applyCards(own(store, snap.cards), (id) => usage[id]?.boards ?? [], { query, filters: vs.filters, sort: vs.sort, onlyIdeas }),
-    [snap.cards, usage, query, vs.filters, vs.sort, onlyIdeas],
+    () => applyCards(own(store, snap.cards), (id) => usage[id]?.boards ?? [], { query: graph ? "" : query, filters: vs.filters, sort: vs.sort, onlyIdeas }),
+    [snap.cards, usage, query, vs.filters, vs.sort, onlyIdeas, graph],
   );
+  const hits = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return graph && q ? list.filter((c) => c.body.toLowerCase().includes(q)).map((c) => c.id) : null;
+  }, [graph, query, list]);
+  const hit = hits?.length ? hits[hitIdx % hits.length] : null;
   const filtering = vs.filters.some(isActive);
 
   // ---------- 群選（spec「卡片庫群選」）----------
@@ -161,6 +177,7 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
       const t = e.target as HTMLElement;
       if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable) return;
       if (document.querySelector(".dialog, .focus")) return;
+      if (graph) return;
       const all = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a" && (!column || rootRef.current?.matches(":hover"));
       if (!all && !(e.key === "Escape" && picking)) return;
       e.preventDefault();
@@ -169,14 +186,14 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [column, list, picking]);
+  }, [column, list, picking, graph]);
 
   /** 卡片庫頁的空白處拖曳：框選；只點一下是取消選取 */
   const onPageDown = (e: PointerEvent) => {
     const page = rootRef.current!;
     const r = page.getBoundingClientRect();
     if (e.button !== 0 || e.clientX > r.left + page.clientWidth) return;
-    if ((e.target as Element).closest(".cgrid-card, .ctable-row, .ctable-head, .view-bar, .pills, button, input")) return;
+    if ((e.target as Element).closest(".cgrid-card, .ctable-row, .ctable-head, .view-bar, .pills, .graph-view, button, input")) return;
     const start = { x: e.clientX - r.left, y: e.clientY - r.top + page.scrollTop };
     const base = e.shiftKey || e.metaKey ? sel : new Set<string>();
     let moved = false;
@@ -324,12 +341,17 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
         onChange={(e) => setQuery(e.target.value)}
         onBlur={() => !query && setSearchOpen(false)}
         onKeyDown={(e) => {
+          if (e.key === "Enter" && hits?.length) {
+            e.preventDefault();
+            setHitIdx((i) => (i + (e.shiftKey ? hits.length - 1 : 1)) % hits.length);
+          }
           if (e.key === "Escape") {
             setQuery("");
             setSearchOpen(false);
           }
         }}
       />
+      {hits && <span className="view-search-count">{hits.length ? `${(hitIdx % hits.length) + 1} / ${hits.length}` : "0"}</span>}
       {column && query && (
         <button
           className="icon-btn"
@@ -426,9 +448,9 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
         <div className="view-bar">{searchBox}</div>
     ) : (
         <div className="view-bar">
-          {(["list", "grid"] as const).map((v) => (
-            <Tip key={v} label={v === "list" ? "清單" : "方格"}>
-              <button className={`view-tab icon-only${vs.view === v ? " on" : ""}`} onClick={() => update({ view: v })}>
+          {(column ? (["list", "grid"] as const) : (["list", "grid", "graph"] as const)).map((v) => (
+            <Tip key={v} label={v === "list" ? "清單" : v === "grid" ? "方格" : "關係圖"}>
+              <button className={`view-tab icon-only${view === v ? " on" : ""}`} onClick={() => update({ view: v })}>
                 <Icon name={v} size={16} />
               </button>
             </Tip>
@@ -469,8 +491,8 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
           <Popover
             align="right"
             button={(_, toggle) => (
-              <Tip label="排序">
-                <button className="icon-btn" onClick={toggle}>
+              <Tip label={graph ? "排序（關係圖不適用）" : "排序"}>
+                <button className="icon-btn" disabled={graph} onClick={toggle}>
                   <Icon name="sort" size={16} />
                 </button>
               </Tip>
@@ -526,7 +548,8 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
                   <button className={`pill${isActive(f) ? " active" : ""}`} onClick={toggle}>
                     {f.field === "board" && <Icon name="board" size={15} />}
                     {f.field === "kind" && <Icon name="idea" size={15} />}
-                    <span>{filterLabel(f, boardName)}</span>
+                    {f.field === "source" && <Icon name="filePdf" size={15} />}
+                    <span>{filterLabel(f, boardName, (m) => snap.media[m]?.name ?? "已刪除的檔案")}</span>
                     <Icon name="chevD" size={14} />
                   </button>
                 )}
@@ -596,7 +619,23 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
               </button>
             )}
           </div>
-        ) : vs.view === "list" ? (
+        ) : graph ? (
+          <GraphView
+            store={store}
+            cards={list}
+            matches={hits}
+            current={hit}
+            colorOf={(id) => usage[id]?.color ?? "default"}
+            openCard={openCard}
+            onOpen={(id) => setOpenCard(id)}
+            onFocus={(id) => app.openFocus(id)}
+            onContext={(e, id) => {
+              e.preventDefault();
+              if (store.readOnly) return;
+              setCtx({ x: e.clientX, y: e.clientY, ids: [id] });
+            }}
+          />
+        ) : view === "list" ? (
           <div className="ctable">
             <div className="ctable-head">
               <button className="col-title" onClick={() => sortBy("title")}>
@@ -645,8 +684,13 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
                   {...drag(c.id)}
                   onClick={(e) => onCardClick(e, c.id)} onContextMenu={(e) => onCardContext(e, c.id)}
                 >
-                  {/* 和白板卡片一樣顯示整份內容，標題照級別放大 */}
-                  {c.name && body ? (
+                  {/* 和白板卡片一樣顯示整份內容，標題照級別放大；標註卡片的名字是原文，下面一行來源，內文是附註 */}
+                  {isAnnoCard(c) ? (
+                    <div className="cgrid-body">
+                      <AnnoLine card={c} withName />
+                      {body && (c.rest.trim() || c.anno.named) && <RichView fragment={body} className="card-body" />}
+                    </div>
+                  ) : c.name && body ? (
                     <div className="cgrid-body">
                       <RichView fragment={body} className="card-body" />
                     </div>
@@ -697,7 +741,7 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
       </div>
     );
   return (
-    <div className={`page cards-page${narrow ? " narrow" : ""}`} ref={rootRef} onPointerDown={onPageDown}>
+    <div className={`page cards-page${narrow ? " narrow" : ""}${graph ? " graph-mode" : ""}`} ref={rootRef} onPointerDown={onPageDown}>
       {marquee && <div className="page-marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />}
       <div className="page-inner">
         <div className="page-head">
@@ -856,10 +900,37 @@ function FilterEditor({ filter: f, onChange, onRemove }: { filter: Filter; onCha
             <input type="radio" name={`k-${f.id}`} checked={f.is === k} onChange={() => onChange({ ...f, is: k })} />
             {k === "idea" && <Icon name="idea" size={16} />}
             {k === "ref" && <Icon name="ref" size={16} />}
+            {k === "anno" && <Icon name="pencil" size={16} />}
             <span>{KIND_NAMES[k]}</span>
           </label>
         ))}
       </div>
+    );
+  } else if (f.field === "source") {
+    // 有標註卡片的檔案
+    const files = [...new Set(Object.values(snap.cards).flatMap((c) => (c.anno ? [c.anno.media] : [])))]
+      .map((id) => ({ id, name: snap.media[id]?.name ?? "已刪除的檔案" }))
+      .filter((m) => m.name.toLowerCase().includes(q.trim().toLowerCase()))
+      .sort((a, b) => a.name.localeCompare(b.name, "zh-Hant"));
+    const toggle = (id: string) => onChange({ ...f, media: f.media.includes(id) ? f.media.filter((x) => x !== id) : [...f.media, id] });
+    op = <span className="fe-op">包含任一</span>;
+    body = (
+      <>
+        <label className="fe-search">
+          <Icon name="search" size={16} />
+          <input autoFocus placeholder="搜尋檔案" value={q} onChange={(e) => setQ(e.target.value)} />
+        </label>
+        <div className="fe-list">
+          {files.map((m) => (
+            <label key={m.id} className="fe-check">
+              <input type="checkbox" checked={f.media.includes(m.id)} onChange={() => toggle(m.id)} />
+              <Icon name="filePdf" size={16} />
+              <span>{m.name}</span>
+            </label>
+          ))}
+          {!files.length && <div className="menu-label">還沒有標註過的檔案</div>}
+        </div>
+      </>
     );
   } else if (f.field === "title" || f.field === "body") {
     op = (

@@ -253,6 +253,12 @@ function readCard(v: View, id: string, offset: number): string {
     head.push(`database ${dbName(db)}（id: ${db.id}）：${vals.length ? vals.map(([n, x]) => `${n}＝${x}`).join("；") : "（都沒填）"}`);
   }
   if (c.ref) head.push("reference (CSL-JSON):", "```json", JSON.stringify(c.ref, null, 2), "```", ...attachLines(v, c));
+  // 標註卡片（spec「標註就是卡片」）：來源與原文不在內文裡，內文是附註
+  if (c.anno && !v.h.media.has(c.anno.media)) {
+    const m = v.snap.media[c.anno.media];
+    head.push(`annotation: ${c.anno.kind}，在 ${m?.name || "已刪除的檔案"}（media id: ${c.anno.media}）第 ${c.anno.anchor.page} 頁`);
+    if (c.anno.quote) head.push("quote:", ...c.anno.quote.split("\n").map((l) => `> ${l}`));
+  }
   return paged(head, markdownOf(v, body), offset, "（這張卡片沒有內容）");
 }
 

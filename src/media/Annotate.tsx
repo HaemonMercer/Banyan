@@ -1,11 +1,13 @@
-// 標註的畫面（spec「標註（Annotation）」，設計圖 104～104g）：頁面上的標註層、標註工具列、附註框、右欄的標註清單。
-// 這一批只接 PDF 閱讀器；資料在 store/annotations.ts。
+// 標註的畫面（spec「標註（Annotation）」，設計圖 104～104h）：頁面上的標註層、標註工具列、標註卡片的小視窗、右欄的標註清單。
+// 每一則標註就是一張卡片（spec「標註就是卡片」）：小視窗編輯的就是卡片內文。這一批只接 PDF 閱讀器；資料在 store/annotations.ts。
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Store } from "../store/doc";
 import { ANNO_COLORS, COLOR_NAME, annoCount, annoPlace, annotationsOf, type AnnoColor, type Annotation, type PdfAnchor, type PdfRect } from "../store/annotations";
 import { Icon } from "../ui/Icon";
 import { MoreMenu, type MenuItem } from "../ui/Menu";
 import { formatTime } from "../ui/app-state";
+import { RichEditor, RichView } from "../editor/RichEditor";
+import * as A from "../store/actions";
 import { mediaHub, useMedia } from "./hub";
 import "./annotate.css";
 
@@ -184,7 +186,8 @@ export interface ToolbarActions {
   color?(c: AnnoColor): void;
   underline?(): void;
   note?(): void;
-  idea?(): void;
+  /** ✦ 想法：把這張卡片加上或拿掉想法標籤 */
+  idea?: { on: boolean; toggle(): void };
   copy?(): void;
   /** 已經有的標註才有 */
   lock?: { on: boolean; toggle(): void };
@@ -222,8 +225,9 @@ export function AnnoToolbar({ at, current, kind, acts }: { at: { x: number; y: n
         </button>
       )}
       {acts.idea && (
-        <button className="anno-tool idea" title="記成想法" aria-label="記成想法" onClick={acts.idea}>
-          <Icon name="idea" size={15} />
+        <button className={`anno-tool idea${acts.idea.on ? " on" : ""}`} title={acts.idea.on ? "拿掉想法標籤" : "標成想法"} aria-label="想法" aria-pressed={acts.idea.on} onClick={acts.idea.toggle}>
+          <Icon name="idea" size={14} />
+          想法
         </button>
       )}
       {acts.copy && (
@@ -246,20 +250,17 @@ export function AnnoToolbar({ at, current, kind, acts }: { at: { x: number; y: n
   );
 }
 
-// ---------- 附註框 ----------
+// ---------- 標註卡片的小視窗（附註框） ----------
 
-export function NotePop({ at, anno, editable, lock, onSave, onClose }: { at: { x: number; y: number }; anno: Annotation; editable: boolean; lock?: { on: boolean; toggle(): void }; onSave(text: string): void; onClose(): void }) {
-  const [text, setText] = useState(anno.note);
-  const latest = useRef(text);
-  latest.current = text;
-  // 關掉時存起來（點外面、Esc、換一則）
-  useEffect(() => () => onSave(latest.current.trim()), []); // eslint-disable-line react-hooks/exhaustive-deps
+/** 這則標註的卡片：直接編輯卡片內文（spec「附註框」，設計圖 104h） */
+export function CardPop({ at, anno, store, editable, lock, onOpen, onClose }: { at: { x: number; y: number }; anno: Annotation; store: Store; editable: boolean; lock?: { on: boolean; toggle(): void }; onOpen(): void; onClose(): void }) {
+  const body = A.cardBody(store, anno.id);
   return (
-    <div className="anno-note-pop" style={{ left: at.x, top: at.y }} onPointerDown={(e) => e.stopPropagation()}>
+    <div className="anno-note-pop" style={{ left: at.x, top: at.y }} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
       <div className="anno-note-head">
         <span className="anno-avatar">{authorName(anno.author).slice(0, 1)}</span>
         <span className="anno-note-who">
-          {authorName(anno.author)}・{anno.updated ? formatTime(anno.updated) : "剛剛"}
+          {authorName(anno.author)}・{formatTime(anno.updated || anno.created)}
         </span>
         <span className="grow" />
         {lock && (
@@ -269,25 +270,20 @@ export function NotePop({ at, anno, editable, lock, onSave, onClose }: { at: { x
             <span className="anno-switch" />
           </button>
         )}
+        <button className="anno-open" onClick={onOpen} title="在右欄打開這張卡片">
+          ↗ 打開卡片
+        </button>
+        <button className="icon-btn anno-close" aria-label="關閉" title="關閉（Esc）" onClick={onClose}>
+          <Icon name="x" size={14} />
+        </button>
       </div>
-      {editable ? (
-        <textarea
-          autoFocus
-          value={text}
-          placeholder="寫下附註…"
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape" || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) {
-              e.preventDefault();
-              e.stopPropagation();
-              onClose();
-            }
-          }}
-        />
-      ) : (
-        <div className="anno-note-read">{anno.note || "（沒有附註）"}</div>
-      )}
-      <div className="anno-note-foot">{editable ? "Esc 存起來" : "別人的標註，只能看"}</div>
+      {body &&
+        (editable ? (
+          <RichEditor key={anno.id} docId={anno.id} fragment={body} className="anno-note-editor panel-text" autoFocus placeholder="寫下附註…" onChange={() => A.touchCard(store, anno.id)} />
+        ) : (
+          <div className="anno-note-read">{anno.note ? <RichView fragment={body} className="card-body" /> : "（沒有附註）"}</div>
+        ))}
+      <div className="anno-note-foot">{editable ? "卡片內文・隨打隨存・Esc 關掉" : "別人的標註，只能看"}</div>
     </div>
   );
 }
@@ -304,7 +300,7 @@ export function AnnoPanel({
   canEdit,
   onJump,
   menuOf,
-  onIdea,
+  onOpen,
   extraMenu,
   children,
 }: {
@@ -315,7 +311,8 @@ export function AnnoPanel({
   canEdit(a: Annotation): boolean;
   onJump(a: Annotation): void;
   menuOf(a: Annotation): MenuItem[];
-  onIdea(a: Annotation): void;
+  /** 在右欄打開這則的卡片 */
+  onOpen(a: Annotation): void;
   extraMenu: MenuItem[];
   children?: ReactNode;
 }) {
@@ -415,10 +412,13 @@ export function AnnoPanel({
                   {[place(a), a.private ? "只有我" : authorName(a.author) === "我" ? null : authorName(a.author), formatTime(a.updated || a.created)].filter(Boolean).join("・")}
                 </div>
                 {a.idea && (
-                  <button className="anno-item-idea" title="打開想法" aria-label="打開想法" onClick={(e) => (e.stopPropagation(), onIdea(a))}>
+                  <span className="anno-item-idea" title="想法" aria-label="想法">
                     <Icon name="idea" size={13} />
-                  </button>
+                  </span>
                 )}
+                <button className="anno-item-open" title="打開卡片" aria-label="打開卡片" onClick={(e) => (e.stopPropagation(), onOpen(a))}>
+                  ↗
+                </button>
                 <div className="anno-item-more" onClick={(e) => e.stopPropagation()}>
                   <MoreMenu title="這則標註" items={menuOf(a).filter((it) => canEdit(a) || !EDIT_ONLY.has(it.label))} />
                 </div>
@@ -432,7 +432,7 @@ export function AnnoPanel({
 }
 
 /** 別人的標註看不到的選單項目 */
-export const EDIT_ONLY = new Set(["編輯附註", "改成只有我", "改成公開", "刪除", ...ANNO_COLORS.map((c) => `換成${COLOR_NAME[c]}色`)]);
+export const EDIT_ONLY = new Set(["改成只有我", "改成公開", "標成想法", "拿掉想法標籤", "刪除", ...ANNO_COLORS.map((c) => `換成${COLOR_NAME[c]}色`)]);
 
 /** 區域的截圖縮圖 */
 export function ShotThumb({ id }: { id: string | undefined }) {

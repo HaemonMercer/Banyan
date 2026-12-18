@@ -110,12 +110,16 @@ export function contentIds(s: Store): Set<string> {
 /** 永久刪除：用到的地方顯示「圖片已刪除」。可以復原（檔案留著，伺服器 31 天後才清） */
 export function deleteMedia(s: Store, ids: string[]) {
   const gone = new Set(ids);
-  // 公開的標註在媒體裡，跟著刪掉；自己「只有我」的標註也一起刪（spec「標註」）
-  const own: string[] = [];
-  s.annotations.forEach((a, k) => a instanceof Y.Map && gone.has(a.get("media") as string) && own.push(k));
+  // 標註就是卡片：這些媒體的標註卡片一起刪（進垃圾桶，spec「標註就是卡片」）
+  const annos = Object.values(s.getSnapshot().cards)
+    .filter((c) => c.anno && gone.has(c.anno.media))
+    .map((c) => c.id);
   s.transact(() => {
     ids.forEach((id) => s.media.delete(id));
-    own.forEach((k) => s.annotations.delete(k));
+    annos.forEach((id) => {
+      s.history?.noteDelete("card", id);
+      s.cards.delete(id);
+    });
   });
 }
 

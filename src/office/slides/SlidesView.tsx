@@ -1472,6 +1472,12 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     putSync(deckRef.current.slides.map((x) => (x.key === f.slide.key ? { ...x, root: editShape(x.root, f.id, (e) => setDescr(e, null)) } : x)), false);
     toast("已取消同步，現在是一般的表格");
   };
+  const dropFrame = (src: SyncSrc) => {
+    const f = findFrame(src);
+    if (!f) return;
+    putSync(deckRef.current.slides.map((x) => (x.key === f.slide.key ? { ...x, root: editShape(x.root, f.id, () => null) } : x)), false);
+    setSel([]);
+  };
   const warned = useRef(0);
   syncWarnRef.current = (src: SyncSrc) => {
     if (Date.now() - warned.current < 1500) return;
@@ -1569,6 +1575,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     if (st.kind === "ok") items.push({ label: "現在更新", icon: "reload", onSelect: () => syncNow({ force: true, only: src }) }, { label: "打開資料庫", icon: "external", onSelect: () => openSrc(src) });
     if (db) items.push({ label: "換檢視", icon: "table", sub: db.views.filter((x) => x.kind !== "chart").map((x) => ({ label: x.name, icon: x.id === src.view ? "check" : undefined, disabled: x.id === src.view, onSelect: () => syncNow({ only: src, view: x.id }) })) });
     items.push({ label: "取消同步", icon: "x", sep: items.length > 0, onSelect: () => unsync(src) });
+    items.push({ label: "刪除表格", icon: "trash", danger: true, onSelect: () => dropFrame(src) });
     const title = st.kind === "ok" ? `從「${st.table.title}」的「${st.view.name}」檢視同步` : st.kind === "deleted" ? "資料庫已刪除：表格保留最後的樣子" : st.kind === "view" ? "用的檢視已刪除：選另一個檢視，或取消同步" : "你看不到這個資料庫所在的白板：有權限的人打開時才會更新";
     const pt = ptOf(e) ?? 18;
     const over: CtxItem[] = [

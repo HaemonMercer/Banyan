@@ -8,6 +8,9 @@ import { blankSlides, boxOf, shapesOf, SlideFile } from "./slides/file";
 import { descrOf, editsFrames, frameGrid, rebuildFrame, setDescr, syncedFrames } from "./slides/syncTable";
 import { tableOf } from "./slides/table";
 import { refreshSlides, refreshWord } from "./refreshSync";
+import { dropWholeTable, tableTails } from "./word/editor";
+import { CellSelection } from "@tiptap/pm/tables";
+import { EditorState } from "@tiptap/pm/state";
 import { staleSync } from "./staleSync";
 import { gridOf, readSync, resolveSync, sigOf, syncHere, syncText } from "./syncTable";
 import { blankWord, WordFile } from "./word/file";
@@ -172,5 +175,43 @@ describe("下載前先更新", () => {
     expect(els(tableOf(fr.e), "a:tr")).toHaveLength(t.make().rows.length + 1);
     const h = await SlideFile.open(await g.save({ ...g.deck, slides }));
     expect(staleSync(t.s, h.deck.slides)).toBe(false);
+  });
+});
+
+describe("表格後面一定有段落", () => {
+  it("分節最後是表格：補一個空的段落；已經有的不動", async () => {
+    const t = setup();
+    const f = await WordFile.open(await blankWord());
+    const page = JSON.parse(f.doc.child(0).attrs.page as string) as PageSetup;
+    const n = await rebuild(f, f.doc, null, t.make(), t.src, "表格", page);
+    const only = f.doc.type.create(null, [f.doc.child(0).copy(f.doc.type.schema.nodes.section.create(null, [n]).content)]);
+    const tr = tableTails(EditorState.create({ doc: only }))!;
+    expect(tr.doc.child(0).lastChild!.type.name).toBe("paragraph");
+    expect(tr.getMeta("addToHistory")).toBe(false);
+    expect(tableTails(EditorState.create({ doc: tr.doc }))).toBeNull();
+  });
+});
+
+describe("刪除整個表格", () => {
+  it("選了整個表格按 ⌫：表格刪掉；同步的也可以；只選一部分不刪", async () => {
+    const t = setup();
+    const f = await WordFile.open(await blankWord());
+    const page = JSON.parse(f.doc.child(0).attrs.page as string) as PageSetup;
+    const n = await rebuild(f, f.doc, null, t.make(), t.src, "表格", page);
+    const sec = f.doc.child(0);
+    const doc = f.doc.type.create(null, [sec.copy(sec.content.append(f.doc.type.schema.nodes.section.create(null, [n]).content))]);
+    let tpos = -1;
+    doc.descendants((x, p) => void (tpos < 0 && x.type.name === "table" && (tpos = p)));
+    const cells: number[] = [];
+    doc.nodeAt(tpos)!.descendants((x, p) => void (x.type.name === "table_cell" && cells.push(tpos + 1 + p)));
+    const whole = EditorState.create({ doc, selection: CellSelection.create(doc, cells[0], cells[cells.length - 1]) });
+    let out: EditorState | null = null;
+    expect(dropWholeTable(whole, (tr) => void (out = whole.apply(tr)))).toBe(true);
+    let left = 0;
+    out!.doc.descendants((x) => void (x.type.name === "table" && left++));
+    expect(left).toBe(0);
+    expect(editsSynced(t.s, doc, out!.doc)).toBeNull();
+    const part = EditorState.create({ doc, selection: CellSelection.create(doc, cells[0], cells[1]) });
+    expect(dropWholeTable(part)).toBe(false);
   });
 });

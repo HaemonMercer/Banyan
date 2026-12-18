@@ -9,11 +9,13 @@ export type Filter =
   | { id: string; field: "board"; mode: "any" | "none"; boards: string[] }
   | { id: string; field: "updatedAt" | "createdAt"; op: DateOp; date: string }
   | { id: string; field: "title" | "body"; op: TextOp; text: string }
-  /** 種類：一般卡片、文獻或想法 */
-  | { id: string; field: "kind"; is: Kind };
+  /** 種類：一般卡片、文獻、想法或標註 */
+  | { id: string; field: "kind"; is: Kind }
+  /** 標註卡片來自哪些檔案（spec「標註就是卡片」） */
+  | { id: string; field: "source"; media: string[] };
 
-export type Kind = "card" | "ref" | "idea";
-export const KIND_NAMES: Record<Kind, string> = { card: "一般卡片", ref: "文獻", idea: "想法" };
+export type Kind = "card" | "ref" | "idea" | "anno";
+export const KIND_NAMES: Record<Kind, string> = { card: "一般卡片", ref: "文獻", idea: "想法", anno: "標註" };
 
 export type FilterField = Filter["field"];
 export type DateFilter = Extract<Filter, { field: "updatedAt" | "createdAt" }>;
@@ -30,6 +32,7 @@ export const FIELD_NAMES: Record<FilterField, string> = {
   title: "名字",
   body: "內容",
   kind: "種類",
+  source: "來自檔案",
 };
 
 export const SORT_NAMES: Record<Sort["field"], string> = { title: "名字", updatedAt: "最後修改", createdAt: "建立時間" };
@@ -48,6 +51,7 @@ export function newFilter(field: FilterField, id: string): Filter {
   if (field === "board") return { id, field, mode: "any", boards: [] };
   if (field === "updatedAt" || field === "createdAt") return { id, field, op: "7d", date: "" };
   if (field === "kind") return { id, field, is: "idea" };
+  if (field === "source") return { id, field, media: [] };
   return { id, field, op: "contains", text: "" };
 }
 
@@ -55,6 +59,7 @@ export function newFilter(field: FilterField, id: string): Filter {
 export function isActive(f: Filter): boolean {
   if (f.field === "board") return f.mode === "none" || f.boards.length > 0;
   if (f.field === "kind") return true;
+  if (f.field === "source") return f.media.length > 0;
   if (f.field === "title" || f.field === "body") return f.text.trim() !== "";
   return f.op === "after" || f.op === "before" ? f.date !== "" : true;
 }
@@ -68,7 +73,8 @@ function startOfDay(t: number) {
 function match(f: Filter, card: Card, boards: string[], now: number): boolean {
   if (!isActive(f)) return true;
   if (f.field === "board") return f.mode === "none" ? boards.length === 0 : f.boards.some((b) => boards.includes(b));
-  if (f.field === "kind") return f.is === "idea" ? !!card.idea : f.is === "ref" ? !!card.ref : !card.idea && !card.ref;
+  if (f.field === "source") return !!card.anno && f.media.includes(card.anno.media);
+  if (f.field === "kind") return f.is === "idea" ? !!card.idea : f.is === "ref" ? !!card.ref : f.is === "anno" ? !!card.anno : !card.idea && !card.ref && !card.anno;
   if (f.field === "title" || f.field === "body") {
     const has = card[f.field === "title" ? "name" : "body"].toLowerCase().includes(f.text.trim().toLowerCase());
     return f.op === "contains" ? has : !has;
@@ -116,7 +122,7 @@ export function applyCards(
 }
 
 /** 膠囊上的文字，例如「所在白板：第二章 文獻回顧」 */
-export function filterLabel(f: Filter, boardName: (id: string) => string): string {
+export function filterLabel(f: Filter, boardName: (id: string) => string, mediaName: (id: string) => string = (id) => id): string {
   const name = FIELD_NAMES[f.field];
   if (f.field === "board") {
     if (f.mode === "none") return `${name}：不在任何白板上`;
@@ -126,6 +132,7 @@ export function filterLabel(f: Filter, boardName: (id: string) => string): strin
   }
   if (f.field === "title" || f.field === "body") return f.text.trim() ? `${name}：${TEXT_OPS[f.op]}「${f.text.trim()}」` : name;
   if (f.field === "kind") return `${name}：${KIND_NAMES[f.is]}`;
+  if (f.field === "source") return f.media.length ? `${name}：${mediaName(f.media[0])}${f.media.length > 1 ? ` 等 ${f.media.length} 個` : ""}` : name;
   const d = f as DateFilter;
   if ((d.op === "after" || d.op === "before") && !d.date) return name;
   return `${name}：${d.op === "after" ? `${formatDay(d.date)} 之後` : d.op === "before" ? `${formatDay(d.date)} 之前` : DATE_OPS[d.op]}`;

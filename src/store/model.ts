@@ -36,6 +36,24 @@ export interface Card {
   props?: Record<string, PropValue>;
   /** 彙總、公式算出來的結果（compute.ts） */
   calc?: Record<string, Calc>;
+  /** 標註卡片：這張卡片是哪一則標註（spec「標註就是卡片」）；標註的位置、顏色、原文都在這裡 */
+  anno?: CardAnno;
+}
+
+/** 標註卡片的標註資料；卡片 id 就是標註 id */
+export interface CardAnno {
+  media: string;
+  kind: "highlight" | "underline" | "note" | "area";
+  color: "yellow" | "green" | "blue" | "pink" | "purple";
+  /** 依檔案種類不同（PDF：{ page, rects, text? }） */
+  anchor: { page: number; rects: { p: number; x: number; y: number; w: number; h: number }[]; text?: { exact: string; prefix: string; suffix: string } };
+  /** 框到的字；區域、單獨的附註是空字串 */
+  quote: string;
+  /** 區域的截圖（媒體 id） */
+  shot?: string;
+  author: string;
+  /** 名字是自己取的（內文有標題），不是照原文 */
+  named?: true;
 }
 
 /** 彙總、公式算出來的值 */

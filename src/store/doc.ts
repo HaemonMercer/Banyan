@@ -30,10 +30,10 @@
 // 同一個欄位同時被改，以最後寫入的為準。
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
-import { cardOutline, fragmentText, linkIds, mediaIds } from "../editor/markdown";
+import { cardHeading, cardOutline, fragmentText, linkIds, mediaIds } from "../editor/markdown";
 import { toPage } from "./paper";
 import { toTheme } from "./themeData";
-import type { Board, Card, Collection, DbView, Doc, Item, Media, Project, PropDef, PropOption, PropValue, SlideTheme, Template } from "./model";
+import type { Board, Card, CardAnno, Collection, DbView, Doc, Item, Media, Project, PropDef, PropOption, PropValue, SlideTheme, Template } from "./model";
 import type { Csl } from "../refs/csl";
 import type { History } from "./history";
 import { copyInto, joinDoc, MultiUndo, ROOT_NAMES, Roots, type PartHost, type RootName } from "./parts";
@@ -537,11 +537,13 @@ function cardOf(m: Y.Map<unknown>, id: string, media: Roots): Card {
   const body = plain(m.get("body"));
   const notDup = m.get("notDup");
   const merged = m.get("merged");
+  const anno = annoOf(m);
   return {
     id,
-    // 文獻的名字是書目的標題，內容全部是筆記（spec 待確認 2）
-    ...(ref ? { name: ref.title?.trim() ?? "", rest: body } : outline(m.get("body"))),
-    body,
+    // 文獻的名字是書目的標題，內容全部是筆記（spec 待確認 2）；標註卡片照原文取名字（spec「標註就是卡片」）
+    ...(ref ? { name: ref.title?.trim() ?? "", rest: body } : anno ? annoOutline(anno, m.get("body"), body) : outline(m.get("body"))),
+    // 標註卡片：原文也找得到
+    body: anno?.quote ? `${anno.quote}\n${body}` : body,
     createdAt: (m.get("createdAt") as number) ?? 0,
     updatedAt: (m.get("updatedAt") as number) ?? 0,
     ...(m.get("idea") === true && { idea: true as const }),
@@ -551,7 +553,43 @@ function cardOf(m: Y.Map<unknown>, id: string, media: Roots): Card {
     ...(Array.isArray(notDup) && notDup.length && { notDup: notDup as string[] }),
     ...(ref && Array.isArray(merged) && merged.length && { merged: merged as string[] }),
     props: propsOf(m),
+    ...(anno && { anno }),
   };
+}
+
+/** 標註卡片的標註資料（spec「標註就是卡片」）；不是標註卡片是 undefined */
+function annoOf(m: Y.Map<unknown>): CardAnno | undefined {
+  const a = m.get("anno");
+  if (!(a instanceof Y.Map)) return undefined;
+  const media = a.get("media");
+  if (typeof media !== "string") return undefined;
+  const shot = a.get("shot");
+  return {
+    media,
+    kind: (a.get("kind") as CardAnno["kind"]) ?? "highlight",
+    color: (a.get("color") as CardAnno["color"]) ?? "yellow",
+    anchor: (a.get("anchor") as CardAnno["anchor"]) ?? { page: 1, rects: [] },
+    quote: (a.get("quote") as string) ?? "",
+    ...(typeof shot === "string" && shot && { shot }),
+    author: (a.get("author") as string) ?? "",
+  };
+}
+
+/** 標註卡片的名字：內文有標題就是那個標題（自己取的），不然照原文；單獨的附註照內文第一行 */
+function annoOutline(anno: CardAnno, frag: unknown, body: string): { name: string; rest: string } {
+  const heading = frag instanceof Y.XmlFragment ? cardHeading(frag) : "";
+  if (heading) {
+    anno.named = true;
+    return outline(frag);
+  }
+  const page = `第 ${anno.anchor.page} 頁`;
+  const cut = (t: string) => (t.length > 80 ? `${t.slice(0, 80)}…` : t);
+  if (anno.quote) return { name: cut(anno.quote.split("\n")[0].trim()), rest: body };
+  if (anno.kind === "note") {
+    const o = outline(frag);
+    return o.name ? { name: cut(o.name), rest: o.rest } : { name: `${page}的附註`, rest: "" };
+  }
+  return { name: `${page}的區域`, rest: body };
 }
 
 /** 收藏集照樹的順序排成一列（上層在前，下層緊接在後） */
