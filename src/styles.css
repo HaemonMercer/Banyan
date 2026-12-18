@@ -435,6 +435,7 @@ input, textarea { font: inherit; color: inherit; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; }
 .dialog-actions .btn { min-width: 0; height: 34px; }
 .dialog-quiet { display: flex; align-items: center; gap: 8px; margin-right: auto; font-size: 14px; color: var(--text); cursor: pointer; }
+.dialog-left { margin-right: auto; }
 .dialog-quiet input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
 .btn.danger { background: var(--danger); color: #fff; box-shadow: none; }
 .btn.danger:hover { background: #bf3f3a; }

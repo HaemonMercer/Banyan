@@ -122,6 +122,11 @@ export function freshPr(f: WordFile, doc: PMNode): string {
   const m = lastMark(f, doc);
   return xmlText(withStyle(f, el("w:tblPr", {}, [el("w:tblW", { "w:w": 5000, "w:type": "pct" })]), m, freshFlags(m.style)));
 }
+/** 資料庫放進來的表格：佔滿內文寬度，標題列，沒有標題欄；有計算時開合計列（Design/office-spec.md「資料庫放進 Word 和 PowerPoint」） */
+export function dbTablePr(f: WordFile, doc: PMNode, foot: boolean): string {
+  const m = lastMark(f, doc);
+  return xmlText(withStyle(f, el("w:tblPr", {}, [el("w:tblW", { "w:w": 5000, "w:type": "pct" })]), m, { ...freshFlags(m.style), col: false, foot }));
+}
 /** 貼進來的表格：本來有樣式的留著，沒有的用這份檔案的；我們的六種補上定義 */
 export function dressSlice(f: WordFile, doc: PMNode, slice: Slice): Slice {
   const dress = (t: PMNode): PMNode => {

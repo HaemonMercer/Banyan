@@ -17,6 +17,14 @@ import { useSyncApi } from "../../sync/ctx";
 import { offer, openSide, setActive, useSide, type Things, onAskCite, takeCite } from "../ui";
 import { asPicture, mediaPicture, pickImage, type Doc } from "../use";
 import { pictureParagraph, toWord } from "./cards";
+import { wordTable } from "./dbTable";
+import { descOf, editsSynced, nodeGrid, rebuild, syncedIn, withDesc } from "./syncTable";
+import { staleSync } from "../staleSync";
+import { liveSync } from "../refreshSync";
+import { gridOf, resolveSync, sigOf, syncHere, syncLabel, type SyncSrc } from "../syncTable";
+import type { CtxItem } from "../../ui/ContextMenu";
+import type { Node as PMNode } from "@tiptap/pm/model";
+import { dbClipIn, type ClipPart, type DbThing } from "../dbTable";
 import { bibAt, citeOf, citesIn, editCite, findCite, freeBib, inBib, insertBib, insertCite, refreshAll, refreshItem, staleIn, type Item } from "./cite";
 import { BibTools, CitePicker, CitePopover, StaleNote, type Spot } from "./CiteMenus";
 import { isStyle, loadCiter, STYLES, type CiteStyle } from "../../refs/cite/engine";
@@ -26,7 +34,7 @@ import { talkKey, talkPlugin, type Range } from "./comments";
 import { boxOf, isCode, quoteId, tick, turn } from "./blocks";
 import type { TableTools } from "../TableMenus";
 import { baseOf, changeTable, dressSlice, tableAt, tableColors, tableNow } from "./tableStyle";
-import { insertTable, pageBreak, plugins, setList, setPara, setRun, textState, wordAt } from "./editor";
+import { insertTable, pageBreak, plugins, putTable, setList, setPara, setRun, textState, wordAt } from "./editor";
 import { copyText, makeRule, pasteText } from "./markdown";
 import { plain, type WordFile } from "./file";
 import { dropSpot, Grip, nearText } from "./Grip";
@@ -79,11 +87,17 @@ interface Props {
   onSize(w: number, h: number): void;
   /** 可以改（不是唯讀、沒有別人在改）：東西可以拖進來 */
   free: boolean;
+  /** 沒在編輯時，同步的表格比資料庫舊（白板上的「資料庫有更新」） */
+  onStale?(stale: boolean): void;
   full?: WordFull;
 }
 
-export default function WordView({ itemId, doc, file, editing, at, onExit, onEdit, onSize, free, full }: Props) {
-  const { store, canvas, toast, selection, confirm, openCard, setOpenCard, openFocus } = useApp();
+/** 同步表格自己的修改（更新、取消同步）：不擋 */
+const SYNC_META = "dbSync";
+const sameSrc = (a: SyncSrc, b: SyncSrc) => a.board === b.board && a.db === b.db && a.view === b.view && a.sig === b.sig;
+
+export default function WordView({ itemId, doc, file, editing, at, onExit, onEdit, onSize, free, full, onStale }: Props) {
+  const { store, canvas, toast, selection, confirm, openCard, setOpenCard, openFocus, openDatabase } = useApp();
   const snap = useSnapshot(store);
   const snapRef = useRef(snap);
   snapRef.current = snap;
@@ -253,6 +267,14 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
       editable: () => live.current.editing,
       attributes: { class: "wd-body", spellcheck: "false" },
       dispatchTransaction: (raw) => {
+        // 同步的表格：格子的字不能直接改（Design/office-spec.md「同步的表格」）
+        const hit = raw.docChanged && !raw.getMeta(SYNC_META) && editsSynced(store, v.state.doc, raw.doc);
+        if (hit) {
+          syncWarnRef.current(hit.src);
+          // 打字已經進了畫面：照原本的內容重畫
+          v.updateState(v.state);
+          return;
+        }
         const tr = track(v.state, keepBlocks(v.state, raw), meRef.current);
         v.updateState(v.state.apply(tr));
         if (tr.docChanged) {
@@ -294,7 +316,19 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
         setBib(b ? bibBoxes(v, root, b) : null);
       },
       // 全螢幕：離開打字就換成紙張設定
-      handleDOMEvents: { focus: () => void setTimeout(report), blur: () => void setTimeout(report) },
+      handleDOMEvents: {
+        focus: () => void setTimeout(report),
+        blur: () => void setTimeout(report),
+        // 在同步的表格裡打字：先擋，不讓字進畫面
+        beforeinput: (v, e) => {
+          const t = tableAt(v.state);
+          const src = t && !e.inputType.startsWith("format") && !e.inputType.startsWith("history") && syncHere(store, descOf(t.t.attrs.pr as string));
+          if (!src) return false;
+          e.preventDefault();
+          syncWarnRef.current(src);
+          return true;
+        },
+      },
       // 游標跑到畫面外就移動白板
       handleScrollToSelection: () => {
         // 多欄的新段落要等重排才在對的位置，排好再捲
@@ -306,6 +340,12 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
         return true;
       },
       handlePaste: (_, e) => {
+        // 白板上複製的資料庫：變成表格（Design/office-spec.md「資料庫放進 Word 和 PowerPoint」）
+        const parts = dbClipIn(e.clipboardData);
+        if (parts) {
+          void pasteDbRef.current(parts);
+          return true;
+        }
         const img = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith("image/"));
         // ⇧⌘V 只貼文字，不轉換
         const bare = (v as unknown as { input: { shiftKey: boolean } }).input.shiftKey;
@@ -483,14 +523,185 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
     v.dom.focus({ preventScroll: true });
   };
 
+  // ---------- 同步的表格（Design/office-spec.md「同步的表格」，設計圖 103） ----------
+  /** 找同一個表格：替代文字一樣的第一個 */
+  const findSynced = (src: SyncSrc) => {
+    const v = view.current;
+    return v ? syncedIn(store, v.state.doc).find((s) => sameSrc(s.src, src)) : undefined;
+  };
+  const unsync = (src: SyncSrc) => {
+    const v = view.current;
+    const s = findSynced(src);
+    if (!v || !s) return;
+    v.dispatch(v.state.tr.setNodeAttribute(s.pos, "pr", withDesc(s.node.attrs.pr as string, null)).setMeta(SYNC_META, true));
+    toast("已取消同步，現在是一般的表格");
+  };
+  const openSrc = (src: SyncSrc) => openDatabase({ boardId: src.board, dbId: src.db });
+  const warned = useRef(0);
+  const syncWarn = (src: SyncSrc) => {
+    if (Date.now() - warned.current < 1500) return;
+    warned.current = Date.now();
+    toast("這是同步的表格，請在資料庫裡改", { label: "打開資料庫", run: () => openSrc(src) }, { also: { label: "取消同步", run: () => unsync(src) } });
+  };
+  const syncWarnRef = useRef(syncWarn);
+  syncWarnRef.current = syncWarn;
+  /** 在別的軟體改過字的表格：問過的答案（替代文字＋現在的字） */
+  const decided = useRef(new Map<string, "asking" | "update" | "keep">());
+  const syncing = useRef(false);
+  /** 照資料庫更新同步的表格；force：字一樣也重做（現在更新）；view：換檢視 */
+  const syncNow = async (o: { force?: boolean; only?: SyncSrc; view?: string } = {}) => {
+    const v = view.current;
+    if (!v || !live.current.editing || store.readOnly || syncing.current) return;
+    const before = v.state.doc;
+    const list = syncedIn(store, before).filter((s) => !o.only || sameSrc(s.src, o.only));
+    if (!list.length) return;
+    syncing.current = true;
+    try {
+      const jobs: { pos: number; size: number; node: PMNode }[] = [];
+      for (const s of list) {
+        const src = o.view ? { ...s.src, view: o.view } : s.src;
+        const st = resolveSync(store, src);
+        if (st.kind !== "ok") continue;
+        const want = sigOf(gridOf(st.table));
+        if (want === s.src.sig && !o.force && !o.view) continue;
+        const now = sigOf(nodeGrid(s.node));
+        // 在別的軟體改過字：先問
+        if (now !== s.src.sig) {
+          const key = `${descOf(s.node.attrs.pr as string)}\u0000${now}`;
+          const d = decided.current.get(key);
+          if (!d) {
+            decided.current.set(key, "asking");
+            let off = false;
+            void confirm({ title: "這個表格在別的地方改過字", body: "更新會蓋掉在別的軟體裡改的字。要保留的話，取消同步。", confirmLabel: "更新", alt: { label: "取消同步", run: () => void (off = true) } }).then((ok) => {
+              decided.current.set(key, ok ? "update" : "keep");
+              if (off) unsync(s.src);
+              else if (ok) void syncNow();
+            });
+          }
+          if (d !== "update") continue;
+        }
+        const node = await rebuild(file, before, s.node, st.table, { ws: s.src.ws || store.workspace, board: src.board, db: src.db, view: src.view }, st.view.name, pageAt(before, s.pos));
+        jobs.push({ pos: s.pos, size: s.node.nodeSize, node });
+      }
+      // 等的時候內容改了：下次再更新
+      if (!jobs.length || view.current !== v || v.state.doc !== before) return;
+      const tr = v.state.tr;
+      for (const j of jobs.reverse()) tr.replaceWith(j.pos, j.pos + j.size, j.node);
+      tr.setMeta(SYNC_META, true);
+      // 自動更新不算一步 ⌘Z；換檢視是自己的修改
+      if (!o.view) tr.setMeta("addToHistory", false);
+      v.dispatch(tr);
+    } finally {
+      syncing.current = false;
+    }
+  };
+  const syncNowRef = useRef(syncNow);
+  syncNowRef.current = syncNow;
+  // 編輯時：資料庫一改，停 1 秒後更新；剛開始編輯馬上更新
+  const syncStarted = useRef(false);
+  useEffect(() => {
+    if (!editing) {
+      syncStarted.current = false;
+      return;
+    }
+    const first = !syncStarted.current;
+    syncStarted.current = true;
+    const t = setTimeout(() => void syncNowRef.current(), first ? 0 : 1000);
+    return () => clearTimeout(t);
+  }, [snap, editing]);
+  // 下載之前：正在編輯的檔案由這裡更新再存（refreshSync.ts）
+  useEffect(() => {
+    if (!editing || store.readOnly) return;
+    const id = doc.id;
+    const run = async () => {
+      await syncNowRef.current();
+      await live.current.doc.flush();
+    };
+    liveSync.set(id, run);
+    return () => void (liveSync.get(id) === run && liveSync.delete(id));
+  }, [editing, doc.id, store]);
+  const staleRef = useRef(onStale);
+  staleRef.current = onStale;
+  useEffect(() => {
+    const now = view.current?.state.doc;
+    staleRef.current?.(!editing && !!now && staleSync(store, now));
+  });
+  /** 表格左上角的標籤和選單（設計圖 103） */
+  const syncTag = (t: PMNode) => {
+    const src = syncHere(store, descOf(t.attrs.pr as string));
+    if (!src) return null;
+    const st = resolveSync(store, src);
+    const { text, tone } = syncLabel(st);
+    const db = st.kind === "ok" || st.kind === "view" ? st.db : null;
+    const items: CtxItem[] = [];
+    if (st.kind === "ok") items.push({ label: "現在更新", icon: "reload", onSelect: () => void syncNow({ force: true, only: src }) }, { label: "打開資料庫", icon: "external", onSelect: () => openSrc(src) });
+    if (db) {
+      const views = db.views.filter((x) => x.kind !== "chart");
+      items.push({ label: "換檢視", icon: "table", sub: views.map((x) => ({ label: x.name, icon: x.id === src.view ? "check" : undefined, disabled: x.id === src.view, onSelect: () => void syncNow({ only: src, view: x.id }) })) });
+    }
+    items.push({ label: "取消同步", icon: "x", sep: items.length > 0, onSelect: () => unsync(src) });
+    const title = st.kind === "ok" ? `從「${st.table.title}」的「${st.view.name}」檢視同步` : st.kind === "deleted" ? "資料庫已刪除：表格保留最後的樣子" : st.kind === "view" ? "用的檢視已刪除：選另一個檢視，或取消同步" : "你看不到這個資料庫所在的白板：有權限的人打開時才會更新";
+    return { text, tone, title, items, warn: () => syncWarn(src) };
+  };
+
+  // ---------- 卡片、資料庫放進來 ----------
+  const cardEnv = () => ({
+    picture: mediaPicture,
+    cardName: (id: string) => snapRef.current.cards[id]?.name || "未命名卡片",
+    mediaName: (id: string) => snapRef.current.media[id]?.name ?? "",
+  });
+  /** 放進來的卡片標題從幾開始：空白的檔案照卡片原本的（0）；不然最高到標題 3（和「文件」一樣） */
+  const levelAt = (doc: EditorState["doc"], pos: number) => {
+    const s = doc.resolve(pos).node(1);
+    const from = doc.resolve(pos).start(1);
+    let above = 0;
+    s.forEach((n, o) => void (from + o < pos && n.type.name === "paragraph" && n.content.size && (above = file.look.styles.heading(n.attrs.ppr) || above)));
+    const empty = doc.childCount === 1 && s.childCount === 1 && !s.firstChild!.content.size && s.firstChild!.type.name === "paragraph";
+    return { empty, level: empty ? 0 : Math.max(2, above) };
+  };
+  const levelRef = useRef(levelAt);
+  levelRef.current = levelAt;
+  const envRef = useRef(cardEnv);
+  envRef.current = cardEnv;
+
+  // ---------- 資料庫放進來（Design/office-spec.md「資料庫放進 Word 和 PowerPoint」） ----------
+  /** 表格；圖表檢視是一段圖片 */
+  const dbNode = async (d: DbThing, doc: EditorState["doc"], page: PageSetup) => {
+    if (d.kind === "table")
+      return d.src ? rebuild(file, doc, null, d.table, { ws: store.workspace, board: d.src.board, db: d.src.db, view: d.src.view }, d.src.viewName, page) : wordTable(file, doc, d.table, page);
+    const blob = await d.blob;
+    const p = blob && (await asPicture(blob));
+    if (!p) toast("圖表沒辦法變成圖片", undefined, { icon: "error" });
+    return p ? pictureParagraph(file, p, page) : null;
+  };
+  /** 一起複製的資料庫和卡片照白板上的順序放進去；超過 1,000 列先問 */
+  const pasteDb = async (parts: ClipPart[]) => {
+    const v = view.current;
+    if (!v) return;
+    const before = v.state.doc;
+    const pos = v.state.selection.from;
+    const page = pageAt(before, pos);
+    const rows = parts.reduce((n, x) => n + (x.kind === "db" && x.thing.kind === "table" ? x.thing.table.rows.length : 0), 0);
+    if (rows > 1000 && !(await confirm({ title: "放進很多列", body: `有 ${rows.toLocaleString()} 列，要全部放進去嗎？`, confirmLabel: "全部放進去" }))) return;
+    const { level } = levelAt(before, pos);
+    const nodes: EditorState["doc"][] = [];
+    for (const x of parts) {
+      if (x.kind === "card") nodes.push(...(await toWord(file, x.blocks(level), page, cardEnv())));
+      else {
+        const n = await dbNode(x.thing, before, page);
+        if (n) nodes.push(n);
+      }
+    }
+    // 等圖片時內容改了：放棄
+    if (!nodes.length || view.current !== v || v.state.doc !== before) return;
+    v.dispatch(putTable(file, v.state, nodes, true).scrollIntoView());
+  };
+  const pasteDbRef = useRef(pasteDb);
+  pasteDbRef.current = pasteDb;
+
   // ---------- 拖進來（設計圖 93e） ----------
   useEffect(() => {
     if (!free || isFull) return;
-    const env = {
-      picture: mediaPicture,
-      cardName: (id: string) => snapRef.current.cards[id]?.name || "未命名卡片",
-      mediaName: (id: string) => snapRef.current.media[id]?.name ?? "",
-    };
     const put = async (at: unknown, t: Things) => {
       const v = view.current;
       if (!v) return;
@@ -498,14 +709,14 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
       const before = v.state.doc;
       const s = before.resolve(pos).node(1);
       const page = pageAt(before, pos);
-      const from = before.resolve(pos).start(1);
-      let above = 0;
-      s.forEach((n, o) => void (from + o < pos && n.type.name === "paragraph" && n.content.size && (above = file.look.styles.heading(n.attrs.ppr) || above)));
-      const empty = before.childCount === 1 && s.childCount === 1 && !s.firstChild!.content.size && s.firstChild!.type.name === "paragraph";
-      // 空白的檔案照卡片原本的標題；不然最高到標題 3（和「文件」一樣）
-      const level = empty ? 0 : Math.max(2, above);
+      const { empty, level } = levelRef.current(before, pos);
+      const env = envRef.current();
       const nodes = [];
       for (const c of t.cards ?? []) nodes.push(...(await toWord(file, c.blocks(level), page, env)));
+      if (t.db) {
+        const n = await dbNode(t.db, before, page);
+        if (n) nodes.push(n);
+      }
       for (const id of t.images ?? []) {
         const p = await mediaPicture(id);
         if (p) nodes.push(await pictureParagraph(file, p, page));
@@ -1017,7 +1228,7 @@ export default function WordView({ itemId, doc, file, editing, at, onExit, onEdi
       {menus}
       {slash && editing && <Slash key={slash.from} at={slash} view={view.current!} file={file} addImage={addImage} onClose={() => setSlash(null)} />}
       {editing && alive(view.current) && <Grip root={host.current!.parentElement!} view={view.current!} file={file} onNote={addNoteAt} onOut={isFull ? undefined : (blocks, x, y) => void canvas.current?.dropBlock(blocks, x, y)} />}
-      {editing && alive(view.current) && <WordTable root={host.current!.parentElement!} host={host.current!} view={view.current!} file={file} tick={tableTick} onOut={isFull ? undefined : (blocks, x, y) => void canvas.current?.dropBlock(blocks, x, y)} />}
+      {editing && alive(view.current) && <WordTable root={host.current!.parentElement!} host={host.current!} view={view.current!} file={file} tick={tableTick} syncOf={syncTag} onOut={isFull ? undefined : (blocks, x, y) => void canvas.current?.dropBlock(blocks, x, y)} />}
       {!isFull && talk && side.slot && createPortal(talk, side.slot)}
     </div>
   );

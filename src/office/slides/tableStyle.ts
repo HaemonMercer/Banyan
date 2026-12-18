@@ -151,6 +151,11 @@ export const freshTable = (e: El, m: Mark | null): El => {
   const s = m ?? { style: "color" as const, color: BASE.accent };
   return dress(write(e, s, freshFlags(s.style)));
 };
+/** 資料庫放進來的表格：這份簡報最後選的樣式，沒選過是「格線」；沒有標題欄，有計算時開合計列 */
+export const dbTableLook = (e: El, m: Mark | null, foot: boolean): El => {
+  const s = m ?? { style: "grid" as const, color: baseColor("grid", BASE) };
+  return dress(write(e, s, { ...freshFlags(s.style), col: false, foot }));
+};
 /** 加減欄列、搬動、合併：自己改過的跟著格子走，樣式照新的位置重新算 */
 export function keeping(e: El, f: (e: El) => El): El;
 export function keeping(e: El, f: (e: El) => El | null): El | null;

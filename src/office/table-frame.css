@@ -60,3 +60,14 @@
 .tf-float span { overflow: hidden; padding: calc(4 * var(--u)) calc(7 * var(--u)); white-space: nowrap; text-overflow: ellipsis; }
 .wd-table { --u: calc(1px / var(--z, 1)); }
 @media (max-width: 768px) { .tf { display: none; } }
+
+/* 同步的表格：左上角的標籤（Design/office-spec.md「同步的表格」，設計圖 103） */
+.tf .tf-sync { position: absolute; left: 0; bottom: calc(100% + 30 * var(--u)); pointer-events: auto; display: flex; align-items: center; gap: calc(4 * var(--u)); height: calc(22 * var(--u)); padding: 0 calc(7 * var(--u)); border-radius: calc(6 * var(--u)); font-size: calc(12 * var(--u)); font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer; background: var(--accent); color: #fff; }
+.tf .tf-sync svg { width: calc(14 * var(--u)); height: calc(14 * var(--u)); fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.tf .tf-sync svg.chev { width: calc(12 * var(--u)); height: calc(12 * var(--u)); }
+.tf .tf-sync.warn { background: #fbe9e3; color: #c4462a; }
+.tf .tf-sync.lock { background: #efefed; color: #5f5e5b; }
+/* 超出投影片的提示：表格右下角下面 */
+.tf-sync.tf-over svg { width: calc(14 * var(--u)); height: calc(14 * var(--u)); fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.tf-sync.tf-over svg.chev { width: calc(12 * var(--u)); height: calc(12 * var(--u)); }
+.tf-sync.tf-over { pointer-events: auto; display: flex; align-items: center; gap: calc(4 * var(--u)); height: calc(22 * var(--u)); padding: 0 calc(7 * var(--u)); border-radius: calc(6 * var(--u)); font-size: calc(12 * var(--u)); font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer; background: #fbe9e3; color: #c4462a; z-index: 3; position: absolute; bottom: auto; transform: translate(-100%, calc(10 * var(--u))); }

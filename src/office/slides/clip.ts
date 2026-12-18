@@ -15,6 +15,8 @@ interface Clip {
 let clip: Clip | null = null;
 
 export const hasClip = () => !!clip;
+/** 白板上複製了資料庫：⌘V 貼資料庫，不貼之前複製的圖形 */
+export const dropClip = () => void (clip = null);
 export const takeOf = (file: SlideFile, s: Slide, ids: string[]): Clip => {
   const list = lift(s, ids, file.layoutOf(s));
   const used = relsIn(list);

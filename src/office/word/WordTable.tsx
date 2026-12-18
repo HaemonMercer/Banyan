@@ -13,6 +13,17 @@ import type { WordFile } from "./file";
 import { carryBlock, type DropAt } from "./Grip";
 import { cellsIn, cuts, hasMerged, realCols, roomOf, selectArea, spare, type Op, type Spot } from "./tableEdit";
 import { cellHere, changeTable, edited, repeats, tableAt } from "./tableStyle";
+import type { Node as PMNode } from "@tiptap/pm/model";
+
+/** 同步的表格（Design/office-spec.md「同步的表格」）：左上角的標籤和選單 */
+export interface SyncTag {
+  text: string;
+  tone: "ok" | "warn" | "lock";
+  title: string;
+  items: CtxItem[];
+  /** 想改字、改欄列時的提示 */
+  warn(): void;
+}
 
 export function tableDom(v: EditorView, pos: number): HTMLElement | null {
   const d = v.nodeDOM(pos);
@@ -69,7 +80,11 @@ function look(v: EditorView, host: HTMLElement): Seen | null {
   return { spot, pieces: out };
 }
 
-export function WordTable({ root, host, view, file, tick, onOut }: { root: HTMLElement; host: HTMLElement; view: EditorView; file: WordFile; tick: RefObject<() => void>; onOut?(blocks: JSONContent[], x: number, y: number): void }) {
+/** 給 TableFrame 的標籤 */
+export const tagOf = (sync: SyncTag | null, open: (x: number, y: number, items: CtxItem[]) => void) =>
+  sync ? { text: sync.text, tone: sync.tone, title: sync.title, open: (x: number, y: number) => open(x, y, [{ label: sync.title, disabled: true }, ...sync.items.map((i, n) => (n ? i : { ...i, sep: true }))]) } : undefined;
+
+export function WordTable({ root, host, view, file, tick, onOut, syncOf }: { root: HTMLElement; host: HTMLElement; view: EditorView; file: WordFile; tick: RefObject<() => void>; onOut?(blocks: JSONContent[], x: number, y: number): void; syncOf?(t: PMNode): SyncTag | null }) {
   const [seen, setSeen] = useState<Seen | null>(null);
   const [line, setLine] = useState<DropAt["line"] | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: CtxItem[] } | null>(null);
@@ -101,7 +116,12 @@ export function WordTable({ root, host, view, file, tick, onOut }: { root: HTMLE
     if (tr && (tr.docChanged || tr.selectionSet)) view.dispatch(tr.docChanged ? closeHistory(tr) : tr);
     view.focus();
   };
-  const op = (o: Op) => run(edited(view.state, spot(), o));
+  /** 同步的表格不能改欄列和字 */
+  const op = (o: Op) => {
+    const sync = syncOf?.(spot().t);
+    if (sync) return sync.warn();
+    run(edited(view.state, spot(), o));
+  };
   const pick = (a: Area) => {
     const tr = view.state.tr;
     selectArea(tr, spot().pos, a);
@@ -117,16 +137,14 @@ export function WordTable({ root, host, view, file, tick, onOut }: { root: HTMLE
   const open = (area: Area, axis: Axis | null, x: number, y: number) => {
     const { t } = spot();
     const many = cellsIn(t).filter((c) => c.y < area.b && c.y + c.rs > area.t && c.x < area.r && c.x + c.cs > area.l).length > 1;
-    setMenu({
-      x,
-      y,
-      items: tableMenu(area, axis, {
+    const sync = syncOf?.(t);
+    const items = tableMenu(area, axis, {
         ...acts,
         ...(many && { merge: () => op({ kind: "merge", area }) }),
         ...(hasMerged(t, area) && { split: () => op({ kind: "split", area }) }),
         clear: () => op({ kind: "clear", area }),
-      }),
-    });
+      });
+    setMenu({ x, y, items: sync ? [...items.map((i) => ({ ...i, disabled: true })), ...sync.items.map((i, n) => (n ? i : { ...i, sep: true }))] : items });
   };
   const frame: FrameActs = {
     ...acts,
@@ -200,7 +218,11 @@ export function WordTable({ root, host, view, file, tick, onOut }: { root: HTMLE
 
   return (
     <>
-      {seen && <div className="wd-table"><TableFrame pieces={seen.pieces} area={seen.spot.area} acts={frame} /></div>}
+      {seen && (
+        <div className="wd-table">
+          <TableFrame pieces={seen.pieces} area={seen.spot.area} acts={frame} tag={tagOf(syncOf?.(seen.spot.t) ?? null, (x, y, items) => setMenu({ x, y, items }))} />
+        </div>
+      )}
       {createPortal(
         <div style={{ display: "contents" }} onPointerDown={(e) => e.stopPropagation()}>
           {line && <div className="block-drop" style={{ left: line.x, top: line.y - 1, width: line.w }} />}

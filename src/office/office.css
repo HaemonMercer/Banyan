@@ -10,6 +10,8 @@
 .of-pick-row > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .of-pick-row:hover, .of-pick-row.active { background: var(--hover); }
 .of-other { font-style: normal; font-weight: 400; color: var(--accent); }
+.of-stale { display: inline-flex; align-items: center; gap: calc(4px / var(--z)); padding: 0 calc(8px / var(--z)); height: calc(20px / var(--z)); border-radius: calc(10px / var(--z)); background: #e4ede8; color: var(--accent); font-size: calc(11px / var(--z)); font-weight: 500; white-space: nowrap; }
+.of-stale svg { width: calc(12px / var(--z)); height: calc(12px / var(--z)); }
 .of-warn { display: inline-flex; align-items: center; justify-content: center; width: calc(16px / var(--z)); height: calc(16px / var(--z)); border-radius: 50%; background: #c4554d; color: #fff; font-size: calc(11px / var(--z)); }
 .of-state { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: #fff; box-shadow: var(--shadow-card); color: var(--text-2); font-size: 16px; pointer-events: auto; }
 .item-office.selected > .of-state { outline: calc(2px / var(--z)) solid var(--accent); }

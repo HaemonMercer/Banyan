@@ -44,7 +44,14 @@ interface Props {
   live?: boolean;
   /** 選到的格子要不要自己塗色 */
   tint?: boolean;
+  /** 同步的表格：左上角的標籤，點了打開選單（設計圖 103） */
+  tag?: { text: string; tone: "ok" | "warn" | "lock"; title: string; open(x: number, y: number): void };
 }
+const TAG_ICON = {
+  ok: <path d="M21 12a9 9 0 0 1-15.5 6.2L3 16M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M3 21v-5h5" />,
+  warn: <path d="m21.7 18-8-14a2 2 0 0 0-3.5 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3M12 9v4M12 17h.01" />,
+  lock: <path d="M5 11h14v10H5zM7 11V7a5 5 0 0 1 10 0v4" />,
+};
 type Going =
   | { kind: "size"; axis: Axis; line: number; by: number; label: string }
   | { kind: "scale"; w: number; h: number; label: string }
@@ -57,7 +64,7 @@ const letter = (i: number): string => (i > 25 ? letter(Math.floor(i / 26) - 1) :
 const cm = (px: number) => ((px / 96) * 2.54).toFixed(1);
 const UNIT = { col: "欄", row: "列" };
 
-export default function TableFrame({ pieces, area, acts, live, tint }: Props) {
+export default function TableFrame({ pieces, area, acts, live, tint, tag }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [going, setGoing] = useState<Going | null>(null);
   const cols = pieces[0].cols;
@@ -282,6 +289,23 @@ export default function TableFrame({ pieces, area, acts, live, tint }: Props) {
               {p.rows.map((r, i) => head("row", i, r.at, ys[i], r.size))}
               {p.rows.map((r, i) => plus("row", r.at, ys[i + 1]))}
             </div>
+            {!n && tag && (
+              <button
+                className={`tf-sync ${tag.tone}`}
+                title={tag.title}
+                style={{ marginTop: -(p.lift ?? 0) }}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  const r = e.currentTarget.getBoundingClientRect();
+                  tag.open(r.left, r.bottom + 4);
+                }}
+              >
+                <svg viewBox="0 0 24 24">{TAG_ICON[tag.tone]}</svg>
+                <span>{tag.text}</span>
+                <svg viewBox="0 0 24 24" className="chev"><path d="m6 9 6 6 6-6" /></svg>
+              </button>
+            )}
             {!n && <button className={`tf-knob all${area && chosen("col") && chosen("row") ? " on" : ""}`} aria-label="選整個表格" style={{ marginTop: -(p.lift ?? 0) }} onPointerDown={acts.grab}><svg viewBox="0 0 22 22"><circle cx="11" cy="11" r="4.5" /></svg></button>}
             {!n && <button className={`tf-knob col${going?.kind === "pull" && going.axis === "col" ? " on" : ""}`} aria-label="在最後新增欄" style={{ left: W + (going?.kind === "pull" && going.axis === "col" ? going.n * going.unit : 0) }} onPointerDown={(e) => pressPull(e, "col")}><svg viewBox="0 0 22 22"><path d="M8.8 6.5v9M13.2 6.5v9" /></svg></button>}
             {lastPiece && <button className={`tf-knob row${going?.kind === "pull" && going.axis === "row" ? " on" : ""}`} aria-label="在最後新增列" style={{ top: H + (going?.kind === "pull" && going.axis === "row" ? going.n * going.unit : 0) }} onPointerDown={(e) => pressPull(e, "row")}><svg viewBox="0 0 22 22"><path d="M6.5 8.8h9M6.5 13.2h9" /></svg></button>}

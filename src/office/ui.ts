@@ -1,5 +1,6 @@
 // 正在編輯的 Word 或 PowerPoint：Floating Bar 從這裡讀目前的格式、送出修改。一次只有一份在編輯。
 import type { TableTools } from "./TableMenus";
+import type { DbThing } from "./dbTable";
 import type { JSONContent } from "@tiptap/core";
 import { useSyncExternalStore } from "react";
 import type { CiteStyle } from "../refs/cite/engine";
@@ -119,9 +120,11 @@ export interface Things {
   cards?: { name: string; blocks(level: number): JSONContent[] }[];
   /** 媒體庫的圖片 */
   images?: string[];
+  /** 資料庫：表格或圖表的圖片（Design/office-spec.md「資料庫放進 Word 和 PowerPoint」） */
+  db?: DbThing;
 }
 export interface Handle {
-  spot(x: number, y: number, what: "card" | "image"): Spot | null;
+  spot(x: number, y: number, what: "card" | "image" | "database"): Spot | null;
   put(at: unknown, things: Things): Promise<void>;
   play(): void;
   /** PowerPoint 的主題（只選了整份的時候） */

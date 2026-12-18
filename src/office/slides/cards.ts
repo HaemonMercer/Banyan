@@ -110,7 +110,7 @@ export async function layOut(f: SlideFile, prev: Slide | undefined, title: strin
   for (const [i, p] of pics.entries()) s = await addPictureTo(f, s, p, { x: area.x, y: area.y + h * i, w: area.w, h: h - (i < pics.length - 1 ? 16 : 0) });
   return s;
 }
-const isBody = (e: El) => {
+export const isBody = (e: El) => {
   const ph = placeholder(e);
   return !!ph && e.name === "p:sp" && ["", "body", "obj"].includes(attr(ph, "type") ?? "");
 };

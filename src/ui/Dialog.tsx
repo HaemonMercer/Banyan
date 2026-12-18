@@ -38,9 +38,14 @@ export function ConfirmDialog({ opts, onClose: close }: { opts: ConfirmOpts; onC
               不再詢問
             </label>
           )}
-          <button className="btn" onClick={() => onClose(false)}>
+          <button className={`btn${opts.alt && !opts.dontAsk ? " dialog-left" : ""}`} onClick={() => onClose(false)}>
             {opts.cancelLabel ?? "取消"}
           </button>
+          {opts.alt && (
+            <button className="btn" onClick={() => (opts.alt!.run(), onClose(false))}>
+              {opts.alt.label}
+            </button>
+          )}
           <button autoFocus className={`btn ${opts.danger ? "danger" : "primary"}`} onClick={() => onClose(true)}>
             {opts.confirmLabel}
           </button>

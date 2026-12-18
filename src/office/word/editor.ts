@@ -4,7 +4,7 @@ import { baseKeymap, chainCommands, createParagraphNear, deleteSelection, joinBa
 import { history, isHistoryTransaction, redo, undo } from "@tiptap/pm/history";
 import { keymap } from "@tiptap/pm/keymap";
 import type { Mark, Node as PMNode, ResolvedPos } from "@tiptap/pm/model";
-import { Plugin, PluginKey, Selection, TextSelection, type Command, type EditorState } from "@tiptap/pm/state";
+import { Plugin, PluginKey, Selection, TextSelection, type Command, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { ReplaceStep } from "@tiptap/pm/transform";
 import { cellAround, goToNextCell, nextCell, TableMap } from "@tiptap/pm/tables";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
@@ -324,20 +324,38 @@ export function insertTable(f: WordFile): Command {
     const page = pageAt(state.doc, $from.pos);
     const w = Math.floor(bodyW(page) / 3);
     const t = table.create({ pr: freshPr(f, state.doc) }, [0, 1, 2].map(() => table_row.create(null, [0, 1, 2].map(() => table_cell.create({ colwidth: [w] }, paragraph.create())))));
-    const empty = !$from.parent.content.size;
-    const at = empty ? $from.before() : $from.after();
-    const tr = state.tr;
-    // 分節的記號要在表格後面：空的段落留著當後面那一段，有字的就把記號移過去
-    const sect = hasSect($from.parent);
-    if (empty && sect) tr.insert(at, t);
-    else {
-      if (empty) tr.delete(at, $from.after());
-      tr.insert(at, [t, paragraph.create({ ppr: keepSect($from.parent) })]);
-      if (sect) tr.setNodeAttribute($from.before(), "ppr", withoutSect(f.look.styles, $from.parent.attrs.ppr));
-    }
-    dispatch(tr.setSelection(TextSelection.near(tr.doc.resolve(at + 3))).scrollIntoView());
+    dispatch(putTable(f, state, t).scrollIntoView());
     return true;
   };
+}
+
+/**
+ * 表格放在游標那一段的下一段，游標放進第一格。空的段落換成表格；
+ * 游標在表格裡（格子裡不能再放表格）：放在那個表格後面
+ */
+/** 放進表格（或好幾段）；after 時游標在最後一個後面那一段，不然在表格的第一格 */
+export function putTable(f: WordFile, state: EditorState, t: PMNode | PMNode[], after = false): Transaction {
+  const list = Array.isArray(t) ? t : [t];
+  const size = list.reduce((n, x) => n + x.nodeSize, 0);
+  const { $from } = state.selection;
+  const { paragraph } = state.schema.nodes;
+  const end = (tr: Transaction, at: number) => tr.setSelection(TextSelection.near(tr.doc.resolve(after ? Math.min(tr.doc.content.size, at + size + 1) : at + 3)));
+  if ($from.depth !== 2) {
+    const after = $from.depth > 2 ? $from.after(2) : $from.pos;
+    return end(state.tr.insert(after, [...list, paragraph.create()]), after);
+  }
+  const empty = !$from.parent.content.size;
+  const at = empty ? $from.before() : $from.after();
+  const tr = state.tr;
+  // 分節的記號要在表格後面：空的段落留著當後面那一段，有字的就把記號移過去
+  const sect = hasSect($from.parent);
+  if (empty && sect) tr.insert(at, list);
+  else {
+    if (empty) tr.delete(at, $from.after());
+    tr.insert(at, [...list, paragraph.create({ ppr: keepSect($from.parent) })]);
+    if (sect) tr.setNodeAttribute($from.before(), "ppr", withoutSect(f.look.styles, $from.parent.attrs.ppr));
+  }
+  return end(tr, at);
 }
 
 /** 表格後面空的段落有分節的記號：⌫ 不刪掉它，游標回到表格裡 */

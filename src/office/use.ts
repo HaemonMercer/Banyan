@@ -12,8 +12,12 @@ const DRAFT_MS = 3000;
 const draftKey = (id: string) => `draft:${id}`;
 /** 正在存的檔案：白板和全螢幕各開一份，後打開的等前一份存完再讀 */
 const saving = new Map<string, Promise<void>>();
+/** 等這個檔案存完（下載前先更新同步的表格用） */
+export const savingOf = (id: string) => saving.get(id);
 
 export interface Doc<T> {
+  /** 媒體 id */
+  id: string;
   file: T | null;
   problem: Problem;
   /** 存不進去的原因 */
@@ -151,7 +155,7 @@ export function useOffice<T extends { close(): void }>(media: Media, open: (b: B
     return chain.current;
   }, [commit]);
 
-  return { file, problem, unsaved, touch, commit, flush };
+  return { id, file, problem, unsaved, touch, commit, flush };
 }
 
 export const sizeOfImage = async (b: Blob): Promise<{ w: number; h: number } | null> => {

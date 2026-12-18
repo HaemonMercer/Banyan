@@ -22,7 +22,14 @@ import { align, angleAt, bounds, canGroup, distribute, editAt, group, localPoint
 import "./arrange.css";
 import { copyShapes, hasClip, prepare, takeOf } from "./clip";
 import { addRelTo, addShape, boxOf, editShape, figure, isHidden, moveLayer, picture, placeholder, setBox, setHidden, shapeAt, shapesOf, textBox, titleOnly, type Box, type Deck, type Layout, type Plan, type Slide, type SlideFile } from "./file";
-import { addPictureTo, toSlide } from "./cards";
+import { addPictureTo, layOut, toSlide } from "./cards";
+import { contentArea, putDbTable, type Choice, type DbAt } from "./dbTable";
+import { descrOf, editsFrames, frameGrid, ptOf, rebuildFrame, setDescr, syncedFrames } from "./syncTable";
+import { staleSync } from "../staleSync";
+import { liveSync } from "../refreshSync";
+import { gridOf as dbGrid, resolveSync, sigOf, syncHere, syncLabel, type SyncSrc } from "../syncTable";
+import type { SyncTag } from "../word/WordTable";
+import { dbClipIn, dbClipNow, dropDbClip, type ClipPart, type DbTable, type DbThing } from "../dbTable";
 import { endsOf, inside, isLine, line as lineShape, lineAt, setEnds, sizeAt, sizeOf, squared, table, type Pt, type Rect, type Tool } from "./insert";
 import InsertBar, { PLAN_TOOLS, TOOLS, type MenuKind } from "./InsertBar";
 import { anchored, changeFrame, changeTop, copyPlan, emptyPic, filled, follow, frame, frameKind, frameText, freshPlan, hasTitle, isNum, lookers, named, numbered, numOn, planNumbered, prompted, relayout, restore, sameLooks, setNumbers, setShared, settle, sharedOn, usedBy } from "./plan";
@@ -83,6 +90,8 @@ interface Props {
   onPlayed(): void;
   /** 可以改（不是唯讀、沒有別人在改）：東西可以拖進來 */
   free: boolean;
+  /** 沒在編輯時，同步的表格比資料庫舊（白板上的「資料庫有更新」） */
+  onStale?(stale: boolean): void;
   full?: SlidesFull;
 }
 type Typing = { id: string; cell?: string; at: { x: number; y: number } | null };
@@ -100,8 +109,8 @@ interface Drag {
 /** 上次用的圖形、線條 */
 const last: { shape: Tool; line: Tool } = { shape: { kind: "shape", prst: "rect" }, line: { kind: "line", arrows: 0 } };
 
-export default function SlidesView({ itemId, doc, file, editing, at, width, onExit, onEdit, onSize, play, onPlay, onPlayed, free, full }: Props) {
-  const { store, toast, openOffice } = useApp();
+export default function SlidesView({ itemId, doc, file, editing, at, width, onExit, onEdit, onSize, play, onPlay, onPlayed, free, full, onStale }: Props) {
+  const { store, toast, openOffice, confirm, openDatabase } = useApp();
   const snap = useSnapshot(store);
   const snapRef = useRef(snap);
   snapRef.current = snap;
@@ -109,6 +118,8 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
   const [deck, setDeck] = useState<Deck>(file.deck);
   const past = useRef<{ undo: Deck[]; redo: Deck[] }>({ undo: [], redo: [] });
   const deckRef = useRef(deck);
+  const syncAllow = useRef(false);
+  const syncWarnRef = useRef<(src: SyncSrc) => void>(() => {});
   const [pick, setPick] = useState<string | null>(() => (full ? (file.deck.slides[full.at ?? 0] ?? file.deck.slides[0])?.key ?? null : null));
   const [sel, setSel] = useState<string[]>([]);
   /** 編輯主題和版面：離開後回到哪一張。這時 pick 是版面或母片（「主題」那一格）的部分名字，畫布把它當成一張投影片 */
@@ -119,7 +130,14 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
   const [level_, setLevel] = useState(0);
   useEffect(() => setLevel(0), [pick, sel.join()]);
   const [naming, setNaming] = useState<string | null>(null);
-  const [typing, setTyping] = useState<Typing | null>(null);
+  const [typing, setTyping_] = useState<Typing | null>(null);
+  /** 同步的表格：格子不能打字（Design/office-spec.md「同步的表格」） */
+  const setTyping = (t: Typing | null) => {
+    const e = t?.cell !== undefined && t ? shapeAt(now()?.root ?? deckRef.current.slides[0]?.root, t.id) : undefined;
+    const src = e && syncHere(store, descrOf(e));
+    if (src) return syncWarnRef.current(src);
+    setTyping_(t);
+  };
   const [drag, setDrag] = useState<Drag | null>(null);
   /** 拖投影片：會放到第幾張前面 */
   const [over, setOver] = useState<number | null>(null);
@@ -155,6 +173,9 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
   const [saving, setSaving] = useState(false);
   const put = useCallback(
     (change: Partial<Deck>, merge = false) => {
+      // 同步的表格：格子的字、欄列不能直接改；同步自己的更新不擋
+      const hit = change.slides && !syncAllow.current && editsFrames(store, deckRef.current.slides, change.slides);
+      if (hit) return syncWarnRef.current(hit.src);
       const next = { ...deckRef.current, ...change };
       if (!merge) {
         past.current.undo.push(deckRef.current);
@@ -563,6 +584,11 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     };
   };
   const cellMenu = (id: string, area: Area, axis: Axis | null): CtxItem[] => {
+    const sync = syncTag(id);
+    const all = cellMenu_(id, area, axis);
+    return sync ? [...all.map((i) => ({ ...i, disabled: true })), ...sync.items.map((i, n) => (n ? i : { ...i, sep: true }))] : all;
+  };
+  const cellMenu_ = (id: string, area: Area, axis: Axis | null): CtxItem[] => {
     const e = shapeAt(now().root, id)!;
     const a = wholeArea(e, area);
     const keep = () => a;
@@ -1031,6 +1057,15 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     setTarget(null);
   }, [target, pick]);
 
+  // 在文字框裡打字時貼上資料庫：不放進文字框，放在這張投影片上
+  const onPasteDb = (e: React.ClipboardEvent) => {
+    const d = editing && dbClipIn(e.clipboardData);
+    if (!d) return;
+    e.preventDefault();
+    e.stopPropagation();
+    void pasteDb(d);
+  };
+
   // ---------- 鍵盤 ----------
   const onKey = (e: React.KeyboardEvent) => {
     // 新增列的搜尋框：只有 Esc 往外
@@ -1058,8 +1093,12 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
     else if (mod && key === "d") sel.length ? void paste(true) : top ? void 0 : plan ? duplicatePlan(pick!) : copySlide();
     else if (mod && key === "g") e.shiftKey ? groupOff() : groupUp();
     else if (mod && (key === "c" || key === "x") && !e.shiftKey && sel.length) {
-      if (copyShapes(file, now(), sel) && key === "x") removeShapes();
-    } else if (mod && key === "v" && !e.shiftKey && hasClip()) void paste();
+      if (copyShapes(file, now(), sel)) {
+        dropDbClip();
+        if (key === "x") removeShapes();
+      }
+    } else if (mod && key === "v" && !e.shiftKey && dbClipNow()) void pasteDb(dbClipNow()!);
+    else if (mod && key === "v" && !e.shiftKey && hasClip()) void paste();
     else if (mod && key === "a") setSel(slide ? shapesOf(slide.root).map((s) => s.id) : []);
     else if (mod && key === "s") void 0;
     else if (mod) return;
@@ -1378,8 +1417,185 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
   useEffect(() => (barOn ? () => setActive(null, itemId) : undefined), [barOn, itemId]);
 
   // ---------- 拖進來（設計圖 93e） ----------
-  const api = useRef({ gapAt, hit, put });
-  api.current = { gapAt, hit, put };
+  // ---------- 資料庫放進來（Design/office-spec.md「資料庫放進 Word 和 PowerPoint」，設計圖 102b、102c） ----------
+  /** 一張放不下：分成好幾張、只放前幾列，或取消 */
+  const askSplit = (t: DbTable, pages: number, per: number) =>
+    new Promise<Choice | null>((done) => {
+      let first = false;
+      void confirm({
+        title: "一張投影片放不下",
+        body: `「${t.title}」有 ${t.rows.filter((r) => r.kind === "row").length} 列，一張投影片放不下。分成好幾張時，每張都有標題列。`,
+        confirmLabel: `分成 ${pages} 張`,
+        alt: { label: `只放前 ${per} 列`, run: () => void (first = true) },
+      }).then((ok) => done(ok ? "split" : first ? "first" : null));
+    });
+  /** 表格（或圖表的圖片）放進簡報；at 是數字時新增一張。回傳 null 是沒有放 */
+  const placeDb = async (slides: Slide[], at: DbAt, d: DbThing): Promise<Slide[] | null> => {
+    if (d.kind === "table")
+      return putDbTable(file, slides, at, d.table, lastTable(), (pages, per) => askSplit(d.table, pages, per), d.src && { src: { ws: store.workspace, board: d.src.board, db: d.src.db, view: d.src.view }, viewName: d.src.viewName });
+    const blob = await d.blob;
+    const pic = blob && (await asPicture(blob));
+    if (!pic) {
+      toast("圖表沒辦法變成圖片", undefined, { icon: "error" });
+      return null;
+    }
+    if (typeof at === "number") {
+      const i = Math.min(at, slides.length);
+      const s = await layOut(file, slides[i - 1] ?? slides[0], d.title, [], [pic]);
+      return [...slides.slice(0, i), s, ...slides.slice(i)];
+    }
+    const s = slides.find((x) => x.key === at.key);
+    if (!s) return null;
+    const c = contentArea(file, s);
+    const next = await addPictureTo(file, c.slide, pic, c.area);
+    return slides.map((x) => (x.key === s.key ? next : x));
+  };
+  // ---------- 同步的表格（Design/office-spec.md「同步的表格」，設計圖 103b） ----------
+  const sameSrc = (a: SyncSrc, b: SyncSrc) => a.board === b.board && a.db === b.db && a.view === b.view && a.sig === b.sig;
+  const openSrc = (src: SyncSrc) => openDatabase({ boardId: src.board, dbId: src.db });
+  const findFrame = (src: SyncSrc) => {
+    for (const sl of deckRef.current.slides) for (const f of syncedFrames(store, sl.root)) if (sameSrc(f.src, src)) return { slide: sl, ...f };
+    return null;
+  };
+  /** 同步自己的修改：不被擋。merge：不算一步 ⌘Z */
+  const putSync = (slides: Slide[], merge: boolean) => {
+    syncAllow.current = true;
+    try {
+      put({ slides }, merge);
+    } finally {
+      syncAllow.current = false;
+    }
+  };
+  const unsync = (src: SyncSrc) => {
+    const f = findFrame(src);
+    if (!f) return;
+    putSync(deckRef.current.slides.map((x) => (x.key === f.slide.key ? { ...x, root: editShape(x.root, f.id, (e) => setDescr(e, null)) } : x)), false);
+    toast("已取消同步，現在是一般的表格");
+  };
+  const warned = useRef(0);
+  syncWarnRef.current = (src: SyncSrc) => {
+    if (Date.now() - warned.current < 1500) return;
+    warned.current = Date.now();
+    toast("這是同步的表格，請在資料庫裡改", { label: "打開資料庫", run: () => openSrc(src) }, { also: { label: "取消同步", run: () => unsync(src) } });
+  };
+  /** 在別的軟體改過字的表格：問過的答案 */
+  const decided = useRef(new Map<string, "asking" | "update" | "keep">());
+  /** 照資料庫更新；force：字一樣也重做；view：換檢視；pt：縮小字 */
+  const syncNow = (o: { force?: boolean; only?: SyncSrc; view?: string; pt?: number } = {}) => {
+    if (!live.current.editing || store.readOnly || plan) return;
+    let changed = false;
+    const next = deckRef.current.slides.map((sl) => {
+      let root = sl.root;
+      for (const f of syncedFrames(store, sl.root)) {
+        if (o.only && !sameSrc(f.src, o.only)) continue;
+        const src = { ...f.src, ...(o.view && { view: o.view }), ...(o.pt && { pt: o.pt }) };
+        const st = resolveSync(store, src);
+        if (st.kind !== "ok") continue;
+        if (sigOf(dbGrid(st.table)) === f.src.sig && !o.force && !o.view && !o.pt) continue;
+        const cur = sigOf(frameGrid(f.e));
+        // 在別的軟體改過字：先問
+        if (cur !== f.src.sig) {
+          const key = `${descrOf(f.e)}\u0000${cur}`;
+          const d = decided.current.get(key);
+          if (!d) {
+            decided.current.set(key, "asking");
+            let off = false;
+            void confirm({ title: "這個表格在別的地方改過字", body: "更新會蓋掉在別的軟體裡改的字。要保留的話，取消同步。", confirmLabel: "更新", alt: { label: "取消同步", run: () => void (off = true) } }).then((ok) => {
+              decided.current.set(key, ok ? "update" : "keep");
+              if (off) unsync(f.src);
+              else if (ok) syncNow();
+            });
+          }
+          if (d !== "update") continue;
+        }
+        const box = boxOf(f.e, file.layoutOf(sl));
+        root = editShape(root, f.id, () => rebuildFrame(f.e, f.id, box, st.table, { ws: f.src.ws || store.workspace, board: src.board, db: src.db, view: src.view, pt: src.pt }, st.view.name));
+        changed = true;
+      }
+      return root === sl.root ? sl : { ...sl, root };
+    });
+    // 自動更新不算一步 ⌘Z；換檢視、縮小字是自己的修改
+    if (changed) putSync(next, !o.view && !o.pt);
+  };
+  const syncNowRef = useRef(syncNow);
+  syncNowRef.current = syncNow;
+  const syncStarted = useRef(false);
+  useEffect(() => {
+    if (!editing) {
+      syncStarted.current = false;
+      return;
+    }
+    const first = !syncStarted.current;
+    syncStarted.current = true;
+    const t = setTimeout(() => syncNowRef.current(), first ? 0 : 1000);
+    return () => clearTimeout(t);
+  }, [snap, editing]);
+  // 下載之前：正在編輯的檔案由這裡更新再存（refreshSync.ts）
+  useEffect(() => {
+    if (!editing || store.readOnly) return;
+    const id = doc.id;
+    const run = async () => {
+      await syncNowRef.current();
+      await live.current.doc.flush();
+    };
+    liveSync.set(id, run);
+    return () => void (liveSync.get(id) === run && liveSync.delete(id));
+  }, [editing, doc.id, store]);
+  const staleRef = useRef(onStale);
+  staleRef.current = onStale;
+  useEffect(() => {
+    const now = deckRef.current.slides;
+    staleRef.current?.(!editing && !!now && staleSync(store, now));
+  });
+  /** 超出投影片：分成好幾張，不再同步 */
+  const splitSynced = async (src: SyncSrc) => {
+    const f = findFrame(src);
+    const st = f && resolveSync(store, f.src);
+    if (!f || st?.kind !== "ok") return;
+    const slides = deckRef.current.slides.map((x) => (x.key === f.slide.key ? { ...x, root: editShape(x.root, f.id, () => null) } : x));
+    const out = await putDbTable(file, slides, { key: f.slide.key }, st.table, markOf(f.e), async () => "split");
+    if (out) putSync(out, false);
+  };
+  /** 選了同步的表格：左上角的標籤和選單；超出投影片的提示 */
+  const syncTag = (id: string): (SyncTag & { over?: CtxItem[] }) | null => {
+    const sl = now();
+    const e = sl && shapeAt(sl.root, id);
+    const src = e && syncHere(store, descrOf(e));
+    if (!e || !src) return null;
+    const st = resolveSync(store, src);
+    const { text, tone } = syncLabel(st);
+    const db = st.kind === "ok" || st.kind === "view" ? st.db : null;
+    const items: CtxItem[] = [];
+    if (st.kind === "ok") items.push({ label: "現在更新", icon: "reload", onSelect: () => syncNow({ force: true, only: src }) }, { label: "打開資料庫", icon: "external", onSelect: () => openSrc(src) });
+    if (db) items.push({ label: "換檢視", icon: "table", sub: db.views.filter((x) => x.kind !== "chart").map((x) => ({ label: x.name, icon: x.id === src.view ? "check" : undefined, disabled: x.id === src.view, onSelect: () => syncNow({ only: src, view: x.id }) })) });
+    items.push({ label: "取消同步", icon: "x", sep: items.length > 0, onSelect: () => unsync(src) });
+    const title = st.kind === "ok" ? `從「${st.table.title}」的「${st.view.name}」檢視同步` : st.kind === "deleted" ? "資料庫已刪除：表格保留最後的樣子" : st.kind === "view" ? "用的檢視已刪除：選另一個檢視，或取消同步" : "你看不到這個資料庫所在的白板：有權限的人打開時才會更新";
+    const pt = ptOf(e) ?? 18;
+    const over: CtxItem[] = [
+      { label: pt > 10 ? `縮小字（${pt - 1} pt）` : "縮小字（已經是最小的 10 pt）", disabled: pt <= 10 || st.kind !== "ok", onSelect: () => syncNow({ only: src, pt: pt - 1 }) },
+      { label: "分成好幾張（不再同步）", disabled: st.kind !== "ok", onSelect: () => void splitSynced(src) },
+    ];
+    return { text, tone, title, items, warn: () => syncWarnRef.current(src), over };
+  };
+
+  /** ⌘V：放進正在看的那一張；一起複製的卡片不放，只放第一個資料庫 */
+  const pasteDb = async (parts: ClipPart[]) => {
+    const first = parts.find((x) => x.kind === "db");
+    if (!first || first.kind !== "db") return;
+    if (parts.length > 1) toast("一次放一個資料庫");
+    const d = first.thing;
+    const before = deckRef.current;
+    const key = pickRef.current;
+    if (!key || !live.current.editing || store.readOnly) return;
+    const next = await placeDb(before.slides, { key }, d);
+    // 等圖片、等回答時內容改了：放棄
+    if (!next || deckRef.current !== before || !live.current.editing) return;
+    put({ slides: next });
+    setSel([]);
+    setTyping(null);
+  };
+  const api = useRef({ gapAt, hit, put, placeDb });
+  api.current = { gapAt, hit, put, placeDb };
   useEffect(() => {
     if (!free || isFull) return;
     const env = {
@@ -1398,14 +1614,17 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
         const { c, k } = z();
         if (x < c.left || x > c.right || y < c.top || y > c.bottom) return null;
         const cards = [...root.current.querySelectorAll<HTMLElement>("[data-slide]")];
-        if (what === "image") {
+        // 圖片放進那一張；資料庫在投影片上放進那一張，在兩張之間是新的一張
+        if (what === "image" || what === "database") {
           const card = cards.find((e) => {
             const r = e.getBoundingClientRect();
             return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
           });
-          if (!card) return null;
-          const r = card.getBoundingClientRect();
-          return { box: { x: r.left, y: r.top, w: r.width, h: r.height }, at: { key: card.dataset.slide, x: ((x - r.left) / r.width) * file.w, y: ((y - r.top) / r.height) * file.h } };
+          if (card) {
+            const r = card.getBoundingClientRect();
+            return { box: { x: r.left, y: r.top, w: r.width, h: r.height }, at: { key: card.dataset.slide, x: ((x - r.left) / r.width) * file.w, y: ((y - r.top) / r.height) * file.h } };
+          }
+          if (what === "image") return null;
         }
         const i = api.current.gapAt(x, y);
         // 一列的最後：線畫在那一張的右邊，不跳到下一列
@@ -1424,6 +1643,11 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
           const made: Slide[] = [];
           for (const c of t.cards) made.push(await toSlide(file, slides[i - 1] ?? slides[0], c.name, c.blocks(0), env));
           slides.splice(i, 0, ...made);
+        }
+        if (t.db) {
+          const next = await api.current.placeDb(slides, at as DbAt, t.db);
+          if (!next) return;
+          slides = next;
         }
         const p = at as { key?: string; x: number; y: number };
         for (const id of t.images ?? []) {
@@ -1521,6 +1745,9 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
             b={b}
             area={part?.area ?? null}
             acts={frameActs(ids[0])}
+            sync={syncTag(ids[0])}
+            slideH={file.h}
+            onMenu={(x, y, items) => setMenu({ x, y, items })}
           />
         )}
       </>
@@ -1620,6 +1847,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
         onPointerDown={down_}
         onContextMenu={onMenu}
         onKeyDown={onKey}
+        onPasteCapture={onPasteDb}
         onDoubleClick={(e) => {
           if (!editing || (e.target as Element).closest(".ProseMirror, .sl-thumbs, .pl-list, .ins-bar, textarea")) return;
           enter(e.clientX, e.clientY, true);
@@ -1695,6 +1923,7 @@ export default function SlidesView({ itemId, doc, file, editing, at, width, onEx
       onPointerDown={down_}
       onContextMenu={onMenu}
       onKeyDown={onKey}
+      onPasteCapture={onPasteDb}
       onDoubleClick={(e) => {
         if (!editing) return;
         e.stopPropagation();

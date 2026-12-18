@@ -267,6 +267,8 @@ export class Store implements PartHost {
   private locked = false;
   /** 別人的卡片、文件組件、媒體：回傳主人的名字；自己的、本機工作區是 null（spec「權限」，同步設定） */
   ownerName: (id: string) => string | null = () => null;
+  /** 這個工作區的代號（伺服器的工作區 id，或本機工作區的 IndexedDB 名字）；Office 的同步表格用來分辨是不是同一個工作區 */
+  workspace = "";
   /** 這個白板有分享給別人（同步設定） */
   isSharedBoard: (id: string) => boolean = () => false;
   /** 正在看的白板（App 設定）；只能檢視的白板上整個畫面都不能改 */

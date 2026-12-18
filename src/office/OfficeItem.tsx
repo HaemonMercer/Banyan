@@ -71,6 +71,7 @@ function Word(p: Props & { media: Media }) {
   const doc = useOffice(p.media, openWord, p.editing);
   useCites(p.media.id, doc.file);
   const { on, other } = useGate(p, !!doc.file?.locked);
+  const [stale, setStale] = useState(false);
   const { onMeasure, item, setEditing } = p;
   const size = useCallback((w: number, h: number) => onMeasure(item.id, h, w), [onMeasure, item.id]);
   useEffect(() => {
@@ -78,9 +79,9 @@ function Word(p: Props & { media: Media }) {
   }, [doc.file, size]);
   return (
     <>
-      <Name {...p} icon="W" other={other} unsaved={doc.unsaved} />
+      <Name {...p} icon="W" other={other} unsaved={doc.unsaved} stale={stale} />
       {doc.file ? (
-        <WordView key={keyOf(doc.file)} itemId={item.id} doc={doc} file={doc.file} editing={on} at={p.at} onExit={() => setEditing(null)} onEdit={() => setEditing(item.id)} onSize={size} free={!other && !doc.file.locked && !store.readOnly} />
+        <WordView key={keyOf(doc.file)} itemId={item.id} doc={doc} file={doc.file} editing={on} at={p.at} onExit={() => setEditing(null)} onEdit={() => setEditing(item.id)} onSize={size} free={!other && !doc.file.locked && !store.readOnly} onStale={setStale} />
       ) : (
         <State problem={doc.problem} media={p.media} />
       )}
@@ -93,6 +94,7 @@ function Slides(p: Props & { media: Media }) {
   const { store } = useApp();
   const doc = useOffice(p.media, openSlides, p.editing);
   const { on, other } = useGate(p, false);
+  const [stale, setStale] = useState(false);
   const [play, setPlay] = useState<Play | null>(null);
   const { onMeasure, item, setEditing } = p;
   const size = useCallback((_: number, h: number) => onMeasure(item.id, h), [onMeasure, item.id]);
@@ -101,9 +103,9 @@ function Slides(p: Props & { media: Media }) {
   }, [doc.file, size]);
   return (
     <>
-      <Name {...p} icon="P" other={other} unsaved={doc.unsaved} />
+      <Name {...p} icon="P" other={other} unsaved={doc.unsaved} stale={stale} />
       {doc.file ? (
-        <SlidesView key={keyOf(doc.file)} itemId={item.id} doc={doc} file={doc.file} editing={on} at={p.at} width={p.width} onExit={() => setEditing(null)} onEdit={() => setEditing(item.id)} onSize={size} play={play} onPlay={() => setPlay({})} onPlayed={() => setPlay(null)} free={!other && !store.readOnly} />
+        <SlidesView key={keyOf(doc.file)} itemId={item.id} doc={doc} file={doc.file} editing={on} at={p.at} width={p.width} onExit={() => setEditing(null)} onEdit={() => setEditing(item.id)} onSize={size} play={play} onPlay={() => setPlay({})} onPlayed={() => setPlay(null)} free={!other && !store.readOnly} onStale={setStale} />
       ) : (
         <State problem={doc.problem} media={p.media} />
       )}
@@ -151,7 +153,7 @@ export function State({ problem, media }: { problem: string | null; media: Media
 }
 
 /** 左上角外面的名稱：拖它移動整份，雙擊改名 */
-function Name({ item, media, icon, other, unsaved, setEditing }: Props & { media: Media; icon: "W" | "P"; other: string; unsaved: string | null }) {
+function Name({ item, media, icon, other, unsaved, setEditing, stale }: Props & { media: Media; icon: "W" | "P"; other: string; unsaved: string | null; stale?: boolean }) {
   const { store, openOffice } = useApp();
   const [edit, setEdit] = useState(false);
   const empty = icon === "W" ? "未命名文件" : "未命名簡報";
@@ -191,6 +193,15 @@ function Name({ item, media, icon, other, unsaved, setEditing }: Props & { media
         <span>{name || empty}</span>
       )}
       {other && <em className="of-other">{other}正在編輯</em>}
+      {/* 同步的表格比資料庫舊（Design/office-spec.md「同步的表格」，設計圖 103c） */}
+      {stale && !edit && (
+        <Tip label={store.readOnly ? "有權限編輯的人打開時會更新" : "雙擊編輯時更新"}>
+          <span className="of-stale">
+            <Icon name="reload" size={12} />
+            資料庫有更新
+          </span>
+        </Tip>
+      )}
       {unsaved && (
         <Tip label={unsaved}>
           <span className="of-warn">!</span>

@@ -444,6 +444,7 @@ export const viewOnly = (ws: RemoteWs) => ws.role === "viewer" || !!ws.archived;
 export async function openWorkspace(ws: Ws): Promise<Opened> {
   if (ws.kind === "remote" && ws.split) return openSplit(ws);
   const store = new Store();
+  store.workspace = ws.kind === "remote" ? ws.id : `local:${ws.db}`;
   const persistence = new IndexeddbPersistence(ws.db, store.doc);
   let noCopy = false;
   try {
@@ -488,6 +489,7 @@ export async function openWorkspace(ws: Ws): Promise<Opened> {
 /** 拆開的工作區（spec「權限：個人的卡片庫與媒體庫、白板分享」）：個人空間、看得到的白板、分享的東西各一份 */
 async function openSplit(ws: RemoteWs): Promise<Opened> {
   const store = new Store();
+  store.workspace = ws.id;
   // 新的白板放進自己的一份；不屬於白板的資料庫、文獻庫留在個人空間
   // 在分享的白板上新增的卡片、文件組件、媒體直接放進自己的一份，不用等搬（正在打的字不會斷掉）
   let sync: Sync | null = null;

@@ -38,6 +38,8 @@ export interface ConfirmOpts {
   choice?: { label: string; value: string; options: { id: string; name: string }[]; set(id: string): void };
   confirmLabel: string;
   cancelLabel?: string;
+  /** 取消和確認之間的第三個按鈕：按了先 run 再關掉（confirm 回傳 false） */
+  alt?: { label: string; run(): void };
   /** 一定要選一個，不能按 Esc 或點外面關掉 */
   must?: boolean;
   danger?: boolean;

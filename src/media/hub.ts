@@ -230,6 +230,7 @@ export class MediaHub {
   /** 另外存一份：內容一樣，但之後各改各的 */
   async duplicate(id: string): Promise<Media | null> {
     const m = this.store.getSnapshot().media[id];
+    if (m) await this.refreshOffice(id);
     const blob = m && !this.store.readOnly ? await this.blobOf(id) : null;
     if (!m || !blob) return null;
     const { content: _, ...rest } = m;
@@ -558,9 +559,17 @@ export class MediaHub {
   }
 
   /** 存成檔案（下載）；網頁書籤、嵌入影片用瀏覽器開網址 */
+  /** Word、PowerPoint：先照資料庫更新同步的表格（Design/office-spec.md「同步的表格」） */
+  private async refreshOffice(id: string) {
+    if (this.store.readOnly || !officeKind(this.store.getSnapshot().media[id])) return;
+    const { refreshSynced } = await import("../office/refreshSync");
+    await refreshSynced(this.store, id);
+  }
+
   async download(id: string) {
     const m = this.store.getSnapshot().media[id];
     if (m?.url) return openExternal(m.url);
+    await this.refreshOffice(id);
     const blob = await this.blobOf(id);
     if (!blob) return false;
     const a = document.createElement("a");
@@ -577,6 +586,7 @@ export class MediaHub {
   /** 用系統預設的程式打開附件：桌面版存到暫存資料夾再打開；網頁版下載 */
   async openFile(id: string) {
     if (!isDesktop) return this.download(id);
+    await this.refreshOffice(id);
     const blob = await this.blobOf(id);
     if (!blob) return false;
     const { invoke } = await import("@tauri-apps/api/core");

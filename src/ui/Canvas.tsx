@@ -64,6 +64,8 @@ import type { Media } from "../store/model";
 import OfficeBar from "../office/OfficeBar";
 import { newOffice, OfficePick } from "../office/OfficePick";
 import { officeHandle, openSide, type Spot } from "../office/ui";
+import { copyDb, dbTable, dropDbClip, isDbMark, type ClipPart, type DbThing } from "../office/dbTable";
+import { dropClip as dropSlideClip } from "../office/slides/clip";
 import "../office/office.css";
 import { collect, hasCards, type Part, type Picked } from "../office/slides/parts";
 
@@ -186,6 +188,8 @@ type Drag =
       drop: DbDrop | null;
       /** 拖的全是圖片時，可以放進 Word、PowerPoint 的媒體 */
       pics: string[];
+      /** 只拖一個資料庫時，可以放進 Word、PowerPoint 變成表格 */
+      db: string | null;
       /** 放開會複製進哪份文件 */
       doc: DocDrop | null;
       /** 可以送到別的白板的卡片（spec「把卡片拖到別的白板」）：選取裡的卡片，不含資料庫、心智圖裡的 */
@@ -913,7 +917,7 @@ export function Canvas() {
   };
   useEffect(() => clearDwell, []);
   /** 放在這份文件第幾章的第幾個區塊前面 */
-  const dropInDoc = (id: string, x: number, y: number, what: "card" | "image"): DocDrop | null => {
+  const dropInDoc = (id: string, x: number, y: number, what: "card" | "image" | "database"): DocDrop | null => {
     if (isOffice(items[id])) {
       const office = officeHandle(id)?.spot?.(x, y, what);
       return office ? { id, office, chapter: 0, index: 0, line: office.line } : null;
@@ -951,7 +955,7 @@ export function Canvas() {
     return { id, chapter, index: next ? next.i : above.i + 1, line: { x: left, w: width, y: line } };
   };
   /** 游標下最上面的是文件，而且停得夠久；show 在剛停夠久、游標又沒動的時候叫 */
-  const docUnder = (e: { clientX: number; clientY: number }, skip: string[], show: (d: DocDrop | null) => void, what: "card" | "image" = "card"): DocDrop | null => {
+  const docUnder = (e: { clientX: number; clientY: number }, skip: string[], show: (d: DocDrop | null) => void, what: "card" | "image" | "database" = "card"): DocDrop | null => {
     const p = worldPoint(e);
     let hit: BoxItem | null = null;
     for (let i = boxes.length - 1; i >= 0 && !hit; i--) if (!skip.includes(boxes[i].id) && hits(rectOf(boxes[i]), p)) hit = boxes[i];
@@ -979,6 +983,27 @@ export function Canvas() {
     store.undo.stopCapturing();
     Docs.insertCards(store, doc.docId, d.chapter, d.index, [...new Set(cardIds)]);
     store.undo.stopCapturing();
+  };
+
+  /** 資料庫放進 Word、PowerPoint 的樣子：正在顯示的檢視變成表格；圖表檢視是圖片 */
+  const dbThing = (id: string): DbThing | null => {
+    const db = items[id];
+    if (db?.type !== "database") return null;
+    const view = currentView(db.id, db.views);
+    if (view.kind !== "chart") return { kind: "table", table: dbTable(snap, boardId, db, view), src: { board: boardId, db: id, view: view.id, viewName: view.name } };
+    const world = rootRef.current?.querySelector<HTMLElement>(".world");
+    const z = camRef.current.z;
+    const simple = z < LOD_ZOOM;
+    if (simple) flushSync(() => setShooting(true));
+    const blob = (async () => {
+      try {
+        if (simple) for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(() => requestAnimationFrame(r), 30));
+        return world ? await shootParts({ world, zoom: z, items: new Set([id]), lines: new Set() }) : null;
+      } finally {
+        if (simple) setShooting(false);
+      }
+    })();
+    return { kind: "image", title: db.title || "未命名資料庫", blob };
   };
 
   // ---------- 把卡片拖到別的白板（spec「把卡片拖到別的白板」） ----------
@@ -1464,6 +1489,7 @@ export function Canvas() {
       target: null,
       cards: moving.every((i) => items[i].type === "card") ? moving : [],
       pics: moving.every((i) => isPicture(items[i])) ? moving.map((i) => (items[i] as ImageItem).media) : [],
+      db: moving.length === 1 && items[moving[0]]?.type === "database" ? moving[0] : null,
       drop: null,
       doc: null,
       sendable: moving.filter((i) => {
@@ -1568,7 +1594,7 @@ export function Canvas() {
       }
       // 按住 ⌘／Ctrl 暫時不吸附
       const drop = moved && d.cards.length ? dbUnder(e, d.ids) : null;
-      const doc = moved && !drop && (d.cards.length || d.pics.length) ? docUnder(e, d.ids, (doc) => setDrag((x) => (x?.kind === "move" ? { ...x, doc, target: null, into: null, guides: [] } : x)), d.pics.length ? "image" : "card") : null;
+      const doc = moved && !drop && (d.cards.length || d.pics.length || d.db) ? docUnder(e, d.ids, (doc) => setDrag((x) => (x?.kind === "move" ? { ...x, doc, target: null, into: null, guides: [] } : x)), d.pics.length ? "image" : d.db ? "database" : "card") : null;
       const target = moved && !drop && !doc && d.canAttach ? mindTarget(mind, spots, p, d.ids) : null;
       if (moved && !d.detach && !target && !drop && !doc && !(e.metaKey || e.ctrlKey)) {
         const s = snapMove({ ...d.base, x: d.base.x + dx, y: d.base.y + dy }, d.others, { zoom: cam.z });
@@ -1633,6 +1659,10 @@ export function Canvas() {
     else if (d.kind === "move" && d.moved && d.send) sendTo(d.send.board, d.sendable, !e.altKey);
     else if (d.kind === "move" && d.moved && d.drop) putIn(d.cards.map(cardIdOf), d.drop);
     else if (d.kind === "move" && d.moved && d.doc && d.pics.length) void officeHandle(d.doc.id)?.put?.(d.doc.office!.at, { images: d.pics });
+    else if (d.kind === "move" && d.moved && d.doc?.office && d.db) {
+      const db = dbThing(d.db);
+      if (db) void officeHandle(d.doc.id)?.put?.(d.doc.office.at, { db });
+    }
     else if (d.kind === "move" && d.moved && d.doc) putInDoc(Docs.readingOrder(d.cards, (id) => rectOf(items[id] as BoxItem)).map(cardIdOf), d.doc);
     else if (d.kind === "move" && d.moved && d.target) {
       store.undo.stopCapturing();
@@ -2004,7 +2034,7 @@ export function Canvas() {
     (e.currentTarget as HTMLElement).blur();
     if (store.readOnly) return;
     const files = filesOf(e.clipboardData);
-    const mine = e.clipboardData.getData("text/plain") === clipMark;
+    const mine = e.clipboardData.getData("text/plain") === clipMark || isDbMark(e.clipboardData);
     // 剪貼簿是一個網址：影片平台變成嵌入影片，其他變成網頁書籤
     const url = mine || files.length ? null : urlOf(e.clipboardData);
     if (files.length && !(clipboard && mine)) void placeImages(files);
@@ -2167,7 +2197,29 @@ export function Canvas() {
         if (box && isBox(box)) picked.push(...[...foreign.values()].filter((r) => sel.has(r.id)).map((r) => ({ ...r, x: rectOf(box).x, y: rectOf(box).y })));
         if (picked.length) {
           clipboard = { sourceBoard: boardId, items: picked };
-          markClipboard();
+          // 資料庫：系統剪貼簿放表格，Word、PowerPoint 貼上變成表格（Design/office-spec.md「資料庫放進 Word 和 PowerPoint」）
+          // 選取裡有資料庫：資料庫和卡片照白板上的順序（由上而下、由左而右）
+          const order = [...sel]
+            .filter((id) => !isInner(id) && (items[id]?.type === "database" || items[id]?.type === "card"))
+            .sort((a, b) => {
+              const [p, q] = [rectOf(items[a] as BoxItem), rectOf(items[b] as BoxItem)];
+              return p.y - q.y || p.x - q.x;
+            });
+          if (order.some((id) => items[id].type === "database")) {
+            const parts = order.flatMap((id): ClipPart[] => {
+              const it = items[id];
+              if (it.type !== "card") {
+                const thing = dbThing(id);
+                return thing ? [{ kind: "db", thing }] : [];
+              }
+              return [{ kind: "card", name: snap.cards[it.cardId]?.name ?? "", blocks: (level: number) => Docs.cardBlocks(store, it.cardId, level) }];
+            });
+            dropSlideClip();
+            clipMark = copyDb(parts);
+          } else {
+            dropDbClip();
+            markClipboard();
+          }
         }
       } else if (mod && e.key.toLowerCase() === "x") {
         // 只有文件可以剪下：貼到別的白板還是同一份
