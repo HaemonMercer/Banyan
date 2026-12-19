@@ -2,11 +2,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import * as D from "../../store/dbActions";
 import { isLoose } from "../../store/doc";
-import { arrange, calc, CALC_NAMES, calcsOf, dayOf, filterActive, groupProp, homeOf, monthTitle, NONE, readOnlyProp, rowsOf, valueOf, visibleProps, type Lane } from "../../store/database";
-import type { Calc, CalcKind, Card, CardItem, DatabaseItem, DbView, PropDef, Rect } from "../../store/model";
-import { computedCards, effType, isComputed } from "../../store/compute";
+import { arrange, dayOf, filterActive, groupProp, homeOf, monthTitle, NONE, readOnlyProp, rowsOf, valueOf, visibleProps, type Lane } from "../../store/database";
+import type { Calc, CardItem, DatabaseItem, DbView, PropDef, Rect } from "../../store/model";
+import { computedCards, isComputed } from "../../store/compute";
 import { describeCalc } from "./linked";
 import { useApp, useSnapshot } from "../app-state";
+import { Aka } from "../Aka";
 import { Icon } from "../Icon";
 import { Tip } from "../Menu";
 import { useHost } from "./host";
@@ -17,6 +18,7 @@ import { AddProp, ColorGrid, confirmRemoveOption, LineInput, PropMenu, Tag, TYPE
 import { ChartView } from "./ChartView";
 import { AddButton, MoreRows, own, PAGE, rowClass, type BodyProps, type Edit } from "./shared";
 import { CalendarView, GalleryView, ListView, TimelineView } from "./views";
+import { CalcCell, CalcStrip, InfoBar } from "./Footer";
 
 const NAME_W = 240;
 const COL_W = 140;
@@ -193,7 +195,11 @@ export function DatabaseView({ item: db, lod, editing, onEdit }: { item: Databas
 
   const commitName = (row: CardItem, text: string | null) => text !== null && D.renameCard(store, row.cardId, text);
 
-  const body = { db, view, lanes, all, cards, edit, setEdit, freeze, open, add, cardMenu, commitName, more, setMore, update, boardId, group: g };
+  // 選了這個資料庫的 2 張以上：計算只算選取的（spec「計算列與資訊列」）
+  const chosen = rows.filter((r) => host.selection.has(r.id));
+  const picked = chosen.length > 1 ? new Set(chosen.map((r) => r.id)) : null;
+  const body = { db, view, lanes, all, cards, edit, setEdit, freeze, open, add, cardMenu, commitName, more, setMore, update, boardId, group: g, picked, query: query ?? "" };
+  const filtered = !!query || view.filters.some(filterActive);
 
   return (
     <div
@@ -395,6 +401,25 @@ export function DatabaseView({ item: db, lod, editing, onEdit }: { item: Databas
         />
       )}
 
+      <InfoBar
+        db={db}
+        view={view}
+        boardId={boardId}
+        rows={rows}
+        shown={(chart ? all : fresh).reduce((n, l) => n + l.rows.length, 0)}
+        filtered={filtered}
+        picked={chosen.length}
+        onPop={(at, links) =>
+          open("links", at, (done) => (
+            <>
+              {links.map((l) => (
+                <Row key={l.dbId} icon="board" label={snap.boards[l.boardId]?.title || "未命名白板"} onClick={() => (done(), app.openBoard(l.boardId, { focusItem: l.dbId }))} />
+              ))}
+            </>
+          ))
+        }
+      />
+
       {pop && (
         <Pop at={pop.at} alignRight={pop.right} onClose={close}>
           {pop.kind === "filter" ? <FilterMenu {...ctx} /> : pop.kind === "sort" ? <SortMenu {...ctx} /> : pop.kind === "db" ? <DbMenu {...ctx} /> : pop.body(close)}
@@ -473,6 +498,7 @@ function Board(p: BodyProps) {
             </div>
             <MoreRows p={p} lane={l} />
             <AddButton onClick={() => p.add(l)} />
+            <CalcStrip p={p} lane={l} dir="col" />
           </div>
         );
       })}
@@ -528,7 +554,10 @@ function BoardCard({ p, row, props }: { p: BodyProps; row: CardItem; props: Prop
           }}
         />
       ) : (
-        <div className={`db-card-name${card.name ? "" : " empty"}`}>{card.name || "未命名卡片"}</div>
+        <>
+          <div className={`db-card-name${card.name ? "" : " empty"}`}>{card.name || "未命名卡片"}</div>
+          <Aka card={card} query={p.query} />
+        </>
       )}
       {shown.length > 0 && (
         <div className="db-card-props">
@@ -640,8 +669,6 @@ function Table(p: BodyProps & { folded: string[] }) {
       </div>
       {lanes.map((l) => {
         const here = host.drop?.dbId === db.id && host.drop.lane === l.key && !host.drop.line;
-        const full = p.all.find((x) => x.key === l.key) ?? l;
-        const cards = full.rows.map((r) => p.cards[r.cardId]).filter(Boolean);
         return (
           <div key={l.key} className={`db-seg${here ? " drop" : ""}`} data-lane={l.key}>
             {group && (
@@ -665,11 +692,11 @@ function Table(p: BodyProps & { folded: string[] }) {
                   <div className="db-td">
                     <AddButton onClick={() => p.add(l)} />
                     <span className="grow" />
-                    <Calc p={p} id="name" prop={undefined} cards={cards} />
+                    <CalcCell p={p} id="name" prop={undefined} lane={l} />
                   </div>
                   {props.map((x) => (
                     <div key={x.id} className="db-td">
-                      <Calc p={p} id={x.id} prop={x} cards={cards} />
+                      <CalcCell p={p} id={x.id} prop={x} lane={l} />
                     </div>
                   ))}
                   <div className="db-td" />
@@ -683,42 +710,6 @@ function Table(p: BodyProps & { folded: string[] }) {
   );
 }
 
-function Calc({ p, id, prop, cards }: { p: BodyProps; id: string; prop: PropDef | undefined; cards: Card[] }) {
-  const kinds = calcsOf(prop ? effType(prop) : "name");
-  const on = p.view.calcs[id];
-  const kind = on && kinds.includes(on) ? on : null;
-  const set = (k: CalcKind | null) => {
-    const { [id]: _, ...rest } = p.view.calcs;
-    p.update({ calcs: k ? { ...rest, [id]: k } : rest });
-  };
-  return (
-    <button
-      className={`db-calc${kind ? "" : " none"}`}
-      aria-label="計算"
-      {...own}
-      onClick={(e) =>
-        p.open(`calc${id}`, e.currentTarget, (done) => (
-          <>
-            <Row label="不計算" on={!kind} onClick={() => (set(null), done())} />
-            {kinds.map((k) => (
-              <Row key={k} label={CALC_NAMES[k]} on={k === kind} onClick={() => (set(k), done())} />
-            ))}
-          </>
-        ))
-      }
-    >
-      {kind ? (
-        <>
-          {CALC_NAMES[kind]} <b>{calc(kind, prop, cards)}</b>
-        </>
-      ) : (
-        <Icon name="chevD" size={14} />
-      )}
-    </button>
-  );
-}
-
-/** 算出來的數字靠右（比例的進度條不算） */
 const numCell = (c: Calc | undefined) => c?.t === "num" && !c.pct;
 
 function TableRow({ p, row, props, go }: { p: BodyProps; row: CardItem; props: PropDef[]; go(from: Edit, dir: Dir): void }) {
@@ -761,7 +752,10 @@ function TableRow({ p, row, props, go }: { p: BodyProps; row: CardItem; props: P
           />
         ) : (
           <>
-            <span className={`db-text${card.name ? "" : " empty"}`}>{card.name || "未命名卡片"}</span>
+            <span className={`db-text${card.name ? "" : " empty"}`}>
+              {card.name || "未命名卡片"}
+              <Aka card={card} query={p.query} />
+            </span>
             <Tip label="打開" shortcut="⌘↵">
               <button className="db-mini db-open" aria-label="打開" {...own} onClick={() => setOpenCard(row.cardId)}>
                 <Icon name="expand" size={14} />

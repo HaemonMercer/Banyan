@@ -1,6 +1,6 @@
 // 文獻引用的選單（設計圖 99、99b）：打「[@」搜尋插入、點引用改頁碼和前綴、參考文獻的小工具。
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { asciiFold, authorsText, byline, fieldText, findDup, kindOf, leadOf, TYPE_NAMES, yearOf, type Csl } from "../../refs/csl";
+import { akaHit, allNames, asciiFold, authorsText, byline, fieldText, findDup, kindOf, leadOf, TYPE_NAMES, yearOf, type Csl } from "../../refs/csl";
 import { detectIdent, lookup, NotFound } from "../../refs/lookup";
 import * as R from "../../store/refs";
 import { useApp, useSnapshot } from "../../ui/app-state";
@@ -40,13 +40,15 @@ function Pop({ at, className, children, onPointerDown }: { at: Spot; className: 
 }
 
 const fold = (s: string) => asciiFold(s).toLowerCase();
-const words = (c: Csl) => fold([c.title, ...(["author", "editor", "translator"] as const).map((k) => fieldText(c, k)), yearOf(c), c["container-title"], c.publisher, c["citation-key"]].filter(Boolean).join(" "));
+const words = (c: Csl) => fold([...allNames(c), ...(["author", "editor", "translator"] as const).map((k) => fieldText(c, k)), yearOf(c), c["container-title"], c.publisher, c["citation-key"]].filter(Boolean).join(" "));
 
 interface Row {
   key: string;
   csl: Csl;
   item: Item;
   cited: boolean;
+  /** 靠其他名字對上的，寫「又名 …」 */
+  aka?: string;
 }
 /** 搜尋的結果：先列這份檔案引用過的，再列最近加入的 */
 function useRows(q: string, cited: Item[], skip: Set<string>): Row[] {
@@ -57,10 +59,15 @@ function useRows(q: string, cited: Item[], skip: Set<string>): Row[] {
     for (const x of cited) if (!seen.has(keyOf(x))) seen.set(keyOf(x), { id: x.id, uris: x.uris, itemData: x.itemData });
     const used = [...seen].map(([key, item]): Row & { card: string | null } => ({ key, item, csl: cslOf(item), cited: true, card: cardOf(item, refs) }));
     const had = new Set(used.map((u) => u.card));
-    return [...used, ...refs.filter((c) => !had.has(c.id)).map((c): Row => ({ key: itemOf(c.id, c.ref!).uris![0], item: itemOf(c.id, c.ref!), csl: c.ref!, cited: false }))].map((r) => ({ ...r, words: words({ ...r.csl, "citation-key": r.csl["citation-key"] ?? snap.cards[String(r.item.id)]?.ref?.["citation-key"] }) }));
+    return [...used, ...refs.filter((c) => !had.has(c.id)).map((c): Row => ({ key: itemOf(c.id, c.ref!).uris![0], item: itemOf(c.id, c.ref!), csl: c.ref!, cited: false }))].map((r) => {
+      // 檔案裡不存引用鍵、譯名和別名：從文獻庫的卡片補
+      const card = snap.cards[(r as { card?: string | null }).card ?? String(r.item.id)]?.ref;
+      const full: Csl = { ...r.csl, titles: card?.titles ?? r.csl.titles, "citation-key": r.csl["citation-key"] ?? card?.["citation-key"] };
+      return { ...r, full, words: words(full) };
+    });
   }, [snap, cited]);
   const parts = fold(q).split(/[\s,，、]+/).filter(Boolean);
-  return all.filter((r) => !skip.has(r.key) && parts.every((p) => r.words.includes(p))).slice(0, 30);
+  return all.filter((r) => !skip.has(r.key) && parts.every((p) => r.words.includes(p))).slice(0, 30).map((r) => ({ ...r, aka: akaHit(r.full, q) }));
 }
 
 type Found = { state: "idle" } | { state: "busy" } | { state: "found"; csl: Csl } | { state: "error"; msg: string };
@@ -171,7 +178,7 @@ const RefRow = ({ r, on, onEnter, onClick }: { r: Row; on: boolean; onEnter(): v
     <Icon name="ref" size={16} />
     <span>
       <b>{r.csl.title || "（沒有標題）"}</b>
-      <small>{byline(r.csl) || TYPE_NAMES[kindOf(r.csl)]}</small>
+      <small>{[r.aka && `又名 ${r.aka}`, byline(r.csl) || TYPE_NAMES[kindOf(r.csl)]].filter(Boolean).join("・")}</small>
     </span>
   </button>
 );

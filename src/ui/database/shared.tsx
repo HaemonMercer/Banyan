@@ -38,6 +38,10 @@ export interface BodyProps {
   more: Record<string, number>;
   setMore(f: (m: Record<string, number>) => Record<string, number>): void;
   update(patch: Partial<Omit<DbView, "id" | "order">>): void;
+  /** 選了 2 張以上：選取的卡片項目 id；計算只算這些 */
+  picked: ReadonlySet<string> | null;
+  /** 正在搜尋的字：靠文獻的其他名字對上時寫「又名 …」 */
+  query: string;
 }
 
 export function MoreRows({ p, lane }: { p: BodyProps; lane: Lane }) {

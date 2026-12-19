@@ -1,5 +1,5 @@
 // BibTeX 的讀寫（spec「新增文獻」的匯入檔案、「匯出與複製」）。讀進來轉成 CSL-JSON，寫出去從 CSL-JSON 轉。
-import { cleanDoi, kindByName, kindOf, KIND_GENRE, normalize, parseName, TYPE_NAMES, type Csl, type CslType, type NameKey, type RefName, type RefType } from "./csl";
+import { cleanDoi, parseTitleTag, titleTag, type AltTitle, kindByName, kindOf, KIND_GENRE, normalize, parseName, TYPE_NAMES, type Csl, type CslType, type NameKey, type RefName, type RefType } from "./csl";
 
 export interface Parsed {
   csl: Csl;
@@ -196,6 +196,27 @@ export function splitAuthors(raw: string): RefName[] {
     });
 }
 
+/** 有哪幾個 alttitle、alttitle2…，照順序；同一條目的欄位不能重複，所以加號碼 */
+const altFields = (f: Record<string, string>): string[] =>
+  Object.keys(f)
+    .flatMap((k) => /^alttitle(\d*)$/.exec(k)?.[1] ?? [])
+    .sort((a, b) => Number(a) - Number(b));
+
+/** 其他名字：第一個原名、第一個簡稱用 biblatex 的欄位，其他寫成 alttitle（BibTeX 會略過，Banyan 匯回時讀得到） */
+function altOut(list: AltTitle[] = []): [string, string | undefined][] {
+  const original = list.find((t) => t.kind === "original");
+  const short = list.find((t) => t.kind === "short");
+  const rest = list.filter((t) => t !== original && t !== short);
+  return [
+    ["origtitle", original?.text],
+    ["shorttitle", short?.text],
+    ...rest.flatMap((t, i): [string, string | undefined][] => [
+      [`alttitle${i ? i + 1 : ""}`, t.text],
+      [`alttitletype${i ? i + 1 : ""}`, titleTag(t)],
+    ]),
+  ];
+}
+
 function toCsl(kind: string, key: string, f: Record<string, string>): Parsed {
   const v = (k: string) => (f[k] !== undefined ? delatex(f[k]) : undefined);
   let type: RefType = TYPES[kind] ?? (f.url && kind === "misc" ? "webpage" : "document");
@@ -213,6 +234,11 @@ function toCsl(kind: string, key: string, f: Record<string, string>): Parsed {
     type: csl,
     "citation-key": key || undefined,
     title: v("title"),
+    titles: [
+      { text: v("origtitle") ?? "", kind: "original" },
+      { text: v("shorttitle") ?? "", kind: "short" },
+      ...altFields(f).map((n) => ({ text: v(`alttitle${n}`) ?? "", ...parseTitleTag(v(`alttitletype${n}`)) })),
+    ],
     author: f.author ? splitAuthors(f.author) : undefined,
     editor: f.editor ? splitAuthors(f.editor) : undefined,
     "container-title": v("journaltitle") ?? v("journal") ?? v("booktitle") ?? (online ? v("organization") : undefined),
@@ -306,6 +332,7 @@ export function toBibtex(c: Csl, key: string, tags: string[] = []): string {
   const people = (k: NameKey) => c[k]?.map(bibName).join(" and ");
   const fields: [string, string | undefined][] = [
     ["title", c.title],
+    ...altOut(c.titles),
     ["author", people("author")],
     ["editor", people("editor")],
     ...ROLE_FIELDS.map((k): [string, string | undefined] => [k, people(k)]),

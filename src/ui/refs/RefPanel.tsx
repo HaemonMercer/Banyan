@@ -1,6 +1,6 @@
 // 文獻面板（spec「文獻庫頁的版面」的「文獻面板」，設計圖 76d）：沿用卡片面板，內文（筆記）上面多了書目資料、標籤、收藏集。
 import { useEffect, useMemo, useRef, useState } from "react";
-import { byline, dateText, fieldName, fieldText, fullName, isDateKey, isNameKey, kindOf, mainFields, parseDate, parseNames, TYPE_FIELDS, TYPE_NAMES, type Csl, type CslKey, type RefName, type RefType } from "../../refs/csl";
+import { akaText, byline, dateText, fieldName, fieldText, fullName, isDateKey, isNameKey, kindOf, mainFields, parseDate, parseNames, TYPE_FIELDS, TYPE_NAMES, type Csl, type CslKey, type RefName, type RefType } from "../../refs/csl";
 import { detectIdent, lookup, NotFound } from "../../refs/lookup";
 import { P, REFS_BOARD } from "../../refs/ids";
 import { openUrl } from "../../editor/openUrl";
@@ -16,6 +16,7 @@ import { ValueEditor, ValueView } from "../database/props";
 import { Icon } from "../Icon";
 import { freshRef, refsDb, useFetcher } from "./io";
 import { RefAttachments, useAttachDrop } from "./Attachments";
+import { OtherNamesEditor, OtherNamesValue } from "./OtherNames";
 
 /** 文獻庫的內建屬性：面板自己畫，屬性區不再列 */
 export const BUILTIN_PROPS: readonly string[] = Object.values(P);
@@ -45,6 +46,7 @@ export function RefHead({ cardId, props }: { cardId: string; /** 自己加的屬
         </Pop>
       )}
       <TitleInput cardId={cardId} value={c.title ?? ""} readOnly={ro} />
+      {akaText(c) && <div className="ref-aka">{akaText(c)}</div>}
       {byline(c) && <div className="ref-byline">{byline(c)}</div>}
       <RefFields cardId={cardId} c={c} />
       <RefMeta cardId={cardId} />
@@ -117,9 +119,15 @@ function RefFields({ cardId, c }: { cardId: string; c: Csl }) {
         <>
           {!store.readOnly && <IdentFill cardId={cardId} />}
           {shown.map((k) => (
-            <div key={k} className="ref-field">
+            <div key={k} className={`ref-field${k === "titles" && editing === k ? " names" : ""}`}>
               <span className="ref-field-name">{fieldName(kind, k)}</span>
-              {editing === k ? (
+              {k === "titles" ? (
+                editing === k ? (
+                  <OtherNamesEditor cardId={cardId} c={c} onClose={() => setEditing(null)} />
+                ) : (
+                  <OtherNamesValue c={c} onEdit={() => !store.readOnly && setEditing(k)} />
+                )
+              ) : editing === k ? (
                 <FieldInput c={c} k={k} org={k === "author" && ORG_AUTHOR.has(kind)} onDone={(v) => (v !== undefined && setField(store, cardId, k, v, k === "author" && ORG_AUTHOR.has(kind)), setEditing(null))} />
               ) : (
                 <FieldValue c={c} k={k} onEdit={() => !store.readOnly && setEditing(k)} />

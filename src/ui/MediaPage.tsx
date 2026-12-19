@@ -1,4 +1,4 @@
-// 媒體庫頁（設計圖 78、78b、81e）：格子／清單、類型、篩選、排序、搜尋、上傳、加網址；點一項在右邊打開媒體面板。
+// 媒體庫頁（設計圖 78、78b、81e、82）：左邊資料夾樹；格子／清單、類型、篩選、排序、搜尋、上傳、加網址；點一項在右邊打開媒體面板。
 import { useEffect, useMemo, useRef, useState } from "react";
 import { addFiles, addUrl, draggingFiles, draggingUrl, filesOf, urlOf } from "../media/add";
 import { mediaHub, mediaNav, openExternal } from "../media/hub";
@@ -9,6 +9,8 @@ import { asUrl } from "../media/links";
 import { openPdfReader } from "../media/PdfReader";
 import { newOffice, OFFICE_NEW } from "../office/OfficePick";
 import { deleteMedia, mediaUses, officeKind, renameMedia, type MediaUse } from "../store/media";
+import * as F from "../store/mediaFolders";
+import { draggedMedia, FOLDER_DRAG, FolderSelect, FolderTree, MEDIA_MOVE, moveFolderTo, moveMediaTo, MoveToFolder } from "./MediaFolders";
 import type { Media, MediaKind } from "../store/model";
 import { own, type Store } from "../store/doc";
 import { formatTime, loadLocal, saveLocal, useApp, useSnapshot, type AppState } from "./app-state";
@@ -42,7 +44,8 @@ export function openMedia(m: Media, app: Pick<AppState, "showMedia" | "openOffic
 }
 
 /** 每一項的 ⋯ 選單 */
-export function mediaMenu(m: Media, app: AppState, uses: Map<string, MediaUse[]>) {
+/** onMove：有就多一個「移到資料夾…」 */
+export function mediaMenu(m: Media, app: AppState, uses: Map<string, MediaUse[]>, onMove?: () => void) {
   const out: { label: string; icon: IconName; danger?: boolean; onSelect(): void }[] = [];
   if (m.kind === "image") out.push({ label: "看大圖", icon: "expand", onSelect: () => openLightbox(m.id) });
   if (m.kind === "pdf") out.push({ label: "打開", icon: "expand", onSelect: () => openPdfReader(m.id) });
@@ -52,6 +55,7 @@ export function mediaMenu(m: Media, app: AppState, uses: Map<string, MediaUse[]>
     out.push({ label: "用瀏覽器開啟", icon: "external", onSelect: () => void openExternal(m.url!) });
     out.push({ label: "複製網址", icon: "link", onSelect: () => void navigator.clipboard.writeText(m.url!) });
   } else out.push({ label: "下載", icon: "download", onSelect: () => void mediaHub()?.download(m.id) });
+  if (onMove && !app.store.readOnly) out.push({ label: "移到資料夾…", icon: "folder", onSelect: onMove });
   if (!app.store.readOnly) out.push({ label: "永久刪除", icon: "trash", danger: true, onSelect: () => void confirmDeleteMedia(app, [m.id], uses) });
   return out;
 }
@@ -167,6 +171,32 @@ export function MediaPage() {
   const fileRef = useRef<HTMLInputElement>(null);
   const open = page.kind === "media" && page.media && snap.media[page.media] ? page.media : null;
   const uses = useMemo(() => mediaUses(store), [store, snap]);
+  // 資料夾（spec「媒體庫的資料夾」）：null 是全部媒體、F.UNFILED 是未分類
+  const folders = snap.mediaFolders;
+  const rawScope = page.kind === "media" ? (page.folder ?? null) : null;
+  const scope = rawScope && rawScope !== F.UNFILED && !folders[rawScope] ? null : rawScope;
+  const inFolder = scope && scope !== F.UNFILED ? scope : null;
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [moving, setMoving] = useState<string[] | null>(null);
+  const [withSub, setWithSub] = useState(true);
+  const [dropFolder, setDropFolder] = useState<string | null>(null);
+  // 資料夾被刪掉了（別台裝置、復原）：回到全部媒體
+  useEffect(() => {
+    if (rawScope !== scope) showMedia(open, null);
+  }, [rawScope, scope]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** 在目前的資料夾裡打開一份 */
+  const show = (id: string | null) => showMedia(id, scope);
+  const pickScope = (to: string | null) => {
+    setSel(new Set());
+    showMedia(null, to);
+  };
+  const newFolder = (parent: string | null) => {
+    if (store.readOnly) return;
+    setRenaming(F.createFolder(store, parent));
+  };
+  const mine = useMemo(() => own(store, snap.media), [store, snap.media]);
+  const counts = useMemo(() => F.folderCounts(folders, mine), [folders, mine]);
+  const subFolders = inFolder ? F.childFolders(folders, inFolder) : [];
 
   const list = useMemo(() => {
     const now = Date.now();
@@ -174,7 +204,8 @@ export function MediaPage() {
     start.setHours(0, 0, 0, 0);
     const since = vs.time === "today" ? start.getTime() : vs.time === "7d" ? now - 7 * DAY : vs.time === "30d" ? now - 30 * DAY : 0;
     const needle = q.trim().toLowerCase();
-    const out = own(store, snap.media).filter((m) => {
+    const out = mine.filter((m) => {
+      if (!F.inScope(folders, m, scope, !!needle && withSub)) return false;
       if (needle && !m.name.toLowerCase().includes(needle) && !m.url?.toLowerCase().includes(needle)) return false;
       if (vs.kind !== "all" && m.kind !== vs.kind) return false;
       if (m.createdAt < since) return false;
@@ -188,21 +219,32 @@ export function MediaPage() {
     const f = vs.sort.field;
     const dir = vs.sort.dir === "asc" ? 1 : -1;
     return out.sort((a, b) => dir * (f === "name" ? a.name.localeCompare(b.name, "zh-Hant") : a[f] - b[f]) || b.createdAt - a.createdAt);
-  }, [snap.media, uses, vs, q]);
+  }, [mine, uses, vs, q, folders, scope, withSub]);
 
   const picked = [...sel].filter((id) => snap.media[id]);
   const filtering = vs.use !== "all" || vs.time !== "all";
 
+  /** 在資料夾裡加的新媒體直接放進這個資料夾；原本就有的留在原本的資料夾 */
+  const fileIn = (fresh: string[] | undefined) => {
+    if (inFolder && fresh?.length) F.moveMedia(store, fresh, inFolder);
+  };
   const upload = async (files: File[]) => {
     const r = await addFiles(files, toast);
-    if (r?.ids.length === 1) showMedia(r.ids[0]);
+    fileIn(r?.fresh);
+    if (r?.ids.length === 1) show(r.ids[0]);
   };
+  const addLink = (url: string) =>
+    void addUrl(url, toast).then((r) => {
+      fileIn(r?.fresh);
+      if (r?.ids[0]) show(r.ids[0]);
+    });
 
   /** 新增一份空白的，直接打開（設計圖 93i） */
   const create = async (kind: "word" | "slides") => {
     const m = await newOffice(kind);
     if (!m) return toast("沒辦法新增檔案，這台裝置的空間可能不夠", undefined, { icon: "error" });
-    showMedia(m.id);
+    fileIn([m.id]);
+    show(m.id);
     app.openOfficeFile(m.id);
   };
 
@@ -218,7 +260,7 @@ export function MediaPage() {
       const url = files.length ? null : urlOf(e.clipboardData);
       if (url) {
         e.preventDefault();
-        return void addUrl(url, toast).then((r) => r?.ids[0] && showMedia(r.ids[0]));
+        return addLink(url);
       }
       if (!files.length) return;
       e.preventDefault();
@@ -245,10 +287,45 @@ export function MediaPage() {
       return;
     }
     setSel(new Set());
-    showMedia(id);
+    show(id);
   };
 
-  const menu = (m: Media) => mediaMenu(m, app, uses);
+  const menu = (m: Media) => mediaMenu(m, app, uses, () => setMoving([m.id]));
+
+  /** 拖格子、清單的一項：選了好幾項而且這項在裡面時，一起拖 */
+  const dragStart = (e: React.DragEvent, id: string) => {
+    if (store.readOnly) return e.preventDefault();
+    const ids = sel.has(id) ? [...sel].filter((x) => snap.media[x]) : [id];
+    e.dataTransfer.setData(MEDIA_MOVE, JSON.stringify(ids));
+    e.dataTransfer.effectAllowed = "move";
+    const label = document.createElement("div");
+    label.className = "mdrag-ghost";
+    label.textContent = ids.length > 1 ? `${ids.length} 項` : (snap.media[id]?.name ?? "");
+    document.body.append(label);
+    e.dataTransfer.setDragImage(label, 12, 12);
+    setTimeout(() => label.remove());
+  };
+  /** 格子裡的資料夾卡片：可以放媒體和資料夾進去 */
+  const folderDrop = (id: string) => ({
+    onDragOver: (e: React.DragEvent) => {
+      const t = [...e.dataTransfer.types];
+      if (store.readOnly || !(t.includes(MEDIA_MOVE) || t.includes(FOLDER_DRAG))) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setDropFolder(id);
+    },
+    onDragLeave: (e: React.DragEvent) => !e.currentTarget.contains(e.relatedTarget as Node) && setDropFolder((d) => (d === id ? null : d)),
+    onDrop: (e: React.DragEvent) => {
+      setDropFolder(null);
+      const ids = draggedMedia(e);
+      const f = e.dataTransfer.getData(FOLDER_DRAG);
+      if (!ids.length && !f) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (ids.length) moveMediaTo(app, ids, id);
+      else if (f !== id) moveFolderTo(app, f, id);
+    },
+  });
 
   const download = async (ids: string[]) => {
     const hub = mediaHub();
@@ -282,6 +359,12 @@ export function MediaPage() {
       </button>
       <span className="pick-count">已選 {picked.length} 項</span>
       <span className="grow" />
+      {!store.readOnly && (
+        <button className="btn small" onClick={() => setMoving(picked)}>
+          <Icon name="folder" size={16} />
+          移到資料夾
+        </button>
+      )}
       <button className="btn small" onClick={() => void download(picked)}>
         <Icon name="download" size={16} />
         下載
@@ -375,12 +458,18 @@ export function MediaPage() {
           </div>
         )}
       </Popover>
+      {searching && inFolder && (
+        <label className="msub-toggle">
+          <input type="checkbox" checked={withSub} onChange={(e) => setWithSub(e.target.checked)} />
+          包含子資料夾
+        </label>
+      )}
       {searching ? (
         <label className="view-search">
           <Icon name="search" size={16} />
           <input
             autoFocus
-            placeholder="搜尋名字"
+            placeholder={inFolder ? `在「${F.folderName(folders[inFolder])}」裡搜尋` : "搜尋名字"}
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onBlur={() => !q && setSearching(false)}
@@ -396,6 +485,13 @@ export function MediaPage() {
         <Tip label="搜尋">
           <button className="icon-btn" onClick={() => setSearching(true)}>
             <Icon name="search" />
+          </button>
+        </Tip>
+      )}
+      {!store.readOnly && (
+        <Tip label={inFolder ? `在「${F.folderName(folders[inFolder])}」裡新增資料夾` : "新增資料夾"}>
+          <button className="icon-btn" aria-label="新增資料夾" onClick={() => newFolder(inFolder)}>
+            <Icon name="folder" size={16} />
           </button>
         </Tip>
       )}
@@ -487,7 +583,39 @@ export function MediaPage() {
 
   const isOn = (id: string) => sel.has(id) || (!sel.size && open === id);
 
-  const content = !Object.keys(snap.media).length ? (
+  const folderCards = subFolders.length > 0 && !q.trim() && (
+    <>
+      <div className="mfolder-label">資料夾</div>
+      <div className={vs.view === "grid" ? "mfolder-cards" : "mfolder-rows"}>
+        {subFolders.map((f) => {
+          const n = counts[f.id] ?? 0;
+          const k = F.childFolders(folders, f.id).length;
+          return (
+            <div
+              key={f.id}
+              className={`mfolder-card${dropFolder === f.id ? " target" : ""}`}
+              draggable={!store.readOnly}
+              onDragStart={(e) => {
+                e.dataTransfer.setData(FOLDER_DRAG, f.id);
+                e.dataTransfer.effectAllowed = "move";
+              }}
+              {...folderDrop(f.id)}
+              onClick={() => pickScope(f.id)}
+            >
+              <Icon name="folder" size={vs.view === "grid" ? 20 : 16} className="mfolder-icon" />
+              <span className="mfolder-card-text">
+                <span className="mfolder-card-name">{F.folderName(f)}</span>
+                <span className="mfolder-card-meta">{[k && `${k} 個資料夾`, `${n} 項`].filter(Boolean).join("・")}</span>
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      {list.length > 0 && <div className="mfolder-label">媒體</div>}
+    </>
+  );
+
+  const content = !Object.keys(snap.media).length && !inFolder ? (
     <div className="page-empty">
       <Icon name="image" size={28} />
       <p>{store.readOnly ? "媒體庫還是空的" : "媒體庫還是空的：可以上傳檔案、加網址，或直接拖進來"}</p>
@@ -498,6 +626,13 @@ export function MediaPage() {
         </button>
       )}
     </div>
+  ) : !list.length && !q.trim() && !filtering && vs.kind === "all" ? (
+    subFolders.length ? null : (
+      <div className="page-empty">
+        <Icon name={inFolder ? "folder" : "image"} size={28} />
+        <p>{scope === F.UNFILED ? "每一項都已經放進資料夾了" : store.readOnly ? "這個資料夾是空的" : "這個資料夾是空的：可以上傳、加網址，或把媒體拖進來"}</p>
+      </div>
+    )
   ) : !list.length ? (
     <div className="page-empty">
       <p>沒有符合的項目</p>
@@ -514,7 +649,7 @@ export function MediaPage() {
   ) : vs.view === "grid" ? (
     <div className="mgrid">
       {list.map((m) => (
-        <div key={m.id} className={`mgrid-cell k-${m.kind}${isOn(m.id) ? " on" : ""}`} onClick={(e) => click(e, m.id)} onDoubleClick={() => openMedia(m, app)}>
+        <div key={m.id} className={`mgrid-cell k-${m.kind}${isOn(m.id) ? " on" : ""}`} draggable={!store.readOnly} onDragStart={(e) => dragStart(e, m.id)} onClick={(e) => click(e, m.id)} onDoubleClick={() => openMedia(m, app)}>
           <div className="mgrid-pic">
             <MediaTileThumb m={m} />
             {m.kind === "image" ? (m.mime === "image/gif" || m.mime === "image/svg+xml") && <span className="gif-tag">{m.mime === "image/gif" ? "GIF" : "SVG"}</span> : <span className="gif-tag">{tileTag(m)}</span>}
@@ -524,11 +659,17 @@ export function MediaPage() {
           <div className="mgrid-meta">
             {mediaMeta(m)}・{usedText(m.id)}
           </div>
+          {(!scope || (q.trim() && withSub && F.folderOf(folders, m) !== scope)) && F.folderOf(folders, m) && (
+            <div className="mgrid-folder">
+              <Icon name="folder" size={12} className="mfolder-icon" />
+              <span>{F.pathText(folders, F.folderOf(folders, m))}</span>
+            </div>
+          )}
         </div>
       ))}
     </div>
   ) : (
-    <div className="ctable mtable">
+    <div className={`ctable mtable${!open && !scope ? " with-folder" : ""}`}>
       <div className="ctable-head">
         <span />
         <span>名字</span>
@@ -536,11 +677,12 @@ export function MediaPage() {
         {!open && <span>詳細</span>}
         <span>大小</span>
         {!open && <span>用在</span>}
+        {!open && !scope && <span>資料夾</span>}
         <span>加入時間</span>
         <span />
       </div>
       {list.map((m) => (
-        <div key={m.id} className={`ctable-row${isOn(m.id) ? " on" : ""}`} onClick={(e) => click(e, m.id)} onDoubleClick={() => openMedia(m, app)}>
+        <div key={m.id} className={`ctable-row${isOn(m.id) ? " on" : ""}`} draggable={!store.readOnly} onDragStart={(e) => dragStart(e, m.id)} onClick={(e) => click(e, m.id)} onDoubleClick={() => openMedia(m, app)}>
           <span className="mtable-pic">
             <MediaTileThumb m={m} />
           </span>
@@ -549,6 +691,18 @@ export function MediaPage() {
           {!open && <span className="muted">{detailOf(m)}</span>}
           <span className="muted">{m.size ? fileSize(m.size) : "—"}</span>
           {!open && <UsedChips store={store} uses={uses.get(m.id) ?? []} />}
+          {!open && !scope && (
+            <span className={`mtable-folder${F.folderOf(folders, m) ? "" : " muted"}`}>
+              {F.folderOf(folders, m) ? (
+                <>
+                  <Icon name="folder" size={13} className="mfolder-icon" />
+                  <span>{F.pathText(folders, F.folderOf(folders, m))}</span>
+                </>
+              ) : (
+                "未分類"
+              )}
+            </span>
+          )}
           <span className="muted">{formatTime(m.createdAt)}</span>
           <MoreMenu className="row-more" items={menu(m)} />
         </div>
@@ -573,7 +727,7 @@ export function MediaPage() {
         const url = files.length ? null : urlOf(e.dataTransfer);
         if (url) {
           e.preventDefault();
-          return void addUrl(url, toast).then((r) => r?.ids[0] && showMedia(r.ids[0]));
+          return addLink(url);
         }
         if (!files.length) return;
         e.preventDefault();
@@ -584,7 +738,10 @@ export function MediaPage() {
         <AddUrlDialog
           onClose={(id) => {
             setAdding(false);
-            if (id) showMedia(id);
+            if (id) {
+              if (inFolder && !snap.media[id]) F.moveMedia(store, [id], inFolder);
+              show(id);
+            }
           }}
         />
       )}
@@ -599,19 +756,41 @@ export function MediaPage() {
           void upload(files);
         }}
       />
+      <FolderTree scope={scope} counts={counts} total={mine.length} renaming={renaming} setRenaming={setRenaming} onPick={pickScope} onNew={newFolder} />
+      {moving && (
+        <MoveToFolder
+          sub={moving.length > 1 ? `${snap.media[moving[0]]?.name ?? ""} 等 ${moving.length} 項` : snap.media[moving[0]]?.name}
+          current={moving.every((id) => F.folderOf(folders, snap.media[id]) === F.folderOf(folders, snap.media[moving[0]])) ? F.folderOf(folders, snap.media[moving[0]]) : "\0"}
+          onClose={() => setMoving(null)}
+          onPick={(to) => {
+            moveMediaTo(app, moving, to);
+            setMoving(null);
+            setSel(new Set());
+          }}
+        />
+      )}
       <div className="media-main">
         <div className="page-inner">
           <div className="page-head">
-            <h1 className="page-title">媒體庫</h1>
+            <h1 className="page-title">{inFolder ? F.folderName(folders[inFolder]) : scope === F.UNFILED ? "未分類" : "全部媒體"}</h1>
+            {inFolder && (
+              <div className="page-sub">
+                {[subFolders.length && `${subFolders.length} 個資料夾`, `${list.length} 項`].filter(Boolean).join("・")}
+              </div>
+            )}
           </div>
           {bar}
           {(kindPill || pills || Object.keys(snap.media).length > 0) && (
             <div className="media-filters">
+              <span className="media-narrow-folder">
+                <FolderSelect value={scope} onChange={pickScope} />
+              </span>
               {kindPill}
               {pills}
               {Object.keys(snap.media).length > 0 && <span className="media-count">{list.length} 項</span>}
             </div>
           )}
+          {folderCards}
           {content}
         </div>
       </div>
@@ -684,16 +863,32 @@ function UsedChips({ store, uses }: { store: Store; uses: MediaUse[] }) {
 }
 
 /** 媒體面板（設計圖 78b） */
-function MediaPanel({ id, uses, allUses }: { id: string; uses: MediaUse[]; allUses: Map<string, MediaUse[]> }) {
+/** onClose：不在媒體庫頁時（關係圖頁）關掉面板；沒有就回到媒體庫 */
+export function MediaPanel({ id, uses, allUses, onClose }: { id: string; uses: MediaUse[]; allUses: Map<string, MediaUse[]>; onClose?(): void }) {
   const app = useApp();
   const { store, showMedia } = app;
   const snap = useSnapshot(store);
   const m = snap.media[id];
   const [naming, setNaming] = useState(false);
+  const [moving, setMoving] = useState(false);
   if (!m) return null;
+  const folder = F.folderOf(snap.mediaFolders, m);
+  // 別人的媒體（在分享的白板上）不在我的資料夾裡
+  const mineMedia = !store.ownerName(id);
   const who = m.createdBy ? (mediaHub()?.sync?.peers.find((p) => p.user.id === m.createdBy)?.user.name ?? "") : "";
   return (
     <aside className="media-panel">
+      {moving && (
+        <MoveToFolder
+          sub={m.name}
+          current={folder}
+          onClose={() => setMoving(false)}
+          onPick={(to) => {
+            setMoving(false);
+            moveMediaTo(app, [id], to);
+          }}
+        />
+      )}
       <div className="media-panel-tools">
         {(m.kind === "image" || m.kind === "pdf" || m.kind === "web" || officeKind(m)) && (
           <Tip label={m.kind === "image" ? "全螢幕看" : m.kind === "pdf" ? "打開閱讀器" : m.kind === "web" ? "在右欄打開" : "全螢幕"}>
@@ -703,7 +898,7 @@ function MediaPanel({ id, uses, allUses }: { id: string; uses: MediaUse[]; allUs
           </Tip>
         )}
         <Tip label="關閉">
-          <button className="icon-btn" onClick={() => showMedia(null)}>
+          <button className="icon-btn" onClick={() => (onClose ? onClose() : showMedia(null))}>
             <Icon name="x" size={16} />
           </button>
         </Tip>
@@ -734,6 +929,22 @@ function MediaPanel({ id, uses, allUses }: { id: string; uses: MediaUse[]; allUs
         </h2>
       )}
       <dl className="media-panel-info">
+        {mineMedia && (
+          <>
+            <dt>資料夾</dt>
+            <dd className="media-folder-line">
+              <button className="media-folder-chip" onClick={() => showMedia(id, folder ?? F.UNFILED)} title="打開這個資料夾">
+                <Icon name={folder ? "folder" : "unfiled"} size={14} className={folder ? "mfolder-icon" : undefined} />
+                <span>{folder ? F.pathText(snap.mediaFolders, folder) : "未分類"}</span>
+              </button>
+              {!store.readOnly && (
+                <button className="btn small" onClick={() => setMoving(true)}>
+                  移動
+                </button>
+              )}
+            </dd>
+          </>
+        )}
         <dt>類型</dt>
         <dd>{typeName(m)}</dd>
         {m.url && (

@@ -793,7 +793,7 @@ function DupPairCard({ pair, open, onOpen }: { pair: R.DupPair; open: boolean; o
   const rb = b?.ref;
   const fields = useMemo(() => {
     if (!ra || !rb) return [];
-    const keys = [...new Set([...TYPE_FIELDS[kindOf(ra)], ...TYPE_FIELDS[kindOf(rb)]])].filter((k) => k !== "citation-key");
+    const keys = [...new Set([...TYPE_FIELDS[kindOf(ra)], ...TYPE_FIELDS[kindOf(rb)]])].filter((k) => k !== "citation-key" && k !== "titles");
     return keys.filter((k) => fieldText(ra, k) || fieldText(rb, k));
   }, [ra, rb]);
   // 預設留比較完整的那一邊；那邊沒填的欄用另一邊
@@ -855,6 +855,7 @@ function DupPairCard({ pair, open, onOpen }: { pair: R.DupPair; open: boolean; o
           {fields.map((k) => (
             <FieldRow key={k} name={fieldName(kindOf(ra), k)} a={value("a", k)} b={value("b", k)} />
           ))}
+          {(ra.titles || rb.titles) && <FieldRow name="其他名字" a={<span className="refs-plain">{fieldText(ra, "titles") || "—"}</span>} b={<span className="refs-plain">{fieldText(rb, "titles") || "—"}</span>} />}
           <FieldRow name="筆記" a={<span className="refs-plain">{notes(a) ? `${notes(a)} 段` : "—"}</span>} b={<span className="refs-plain">{notes(b) ? `${notes(b)} 段` : "—"}</span>} />
           <FieldRow
             name="白板"

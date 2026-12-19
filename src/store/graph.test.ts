@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import * as A from "./actions";
 import { Store } from "./doc";
-import { cardGraph } from "./graph";
+import { attachGraph, cardGraph } from "./graph";
 import { COOL, placeNodes, radiusOf, SETTLED, step } from "../ui/graphLayout";
 
 /** 在卡片內文最前面插一個連到 to 的 @ */
@@ -62,6 +62,29 @@ describe("關係圖的資料", () => {
     mention(s, a, b);
     A.deleteCard(s, b);
     expect(cardGraph(s, Object.keys(s.getSnapshot().cards))).toEqual([]);
+  });
+});
+
+describe("文獻的附件", () => {
+  it("文獻接到它的附件；共用的檔案只有一個；刪掉的檔案、不是文獻的卡片不算；標註接到看得到的附件", () => {
+    const has = (m: string) => m !== "gone";
+    const g = attachGraph(
+      [
+        { id: "r1", ref: {}, attach: ["pdf", "img", "gone"] },
+        { id: "r2", ref: {}, attach: ["pdf"] },
+        { id: "c", attach: ["x"] },
+        { id: "a1", anno: { media: "pdf" } },
+        { id: "a2", anno: { media: "other" } },
+      ],
+      has,
+    );
+    expect(g.media.sort()).toEqual(["img", "pdf"]);
+    expect(g.links).toEqual([
+      { card: "r1", media: "pdf" },
+      { card: "r1", media: "img" },
+      { card: "r2", media: "pdf" },
+      { card: "a1", media: "pdf" },
+    ]);
   });
 });
 

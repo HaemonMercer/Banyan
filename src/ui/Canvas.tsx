@@ -68,6 +68,7 @@ import { copyDb, dbTable, dropDbClip, isDbMark, type ClipPart, type DbThing } fr
 import { dropClip as dropSlideClip } from "../office/slides/clip";
 import "../office/office.css";
 import { collect, hasCards, type Part, type Picked } from "../office/slides/parts";
+import { onPinch } from "./pinch";
 
 const MakeDeck = lazy(() => import("../office/slides/MakeDeck"));
 
@@ -584,9 +585,10 @@ export function Canvas() {
   }, [app.canvas, focusItem, items, rectOf]);
 
   // ---------- 縮放 ----------
-  const zoomAt = useCallback((p: Point, z: number) => {
+  /** z 可以是倍數，也可以是「用目前的倍數算出新倍數」：連續幾格事件在畫面更新前進來時，每格都從最新的倍數算，不會互相蓋掉 */
+  const zoomAt = useCallback((p: Point, z: number | ((cur: number) => number)) => {
     setCam((c) => {
-      const nz = clampZoom(z);
+      const nz = clampZoom(typeof z === "function" ? z(c.z) : z);
       return { z: nz, x: p.x - ((p.x - c.x) / c.z) * nz, y: p.y - ((p.y - c.y) / c.z) * nz };
     });
   }, []);
@@ -617,13 +619,25 @@ export function Canvas() {
       }
       if (e.ctrlKey || e.metaKey) {
         const r = el.getBoundingClientRect();
-        zoomAt({ x: e.clientX - r.left, y: e.clientY - r.top }, camRef.current.z * Math.exp(-e.deltaY * 0.01));
+        zoomAt({ x: e.clientX - r.left, y: e.clientY - r.top }, (z) => z * Math.exp(-e.deltaY * 0.01));
       } else {
         setCam((c) => ({ ...c, x: c.x - e.deltaX, y: c.y - e.deltaY }));
       }
     };
     el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
+    // macOS 桌面版的觸控板捏合不是 wheel 事件，見 pinch.ts
+    const offPinch = onPinch(
+      el,
+      (f, cx, cy) => {
+        const r = el.getBoundingClientRect();
+        zoomAt({ x: cx - r.left, y: cy - r.top }, (z) => z * f);
+      },
+      (t) => !!t.closest(".jump"),
+    );
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      offPinch();
+    };
   }, [zoomAt]);
 
   const fitAll = useCallback(() => {
@@ -2689,7 +2703,7 @@ export function Canvas() {
         {store.readOnly ? null : editing && isOffice(items[editing]) ? <OfficeBar itemId={editing} /> : single && isOffice(items[single]) ? <OfficeBar itemId={single} fallback={<Toolbar />} /> : selection.size > 0 && !innerPicked ? <FloatingBar /> : <Toolbar />}
         <div className="zoom float">
           <Tip label="縮小">
-            <button className="icon-btn" onClick={() => zoomAt({ x: viewSize().w / 2, y: viewSize().h / 2 }, cam.z / 1.25)}>
+            <button className="icon-btn" onClick={() => zoomAt({ x: viewSize().w / 2, y: viewSize().h / 2 }, (z) => z / 1.25)}>
               <Icon name="minus" />
             </button>
           </Tip>
@@ -2699,7 +2713,7 @@ export function Canvas() {
             </button>
           </Tip>
           <Tip label="放大">
-            <button className="icon-btn" onClick={() => zoomAt({ x: viewSize().w / 2, y: viewSize().h / 2 }, cam.z * 1.25)}>
+            <button className="icon-btn" onClick={() => zoomAt({ x: viewSize().w / 2, y: viewSize().h / 2 }, (z) => z * 1.25)}>
               <Icon name="plus" />
             </button>
           </Tip>

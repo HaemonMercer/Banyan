@@ -341,7 +341,7 @@ export class Permissions {
   }
 }
 
-const ROOTS = ["cards", "boards", "docs", "projects", "media", "collections", "templates", "slideThemes", "annotations"];
+const ROOTS = ["cards", "boards", "docs", "projects", "media", "mediaFolders", "collections", "templates", "slideThemes", "annotations"];
 const clone = (v: unknown) => (v instanceof Y.AbstractType ? v.clone() : v);
 
 /** 把 from 每個最外層 Y.Map 的內容抄到 to（id 不重複） */

@@ -1,4 +1,5 @@
 // 雙向連結在畫面上的部分：連結的樣子、編輯器裡的連結、@ 選單（spec「雙向連結（@）」，設計圖 25–25d）。
+import { akaHit, altNames, type Csl } from "../refs/csl";
 import type { Editor } from "@tiptap/core";
 import { DOMSerializer, type Node as PMNode, type Schema } from "@tiptap/pm/model";
 import { useEffect } from "react";
@@ -77,17 +78,21 @@ export function linkAt(target: EventTarget | null): string | null {
 
 // ── @ 選單 ──
 
-type Choice = { kind: "card"; id: string; name: string } | { kind: "new"; name: string };
+/** aka：靠文獻的其他名字對上的，名字後面寫「又名 …」 */
+type Choice = { kind: "card"; id: string; name: string; aka?: string } | { kind: "new"; name: string };
 const RECENT = 8;
 const MAX = 30;
 
-export function cardChoices(cards: { id: string; name: string; updatedAt: number }[], self: string | null, query: string): Choice[] {
+export function cardChoices(cards: { id: string; name: string; updatedAt: number; ref?: Csl }[], self: string | null, query: string): Choice[] {
   const named = cards.filter((c) => c.name).sort((a, b) => b.updatedAt - a.updatedAt);
   const others = named.filter((c) => c.id !== self);
-  const toChoice = (c: { id: string; name: string }): Choice => ({ kind: "card", id: c.id, name: c.name });
   const q = query.trim().toLowerCase();
+  const toChoice = (c: { id: string; name: string; ref?: Csl }): Choice => {
+    const aka = akaHit(c.ref, q);
+    return { kind: "card", id: c.id, name: c.name, ...(aka && { aka }) };
+  };
   if (!q) return others.slice(0, RECENT).map(toChoice);
-  const hits = others.filter((c) => c.name.toLowerCase().includes(q));
+  const hits = others.filter((c) => [c.name, ...altNames(c.ref)].some((n) => n.toLowerCase().includes(q)));
   const starts = (c: { name: string }) => c.name.toLowerCase().startsWith(q);
   const out = [...hits.filter(starts), ...hits.filter((c) => !starts(c))].slice(0, MAX).map(toChoice);
   if (!named.some((c) => c.name.toLowerCase() === q)) out.push({ kind: "new", name: query.trim() });
@@ -127,7 +132,10 @@ export function MentionMenu({ editor, keys, fragment }: { editor: Editor; keys: 
           {c.kind === "new" && i > 0 && <hr />}
           <button className={i === active ? "on" : ""} onMouseEnter={() => setActive(i)} onClick={() => pick(c)}>
             <Icon name={c.kind === "card" ? "card" : "plus"} size={16} />
-            <span className="grow">{c.kind === "card" ? c.name : `新增卡片「${c.name}」`}</span>
+            <span className="grow">
+              {c.kind === "card" ? c.name : `新增卡片「${c.name}」`}
+              {c.kind === "card" && c.aka && <small className="aka">又名 {c.aka}</small>}
+            </span>
           </button>
         </span>
       ))}

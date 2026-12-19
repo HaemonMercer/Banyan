@@ -13,6 +13,8 @@ export interface GraphLink {
   atBA: boolean;
   /** 白板上有連線接著這兩張卡片 */
   board: boolean;
+  /** 文獻 → 附件（b 是 mediaNode），或標註卡片 → 它標的附件 */
+  att?: boolean;
 }
 
 /** 內文裡連到的卡片 id（不重複） */
@@ -64,4 +66,31 @@ export function cardGraph(s: Store, ids: Iterable<string>): GraphLink[] {
     }
   }
   return [...map.values()];
+}
+
+/** 附件的點用的 id：`m:媒體 id`，和卡片 id 分開 */
+export const mediaNode = (mediaId: string) => `m:${mediaId}`;
+export const isMediaNode = (id: string) => id.startsWith("m:");
+
+/**
+ * 文獻的附件（spec「關係圖頁」）：cards 裡的文獻，它們附件的媒體 id，和「卡片 → 附件」的線。
+ * 標註卡片接到它標的檔案，只在那個檔案已經是某篇看得到的文獻的附件時。
+ * 找不到的媒體（刪掉了）不算。
+ */
+export function attachGraph(
+  cards: { id: string; ref?: unknown; attach?: string[]; anno?: { media: string } }[],
+  hasMedia: (id: string) => boolean,
+): { media: string[]; links: { card: string; media: string }[] } {
+  const media = new Set<string>();
+  const links: { card: string; media: string }[] = [];
+  for (const c of cards) {
+    if (!c.ref) continue;
+    for (const m of new Set(c.attach ?? [])) {
+      if (!hasMedia(m)) continue;
+      media.add(m);
+      links.push({ card: c.id, media: m });
+    }
+  }
+  for (const c of cards) if (c.anno && media.has(c.anno.media)) links.push({ card: c.id, media: c.anno.media });
+  return { media: [...media], links };
 }

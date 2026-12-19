@@ -523,6 +523,8 @@ function forgetInViews(s: Store, boardId: string, dbId: string, prop: string, gr
     }
     const calcs = v.get("calcs") as Record<string, unknown> | undefined;
     if (calcs?.[prop]) v.set("calcs", Object.fromEntries(Object.entries(calcs).filter(([k]) => k !== prop)));
+    const opts = v.get("calcOpts") as Record<string, unknown> | undefined;
+    if (opts?.[prop]) v.set("calcOpts", Object.fromEntries(Object.entries(opts).filter(([k]) => k !== prop)));
     if (group && v.get("group") === prop) v.set("group", null);
   });
 }

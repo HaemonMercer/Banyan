@@ -1,5 +1,5 @@
 // 斜線命令「圖片」「影片」「PDF」「網頁書籤」「檔案」打開的選媒體視窗（設計圖 78d、81c）：
-// 只列那種類型；搜尋媒體庫、上傳（或貼網址）、方向鍵選、↵ 放進去、Esc 關掉。
+// 只列那種類型；左邊選資料夾（有資料夾時，設計圖 82d）；搜尋媒體庫、上傳（或貼網址）、方向鍵選、↵ 放進去、Esc 關掉。
 import { own } from "../store/doc";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -10,6 +10,8 @@ import { asUrl } from "./links";
 import { MediaTileThumb } from "./MediaBody";
 import type { MediaKind } from "../store/model";
 import { rememberFresh } from "../editor/imageUi";
+import { folderName, inScope, UNFILED } from "../store/mediaFolders";
+import { FolderColumn } from "../ui/MediaFolders";
 
 const COLS = 4;
 const ACCEPT: Partial<Record<MediaKind, string>> = {
@@ -28,6 +30,8 @@ export function MediaPicker({ place, kinds = ["image"], onPick, onClose }: { pla
   const snap = useSnapshot(store);
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
+  const [folder, setFolder] = useState<string | null>(null);
+  const hasFolders = Object.keys(snap.mediaFolders).length > 0;
   const ref = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
@@ -42,10 +46,11 @@ export function MediaPicker({ place, kinds = ["image"], onPick, onClose }: { pla
     const needle = q.trim().toLowerCase();
     return own(store, snap.media)
       .filter((m) => kinds.includes(m.kind))
+      .filter((m) => inScope(snap.mediaFolders, m, folder, true))
       .filter((m) => !needle || m.name.toLowerCase().includes(needle) || !!m.url?.toLowerCase().includes(needle))
       .sort((a, b) => b.createdAt - a.createdAt);
-  }, [snap.media, q]);
-  useEffect(() => setActive(0), [q]);
+  }, [snap.media, snap.mediaFolders, q, folder]);
+  useEffect(() => setActive(0), [q, folder]);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -55,7 +60,7 @@ export function MediaPicker({ place, kinds = ["image"], onPick, onClose }: { pla
     const left = Math.max(8, Math.min(place.left, window.innerWidth - w - 8));
     const below = place.bottom + 6;
     setPos({ left, top: below + h > window.innerHeight - 8 ? Math.max(8, place.top - h - 6) : below });
-  }, [place, list.length]);
+  }, [place, list.length, hasFolders]);
 
   // 點外面關掉
   useEffect(() => {
@@ -106,11 +111,11 @@ export function MediaPicker({ place, kinds = ["image"], onPick, onClose }: { pla
   };
 
   return createPortal(
-    <div ref={ref} className="float media-picker" style={pos ?? { visibility: "hidden" }} onKeyDown={onKey}>
+    <div ref={ref} className={`float media-picker${hasFolders ? " with-folders" : ""}`} style={pos ?? { visibility: "hidden" }} onKeyDown={onKey}>
       <div className="media-picker-head">
         <label className="view-search grow">
           <Icon name="search" size={16} />
-          <input ref={inputRef} placeholder={linkable ? "搜尋，或貼上網址" : "搜尋媒體庫"} value={q} onChange={(e) => setQ(e.target.value)} />
+          <input ref={inputRef} placeholder={linkable ? "搜尋，或貼上網址" : folder && folder !== UNFILED && snap.mediaFolders[folder] ? `在「${folderName(snap.mediaFolders[folder])}」裡搜尋` : "搜尋媒體庫"} value={q} onChange={(e) => setQ(e.target.value)} />
         </label>
         {typedUrl ? (
           <button className="btn small primary" onClick={() => void addLink(typedUrl)}>
@@ -136,6 +141,8 @@ export function MediaPicker({ place, kinds = ["image"], onPick, onClose }: { pla
           }}
         />
       </div>
+      <div className={hasFolders ? "media-picker-body" : undefined}>
+      {hasFolders && <FolderColumn value={folder} onChange={(v) => (setFolder(v), inputRef.current?.focus())} />}
       {list.length ? (
         <div className="media-picker-grid">
           {list.map((m, i) => (
@@ -148,6 +155,7 @@ export function MediaPicker({ place, kinds = ["image"], onPick, onClose }: { pla
       ) : (
         <div className="slash-none">{typedUrl ? "按 ↵ 加入這個網址" : own(store, snap.media).some((m) => kinds.includes(m.kind)) ? `沒有符合的${name}` : linkable ? `媒體庫還沒有${name}，可以貼上網址` : `媒體庫還沒有${name}`}</div>
       )}
+      </div>
     </div>,
     document.body,
   );

@@ -38,7 +38,8 @@ import { DocFocus } from "./ui/DocFocus";
 import { OfficeSide } from "./office/OfficeSide";
 import { useSide } from "./office/ui";
 import { officeKind } from "./store/media";
-import { CardsPage } from "./ui/CardsPage";
+import { folderName, folderOf, folderPath, UNFILED } from "./store/mediaFolders";
+import { CardsPage, GraphPage } from "./ui/CardsPage";
 import { DatabasesPage } from "./ui/DatabasesPage";
 import { CalendarPage } from "./ui/CalendarPage";
 import { ConfirmDialog } from "./ui/Dialog";
@@ -184,12 +185,16 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
     [openBoard],
   );
 
-  const showMedia = useCallback<AppState["showMedia"]>((id) => {
+  const showMedia = useCallback<AppState["showMedia"]>((id, folder) => {
     setFocus(null);
-    setPage({ kind: "media", media: id ?? undefined });
+    setPage((p) => {
+      const at =
+        folder !== undefined ? (folder ?? undefined) : p.kind === "media" ? p.folder : id ? (folderOf(store.getSnapshot().mediaFolders, store.getSnapshot().media[id]) ?? undefined) : undefined;
+      return { kind: "media", media: id ?? undefined, folder: at };
+    });
     setSelection(new Set());
     setOpenCardRaw(null);
-  }, []);
+  }, [store]);
 
   const openPage = useCallback((kind: PageKind) => {
     setFocus(null);
@@ -505,10 +510,17 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
   const crumbs: { label: string; icon?: IconName; mark?: "W" | "P"; go?: () => void; board?: string }[] =
     page.kind === "cards"
       ? [{ label: "卡片庫", icon: "cards" }]
+      : page.kind === "graph"
+      ? [{ label: "關係圖", icon: "graph" }]
       : page.kind === "refs"
       ? [{ label: "文獻庫", icon: "ref", go: page.scope && page.scope !== REFS_ALL ? () => showRefs() : undefined }, ...(refsScopeName(snap, page.scope) ? [{ label: refsScopeName(snap, page.scope)! }] : [])]
       : page.kind === "media"
-      ? [{ label: "媒體庫", icon: "image", go: page.media ? () => showMedia(null) : undefined }, ...(page.media && snap.media[page.media] ? [{ label: snap.media[page.media].name }] : [])]
+      ? [
+          { label: "媒體庫", icon: "image", go: page.media || page.folder ? () => showMedia(null, null) : undefined },
+          ...(page.folder === UNFILED ? [{ label: "未分類", go: page.media ? () => showMedia(null) : undefined }] : []),
+          ...folderPath(snap.mediaFolders, page.folder ?? null).map((f) => ({ label: folderName(f), go: page.media || f.id !== page.folder ? () => showMedia(null, f.id) : undefined })),
+          ...(page.media && snap.media[page.media] ? [{ label: snap.media[page.media].name }] : []),
+        ]
       : page.kind === "databases"
       ? [
           { label: "資料庫", icon: "database", go: layout === "narrow" ? () => showDatabase(null) : undefined },
@@ -681,7 +693,7 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
                 回到白板頁
               </button>
             </div>
-          ) : page.kind === "board" ? (snap.boards[page.id] ? <Canvas /> : null) : page.kind === "boards" ? <BoardsPage /> : page.kind === "databases" ? <DatabasesPage /> : page.kind === "refs" ? <RefsPage /> : page.kind === "calendar" ? <CalendarPage /> : page.kind === "media" ? <MediaPage /> : <CardsPage />}
+          ) : page.kind === "board" ? (snap.boards[page.id] ? <Canvas /> : null) : page.kind === "boards" ? <BoardsPage /> : page.kind === "databases" ? <DatabasesPage /> : page.kind === "refs" ? <RefsPage /> : page.kind === "calendar" ? <CalendarPage /> : page.kind === "media" ? <MediaPage /> : page.kind === "graph" ? <GraphPage /> : <CardsPage />}
           {/* 專注畫面只佔滿導航列下面的區域，蓋住畫布或卡片庫頁；右欄收起（方案 A，設計圖 16a） */}
           {focused && !tmpl && (
             <CardFocus
@@ -694,6 +706,8 @@ export function App({ store, ws }: { store: Store; ws: Ws }) {
                   ? snap.boards[focused.from.id]?.title || "未命名白板"
                   : focused.from.kind === "cards"
                     ? "卡片庫"
+                  : focused.from.kind === "graph"
+                    ? "關係圖"
                   : focused.from.kind === "refs"
                     ? "文獻庫"
                     : focused.from.kind === "databases"

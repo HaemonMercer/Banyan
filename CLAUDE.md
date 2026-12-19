@@ -8,7 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - 白板：卡片、連線、區塊（Section）、子白板、心智圖、白板表格、輔助對齊、複製成圖片、把卡片拖到別的白板。
 - 卡片與編輯器：Notion 風格區塊編輯器（Markdown、區塊把手、斜線命令）、專注編輯、雙向連結、屬性、想法、快速記下；卡片庫頁（群選、儲存篩選與排序）。
-- 資料：資料庫（五種檢視、關係、彙總、公式）、行事曆、文獻庫（BibTeX、附件）、媒體庫（Drawer：圖片、影片、PDF、網頁、音訊等）。
+- 資料：資料庫（五種檢視、關係、彙總、公式）、行事曆、文獻庫（BibTeX、附件）、媒體庫（Drawer：圖片、影片、PDF、網頁、音訊等，資料夾）。
 - Office 檔：Word（多欄、文獻引用、表格樣式）、PowerPoint（主題與版面、動畫與播放）；本地歷史、模板。
 - 同步與伺服器：Yjs 同步與多人協作、權限（個人卡片庫與媒體庫、白板分享）、伺服器控制臺。
 - AI：伺服器的 MCP，Claude 讀取與寫入、AI 的修改與還原、不給 AI 讀。

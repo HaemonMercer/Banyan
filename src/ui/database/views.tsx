@@ -4,12 +4,14 @@ import * as D from "../../store/dbActions";
 import { addDays, addMonths, dateProp, dateValue, dayOf, dayValue, diffDays, endProp, formatTime, isAuto, monthDays, monthTitle, propOf, sameEnd, shiftDate, splitDate, sundayOf, timeOf, valueOf, visibleProps, withDays, type Lane } from "../../store/database";
 import type { CardItem, DbView, PropDef } from "../../store/model";
 import { useApp } from "../app-state";
+import { Aka } from "../Aka";
 import { Icon } from "../Icon";
 import { useHost } from "./host";
 import { setAnchor, setFolded, useLocal } from "./local";
 import { Row } from "./Pop";
 import { LineInput, Tag, ValueView } from "./props";
 import { AddButton, MoreRows, own, PAGE, rowClass, type BodyProps } from "./shared";
+import { CalcStrip } from "./Footer";
 
 const today = () => dayOf(Date.now());
 
@@ -28,7 +30,12 @@ function Name({ p, row, className }: { p: BodyProps; row: CardItem; className: s
         }}
       />
     );
-  return <span className={`${className} db-text${card.name ? "" : " empty"}`}>{card.name || "未命名卡片"}</span>;
+  return (
+    <span className={`${className} db-text${card.name ? "" : " empty"}`}>
+      {card.name || "未命名卡片"}
+      <Aka card={card} query={p.query} />
+    </span>
+  );
 }
 
 /** 一張卡片：點選取、拖曳、雙擊打開、右鍵選單 */
@@ -105,6 +112,7 @@ export function ListView({ p }: { p: BodyProps }) {
           </div>
           <MoreRows p={p} lane={l} />
           <AddButton onClick={() => p.add(l)} />
+          <CalcStrip p={p} lane={l} dir="row" />
         </>
       )}
     </Segments>
@@ -142,6 +150,7 @@ export function GalleryView({ p }: { p: BodyProps }) {
             </button>
           </div>
           <MoreRows p={p} lane={l} />
+          <CalcStrip p={p} lane={l} dir="row" />
         </>
       )}
     </Segments>
@@ -344,6 +353,7 @@ export function TimelineView({ p }: { p: BodyProps }) {
               </div>
               <MoreRows p={p} lane={l} />
               <AddButton onClick={() => p.add(l)} />
+              <CalcStrip p={p} lane={l} dir="row" />
             </>
           )}
         </Segments>

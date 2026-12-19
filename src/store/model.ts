@@ -160,8 +160,8 @@ export interface PropDef {
   ref?: RefField;
 }
 
-/** 文獻庫的內建欄：類型、作者、年份、出處、識別碼、附件 */
-export type RefField = "type" | "author" | "year" | "source" | "ident" | "attach";
+/** 文獻庫的內建欄：類型、作者、年份、出處、識別碼、附件、其他名字 */
+export type RefField = "names" | "type" | "author" | "year" | "source" | "ident" | "attach";
 
 /** 文獻庫的收藏集（spec「文獻庫頁的版面」）：樹狀，一篇文獻可以在好幾個 */
 export interface Collection {
@@ -218,7 +218,19 @@ export interface DbSort {
   dir: "asc" | "desc";
 }
 
-export type CalcKind = "count" | "filled" | "empty" | "sum" | "avg" | "min" | "max" | "checked" | "earliest" | "latest" | "links";
+export type CalcKind =
+  | "count" | "filled" | "empty" | "filledPct" | "emptyPct" | "unique"
+  | "sum" | "avg" | "median" | "min" | "max" | "range"
+  | "checkedCount" | "uncheckedCount" | "checked" | "uncheckedPct"
+  | "optCount" | "optPct"
+  | "earliest" | "latest" | "dateRange" | "span"
+  | "links";
+
+/** 計算的設定（spec「計算列與資訊列」）：某個選項的張數／比例選了哪些選項；比例要不要畫進度條 */
+export interface CalcOpt {
+  opts?: string[];
+  bar?: boolean;
+}
 
 export type ViewKind = "board" | "table" | "list" | "gallery" | "calendar" | "timeline" | "chart";
 
@@ -239,7 +251,13 @@ export interface DbView {
   /** 表格欄的順序；沒列到的接在後面 */
   cols: string[];
   widths: Record<string, number>;
+  /** 最下面的計算：屬性 id（name 是名稱）→ 計算；順序就是計算列裡排的順序 */
   calcs: Record<string, CalcKind>;
+  calcOpts?: Record<string, CalcOpt>;
+  /** 看板、清單、圖庫、時間軸：關掉計算列 */
+  noCalcs?: boolean;
+  /** 關掉資料庫框最下面的資訊列 */
+  noInfo?: boolean;
   /** 手動排的順序：卡片 id → 位置 */
   order: Record<string, number>;
   /** 日曆用哪個日期；時間軸的開始 */
@@ -454,6 +472,19 @@ export interface Media {
   content?: string;
   /** Word 檔引用的文獻：卡片 id → 幾處 */
   cites?: Record<string, number>;
+  /** 放在哪個資料夾（spec「媒體庫的資料夾」）；沒有是最上層 */
+  folder?: string;
+}
+
+/** 媒體庫的資料夾（spec「媒體庫的資料夾」）；個人的 */
+export interface MediaFolder {
+  id: string;
+  name: string;
+  /** 上層；null 是最上層 */
+  parentId: string | null;
+  /** 手動拖過的順序；同一層都沒有時照名字 */
+  order?: number;
+  createdAt: number;
 }
 
 /** Office 檔的一個版本；id 是版本的 key */

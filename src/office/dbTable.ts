@@ -2,7 +2,7 @@
 // 從資料庫和正在顯示的檢視算出一個「表格」，Word 和 PowerPoint 各自寫成檔案的表格。也放進系統剪貼簿。
 import type { JSONContent } from "@tiptap/core";
 import { computedCards } from "../store/compute";
-import { arrange, calc, calcsOf, CALC_NAMES, dateProp, dayValue, endProp, formatDay, homeOf, propOf, rowsOf, textOf, valueOf, visibleProps } from "../store/database";
+import { arrange, calc, calcLabel, calcOf, dateProp, dayValue, endProp, formatDay, homeOf, propOf, rowsOf, textOf, valueOf, visibleProps } from "../store/database";
 import type { Snapshot } from "../store/doc";
 import type { Calc, Card, DatabaseItem, DbView, PropDef } from "../store/model";
 import { effType } from "../store/compute";
@@ -119,17 +119,18 @@ export function dbTable(snap: Snapshot, boardId: string, db: DatabaseItem, view:
       out.push({ kind: "row", cells: [{ text: c?.name || "未命名卡片" }, ...cols.map((p) => cellOf(snap, p, c))] });
     }
   }
-  // 表格底下的計算：最後一列，第一格寫計算的名稱
-  if (view.kind === "table") {
+  // 底下的計算：最後一列，第一格寫計算的名稱；每種檢視都帶，分組時只有總計（spec「計算列與資訊列」）
+  {
     const list = lanes.flatMap((l) => l.rows).map((r) => cards[r.cardId]).filter((c): c is Card => !!c);
-    const kindOf = (id: string, p: PropDef | undefined) => {
-      const k = view.calcs[id];
-      return k && calcsOf(p ? effType(p) : "name").includes(k) ? k : null;
+    const at = (id: string, p: PropDef | undefined) => calcOf(view, id, p, p ? effType(p) : "name");
+    const kinds = [at("name", undefined), ...cols.map((p) => at(p.id, propOf(db, p.id)))];
+    const label = (i: number) => {
+      const k = kinds[i]!;
+      return calcLabel(k.kind, i ? propOf(db, cols[i - 1].id) : undefined, k.opt);
     };
-    const kinds = [kindOf("name", undefined), ...cols.map((p) => kindOf(p.id, p))];
     if (kinds.some(Boolean)) {
-      const first = kinds[0] ? `${CALC_NAMES[kinds[0]]} ${calc(kinds[0], undefined, list)}` : CALC_NAMES[kinds.find(Boolean)!];
-      out.push({ kind: "total", cells: [{ text: first }, ...cols.map((p, i) => ({ text: kinds[i + 1] ? calc(kinds[i + 1]!, propOf(db, p.id), list) : "" }))] });
+      const first = kinds[0] ? `${label(0)} ${calc(kinds[0].kind, undefined, list)}` : label(kinds.findIndex(Boolean));
+      out.push({ kind: "total", cells: [{ text: first }, ...cols.map((p, i) => ({ text: kinds[i + 1] ? calc(kinds[i + 1]!.kind, propOf(db, p.id), list, kinds[i + 1]!.opt) : "" }))] });
     }
   }
   const widths = head.map((h, i) => Math.min(30, Math.max(textWidth(h), ...out.map((r) => (r.kind === "group" ? 0 : textWidth(r.cells[i]?.text ?? ""))), i === 0 ? 4 : 2)));

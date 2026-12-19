@@ -1,6 +1,6 @@
 // 引用排版：一份檔案裡全部的引用 → 內文的字和參考文獻。外文交給 citeproc（csl/ 裡的格式檔），中文照 zh.ts。
 // 只在第一次用到時載入 citeproc（Word 的引用用，之後文件和卡片共用）。
-import type { Csl } from "../csl";
+import { stdTitles, type Csl } from "../csl";
 import { byStroke, isZh, zhCite, zhEntry, zhLabels, zhPlace, type ZhStyle } from "./zh";
 
 /** 一小段同樣格式的字 */
@@ -105,7 +105,7 @@ const NO_PAGE = /<else-if is-numeric="volume" locator="page"(?=>)/g;
 async function make(name: string): Promise<Citer> {
   const [{ default: CSL }, { default: file }, { default: locale }] = await Promise.all([import("citeproc"), FILES[name](), import("./csl/locales-en-US.xml?raw")]);
   let data = new Map<string, Csl>();
-  const engine = new CSL.Engine({ retrieveLocale: () => locale, retrieveItem: (key) => ({ ...data.get(key), id: key }) }, file.replace(NO_PAGE, '$& variable="locator"'), "en-US", true);
+  const engine = new CSL.Engine({ retrieveLocale: () => locale, retrieveItem: (key) => ({ ...stdTitles(data.get(key)!), id: key }) }, file.replace(NO_PAGE, '$& variable="locator"'), "en-US", true);
   type Cluster = Parameters<typeof engine.rebuildProcessorState>[0][number];
   const toCsl = (x: CiteItem) => ({ id: x.key, locator: x.locator, label: x.locator ? (x.label ?? "page") : undefined, prefix: x.prefix && `${x.prefix.trim()} `, suffix: x.suffix, "suppress-author": x.yearOnly || undefined });
   const run = (clusters: Cluster[]) => new Map(engine.rebuildProcessorState(clusters, "html").map(([id, , html]) => [id, segsOf(html)]));

@@ -3,7 +3,7 @@
 import * as Y from "yjs";
 import { CARD_LINK } from "../editor/cardLink";
 import { fragmentFromMarkdown } from "../editor/markdown";
-import { dupReason, makeCitekey, titleKey, TYPE_GROUPS, TYPE_NAMES, typeFields, yearOf, type Csl, type CslKey, type DupReason, type RefType } from "../refs/csl";
+import { cleanTitles, dupReason, makeCitekey, nameKeys, sameName, titleKey, TYPE_GROUPS, TYPE_NAMES, typeFields, yearOf, type AltTitle, type Csl, type CslKey, type DupReason, type RefType } from "../refs/csl";
 import { P, REFS_BOARD, REFS_DB } from "../refs/ids";
 import { deleteCard, itemsOf, redirectEdges, toYMap, touchBoard, uid } from "./actions";
 import { PROP_KEY, UNTRACKED, type Store, type Snapshot } from "./doc";
@@ -37,6 +37,7 @@ const BUILTIN: (Omit<PropDef, "order" | "options"> & { options?: PropDef["option
       { id: "some", name: "有附件", color: "gray" },
     ],
   },
+  { id: P.names, name: "其他名字", type: "text", locked: true, ref: "names" },
 ];
 
 /** 文獻庫還沒建立 */
@@ -70,13 +71,19 @@ export function ensureRefs(s: Store) {
       let db = items.get(REFS_DB);
       if (!db) {
         const views = new Y.Map<unknown>();
-        const table = { name: "表格", kind: "table", pos: 0, group: null, cols: [P.author, P.year, P.type, P.source, P.added, P.attach], hidden: [P.ident, P.tags, P.coll], widths: { name: 320, [P.author]: 160, [P.year]: 80, [P.type]: 110, [P.source]: 180, [P.added]: 110, [P.attach]: 72 } };
+        const table = { name: "表格", kind: "table", pos: 0, group: null, cols: [P.author, P.year, P.type, P.source, P.added, P.attach], hidden: [P.ident, P.tags, P.coll, P.names], widths: { name: 320, [P.author]: 160, [P.year]: 80, [P.type]: 110, [P.source]: 180, [P.added]: 110, [P.attach]: 72 } };
         views.set("refs-table", toYMap(table));
         views.set("refs-list", toYMap({ name: "清單", kind: "list", pos: 1, group: null, shown: [P.author, P.year] }));
         items.set(REFS_DB, (db = toYMap({ type: "database", title: "文獻庫", x: 0, y: 0, w: 848, h: null, color: "default", z: 1, props: new Y.Map(), views })));
       }
       let props = db.get("props") as Y.Map<unknown> | undefined;
       if (!props) db.set("props", (props = new Y.Map()));
+      // 「其他名字」預設不顯示：舊的文獻庫補上這一欄時，表格先藏起來
+      if (!props.has(P.names))
+        (db.get("views") as Y.Map<YMap> | undefined)?.forEach((v) => {
+          const hidden = (v.get("hidden") as string[] | undefined) ?? [];
+          if (v.get("kind") === "table" && !hidden.includes(P.names)) v.set("hidden", [...hidden, P.names]);
+        });
       BUILTIN.forEach(({ id, ...p }, order) => {
         if (!props!.has(id)) props!.set(id, { options: [], ...p, order });
       });
@@ -281,8 +288,44 @@ export function setRefField<K extends CslKey>(s: Store, cardId: string, key: K, 
   s.transact(() => {
     if (empty) m.delete(key);
     else m.set(key, value);
+    // 標題改成和某個其他名字一樣：那個名字不用再列
+    if (key === "title" && !empty) putTitles(m as YMap, (m.get("titles") as AltTitle[] | undefined) ?? []);
     s.cards.get(cardId)!.set("updatedAt", Date.now());
   });
+}
+
+/** 寫進整理過的其他名字；沒有變就不寫 */
+function putTitles(m: YMap, list: AltTitle[]) {
+  const next = cleanTitles(list, m.get("title") as string | undefined);
+  if (JSON.stringify(next) === JSON.stringify(m.get("titles") ?? [])) return;
+  if (next.length) m.set("titles", next);
+  else m.delete("titles");
+}
+
+/** 改其他名字（spec「文獻的多個名字」）：空白的、和標題一樣的、重複的不存；回傳存下來的 */
+export function setRefTitles(s: Store, cardId: string, list: AltTitle[]): AltTitle[] {
+  const m = s.cards.get(cardId)?.get("ref");
+  if (!(m instanceof Y.Map)) return [];
+  const next = cleanTitles(list, m.get("title") as string | undefined);
+  setRefField(s, cardId, "titles", next);
+  return next;
+}
+
+/** 設為主要名稱：和標題對調，原本的標題變成沒有標記的其他名字。一步復原 */
+export function swapTitle(s: Store, cardId: string, text: string) {
+  const m = s.cards.get(cardId)?.get("ref");
+  if (!(m instanceof Y.Map)) return;
+  const list = (m.get("titles") as AltTitle[] | undefined) ?? [];
+  const hit = list.find((t) => sameName(t.text, text));
+  if (!hit) return;
+  const old = ((m.get("title") as string | undefined) ?? "").trim();
+  s.undo.stopCapturing();
+  s.transact(() => {
+    m.set("title", hit.text);
+    putTitles(m as YMap, list.map((t) => (t === hit ? { text: old } : t)));
+    s.cards.get(cardId)!.set("updatedAt", Date.now());
+  });
+  s.undo.stopCapturing();
 }
 
 /** 換類型：已填的值都留著（新類型沒有的欄位只是不顯示）；線上影片、Podcast、遊戲另外寫類別 */
@@ -304,7 +347,9 @@ export function fillRef(s: Store, cardId: string, c: Csl) {
   const m = s.cards.get(cardId)?.get("ref");
   if (!(m instanceof Y.Map)) return;
   s.transact(() => {
-    for (const [k, v] of Object.entries(c)) if (k !== "citation-key" && v !== undefined && v !== "") m.set(k, v);
+    for (const [k, v] of Object.entries(c)) if (k !== "citation-key" && k !== "titles" && v !== undefined && v !== "") m.set(k, v);
+    // 其他名字合在一起，自己加的不會不見
+    putTitles(m as YMap, [...((m.get("titles") as AltTitle[] | undefined) ?? []), ...(c.titles ?? [])]);
     s.cards.get(cardId)!.set("updatedAt", Date.now());
   });
 }
@@ -408,8 +453,7 @@ export function duplicates(snap: Snapshot): DupPair[] {
     if (c.DOI) put(`doi:${c.DOI.toLowerCase()}`, id);
     const isbn = (c.ISBN ?? "").replace(/[^0-9Xx]/g, "").toUpperCase();
     if (isbn) put(`isbn:${isbn}`, id);
-    const t = titleKey(c.title);
-    if (t) put(`title:${t}:${yearOf(c) ?? ""}`, id);
+    for (const t of nameKeys(c)) put(`title:${t}:${yearOf(c) ?? ""}`, id);
   }
   const seen = new Set<string>();
   const out: DupPair[] = [];
@@ -458,11 +502,19 @@ export function mergeRefs(s: Store, keep: string, drop: string, picks: CslKey[])
   s.transact(() => {
     const kr = km.get("ref") as YMap;
     const dr = dm.get("ref") as YMap | undefined;
+    const titleOf = (m: YMap | undefined) => (m?.get("title") as string | undefined) ?? "";
+    const titlesOf = (m: YMap | undefined) => (m?.get("titles") as AltTitle[] | undefined) ?? [];
+    const [names, drNames] = [[titleOf(kr), titleOf(dr)], titlesOf(dr)];
+    // 兩篇是靠其他名字認出來的：沒選上的標題也是它的名字，留下來
+    const linked = [...titlesOf(kr), ...drNames].some((t) => names.some((n) => titleKey(n) === titleKey(t.text)));
     for (const k of picks) {
+      if (k === "titles") continue;
       const v = dr?.get(k);
       if (v === undefined) kr.delete(k);
       else kr.set(k, v);
     }
+    // 其他名字合在一起
+    putTitles(kr, [...titlesOf(kr), ...drNames, ...(linked ? names.map((text) => ({ text })) : [])]);
     // 筆記接在後面
     const kb = km.get("body");
     const db = dm.get("body");

@@ -6,7 +6,7 @@
 // Roots 把各份文件同名的 Y.Map 合起來，讀寫的人不用管東西在哪一份。
 import * as Y from "yjs";
 
-export const ROOT_NAMES = ["cards", "boards", "docs", "projects", "media", "collections", "templates", "slideThemes", "annotations"] as const;
+export const ROOT_NAMES = ["cards", "boards", "docs", "projects", "media", "mediaFolders", "collections", "templates", "slideThemes", "annotations"] as const;
 export type RootName = (typeof ROOT_NAMES)[number];
 
 export interface PartHost {

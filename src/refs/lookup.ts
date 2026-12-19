@@ -85,6 +85,7 @@ export function fromCrossref(m: Record<string, unknown>): Csl {
   return normalize({
     ...m,
     title: title.length === 2 && !String(title[0]).includes(":") ? `${title[0]}: ${title[1]}` : title[0],
+    "title-short": m["short-title"],
     issued: date,
     abstract: typeof m.abstract === "string" ? stripTags(m.abstract) : undefined,
     "container-title": m["container-title"],
@@ -110,10 +111,14 @@ async function byIsbn(isbn: string, get: Fetcher): Promise<Csl> {
   const b = r?.[key];
   if (!b?.title) throw new NotFound();
   const names = (v: unknown) => (Array.isArray(v) ? v.map((x) => (x as { name?: string }).name).filter((x): x is string => !!x) : []);
+  // 其他書名只在 details 裡；查不到就算了
+  const more = (await json(get, `https://openlibrary.org/api/books?bibkeys=${key}&format=json&jscmd=details`).catch(() => null)) as Record<string, { details?: { other_titles?: unknown } }> | null;
+  const other = more?.[key]?.details?.other_titles;
   const title = b.subtitle ? `${b.title}: ${b.subtitle}` : b.title;
   return normalize({
     type: "book",
     title,
+    titles: Array.isArray(other) ? other.map((text) => ({ text, kind: "alias" })) : undefined,
     author: names(b.authors).map(parseName),
     publisher: names(b.publishers)[0],
     "publisher-place": names(b.publish_places)[0],

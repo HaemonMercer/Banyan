@@ -6,7 +6,7 @@ import type { JSONContent } from "@tiptap/core";
 import * as Y from "yjs";
 import { CARD_LINK } from "../editor/cardLink";
 import { fragmentToJSON, markdownToJSON } from "../editor/markdown";
-import { cleanDoi, type Csl } from "../refs/csl";
+import { cleanDoi, cleanTitles, type Csl } from "../refs/csl";
 import { isRefsDb } from "../refs/ids";
 import { detectIdent, IDENT_NAMES, lookup, NotFound, type Fetcher } from "../refs/lookup";
 import { addCards, cardBody, createCard } from "../store/actions";
@@ -412,7 +412,7 @@ export async function addReferences(s: Store, rec: () => Recorder, args: RefArgs
       if (!fields.length) return void filled.push({ id: p.id, title: cardName(now, p.id), fields });
       r.touch(p.id);
       s.transact(() => {
-        for (const k of fields) m.set(k, csl[k as keyof Csl]);
+        for (const k of fields) m.set(k, k === "titles" ? cleanTitles(csl.titles!, (m.get("title") as string | undefined) ?? csl.title) : csl[k as keyof Csl]);
         s.cards.get(p.id!)!.set("updatedAt", Date.now());
       });
       r.mark(p.id, { ref: true });

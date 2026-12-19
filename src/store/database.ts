@@ -1,6 +1,7 @@
 // 資料庫（spec「資料庫（看板與表格）」）的純計算：篩選、排序、分組、計算、屬性值的轉換。
-import { authorsText, identifierOf, kindOf, leadOf, sourceOf, yearOf } from "../refs/csl";
-import type { CalcKind, Card, CardItem, DatabaseItem, DateFormat, DbRef, DbFilter, DbSort, DbView, FilterOp, Item, PropDef, PropOption, PropType, PropValue } from "./model";
+import { altNames, authorsText, fieldText, identifierOf, kindOf, leadOf, sourceOf, yearOf } from "../refs/csl";
+import { general } from "./formula";
+import type { CalcKind, CalcOpt, Card, CardItem, DatabaseItem, DateFormat, DbRef, DbFilter, DbSort, DbView, FilterOp, Item, NumFormat, PropDef, PropOption, PropType, PropValue } from "./model";
 
 export const TYPE_NAMES: Record<PropType, string> = {
   text: "文字",
@@ -70,14 +71,19 @@ export function opsOf(type: PropType | "name"): FilterOp[] {
   }
 }
 
-/** 每種屬性可以用的計算；name 是名稱那一欄 */
+/** 每種屬性都有的計算（選單的上半段） */
+export const CALC_GENERAL: CalcKind[] = ["count", "filled", "empty", "filledPct", "emptyPct", "unique"];
+
+/** 每種屬性可以用的計算；name 是名稱那一欄（spec「計算列與資訊列」） */
 export function calcsOf(type: PropType | "name"): CalcKind[] {
-  const base: CalcKind[] = ["count", "filled", "empty"];
+  if (type === "name") return ["count", "unique"];
+  if (type === "check") return ["count", "checkedCount", "uncheckedCount", "checked", "uncheckedPct"];
+  if (isAuto(type)) return ["count", "unique", "earliest", "latest", "dateRange", "span"];
+  const base = CALC_GENERAL;
   if (type === "relation") return [...base, "links"];
-  if (type === "name" || isAuto(type)) return isAuto(type as PropType) ? ["count", "earliest", "latest"] : ["count"];
-  if (type === "number") return [...base, "sum", "avg", "min", "max"];
-  if (type === "check") return ["count", "checked"];
-  if (type === "date") return [...base, "earliest", "latest"];
+  if (type === "number") return [...base, "sum", "avg", "median", "min", "max", "range"];
+  if (type === "select" || type === "multi") return [...base, "optCount", "optPct"];
+  if (type === "date") return [...base, "earliest", "latest", "dateRange", "span"];
   return base;
 }
 
@@ -85,15 +91,53 @@ export const CALC_NAMES: Record<CalcKind, string> = {
   count: "張數",
   filled: "已填",
   empty: "未填",
+  filledPct: "已填比例",
+  emptyPct: "未填比例",
+  unique: "不重複的值",
   sum: "加總",
   avg: "平均",
+  median: "中位數",
   min: "最小",
   max: "最大",
+  range: "範圍",
+  checkedCount: "勾了幾張",
+  uncheckedCount: "沒勾幾張",
   checked: "勾選比例",
+  uncheckedPct: "沒勾比例",
+  optCount: "某個選項有幾張",
+  optPct: "某個選項的比例",
   earliest: "最早",
   latest: "最晚",
+  dateRange: "日期範圍",
+  span: "跨幾天",
   links: "總共連了幾張",
 };
+
+/** 算出比例的計算（可以畫成進度條） */
+export const PCT_CALCS = new Set<CalcKind>(["filledPct", "emptyPct", "checked", "uncheckedPct", "optPct"]);
+
+/** 這個檢視、這一欄的計算；不能用（屬性換了類型、選項都被刪了）就是 null */
+export function calcOf(view: DbView, id: string, p: PropDef | undefined, type: PropType | "name"): { kind: CalcKind; opt: CalcOpt } | null {
+  const kind = view.calcs[id];
+  if (!kind || !calcsOf(type).includes(kind)) return null;
+  const opt = view.calcOpts?.[id] ?? {};
+  if (kind === "optCount" || kind === "optPct") {
+    const opts = (opt.opts ?? []).filter((o) => p?.options.some((x) => x.id === o));
+    if (!opts.length) return null;
+    return { kind, opt: { ...opt, opts } };
+  }
+  return { kind, opt };
+}
+
+/** 計算列上的名稱：「完成、取消」比例 */
+export function calcLabel(kind: CalcKind, p: PropDef | undefined, opt?: CalcOpt): string {
+  if ((kind === "optCount" || kind === "optPct") && p) {
+    const names = (opt?.opts ?? []).map((id) => p.options.find((o) => o.id === id)?.name).filter(Boolean);
+    return `「${names.join("、")}」${kind === "optPct" ? "比例" : "張數"}`;
+  }
+  if (kind === "range" || kind === "dateRange") return "範圍";
+  return CALC_NAMES[kind];
+}
 
 export const propOf = (db: DatabaseItem, id: string | null) => db.props.find((p) => p.id === id);
 
@@ -120,13 +164,18 @@ export function valueOf(card: Card | undefined, p: PropDef): PropValue | undefin
   return v === "" ? undefined : v;
 }
 
+/** 卡片的名字，文獻加上其他名字 */
+export const namesOf = (card: Card): string[] => [card.name, ...altNames(card.ref)];
+/** 名字（或文獻的其他名字）有沒有這幾個字；q 是小寫 */
+export const nameHas = (card: Card, q: string): boolean => namesOf(card).some((n) => n.toLowerCase().includes(q));
+
 /** 文獻庫讀書目資料的內建欄（spec「文獻庫與想法」的「書目資料」） */
 function refValue(card: Card, field: NonNullable<PropDef["ref"]>): PropValue | undefined {
   const c = card.ref;
   if (!c) return undefined;
   // 附件：有 PDF 是「pdf」，其他附件是「some」（篩選「附件：有／沒有／有 PDF」）
   if (field === "attach") return card.attach?.length ? (card.attachPdf ? "pdf" : "some") : undefined;
-  const v = field === "type" ? kindOf(c) : field === "author" ? authorsText(leadOf(c)) : field === "year" ? yearOf(c) : field === "source" ? sourceOf(c) : identifierOf(c);
+  const v = field === "names" ? fieldText(c, "titles") : field === "type" ? kindOf(c) : field === "author" ? authorsText(leadOf(c)) : field === "year" ? yearOf(c) : field === "source" ? sourceOf(c) : identifierOf(c);
   return v === "" ? undefined : v;
 }
 
@@ -160,7 +209,8 @@ function matches(db: DatabaseItem, f: DbFilter, card: Card, now: number): boolea
   if (!filterActive(f)) return true;
   const p = propOf(db, f.prop);
   if (f.prop !== "name" && !p) return true;
-  const v = p ? valueOf(card, p) : card.name;
+  // 「標題 包含」也比對文獻的其他名字（spec「文獻的多個名字」）
+  const v = p ? valueOf(card, p) : namesOf(card).join("\n");
   const q = typeof f.value === "string" ? f.value.trim() : "";
   const day = 86400000;
   switch (f.op) {
@@ -286,7 +336,7 @@ export function arrange(db: DatabaseItem, view: DbView, rows: CardItem[], cards:
   const list = manualOrder(view, rows.filter((r) => cards[r.cardId])).filter((r) => {
     const c = cards[r.cardId];
     if (!matchAll(db, view.filters, c, now)) return false;
-    if (!q || c.name.toLowerCase().includes(q) || db.props.some((p) => textOf(valueOf(c, p), p).toLowerCase().includes(q))) return true;
+    if (!q || nameHas(c, q) || db.props.some((p) => textOf(valueOf(c, p), p).toLowerCase().includes(q))) return true;
     // 文獻也找摘要和筆記（spec「文獻庫頁的版面」）
     return !!c.ref && `${c.ref.abstract ?? ""}\n${c.body}`.toLowerCase().includes(q);
   });
@@ -472,28 +522,98 @@ export function visibleProps(db: DatabaseItem, view: DbView): PropDef[] {
 
 const num = (n: number) => String(Math.round(n * 100) / 100);
 
-export function calc(kind: CalcKind, p: PropDef | undefined, cards: Card[]): string {
-  if (kind === "count" || !p) return String(cards.length);
+/** 數字照顯示格式 */
+export function formatNum(v: number, f: NumFormat | undefined, fallbackDecimals?: number): string {
+  const x = f?.percent ? v * 100 : v;
+  const d = f?.decimals ?? fallbackDecimals;
+  let s: string;
+  if (d === undefined && !f?.thousands) s = general(x);
+  else {
+    const min = d ?? 0;
+    const max = d ?? 10;
+    s = x.toLocaleString("en-US", { minimumFractionDigits: min, maximumFractionDigits: max, useGrouping: !!f?.thousands });
+  }
+  return `${f?.currency ?? ""}${s}${f?.percent ? "%" : ""}`;
+}
+
+/** 計算的結果；pct 是比例（0～1），可以畫成進度條 */
+export interface CalcOut {
+  text: string;
+  pct?: number;
+}
+
+const ratio = (n: number, of: number): CalcOut => (of ? { text: `${Math.round((n / of) * 1000) / 10}%`, pct: n / of } : { text: "—" });
+
+/** 數字照屬性的格式；沒有指定小數位數時最多兩位 */
+const numText = (n: number, p: PropDef) => {
+  const f = p.numFormat;
+  if (!f) return num(n);
+  return formatNum(f.decimals !== undefined ? n : Number(n.toFixed(f.percent ? 4 : 2)), f);
+};
+
+/** 不重複的值：多選、關係拆開來算 */
+const uniqueKey = (v: PropValue): string[] => (Array.isArray(v) ? v.map(String) : [typeof v === "string" ? v : JSON.stringify(v)]);
+
+export function calcOut(kind: CalcKind, p: PropDef | undefined, cards: Card[], opt?: CalcOpt): CalcOut {
+  if (kind === "count") return { text: String(cards.length) };
+  if (!p) return kind === "unique" ? { text: String(new Set(cards.map((c) => c.name.trim()).filter(Boolean)).size) } : { text: String(cards.length) };
   const vals = cards.map((c) => valueOf(c, p)).filter((v) => v !== undefined);
   switch (kind) {
     case "links":
-      return String(vals.reduce((n: number, v) => n + (Array.isArray(v) ? v.length : 0), 0));
+      return { text: String(vals.reduce((n: number, v) => n + (Array.isArray(v) ? v.length : 0), 0)) };
     case "filled":
-      return String(vals.length);
+      return { text: String(vals.length) };
     case "empty":
-      return String(cards.length - vals.length);
+      return { text: String(cards.length - vals.length) };
+    case "filledPct":
+      return ratio(vals.length, cards.length);
+    case "emptyPct":
+      return ratio(cards.length - vals.length, cards.length);
+    case "unique":
+      return { text: String(new Set(vals.flatMap(uniqueKey)).size) };
+    case "checkedCount":
+      return { text: String(vals.filter((v) => v === true).length) };
+    case "uncheckedCount":
+      return { text: String(cards.length - vals.filter((v) => v === true).length) };
     case "checked":
-      return cards.length ? `${Math.round((vals.filter((v) => v === true).length / cards.length) * 100)}%` : "—";
+      return ratio(vals.filter((v) => v === true).length, cards.length);
+    case "uncheckedPct":
+      return ratio(cards.length - vals.filter((v) => v === true).length, cards.length);
+    case "optCount":
+    case "optPct": {
+      const want = new Set(opt?.opts ?? []);
+      const n = vals.filter((v) => (Array.isArray(v) ? v.some((x) => want.has(String(x))) : want.has(String(v)))).length;
+      return kind === "optCount" ? { text: String(n) } : ratio(n, cards.length);
+    }
     case "earliest":
-    case "latest": {
+    case "latest":
+    case "dateRange":
+    case "span": {
       const days = vals.map(startOf).filter((x): x is string => !!x).sort();
-      return days.length ? formatDay(kind === "earliest" ? days[0] : days[days.length - 1], p) : "—";
+      if (!days.length) return { text: "—" };
+      const [a, b] = [days[0], days[days.length - 1]];
+      if (kind === "earliest") return { text: formatDay(a, p) };
+      if (kind === "latest") return { text: formatDay(b, p) };
+      if (kind === "span") return { text: `${diffDays(a.slice(0, 10), b.slice(0, 10)) + 1} 天` };
+      return { text: a === b ? formatDay(a, p) : `${formatDay(a, p)}～${formatDay(b, p)}` };
     }
   }
-  const ns = vals.filter((v): v is number => typeof v === "number");
-  if (!ns.length) return "—";
+  const ns = vals.filter((v): v is number => typeof v === "number").sort((x, y) => x - y);
+  if (!ns.length) return { text: "—" };
   const sum = ns.reduce((a, b) => a + b, 0);
-  return num(kind === "sum" ? sum : kind === "avg" ? sum / ns.length : kind === "min" ? Math.min(...ns) : Math.max(...ns));
+  const mid = ns.length >> 1;
+  const v =
+    kind === "sum" ? sum
+    : kind === "avg" ? sum / ns.length
+    : kind === "median" ? (ns.length % 2 ? ns[mid] : (ns[mid - 1] + ns[mid]) / 2)
+    : kind === "min" ? ns[0]
+    : kind === "max" ? ns[ns.length - 1]
+    : ns[ns.length - 1] - ns[0];
+  return { text: numText(v, p) };
+}
+
+export function calc(kind: CalcKind, p: PropDef | undefined, cards: Card[], opt?: CalcOpt): string {
+  return calcOut(kind, p, cards, opt).text;
 }
 
 /** 日期的短寫法：今年不寫年份 */

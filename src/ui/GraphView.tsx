@@ -1,13 +1,14 @@
-// 卡片庫的關係圖檢視（spec「卡片庫：關係圖」，設計圖 105、105b、105c）。
-// 用 canvas 畫：點是卡片，實線箭頭是 `@`，虛線是白板連線。位置不存，每次自動排列。
+// 關係圖（spec「卡片庫：關係圖」「關係圖頁」，設計圖 105、106）。
+// 用 canvas 畫：圓點是卡片、方形是文獻的附件；實線箭頭是 `@`，虛線是白板連線，淡細線是文獻 → 附件。位置不存，每次自動排列。
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { cardGraph, type GraphLink } from "../store/graph";
-import type { Card, Color } from "../store/model";
+import { cardGraph, isMediaNode, mediaNode, type GraphLink } from "../store/graph";
+import type { Card, Color, MediaKind } from "../store/model";
 import type { Store } from "../store/doc";
 import { loadLocal, saveLocal } from "./app-state";
 import { boundsOf, COOL, placeNodes, SETTLED, step, type GEdge, type GNode } from "./graphLayout";
 import { Icon } from "./Icon";
 import { Popover, Tip } from "./Menu";
+import { onPinch } from "./pinch";
 
 /** 卡片顏色的線條色（和 styles.css 的 .c-* --stroke 一樣）；白色卡片用灰色 */
 const DOT: Record<Color, string> = {
@@ -23,9 +24,23 @@ const DOT: Record<Color, string> = {
   red: "#d44c47",
 };
 
+/** 附件的方形：顏色和裡面的字照檔案種類 */
+const FILE: Record<MediaKind, [string, string]> = {
+  pdf: ["#d44c47", "PDF"],
+  image: ["#448361", "IMG"],
+  video: ["#9065b0", "▶"],
+  embed: ["#9065b0", "▶"],
+  web: ["#337ea9", "WEB"],
+  audio: ["#d9730d", "♪"],
+  file: ["#9b9a97", "FILE"],
+};
+const FILE_R = 8;
+
 interface Show {
   at: boolean;
   board: boolean;
+  /** 文獻的附件 */
+  att: boolean;
   lonely: boolean;
 }
 const SHOW_KEY = "banyan.graphShow";
@@ -34,21 +49,27 @@ interface Props {
   store: Store;
   /** 篩選、只看想法之後的卡片（搜尋不拿掉點） */
   cards: Card[];
-  /** 搜尋符合的卡片；沒有在搜尋時是 null */
+  /** 文獻的附件：媒體 id 和「卡片 → 媒體」的線（attachGraph） */
+  attach: { media: string[]; links: { card: string; media: string }[] };
+  /** 附件的名字與種類 */
+  mediaInfo(id: string): { name: string; kind: MediaKind } | undefined;
+  /** 搜尋符合的點（卡片 id 或 mediaNode）；沒有在搜尋時是 null */
   matches: string[] | null;
   /** 搜尋時 Enter 跳到的那一個 */
   current: string | null;
   colorOf(id: string): Color;
-  openCard: string | null;
+  /** 打開面板的那一個（卡片 id 或 mediaNode） */
+  selected: string | null;
+  /** 點一下、雙擊、右鍵：id 是卡片 id 或 mediaNode */
   onOpen(id: string): void;
   onFocus(id: string): void;
   onContext(e: ReactMouseEvent, id: string): void;
 }
 
-export function GraphView({ store, cards, matches, current, colorOf, openCard, onOpen, onFocus, onContext }: Props) {
+export function GraphView({ store, cards, attach, mediaInfo, matches, current, colorOf, selected: openCard, onOpen, onFocus, onContext }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [show, setShow] = useState<Show>(() => ({ at: true, board: true, lonely: true, ...loadLocal<Partial<Show>>(SHOW_KEY, {}) }));
+  const [show, setShow] = useState<Show>(() => ({ at: true, board: true, att: true, lonely: true, ...loadLocal<Partial<Show>>(SHOW_KEY, {}) }));
   const [zoom, setZoom] = useState(1);
   const [hover, setHover] = useState<string | null>(null);
   // 點空白處：拿掉選取的外框，面板留著
@@ -62,12 +83,25 @@ export function GraphView({ store, cards, matches, current, colorOf, openCard, o
   };
 
   // ---------- 資料 ----------
-  const ids = useMemo(() => cards.map((c) => c.id), [cards]);
-  const names = useMemo(() => new Map(cards.map((c) => [c.id, c.name || "未命名卡片"])), [cards]);
+  const cardIds = useMemo(() => cards.map((c) => c.id), [cards]);
+  const ids = useMemo(() => (show.att ? [...cardIds, ...attach.media.map(mediaNode)] : cardIds), [cardIds, attach, show.att]);
+  const names = useMemo(
+    () => new Map([...cards.map((c) => [c.id, c.name || "未命名卡片"] as const), ...attach.media.map((m) => [mediaNode(m), mediaInfo(m)?.name || "未命名檔案"] as const)]),
+    [cards, attach, mediaInfo],
+  );
   const snap = store.getSnapshot();
-  const links: GraphLink[] = useMemo(() => cardGraph(store, ids), [store, ids, snap.items, snap.cards]); // eslint-disable-line react-hooks/exhaustive-deps
+  const links: GraphLink[] = useMemo(
+    () => [
+      ...cardGraph(store, cardIds),
+      ...attach.links.map((l) => ({ a: l.card, b: mediaNode(l.media), atAB: false, atBA: false, board: false, att: true })),
+    ],
+    [store, cardIds, attach, snap.items, snap.cards], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   /** 照「顯示」選單留下來的線 */
-  const shown = useMemo(() => links.filter((l) => (show.at && (l.atAB || l.atBA)) || (show.board && l.board)), [links, show.at, show.board]);
+  const shown = useMemo(
+    () => links.filter((l) => (show.at && (l.atAB || l.atBA)) || (show.board && l.board) || (show.att && l.att)),
+    [links, show.at, show.board, show.att],
+  );
   const visibleIds = useMemo(() => {
     if (show.lonely) return ids;
     const has = new Set(shown.flatMap((l) => [l.a, l.b]));
@@ -88,6 +122,7 @@ export function GraphView({ store, cards, matches, current, colorOf, openCard, o
     const prev = new Map(s.nodes.map((n) => [n.id, { x: n.x, y: n.y }]));
     const edges = shown.map((l) => ({ a: l.a, b: l.b }));
     const nodes = placeNodes(visibleIds, edges, degree, prev);
+    for (const n of nodes) if (isMediaNode(n.id)) n.r = FILE_R;
     const added = nodes.some((n) => !prev.has(n.id));
     if (!prev.size) s.alpha = 1;
     else if (added) {
@@ -171,6 +206,7 @@ export function GraphView({ store, cards, matches, current, colorOf, openCard, o
       const on = lit(l);
       const faded = !on && (dim(l.a) || dim(l.b));
       const at = show.at && (l.atAB || l.atBA);
+      const att = !!l.att;
       const x1 = sx(a);
       const y1 = sy(a);
       const x2 = sx(b);
@@ -181,12 +217,12 @@ export function GraphView({ store, cards, matches, current, colorOf, openCard, o
       const uy = (y2 - y1) / d;
       const ra = a.r * k + 2;
       const rb = b.r * k + 2;
-      const color = on ? "#787774" : "#c7c6c2";
+      const color = on ? "#787774" : att ? "#dcdbd7" : "#c7c6c2";
       g.globalAlpha = faded ? 0.25 : 1;
       g.strokeStyle = color;
       g.fillStyle = color;
-      g.lineWidth = on ? 2 : 1.5;
-      g.setLineDash(at ? [] : [5, 4]);
+      g.lineWidth = att ? (on ? 1.5 : 1) : on ? 2 : 1.5;
+      g.setLineDash(at || att ? [] : [5, 4]);
       g.beginPath();
       g.moveTo(x1 + ux * ra, y1 + uy * ra);
       g.lineTo(x2 - ux * rb, y2 - uy * rb);
@@ -209,9 +245,25 @@ export function GraphView({ store, cards, matches, current, colorOf, openCard, o
     // 點
     for (const n of s.nodes) {
       g.globalAlpha = dim(n.id) ? 0.25 : 1;
+      const r = Math.max(2, n.r * k);
+      if (isMediaNode(n.id)) {
+        const [fill, tag] = FILE[mediaInfo(n.id.slice(2))?.kind ?? "file"];
+        g.fillStyle = fill;
+        g.beginPath();
+        g.roundRect(sx(n) - r, sy(n) - r, r * 2, r * 2, Math.min(4, r / 2));
+        g.fill();
+        if (r >= 7) {
+          g.fillStyle = "#fff";
+          g.font = `700 ${Math.round(r * (tag.length > 3 ? 0.62 : 0.8))}px -apple-system, Helvetica, Arial, sans-serif`;
+          g.textAlign = "center";
+          g.textBaseline = "middle";
+          g.fillText(tag, sx(n), sy(n) + 0.5);
+        }
+        continue;
+      }
       g.fillStyle = DOT[colorOf(n.id)] ?? DOT.default;
       g.beginPath();
-      g.arc(sx(n), sy(n), Math.max(2, n.r * k), 0, Math.PI * 2);
+      g.arc(sx(n), sy(n), r, 0, Math.PI * 2);
       g.fill();
     }
     g.globalAlpha = 1;
@@ -222,7 +274,9 @@ export function GraphView({ store, cards, matches, current, colorOf, openCard, o
       g.strokeStyle = accent;
       g.lineWidth = 2;
       g.beginPath();
-      g.arc(sx(n), sy(n), Math.max(2, n.r * k) + 4, 0, Math.PI * 2);
+      const r = Math.max(2, n.r * k) + 4;
+      if (isMediaNode(n.id)) g.roundRect(sx(n) - r, sy(n) - r, r * 2, r * 2, 6);
+      else g.arc(sx(n), sy(n), r, 0, Math.PI * 2);
       g.stroke();
     }
     // 名字：縮小到看不清時只畫亮起來的
@@ -347,7 +401,15 @@ export function GraphView({ store, cards, matches, current, colorOf, openCard, o
       }
     };
     c.addEventListener("wheel", onWheel, { passive: false });
-    return () => c.removeEventListener("wheel", onWheel);
+    // macOS 桌面版的觸控板捏合不是 wheel 事件，見 pinch.ts
+    const offPinch = onPinch(c, (f, cx, cy) => {
+      const r = c.getBoundingClientRect();
+      zoomAt(f, cx - r.left, cy - r.top);
+    });
+    return () => {
+      c.removeEventListener("wheel", onWheel);
+      offPinch();
+    };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const drag = useRef<{ node: GNode | null; sx: number; sy: number; moved: boolean } | null>(null);
@@ -442,6 +504,7 @@ export function GraphView({ store, cards, matches, current, colorOf, openCard, o
                 [
                   ["at", "@ 連結", "at"],
                   ["board", "白板連線", "board"],
+                  ["att", "文獻的附件", "att"],
                   ["lonely", "沒有連結的卡片", "lonely"],
                 ] as const
               ).map(([k, label, legend]) => (
@@ -453,6 +516,11 @@ export function GraphView({ store, cards, matches, current, colorOf, openCard, o
                       <>
                         <line x1="1" y1="5" x2="16" y2="5" stroke="currentColor" strokeWidth="1.5" />
                         <path d="M23 5 L16 1.5 L16 8.5 Z" fill="currentColor" />
+                      </>
+                    ) : legend === "att" ? (
+                      <>
+                        <line x1="1" y1="5" x2="15" y2="5" stroke="currentColor" strokeOpacity="0.6" strokeWidth="1" />
+                        <rect x="15" y="1" width="8" height="8" rx="2" fill="#d44c47" />
                       </>
                     ) : legend === "board" ? (
                       <line x1="1" y1="5" x2="23" y2="5" stroke="currentColor" strokeWidth="1.5" strokeDasharray="4 3" />

@@ -45,6 +45,17 @@ describe("資料庫變成表格", () => {
     expect(tb.rows[tb.rows.length - 1].kind).toBe("total");
   });
 
+  it("每種檢視都帶計算；某個選項的比例寫出選項", () => {
+    const t = setup();
+    const list = D.addView(t.s, t.b, t.id, "list");
+    const doing = t.db().props[0].options[1].id;
+    D.updateView(t.s, t.b, t.id, list, { shown: [t.status, t.budget], calcs: { name: "count", [t.status]: "optPct", [t.budget]: "median" }, calcOpts: { [t.status]: { opts: [doing], bar: true } } });
+    const tb = t.make(list);
+    expect(cells(tb).slice(-1)[0]).toBe("張數 3|66.7%|10250");
+    D.updateView(t.s, t.b, t.id, list, { calcs: { [t.status]: "optPct" } });
+    expect(cells(t.make(list)).slice(-1)[0]).toBe("「進行中」比例|66.7%|");
+  });
+
   it("藏起來的屬性、篩掉的卡片不放；搜尋不算", () => {
     const t = setup();
     D.updateView(t.s, t.b, t.id, t.table, { hidden: [t.status], filters: [{ id: "f", prop: t.budget, op: "filled" }] });

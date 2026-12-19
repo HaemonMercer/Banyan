@@ -13,7 +13,7 @@ import type { TemplateWant } from "./Templates";
 export type Tool = "select" | "card" | "text" | "section" | "node" | "table" | "database" | "doc" | "office" | "board";
 
 /** 主區域的頁面：白板頁、卡片庫頁、資料庫頁、行事曆頁、或某個白板 */
-export type Page = { kind: "boards" } | { kind: "cards" } | { kind: "refs"; scope?: string } | { kind: "media"; media?: string } | { kind: "databases"; db?: string } | { kind: "calendar" } | { kind: "board"; id: string };
+export type Page = { kind: "boards" } | { kind: "cards" } | { kind: "graph" } | { kind: "refs"; scope?: string } | { kind: "media"; media?: string; folder?: string } | { kind: "databases"; db?: string } | { kind: "calendar" } | { kind: "board"; id: string };
 
 /** 文獻庫頁看哪些：全部、未分類、重複的，或一個收藏集的 id */
 export const REFS_ALL = "all";
@@ -102,8 +102,12 @@ export interface AppState {
   showDatabase(dbId: string | null): void;
   /** 打開文獻庫頁，看全部、未分類、重複的或一個收藏集 */
   showRefs(scope?: string): void;
-  /** 在媒體庫頁看這份媒體（打開媒體面板）；null 是只打開媒體庫 */
-  showMedia(id: string | null): void;
+  /**
+   * 在媒體庫頁看這份媒體（打開媒體面板）；null 是只打開媒體庫。
+   * folder：看哪個資料夾（資料夾 id、"unfiled" 是未分類、null 是全部媒體）；
+   * 沒給時已經在媒體庫頁就留在原本的資料夾，從別的地方來就到這份媒體所在的資料夾（spec「媒體庫的資料夾」）
+   */
+  showMedia(id: string | null, folder?: string | null): void;
   /** 跳到別人所在的頁面與位置 */
   jumpTo(to: { kind: "board"; id: string; at?: { x: number; y: number } } | { kind: PageKind }): void;
   selection: Set<string>;

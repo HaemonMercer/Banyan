@@ -9,6 +9,8 @@
 //   media  : Y.Map<mediaId, Y.Map{ kind, name, mime, size, w, h, createdAt, createdBy, duration?, pages?, url?, desc?, site?, icon?, cover?, frame?, fetchedAt?, content?, revs?, cites? }>
 //            （媒體庫；id 是內容或網址的 SHA-256，檔案另外存）
 //
+//   mediaFolders: Y.Map<folderId, Y.Map{ name, parent, order?, createdAt }>（媒體庫的資料夾，個人的；媒體的 folder 是資料夾 id）
+//
 //   collections: Y.Map<collectionId, Y.Map{ name, parent, order, createdAt }>（文獻庫的收藏集；文獻的收藏集存在卡片的值 p:ref-coll）
 //
 //   docs   : Y.Map<docId, Y.Map{ title, body: Y.XmlFragment, page, createdAt, updatedAt }>（文件組件的內容，見 docs.ts）
@@ -33,7 +35,7 @@ import * as Y from "yjs";
 import { cardHeading, cardOutline, fragmentText, linkIds, mediaIds } from "../editor/markdown";
 import { toPage } from "./paper";
 import { toTheme } from "./themeData";
-import type { Board, Card, CardAnno, Collection, DbView, Doc, Item, Media, Project, PropDef, PropOption, PropValue, SlideTheme, Template } from "./model";
+import type { Board, Card, CardAnno, Collection, DbView, Doc, Item, Media, MediaFolder, Project, PropDef, PropOption, PropValue, SlideTheme, Template } from "./model";
 import type { Csl } from "../refs/csl";
 import type { History } from "./history";
 import { copyInto, joinDoc, MultiUndo, ROOT_NAMES, Roots, type PartHost, type RootName } from "./parts";
@@ -52,6 +54,7 @@ export interface Snapshot {
   docs: Record<string, Doc>;
   projects: Record<string, Project>;
   media: Record<string, Media>;
+  mediaFolders: Record<string, MediaFolder>;
   collections: Record<string, Collection>;
   templates: Record<string, Template>;
   slideThemes: Record<string, SlideTheme>;
@@ -71,6 +74,7 @@ export class Store implements PartHost {
   readonly docs: Roots;
   readonly projects: Roots;
   readonly media: Roots;
+  readonly mediaFolders: Roots;
   readonly collections: Roots;
   /** 自己的模板（spec「模板」）；裡面的卡片和文件不在 cards、docs */
   readonly templates: Roots;
@@ -111,6 +115,7 @@ export class Store implements PartHost {
     this.docs = new Roots(this, "docs");
     this.projects = new Roots(this, "projects");
     this.media = new Roots(this, "media");
+    this.mediaFolders = new Roots(this, "mediaFolders");
     this.collections = new Roots(this, "collections");
     this.templates = new Roots(this, "templates");
     this.slideThemes = new Roots(this, "slideThemes");
@@ -244,7 +249,7 @@ export class Store implements PartHost {
 
   getSnapshot = (): Snapshot => {
     if (!this.snap) {
-      this.snap = { cards: {}, boards: {}, docs: {}, projects: {}, media: {}, collections: {}, templates: {}, slideThemes: {}, items: {} };
+      this.snap = { cards: {}, boards: {}, docs: {}, projects: {}, media: {}, mediaFolders: {}, collections: {}, templates: {}, slideThemes: {}, items: {} };
       this.dirty = newDirty();
       this.cards.forEach((_, id) => this.dirty.cards.add(id));
       this.boards.forEach((_, id) => this.dirty.boards.add(id));
@@ -252,11 +257,12 @@ export class Store implements PartHost {
       this.projects.forEach((_, id) => this.dirty.projects.add(id));
       this.media.forEach((_, id) => this.dirty.media.add(id));
       this.collections.forEach((_, id) => this.dirty.collections.add(id));
+      this.mediaFolders.forEach((_, id) => this.dirty.mediaFolders.add(id));
       this.templates.forEach((_, id) => this.dirty.templates.add(id));
       this.slideThemes.forEach((_, id) => this.dirty.slideThemes.add(id));
     }
     const d = this.dirty;
-    if (d.cards.size || d.docs.size || d.projects.size || d.media.size || d.collections.size || d.templates.size || d.slideThemes.size || d.boards.size || d.meta.size || d.items.size) {
+    if (d.cards.size || d.docs.size || d.projects.size || d.media.size || d.collections.size || d.mediaFolders.size || d.templates.size || d.slideThemes.size || d.boards.size || d.meta.size || d.items.size) {
       this.dirty = newDirty();
       this.snap = this.update(this.snap, d);
     }
@@ -320,6 +326,9 @@ export class Store implements PartHost {
     } else if (this.projects.owns(t)) {
       if (changed) changed.forEach((k) => k && d.projects.add(k));
       else d.projects.add(path[0]!);
+    } else if (this.mediaFolders.owns(t)) {
+      if (changed) changed.forEach((k) => k && d.mediaFolders.add(k));
+      else d.mediaFolders.add(path[0]!);
     } else if (this.collections.owns(t)) {
       if (changed) changed.forEach((k) => k && d.collections.add(k));
       else d.collections.add(path[0]!);
@@ -349,7 +358,17 @@ export class Store implements PartHost {
 
   /** 只重算變動的部分；沒變的物件沿用原本的，畫面才不會跟著重畫 */
   private update(prev: Snapshot, d: Dirty): Snapshot {
-    let { cards, boards, docs, projects, media, collections, templates, slideThemes, items } = prev;
+    let { cards, boards, docs, projects, media, mediaFolders, collections, templates, slideThemes, items } = prev;
+    if (d.mediaFolders.size) {
+      mediaFolders = { ...mediaFolders };
+      for (const id of d.mediaFolders) {
+        const m = this.mediaFolders.get(id);
+        if (m) {
+          const order = m.get("order");
+          mediaFolders[id] = { id, name: (m.get("name") as string) ?? "", parentId: (m.get("parent") as string | null) ?? null, ...(typeof order === "number" && { order }), createdAt: (m.get("createdAt") as number) ?? 0 };
+        } else delete mediaFolders[id];
+      }
+    }
     if (d.templates.size) {
       templates = { ...templates };
       for (const id of d.templates) {
@@ -486,7 +505,7 @@ export class Store implements PartHost {
         items = { ...items, [REFS_BOARD]: { ...items[REFS_BOARD], [REFS_DB]: { ...refs, props } } };
       }
     }
-    return { cards, boards, docs, projects, media, collections, templates, slideThemes, items };
+    return { cards, boards, docs, projects, media, mediaFolders, collections, templates, slideThemes, items };
   }
 
   /** 收藏集當成「收藏集」屬性的選項 */
@@ -507,6 +526,7 @@ export class Store implements PartHost {
 interface Dirty {
   cards: Set<string>;
   collections: Set<string>;
+  mediaFolders: Set<string>;
   templates: Set<string>;
   slideThemes: Set<string>;
   docs: Set<string>;
@@ -520,7 +540,7 @@ interface Dirty {
   items: Map<string, Set<string>>;
 }
 
-const newDirty = (): Dirty => ({ cards: new Set(), collections: new Set(), templates: new Set(), slideThemes: new Set(), docs: new Set(), projects: new Set(), media: new Set(), boards: new Set(), meta: new Set(), items: new Map() });
+const newDirty = (): Dirty => ({ cards: new Set(), collections: new Set(), mediaFolders: new Set(), templates: new Set(), slideThemes: new Set(), docs: new Set(), projects: new Set(), media: new Set(), boards: new Set(), meta: new Set(), items: new Map() });
 
 function addTo(map: Map<string, Set<string>>, key: string, value: string) {
   const set = map.get(key);
@@ -607,7 +627,7 @@ export function collectionOptions(all: Record<string, Collection>): PropOption[]
   return out;
 }
 
-const MEDIA_OPTIONAL = ["duration", "pages", "url", "desc", "site", "icon", "cover", "frame", "fetchedAt", "fetchError", "ext", "content", "cites"] as const;
+const MEDIA_OPTIONAL = ["duration", "pages", "url", "desc", "site", "icon", "cover", "frame", "fetchedAt", "fetchError", "ext", "content", "cites", "folder"] as const;
 
 function mediaOf(m: Y.Map<unknown>, id: string): Media {
   const num = (k: string) => (m.get(k) as number | undefined) ?? 0;

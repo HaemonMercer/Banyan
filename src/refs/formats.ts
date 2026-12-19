@@ -1,6 +1,6 @@
 // 匯入匯出的檔案格式：RIS、CSL-JSON，以及依副檔名或內容分辨格式（BibTeX 在 bibtex.ts）。
 import { parseBibtex, toBibtex, type Parsed } from "./bibtex";
-import { dateText, kindByName, kindOf, KIND_GENRE, normalize, parseDate, parseName, TYPE_NAMES, type Csl, type CslType, type RefName, type RefType } from "./csl";
+import { dateText, exportTitles, kindByName, kindOf, KIND_GENRE, normalize, parseDate, parseName, TYPE_NAMES, type Csl, type CslType, type RefName, type RefType } from "./csl";
 
 export type Format = "bibtex" | "ris" | "csl";
 export const FORMAT_NAMES: Record<Format, string> = { bibtex: "BibTeX", ris: "RIS", csl: "CSL-JSON" };
@@ -45,7 +45,7 @@ export function parseCslJson(text: string): Parsed[] {
 export function toCslJson(list: { csl: Csl; key: string; tags: string[] }[]): string {
   return JSON.stringify(
     list.map(({ csl, key, tags }) => {
-      const { "citation-key": _, ...rest } = csl;
+      const { "citation-key": _, ...rest } = exportTitles(csl);
       return { id: key, ...rest, "citation-key": key, ...(tags.length ? { keyword: tags.join(", ") } : {}) };
     }),
     null,
@@ -175,6 +175,11 @@ function risToCsl(r: Record<string, string[]>): Parsed {
   const raw: Record<string, unknown> = {
     type: special ? special.type : (type as CslType),
     title: one("TI", "T1", "CT") ?? (type === "book" ? one("BT") : undefined),
+    titles: [
+      ...(r.OP ?? []).map((text) => ({ text, kind: "original" })),
+      ...(r.TT ?? []).map((text) => ({ text, kind: "translated" })),
+      ...(r.ST ?? []).map((text) => ({ text, kind: "short" })),
+    ],
     author: people("AU", "A1"),
     editor: film ? people("ED") : people("ED", "A2", "A3"),
     director: film ? people("A3") : undefined,
@@ -224,6 +229,10 @@ export function toRis(c: Csl, key: string, tags: string[] = []): string {
   const add = (tag: string, v: string | undefined) => v && lines.push(`${tag}  - ${v}`);
   const name = (n: RefName) => (n.literal ? `{${n.literal}}` : n.given ? `${n.family ?? ""}, ${n.given}` : n.family ?? "");
   add("TI", c.title);
+  // 其他名字：原名、簡稱只能放一個，譯名可以好幾個；別名 RIS 沒有地方放
+  add("OP", c.titles?.find((t) => t.kind === "original")?.text);
+  c.titles?.forEach((t) => t.kind === "translated" && add("TT", t.text));
+  add("ST", c.titles?.find((t) => t.kind === "short")?.text);
   c.author?.forEach((n) => add("AU", name(n)));
   c.editor?.forEach((n) => add("ED", name(n)));
   if (film) {

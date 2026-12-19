@@ -5,7 +5,7 @@ import { isHistoryTransaction } from "@tiptap/pm/history";
 import { Slice, type Mark, type Node as PMNode, type Schema } from "@tiptap/pm/model";
 import { NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Command, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
-import { findDup, normalize, type Csl } from "../../refs/csl";
+import { findDup, normalize, stdTitles, type Csl } from "../../refs/csl";
 import { citer, isStyle, loadCiter, segText, STYLES, type CiteItem, type CiteStyle, type Seg } from "../../refs/cite/engine";
 import { attr, child, el, els, esc, isEl, parseBit, textOf, withKids, type El, type Xml } from "../xml";
 import type { WordFile } from "./file";
@@ -205,7 +205,7 @@ const ALPHABET = "23456789ABCDEFGHIJKLMNPQRSTUVWXYZ";
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (n) => ALPHABET[n % ALPHABET.length]).join("");
 /** 排版用不到的不存進檔案：筆記、摘要、引用鍵 */
 const PRIVATE = ["abstract", "note", "citation-key"];
-const dataOf = (id: string, c: Csl) => ({ id, ...Object.fromEntries(Object.entries(c).filter(([k, v]) => !PRIVATE.includes(k) && v !== undefined)) });
+const dataOf = (id: string, c: Csl) => ({ id, ...Object.fromEntries(Object.entries(stdTitles(c)).filter(([k, v]) => !PRIVATE.includes(k) && v !== undefined)) });
 
 /** Zotero 認文獻的代號：照卡片的 id 算，同一篇永遠一樣 */
 function uriOf(cardId: string): string {

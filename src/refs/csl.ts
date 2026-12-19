@@ -114,10 +114,23 @@ export interface CslDate {
   raw?: string;
 }
 
+/** 其他名字的標記（spec「文獻的多個名字」）；沒有標記就不寫 */
+export type TitleKind = "original" | "translated" | "short" | "alias";
+export const TITLE_KINDS: Record<TitleKind, string> = { original: "原名", translated: "譯名", short: "簡稱", alias: "別名" };
+
+/** 一個其他名字；note 是譯名的地區或語言，例如「中國」「English」 */
+export interface AltTitle {
+  text: string;
+  kind?: TitleKind;
+  note?: string;
+}
+
 /** 一篇文獻的書目資料（CSL-JSON 的欄位，只列用得到的） */
 export interface Csl {
   type: CslType;
   title?: string;
+  /** 其他名字，有順序；不是 CSL 的欄位，匯出時換成 original-title、title-short（exportTitles） */
+  titles?: AltTitle[];
   author?: RefName[];
   editor?: RefName[];
   director?: RefName[];
@@ -168,10 +181,11 @@ export type DateKey = (typeof DATE_KEYS)[number];
 export const isDateKey = (k: string): k is DateKey => (DATE_KEYS as readonly string[]).includes(k);
 
 /** 文字欄位（不是人名、日期） */
-export type TextKey = Exclude<CslKey, NameKey | DateKey>;
+export type TextKey = Exclude<CslKey, NameKey | DateKey | "titles">;
 
 export const FIELD_NAMES: Record<CslKey, string> = {
   title: "標題",
+  titles: "其他名字",
   author: "作者",
   editor: "編者",
   director: "導演",
@@ -248,7 +262,7 @@ const COMMON_TAIL: CslKey[] = ["abstract", "language", "URL", "note", "citation-
 const MEDIA_TAIL: CslKey[] = ["abstract", "language", "URL", "accessed", "note", "citation-key"];
 
 /** 各類型的欄位，照面板上的順序 */
-export const TYPE_FIELDS: Record<RefType, CslKey[]> = {
+const FIELDS: Record<RefType, CslKey[]> = {
   "article-journal": [...COMMON_HEAD, "container-title", "volume", "issue", "page", "DOI", "ISSN", "translator", ...COMMON_TAIL],
   book: [...COMMON_HEAD, "editor", "translator", "publisher", "publisher-place", "edition", "collection-title", "ISBN", "DOI", ...COMMON_TAIL],
   chapter: [...COMMON_HEAD, "container-title", "editor", "translator", "page", "publisher", "publisher-place", "edition", "ISBN", "DOI", ...COMMON_TAIL],
@@ -279,6 +293,9 @@ export const TYPE_FIELDS: Record<RefType, CslKey[]> = {
   manuscript: [...COMMON_HEAD, "archive", "publisher-place", "number", ...COMMON_TAIL],
   document: [...COMMON_HEAD, "container-title", "publisher", "publisher-place", "DOI", "ISBN", ...COMMON_TAIL],
 };
+
+/** 所有類型的標題後面都有「其他名字」 */
+export const TYPE_FIELDS = Object.fromEntries(Object.entries(FIELDS).map(([t, f]) => [t, f.flatMap((k) => (k === "title" ? [k, "titles"] : [k]))])) as Record<RefType, CslKey[]>;
 
 /** 一開始就顯示的欄位（其他沒填的收在「顯示全部 N 個欄位」）：最前面的人、日期、出處 */
 export function mainFields(type: RefType): CslKey[] {
@@ -515,11 +532,20 @@ export function normalize(raw: Record<string, unknown>): Csl {
   const type = toType(raw.type);
   const out: Record<string, unknown> = { type };
   for (const [k, v] of Object.entries(raw)) {
-    if (!KNOWN.has(k) || k === "type") continue;
+    if (!KNOWN.has(k) || k === "type" || k === "titles") continue;
     if (isNameKey(k)) out[k] = names(v);
     else if (isDateKey(k)) out[k] = date(v);
     else out[k] = str(v);
   }
+  out.titles = cleanTitles(
+    [
+      ...readTitles(raw.titles),
+      ...readTitles(raw["banyan-titles"]),
+      { text: str(raw["original-title"]) ?? "", kind: "original" },
+      { text: str(raw["title-short"]) ?? "", kind: "short" },
+    ],
+    str(out.title),
+  );
   // 不認得的 type 存成「其他」，原本的 type 寫進附註，不丟資料（spec「更多類型」的邊界情況）
   const rawType = str(raw.type);
   if (type === "document" && rawType && rawType !== "document" && !TYPE_ALIASES[rawType]) out.note = [str(out.note), `原本的類型：${rawType}`].filter(Boolean).join("\n");
@@ -536,6 +562,85 @@ export function normalize(raw: Record<string, unknown>): Csl {
 
 export function cleanDoi(s: string): string {
   return s.trim().replace(/^https?:\/\/(dx\.)?doi\.org\//i, "").replace(/^doi:\s*/i, "");
+}
+
+// ---------- 其他名字（spec「文獻的多個名字」） ----------
+
+/** 比較名字用：忽略大小寫、空白 */
+const sameKey = (s: string | undefined) => (s ?? "").normalize("NFKC").toLowerCase().replace(/\s+/g, "");
+export const sameName = (a: string | undefined, b: string | undefined) => sameKey(a) === sameKey(b);
+
+/** 整理其他名字：空白的、和標題一樣的不要，重複的只留前面那個 */
+export function cleanTitles(list: AltTitle[], title: string | undefined): AltTitle[] {
+  const seen = new Set([sameKey(title)]);
+  const out: AltTitle[] = [];
+  for (const t of list) {
+    const text = t.text.replace(/\s+/g, " ").trim();
+    const key = sameKey(text);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    // 地區、語言只有譯名有
+    const note = t.kind === "translated" ? t.note?.replace(/\s+/g, " ").trim() : undefined;
+    out.push({ text, ...(t.kind && { kind: t.kind }), ...(note && { note }) });
+  }
+  return out;
+}
+
+/** 讀進來的其他名字：型別不對的略過 */
+function readTitles(v: unknown): AltTitle[] {
+  if (!Array.isArray(v)) return [];
+  return v.flatMap((x): AltTitle[] => {
+    const o = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+    const text = str(o.text);
+    return text ? [{ text, kind: (Object.keys(TITLE_KINDS) as unknown[]).includes(o.kind) ? (o.kind as TitleKind) : undefined, note: str(o.note) }] : [];
+  });
+}
+
+export const altNames = (c: Csl | undefined): string[] => (c?.titles ?? []).map((t) => t.text);
+/** 標題和其他名字 */
+export const allNames = (c: Csl | undefined): string[] => [c?.title ?? "", ...altNames(c)].filter(Boolean);
+
+/** 標記的文字：「原名」「譯名・中國」；沒有標記是空字串 */
+export const titleTag = (t: AltTitle): string => (t.kind ? [TITLE_KINDS[t.kind], t.note].filter(Boolean).join("・") : "");
+/** 從標記的文字讀回來（BibTeX 的 alttitletype） */
+export function parseTitleTag(s: string | undefined): Pick<AltTitle, "kind" | "note"> {
+  const [name, ...rest] = (s ?? "").split("・");
+  const kind = (Object.keys(TITLE_KINDS) as TitleKind[]).find((k) => TITLE_KINDS[k] === name.trim());
+  return { kind, note: rest.join("・") || undefined };
+}
+
+/** 標題下面的灰字：「又名 A・B」，超過兩個寫「等 N 個」；沒有其他名字是空字串 */
+export function akaText(c: Csl | undefined): string {
+  const list = altNames(c);
+  return list.length ? `又名 ${list.slice(0, 2).join("・")}${list.length > 2 ? ` 等 ${list.length} 個` : ""}` : "";
+}
+
+const foldText = (s: string) => asciiFold(s).toLowerCase();
+/** 搜尋是靠其他名字對上的：回傳那個名字（畫成「又名 …」）；標題就對上了，或不是名字對上的，是 undefined */
+export function akaHit(c: Csl | undefined, query: string): string | undefined {
+  if (!c?.titles?.length) return undefined;
+  const title = foldText(c.title ?? "");
+  const q = foldText(query).trim();
+  if (!q || title.includes(q)) return undefined;
+  const whole = altNames(c).find((n) => foldText(n).includes(q));
+  if (whole) return whole;
+  const missing = q.split(/[\s,，、]+/).filter((p) => p && !title.includes(p));
+  return altNames(c).find((n) => missing.some((p) => foldText(n).includes(p)));
+}
+
+/** 換成 CSL 的欄位：第一個原名、第一個簡稱（排引用用） */
+export function stdTitles(c: Csl): Omit<Csl, "titles"> & { "original-title"?: string; "title-short"?: string } {
+  const { titles = [], ...rest } = c;
+  const first = (k: TitleKind) => titles.find((t) => t.kind === k)?.text;
+  const [original, short] = [first("original"), first("short")];
+  return { ...rest, ...(original && { "original-title": original }), ...(short && { "title-short": short }) };
+}
+
+/** 匯出成 CSL-JSON：CSL 放不下的（譯名、別名、順序）另外整份寫在 banyan-titles，別的軟體會略過 */
+export function exportTitles(c: Csl): Record<string, unknown> {
+  const out = stdTitles(c);
+  const back = cleanTitles([{ text: out["original-title"] ?? "", kind: "original" }, { text: out["title-short"] ?? "", kind: "short" }], c.title);
+  return { ...out, ...(c.titles?.length && JSON.stringify(back) !== JSON.stringify(c.titles) && { "banyan-titles": c.titles }) };
 }
 
 // ---------- 引用鍵 ----------
@@ -563,15 +668,19 @@ export const titleKey = (s: string | undefined) => asciiFold(s ?? "").toLowerCas
 const isbnKey = (s: string | undefined) => (s ?? "").replace(/[^0-9Xx]/g, "").toUpperCase();
 
 export type DupReason = "doi" | "isbn" | "title";
-export const DUP_NAMES: Record<DupReason, string> = { doi: "DOI 相同", isbn: "ISBN 相同", title: "標題、年份相同" };
+export const DUP_NAMES: Record<DupReason, string> = { doi: "DOI 相同", isbn: "ISBN 相同", title: "名字、年份相同" };
+
+/** 標題和其他名字，拿來比較 */
+export const nameKeys = (c: Csl): string[] => [...new Set(allNames(c).map(titleKey))].filter(Boolean);
 
 /** 兩篇可能重複的原因；不重複是 null */
 export function dupReason(a: Csl, b: Csl): DupReason | null {
   if (a.DOI && b.DOI && a.DOI.toLowerCase() === b.DOI.toLowerCase()) return "doi";
   const ia = isbnKey(a.ISBN);
   if (ia && ia === isbnKey(b.ISBN)) return "isbn";
-  const ta = titleKey(a.title);
-  if (ta && ta === titleKey(b.title) && yearOf(a) === yearOf(b)) return "title";
+  if (yearOf(a) !== yearOf(b)) return null;
+  const names = nameKeys(b);
+  if (nameKeys(a).some((k) => names.includes(k))) return "title";
   return null;
 }
 
@@ -579,13 +688,14 @@ export function dupReason(a: Csl, b: Csl): DupReason | null {
 export function findDup<T>(c: Csl, list: T[], refOf: (x: T) => Csl | undefined): { at: number; reason: DupReason } | null {
   const doi = c.DOI?.toLowerCase();
   const isbn = isbnKey(c.ISBN);
-  const title = titleKey(c.title);
+  const names = new Set(nameKeys(c));
+  const year = yearOf(c);
   for (let i = 0; i < list.length; i++) {
     const o = refOf(list[i]);
     if (!o) continue;
     if (doi && o.DOI?.toLowerCase() === doi) return { at: i, reason: "doi" };
     if (isbn && isbnKey(o.ISBN) === isbn) return { at: i, reason: "isbn" };
-    if (title && titleKey(o.title) === title && yearOf(o) === yearOf(c)) return { at: i, reason: "title" };
+    if (names.size && yearOf(o) === year && nameKeys(o).some((k) => names.has(k))) return { at: i, reason: "title" };
   }
   return null;
 }
@@ -599,6 +709,7 @@ export function filledFields(c: Csl): number {
 export function fieldText(c: Csl, key: CslKey): string {
   const v = c[key];
   if (v === undefined) return "";
+  if (key === "titles") return altNames(c).join("・");
   if (isNameKey(key)) return (v as RefName[]).map(nameText).join("、");
   if (isDateKey(key)) return dateText(v as CslDate);
   return String(v);

@@ -5,6 +5,7 @@ import type { JSONContent } from "@tiptap/core";
 import { fragmentText, fragmentToMarkdown, jsonToMarkdown } from "../editor/markdown";
 import { backlinksOf, boardsWithCard, cardBody, edgeLinksOf } from "../store/actions";
 import { computedCards, listText } from "../store/compute";
+import { akaHit, altNames } from "../refs/csl";
 import { homeOf, rowsOf, textOf, valueOf } from "../store/database";
 import { allDatabases, databasesOf } from "../store/dbActions";
 import type { Snapshot, Store } from "../store/doc";
@@ -171,6 +172,12 @@ export function search(s: Store, a: SearchArgs | string, limit?: number): { tota
   if (where.length && !args.database) throw new ToolError("where 要和 database 一起用：先指定資料庫，才知道欄位是哪些。");
 
   const hits: { hit: Hit; score: number; t: number }[] = [];
+  // 文獻也比對其他名字；靠其他名字對上時，摘要前面寫「又名 …」，AI 才知道為什麼列出來
+  const addCard = (c: Card) => {
+    const alt = altNames(c.ref);
+    const aka = akaHit(c.ref, terms.join(" "));
+    add(cardKind(c), c.id, c.name || "未命名卡片", [...alt, c.body].join("\n"), c.updatedAt, (aka ? `又名 ${aka}。` : "") + (c.rest || c.body));
+  };
   const add = (kind: Kind, id: string, name: string, text: string, t: number, snippetFrom = text) => {
     if (!kinds.has(kind)) return;
     const low = `${name}\n${text}`.toLowerCase();
@@ -194,10 +201,10 @@ export function search(s: Store, a: SearchArgs | string, limit?: number): { tota
       if (!c || v.h.cards.has(c.id)) continue;
       // 條件是空字串：找這一格沒填的
       if (!props.every(({ p, want }) => (want ? cellText(v, c, p).toLowerCase().includes(want) : !cellText(v, c, p)))) continue;
-      add(cardKind(c), c.id, c.name || "未命名卡片", c.body, c.updatedAt, c.rest || c.body);
+      addCard(c);
     }
   } else {
-    for (const c of Object.values(v.snap.cards)) if (!v.h.cards.has(c.id)) add(cardKind(c), c.id, c.name || "未命名卡片", c.body, c.updatedAt, c.rest || c.body);
+    for (const c of Object.values(v.snap.cards)) if (!v.h.cards.has(c.id)) addCard(c);
     if (kinds.has("doc"))
       for (const d of Object.values(v.snap.docs)) {
         if (v.h.docs.has(d.id)) continue;

@@ -1,10 +1,11 @@
 // 卡片庫頁（設計圖 11、11b、11c、11d）與白板右欄的卡片庫（設計圖 27、27b）共用：Notion 式的檢視工具列、清單／圖示兩種檢視、篩選、排序、搜尋。
-// 卡片庫頁另外有關係圖檢視（spec「卡片庫：關係圖」，GraphView.tsx）。
+// 關係圖頁（spec「關係圖頁」）也用這一份：graphPage 時只畫關係圖，加上文獻的附件和媒體面板。
 import { aiMenu, useRemote } from "../ai/activity";
 import { AnnoLine, isAnnoCard } from "../media/AnnoSource";
 import { DateField } from "./database/DatePicker";
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent } from "react";
 import { RichView } from "../editor/RichEditor";
+import { byline } from "../refs/csl";
 import * as A from "../store/actions";
 import { isLoose, own } from "../store/doc";
 import type { Card, Color } from "../store/model";
@@ -15,6 +16,7 @@ import { confirmDeleteCard, confirmDeleteCards } from "./CardPanel";
 import {
   applyCards,
   DATE_OPS,
+  cardHas,
   FIELD_NAMES,
   filterLabel,
   isActive,
@@ -30,10 +32,14 @@ import {
   type Sort,
   type TextOp,
 } from "./cardFilter";
+import { Aka } from "./Aka";
 import { Icon } from "./Icon";
 import { MoreMenu, Popover, Tip } from "./Menu";
 import { FromTemplateButton, fromTemplate } from "./Templates";
 import { GraphView } from "./GraphView";
+import { attachGraph, isMediaNode, mediaNode } from "../store/graph";
+import { mediaUses } from "../store/media";
+import { MediaPanel, mediaMenu, openMedia } from "./MediaPage";
 import { applyCard } from "../store/templates";
 
 const IS_MAC = /Mac/.test(navigator.platform);
@@ -41,9 +47,11 @@ const IS_MAC = /Mac/.test(navigator.platform);
 /** 檢視、篩選、排序：卡片庫頁和白板右欄各自記住 */
 const VIEW = "banyan.cardsView";
 const COLUMN_VIEW = "banyan.libraryView";
+/** 關係圖頁的篩選，和卡片庫分開記 */
+const GRAPH_VIEW = "banyan.graphPageView";
 
 interface ViewState {
-  /** 關係圖只在卡片庫頁 */
+  /** graph 只在關係圖頁（以前卡片庫頁也有，記著的當成清單） */
   view: "list" | "grid" | "graph";
   sort: Sort;
   filters: Filter[];
@@ -56,14 +64,22 @@ export function CardsPage() {
   return <CardLibrary query={query} setQuery={setQuery} />;
 }
 
+/** 關係圖頁（spec「關係圖頁」，設計圖 106） */
+export function GraphPage() {
+  const [query, setQuery] = useState("");
+  return <CardLibrary graphPage query={query} setQuery={setQuery} />;
+}
+
 interface LibraryProps {
   query: string;
   setQuery(q: string): void;
   /** 放在白板右欄：一欄寬，卡片可以拖進畫布 */
   column?: boolean;
+  /** 關係圖頁：只有關係圖，沒有排序、新卡片 */
+  graphPage?: boolean;
 }
 
-export function CardLibrary({ query, setQuery, column }: LibraryProps) {
+export function CardLibrary({ query, setQuery, column, graphPage }: LibraryProps) {
   const app = useApp();
   const remote = useRemote();
   const { store, boardId, openCard, setOpenCard } = app;
@@ -71,11 +87,12 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
   const [vs, setVs] = useState<ViewState>(() => ({
     ...DEFAULT_VIEW,
     ...(column && { view: "grid" }),
-    ...loadLocal<Partial<ViewState>>(column ? COLUMN_VIEW : VIEW, {}),
+    ...loadLocal<Partial<ViewState>>(column ? COLUMN_VIEW : graphPage ? GRAPH_VIEW : VIEW, {}),
   }));
-  // 右欄沒有關係圖
-  const view = column && vs.view === "graph" ? "grid" : vs.view;
+  const view = graphPage ? "graph" : vs.view === "graph" ? (column ? "grid" : "list") : vs.view;
   const graph = view === "graph";
+  // 關係圖頁：點了附件，右側打開媒體面板（和卡片面板二選一）
+  const [mediaOpen, setMediaOpen] = useState<string | null>(null);
   // 關係圖搜尋時 Enter 跳到第幾個符合的
   const [hitIdx, setHitIdx] = useState(0);
   useEffect(() => setHitIdx(0), [query]);
@@ -89,7 +106,7 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
   const update = (patch: Partial<ViewState>) => {
     const next = { ...vs, ...patch };
     setVs(next);
-    saveLocal(column ? COLUMN_VIEW : VIEW, next);
+    saveLocal(column ? COLUMN_VIEW : graphPage ? GRAPH_VIEW : VIEW, next);
   };
   const setFilter = (f: Filter) => update({ filters: vs.filters.map((x) => (x.id === f.id ? f : x)) });
   const addFilter = (field: FilterField) => {
@@ -121,10 +138,19 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
     () => applyCards(own(store, snap.cards), (id) => usage[id]?.boards ?? [], { query: graph ? "" : query, filters: vs.filters, sort: vs.sort, onlyIdeas }),
     [snap.cards, usage, query, vs.filters, vs.sort, onlyIdeas, graph],
   );
+  // 種類篩選「附件」：只留有附件的文獻（附件跟著它們畫出來）
+  const attach = useMemo(
+    () => (graph ? attachGraph(list, (m) => !!snap.media[m]) : { media: [], links: [] }),
+    [graph, list, snap.media],
+  );
   const hits = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return graph && q ? list.filter((c) => c.body.toLowerCase().includes(q)).map((c) => c.id) : null;
-  }, [graph, query, list]);
+    if (!graph || !q) return null;
+    return [
+      ...list.filter((c) => cardHas(c, q)).map((c) => c.id),
+      ...attach.media.filter((m) => snap.media[m]?.name.toLowerCase().includes(q)).map(mediaNode),
+    ];
+  }, [graph, query, list, attach, snap.media]);
   const hit = hits?.length ? hits[hitIdx % hits.length] : null;
   const filtering = vs.filters.some(isActive);
 
@@ -448,8 +474,8 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
         <div className="view-bar">{searchBox}</div>
     ) : (
         <div className="view-bar">
-          {(column ? (["list", "grid"] as const) : (["list", "grid", "graph"] as const)).map((v) => (
-            <Tip key={v} label={v === "list" ? "清單" : v === "grid" ? "方格" : "關係圖"}>
+          {(graphPage ? [] : (["list", "grid"] as const)).map((v) => (
+            <Tip key={v} label={v === "list" ? "清單" : "方格"}>
               <button className={`view-tab icon-only${view === v ? " on" : ""}`} onClick={() => update({ view: v })}>
                 <Icon name={v} size={16} />
               </button>
@@ -488,11 +514,11 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
               </div>
             )}
           </Popover>
-          <Popover
+          {!graph && <Popover
             align="right"
             button={(_, toggle) => (
-              <Tip label={graph ? "排序（關係圖不適用）" : "排序"}>
-                <button className="icon-btn" disabled={graph} onClick={toggle}>
+              <Tip label="排序">
+                <button className="icon-btn" onClick={toggle}>
                   <Icon name="sort" size={16} />
                 </button>
               </Tip>
@@ -516,7 +542,7 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
                 ))}
               </div>
             )}
-          </Popover>
+          </Popover>}
           {searching ? (
             searchBox
           ) : (
@@ -526,14 +552,14 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
               </button>
             </Tip>
           )}
-          <span className="new-group">
+          {!graphPage && <span className="new-group">
             <Tip label="新卡片">
               <button className="btn primary small icon-only" onClick={newCard}>
                 <Icon name="plus" />
               </button>
             </Tip>
             {!store.readOnly && <FromTemplateButton small onClick={newFromTemplate} />}
-          </span>
+          </span>}
         </div>
     );
 
@@ -556,6 +582,7 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
               >
                 {(close) => (
                   <FilterEditor
+                    attach={graphPage}
                     filter={f}
                     onChange={setFilter}
                     onRemove={() => {
@@ -623,14 +650,33 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
           <GraphView
             store={store}
             cards={list}
+            attach={attach}
+            mediaInfo={(m) => snap.media[m]}
             matches={hits}
             current={hit}
             colorOf={(id) => usage[id]?.color ?? "default"}
-            openCard={openCard}
-            onOpen={(id) => setOpenCard(id)}
-            onFocus={(id) => app.openFocus(id)}
+            selected={mediaOpen && !openCard ? mediaNode(mediaOpen) : openCard}
+            onOpen={(id) => {
+              if (isMediaNode(id)) {
+                setOpenCard(null);
+                setMediaOpen(id.slice(2));
+              } else {
+                setMediaOpen(null);
+                setOpenCard(id);
+              }
+            }}
+            onFocus={(id) => {
+              const m = isMediaNode(id) ? snap.media[id.slice(2)] : null;
+              if (m) openMedia(m, app);
+              else if (!isMediaNode(id)) app.openFocus(id);
+            }}
             onContext={(e, id) => {
               e.preventDefault();
+              if (isMediaNode(id)) {
+                const m = snap.media[id.slice(2)];
+                if (m) setMediaCtx({ x: e.clientX, y: e.clientY, id: m.id });
+                return;
+              }
               if (store.readOnly) return;
               setCtx({ x: e.clientX, y: e.clientY, ids: [id] });
             }}
@@ -654,7 +700,10 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
                   <span className="col-title">
                     {u && u.color !== "default" && <span className={`bar c-${u.color}`} />}
                     {c.ref ? <RefMark /> : c.idea && <IdeaMark />}
-                    <span className={c.name ? "" : "empty"}>{c.name || "未命名卡片"}</span>
+                    <span className={c.name ? "" : "empty"}>
+                      {c.name || "未命名卡片"}
+                      <Aka card={c} query={query} />
+                    </span>
                   </span>
                   {!narrow && !column && <span className="col-body">{c.rest.split("\n")[0]}</span>}
                   {column ? (
@@ -684,8 +733,22 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
                   {...drag(c.id)}
                   onClick={(e) => onCardClick(e, c.id)} onContextMenu={(e) => onCardContext(e, c.id)}
                 >
-                  {/* 和白板卡片一樣顯示整份內容，標題照級別放大；標註卡片的名字是原文，下面一行來源，內文是附註 */}
-                  {isAnnoCard(c) ? (
+                  {/* 和白板卡片一樣顯示整份內容，標題照級別放大；標註卡片的名字是原文，下面一行來源，內文是附註。
+                      文獻和白板上的書目卡一樣先寫書目與標題（標題不在內文裡），筆記接在下面 */}
+                  {c.ref ? (
+                    <div className="cgrid-body">
+                      <div className="ref-card">
+                        {byline(c.ref) && (
+                          <div className="ref-card-by">
+                            <span>{byline(c.ref)}</span>
+                          </div>
+                        )}
+                        <div className={`ref-card-title${c.name ? "" : " empty"}`}>{c.name || "未命名文獻"}</div>
+                        <Aka card={c} query={query} />
+                      </div>
+                      {body && c.rest.trim() && <RichView fragment={body} className="card-body" />}
+                    </div>
+                  ) : isAnnoCard(c) ? (
                     <div className="cgrid-body">
                       <AnnoLine card={c} withName />
                       {body && (c.rest.trim() || c.anno.named) && <RichView fragment={body} className="card-body" />}
@@ -708,6 +771,23 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
             })}
           </div>
         );
+
+  // 附件的右鍵選單：和媒體庫一樣，但沒有刪除
+  const [mediaCtx, setMediaCtx] = useState<{ x: number; y: number; id: string } | null>(null);
+  const uses = useMemo(() => (graphPage ? mediaUses(store) : new Map()), [graphPage, store, snap]); // eslint-disable-line react-hooks/exhaustive-deps
+  const mediaMenuEl = mediaCtx && snap.media[mediaCtx.id] && (
+    <ContextMenu
+      x={mediaCtx.x}
+      y={mediaCtx.y}
+      items={mediaMenu(snap.media[mediaCtx.id], app, uses).filter((i) => !i.danger)}
+      onClose={() => setMediaCtx(null)}
+    />
+  );
+  // 卡片面板打開了就關掉媒體面板
+  useEffect(() => {
+    if (openCard) setMediaOpen(null);
+  }, [openCard]);
+  const panelMedia = graphPage && mediaOpen && !openCard && snap.media[mediaOpen] ? mediaOpen : null;
 
   const menu = ctx && (
     ctx.pick ? (
@@ -740,8 +820,26 @@ export function CardLibrary({ query, setQuery, column }: LibraryProps) {
         {menu}
       </div>
     );
+  if (graphPage)
+    return (
+      <div className="graph-page">
+        <div className={`page cards-page graph-mode${narrow ? " narrow" : ""}`} ref={rootRef}>
+          <div className="page-inner">
+            <div className="page-head">
+              <h1 className="page-title">關係圖</h1>
+            </div>
+            {bar}
+            {pills}
+            {content}
+          </div>
+          {menu}
+          {mediaMenuEl}
+        </div>
+        {panelMedia && <MediaPanel key={panelMedia} id={panelMedia} uses={uses.get(panelMedia) ?? []} allUses={uses} onClose={() => setMediaOpen(null)} />}
+      </div>
+    );
   return (
-    <div className={`page cards-page${narrow ? " narrow" : ""}${graph ? " graph-mode" : ""}`} ref={rootRef} onPointerDown={onPageDown}>
+    <div className={`page cards-page${narrow ? " narrow" : ""}`} ref={rootRef} onPointerDown={onPageDown}>
       {marquee && <div className="page-marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />}
       <div className="page-inner">
         <div className="page-head">
@@ -852,7 +950,7 @@ function BoardChips({ ids, max, cardId }: { ids: string[]; max: number; cardId: 
 }
 
 /** 膠囊打開的選單：依欄位修改條件，最下面是「刪除篩選」 */
-function FilterEditor({ filter: f, onChange, onRemove }: { filter: Filter; onChange(f: Filter): void; onRemove(): void }) {
+function FilterEditor({ filter: f, onChange, onRemove, attach }: { filter: Filter; onChange(f: Filter): void; onRemove(): void; attach?: boolean }) {
   const { store } = useApp();
   const snap = useSnapshot(store);
   const [q, setQ] = useState("");
@@ -895,12 +993,13 @@ function FilterEditor({ filter: f, onChange, onRemove }: { filter: Filter; onCha
   } else if (f.field === "kind") {
     body = (
       <div className="fe-list">
-        {(Object.keys(KIND_NAMES) as Kind[]).map((k) => (
+        {(Object.keys(KIND_NAMES) as Kind[]).filter((k) => attach || k !== "attach").map((k) => (
           <label key={k} className="fe-check">
             <input type="radio" name={`k-${f.id}`} checked={f.is === k} onChange={() => onChange({ ...f, is: k })} />
             {k === "idea" && <Icon name="idea" size={16} />}
             {k === "ref" && <Icon name="ref" size={16} />}
             {k === "anno" && <Icon name="pencil" size={16} />}
+            {k === "attach" && <Icon name="filePdf" size={16} />}
             <span>{KIND_NAMES[k]}</span>
           </label>
         ))}

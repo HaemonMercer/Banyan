@@ -23,41 +23,68 @@ export function radiusOf(degree: number): number {
   return Math.min(16, 4 + 2.2 * Math.sqrt(degree));
 }
 
-const LINK = 90; // 連線的理想長度
+const LINK = 110; // 連線的理想長度
 const REPEL = 8000; // 推開的強度
 const CUT = 260; // 超過這個距離不算推開（用格子找鄰居，點很多也不會太慢）
 
 /**
- * 排好點的起始位置：已經有位置的（prev）照舊；新的點放在相連的點旁邊，
- * 沒有相連的就從中間往外繞圈放。
+ * 排好點的起始位置：已經有位置的（prev）照舊；新的點放在相連的點旁邊。
+ * 互不相連的幾群各自放在一個位置（從中間往外繞圈），一開始就分開，排列時才不會纏在一起。
  */
 export function placeNodes(ids: string[], edges: GEdge[], degree: Map<string, number>, prev: Map<string, { x: number; y: number }>): GNode[] {
+  const has = new Set(ids);
   const nbr = new Map<string, string[]>();
   for (const e of edges) {
+    if (!has.has(e.a) || !has.has(e.b)) continue;
     (nbr.get(e.a) ?? nbr.set(e.a, []).get(e.a)!).push(e.b);
     (nbr.get(e.b) ?? nbr.set(e.b, []).get(e.b)!).push(e.a);
   }
-  const at = new Map(prev);
-  const out: GNode[] = [];
-  let k = at.size;
-  // 有連結的先放，才能讓後面的新點放在它們旁邊
-  const order = [...ids].sort((p, q) => (degree.get(q) ?? 0) - (degree.get(p) ?? 0));
-  for (const id of order) {
-    let p = at.get(id);
-    if (!p) {
-      const near = (nbr.get(id) ?? []).map((n) => at.get(n)).find(Boolean);
-      const angle = k * 2.399963; // 黃金角，繞圈放不會疊在一起
-      if (near) p = { x: near.x + Math.cos(angle) * 40, y: near.y + Math.sin(angle) * 40 };
-      else {
-        const dist = 30 * Math.sqrt(k + 1);
-        p = { x: Math.cos(angle) * dist, y: Math.sin(angle) * dist };
-      }
-      k++;
-      at.set(id, p);
+  // 分群：每一群照廣度優先的順序，連結多的先
+  const seen = new Set<string>();
+  const groups: string[][] = [];
+  const byDegree = [...ids].sort((p, q) => (degree.get(q) ?? 0) - (degree.get(p) ?? 0));
+  for (const start of byDegree) {
+    if (seen.has(start)) continue;
+    const g: string[] = [];
+    const queue = [start];
+    seen.add(start);
+    while (queue.length) {
+      const id = queue.shift()!;
+      g.push(id);
+      for (const n of nbr.get(id) ?? []) if (!seen.has(n)) (seen.add(n), queue.push(n));
     }
-    out.push({ id, x: p.x, y: p.y, vx: 0, vy: 0, r: radiusOf(degree.get(id) ?? 0) });
+    groups.push(g);
   }
-  return out;
+  groups.sort((p, q) => q.length - p.length);
+  const at = new Map(prev);
+  const placed = new Map<string, GNode>();
+  let k = at.size;
+  let slot = 0;
+  for (const g of groups) {
+    // 這一群還沒有任何點有位置：找一個新的位置當中心
+    let center: { x: number; y: number } | null = null;
+    if (!g.some((id) => at.has(id))) {
+      const angle = slot * 2.399963;
+      const dist = slot ? 140 * Math.sqrt(slot) + 20 * Math.sqrt(g.length) : 0;
+      center = { x: Math.cos(angle) * dist, y: Math.sin(angle) * dist };
+      slot++;
+    }
+    for (const id of g) {
+      let p = at.get(id);
+      if (!p) {
+        const near = (nbr.get(id) ?? []).map((n) => at.get(n)).find(Boolean);
+        const angle = k * 2.399963; // 黃金角，繞圈放不會疊在一起
+        const base = near ?? center ?? { x: 0, y: 0 };
+        const dist = near || center ? 40 : 30 * Math.sqrt(k + 1);
+        p = { x: base.x + Math.cos(angle) * dist, y: base.y + Math.sin(angle) * dist };
+        if (!near && center) center = null; // 第一個點放在中心附近，之後跟著鄰居
+        k++;
+        at.set(id, p);
+      }
+      placed.set(id, { id, x: p.x, y: p.y, vx: 0, vy: 0, r: radiusOf(degree.get(id) ?? 0) });
+    }
+  }
+  return ids.map((id) => placed.get(id)!);
 }
 
 /** 走一步。alpha 是現在的「溫度」，越小動得越少 */

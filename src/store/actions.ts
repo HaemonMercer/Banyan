@@ -1013,6 +1013,7 @@ export function paste(s: Store, boardId: string, clip: Clip, dx: number, dy: num
             cols: v.cols.map(mapProp),
             widths: keys(v.widths),
             calcs: keys(v.calcs),
+            ...(v.calcOpts ? { calcOpts: keys(v.calcOpts) } : {}),
           }),
         ),
       );

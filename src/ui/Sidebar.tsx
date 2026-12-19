@@ -1,4 +1,4 @@
-// 左側欄（設計圖 09、39b、75、76）：搜尋、「白板」「卡片庫」「文獻庫」「媒體庫」「資料庫」「行事曆」的入口、「最近」打開的白板、卡片和文件。
+// 左側欄（設計圖 09、39b、75、76、106）：搜尋、「白板」「卡片庫」「關係圖」「文獻庫」「媒體庫」「資料庫」「行事曆」的入口、「最近」打開的白板、卡片和文件。
 import { own } from "../store/doc";
 import { useMemo, useState } from "react";
 import { allDatabases } from "../store/dbActions";
@@ -7,6 +7,7 @@ import { REFS_BOARD } from "../refs/ids";
 import { findDoc } from "../store/docs";
 import { useApp, useSnapshot, type RecentItem } from "./app-state";
 import { BOARD_DRAG, CARD_DRAG } from "./Canvas";
+import { nameHas } from "../store/database";
 import { Icon } from "./Icon";
 import { useTodayCount } from "./CalendarPage";
 import { MoreMenu } from "./Menu";
@@ -34,7 +35,7 @@ export function Sidebar({ onCollapse, className }: { onCollapse(): void; classNa
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .map((b) => ({ kind: "board" as const, id: b.id }));
     const cards = Object.values(snap.cards)
-      .filter((c) => hit(c.name || "未命名卡片"))
+      .filter((c) => hit(c.name || "未命名卡片") || nameHas(c, q))
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .map((c) => ({ kind: "card" as const, id: c.id }));
     const docs = Object.values(snap.docs)
@@ -75,6 +76,10 @@ export function Sidebar({ onCollapse, className }: { onCollapse(): void; classNa
         <Icon name="cards" />
         <span>卡片庫</span>
         <span className="count">{own(store, snap.cards).length}</span>
+      </button>
+      <button className={`side-nav${page.kind === "graph" ? " on" : ""}`} onClick={() => openPage("graph")}>
+        <Icon name="graph" />
+        <span>關係圖</span>
       </button>
       <button className={`side-nav${page.kind === "refs" ? " on" : ""}`} onClick={() => showRefs()}>
         <Icon name="ref" />

@@ -10,7 +10,7 @@ import { isDesktop, tokenOf, type Ws } from "../sync/server";
 import type { Sync } from "../sync/session";
 import { FileStore, type StoredFile } from "./files";
 import { prepare, prepareSvg, sha256, thumbOf, type Prepared } from "./ingest";
-import { SVG } from "./kinds";
+import { hostOf, SVG } from "./kinds";
 import { normalizeUrl, PROVIDER_NAME, unfurl, videoOf, NoFetch } from "./links";
 import { sha256Text } from "./sha256";
 
@@ -581,6 +581,53 @@ export class MediaHub {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
     return true;
+  }
+
+  /**
+   * 好幾份打包成一個 ZIP 下載（資料夾的「全部下載」，spec「媒體庫的資料夾」）。
+   * dir 是在 ZIP 裡的資料夾路徑；網頁書籤、嵌入影片存成 .url 捷徑。回傳下載不到的數量
+   */
+  async downloadZip(list: { id: string; dir: string }[], name: string): Promise<{ failed: number; total: number }> {
+    const { Zip } = await import("../office/zip");
+    const files = new Map<string, Uint8Array<ArrayBuffer>>();
+    const enc = new TextEncoder();
+    const clean = (s: string) => s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").trim() || "未命名";
+    const place = (dir: string, file: string) => {
+      const dot = file.lastIndexOf(".");
+      const [base, ext] = dot > 0 ? [file.slice(0, dot), file.slice(dot)] : [file, ""];
+      let path = `${dir}${file}`;
+      for (let i = 2; files.has(path); i++) path = `${dir}${base} ${i}${ext}`;
+      return path;
+    };
+    let failed = 0;
+    for (const { id, dir } of list) {
+      const m = this.store.getSnapshot().media[id];
+      if (!m) continue;
+      const d = dir ? `${dir.split("/").map(clean).join("/")}/` : "";
+      if (m.url) {
+        files.set(place(d, `${clean(m.name || hostOf(m.url))}.url`), enc.encode(`[InternetShortcut]\r\nURL=${m.url}\r\n`));
+        continue;
+      }
+      await this.refreshOffice(id);
+      const blob = await this.blobOf(id).catch(() => null);
+      if (!blob) {
+        failed++;
+        continue;
+      }
+      files.set(place(d, clean(this.fileName(id, blob.type))), new Uint8Array(await blob.arrayBuffer()));
+    }
+    if (files.size) {
+      const zip = await Zip.empty().write(files, "application/zip");
+      const a = document.createElement("a");
+      const url = URL.createObjectURL(zip);
+      a.href = url;
+      a.download = `${clean(name)}.zip`;
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    }
+    return { failed, total: list.length };
   }
 
   /** 用系統預設的程式打開附件：桌面版存到暫存資料夾再打開；網頁版下載 */

@@ -2,7 +2,7 @@
 import { Fragment, useEffect, useState } from "react";
 import * as A from "../../store/actions";
 import * as D from "../../store/dbActions";
-import { canChart, canGroup, chartBy, chartMeasure, dateProp, endProp, SAME_END, sameEnd, filterActive, groupProp, isDate, formatDay, OP_NAMES, opsOf, propOf, readOnlyProp, rowsOf, valueOf, visibleProps } from "../../store/database";
+import { canChart, canGroup, chartBy, chartMeasure, dateProp, endProp, SAME_END, sameEnd, filterActive, groupProp, isDate, formatDay, nameHas, OP_NAMES, opsOf, propOf, readOnlyProp, rowsOf, valueOf, visibleProps } from "../../store/database";
 import type { CardItem, DatabaseItem, DbFilter, DbRef, DbSort, DbView, FilterOp, PropDef, PropValue, ViewKind } from "../../store/model";
 import { isLoose } from "../../store/doc";
 import { groupByProject, projectList, projectOf, setDbProject } from "../../store/projects";
@@ -182,6 +182,8 @@ export function DbMenu(p: Ctx) {
         kind !== "calendar" && <Row icon="kanban" label="分組依據" note={g?.name} onClick={() => setPage("group")} />
       )}
       {["board", "table", "list", "gallery"].includes(kind) && <Row icon="list" label="顯示的屬性" note={`${visibleProps(db, view).length} 個`} onClick={() => setPage("shown")} />}
+      {["board", "list", "gallery", "timeline"].includes(kind) && <Row icon="sigma" label="顯示計算列" on={!view.noCalcs} onClick={() => pick({ noCalcs: !view.noCalcs })} />}
+      <Row icon="info" label="顯示資訊列" on={!view.noInfo} onClick={() => pick({ noInfo: !view.noInfo })} />
       {links.length > 0 && <Row icon="link" label="連結" note={String(links.length)} onClick={() => setPage("links")} />}
       {!db.source && !app.store.readOnly && !host.builtin && <Row icon="folder" label="移到專案" note={cur ? snap.projects[cur]?.name || "未命名專案" : undefined} onClick={() => setPage("project")} />}
       {host.builtin ? null : host.page ? (
@@ -326,7 +328,7 @@ function RelationFilter({ prop, picked, onSet }: { prop: PropDef; picked: string
   const snap = useSnapshot(store);
   const [q, setQ] = useState("");
   const rows = prop.target ? rowsOf(snap.items[prop.target.boardId] ?? {}, prop.target.dbId).filter((r) => snap.cards[r.cardId]) : [];
-  const list = rows.filter((r) => (snap.cards[r.cardId].name || "未命名卡片").toLowerCase().includes(q.trim().toLowerCase())).slice(0, 30);
+  const list = rows.filter((r) => (snap.cards[r.cardId].name || "未命名卡片").toLowerCase().includes(q.trim().toLowerCase()) || nameHas(snap.cards[r.cardId], q.trim().toLowerCase())).slice(0, 30);
   return (
     <div className="db-filter-opts rel-filter">
       <input className="db-field" value={q} placeholder="搜尋卡片" onChange={(e) => setQ(e.target.value)} />

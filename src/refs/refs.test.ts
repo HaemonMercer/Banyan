@@ -279,7 +279,7 @@ describe("更多類型（電影、遊戲、戲劇⋯⋯）", () => {
     expect(fieldName("song", "container-title")).toBe("專輯");
     expect(fieldName("podcast", "author")).toBe("主持人");
     expect(fieldName("article-journal", "author")).toBe("作者");
-    expect(TYPE_FIELDS.motion_picture.slice(0, 3)).toEqual(["title", "director", "author"]);
+    expect(TYPE_FIELDS.motion_picture.slice(0, 4)).toEqual(["title", "titles", "director", "author"]);
   });
 
   it("一行灰字：電影是導演、遊戲是開發商與平台、戲劇是演出年份", () => {

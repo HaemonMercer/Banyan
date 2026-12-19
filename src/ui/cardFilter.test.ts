@@ -60,4 +60,15 @@ describe("卡片庫篩選", () => {
     expect(go([{ id: "1", field: "kind", is: "card" }])).toEqual(["b", "c"]);
     expect(filterLabel({ id: "1", field: "kind", is: "idea" }, () => "")).toBe("種類：想法");
   });
+
+  it("種類「附件」：只留有附件的文獻（關係圖頁）", () => {
+    const list = [
+      { ...cards[0], ref: { type: "book" } as never, attach: ["m1"] },
+      { ...cards[1], ref: { type: "book" } as never },
+      { ...cards[2], attach: ["m2"] },
+    ];
+    const got = applyCards(list, (id) => where[id], { query: "", filters: [{ id: "1", field: "kind", is: "attach" }], sort: { field: "updatedAt", dir: "desc" }, now });
+    expect(got.map((c) => c.id)).toEqual(["a"]);
+    expect(filterLabel({ id: "1", field: "kind", is: "attach" }, () => "")).toBe("種類：附件");
+  });
 });

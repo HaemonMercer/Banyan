@@ -1,5 +1,5 @@
 // 卡片庫的篩選、排序、搜尋（設計圖 11、11d）。純函式，畫面只負責顯示。
-import { formatDay } from "../store/database";
+import { formatDay, nameHas } from "../store/database";
 import type { Card } from "../store/model";
 
 export type DateOp = "today" | "7d" | "30d" | "after" | "before";
@@ -14,8 +14,9 @@ export type Filter =
   /** 標註卡片來自哪些檔案（spec「標註就是卡片」） */
   | { id: string; field: "source"; media: string[] };
 
-export type Kind = "card" | "ref" | "idea" | "anno";
-export const KIND_NAMES: Record<Kind, string> = { card: "一般卡片", ref: "文獻", idea: "想法", anno: "標註" };
+/** attach（附件）只在關係圖頁：有附件的文獻（spec「關係圖頁」） */
+export type Kind = "card" | "ref" | "idea" | "anno" | "attach";
+export const KIND_NAMES: Record<Kind, string> = { card: "一般卡片", ref: "文獻", idea: "想法", anno: "標註", attach: "附件" };
 
 export type FilterField = Filter["field"];
 export type DateFilter = Extract<Filter, { field: "updatedAt" | "createdAt" }>;
@@ -74,9 +75,10 @@ function match(f: Filter, card: Card, boards: string[], now: number): boolean {
   if (!isActive(f)) return true;
   if (f.field === "board") return f.mode === "none" ? boards.length === 0 : f.boards.some((b) => boards.includes(b));
   if (f.field === "source") return !!card.anno && f.media.includes(card.anno.media);
-  if (f.field === "kind") return f.is === "idea" ? !!card.idea : f.is === "ref" ? !!card.ref : f.is === "anno" ? !!card.anno : !card.idea && !card.ref && !card.anno;
+  if (f.field === "kind") return f.is === "idea" ? !!card.idea : f.is === "ref" ? !!card.ref : f.is === "anno" ? !!card.anno : f.is === "attach" ? !!card.ref && !!card.attach?.length : !card.idea && !card.ref && !card.anno;
   if (f.field === "title" || f.field === "body") {
-    const has = card[f.field === "title" ? "name" : "body"].toLowerCase().includes(f.text.trim().toLowerCase());
+    const q = f.text.trim().toLowerCase();
+    const has = f.field === "title" ? nameHas(card, q) : card.body.toLowerCase().includes(q);
     return f.op === "contains" ? has : !has;
   }
   const d = f as DateFilter;
@@ -98,6 +100,9 @@ function match(f: Filter, card: Card, boards: string[], now: number): boolean {
   return true;
 }
 
+/** 搜尋：內容（名字就在裡面）；文獻的名字是書目的標題，不在內容裡，另外比對標題和其他名字 */
+export const cardHas = (c: Card, q: string) => c.body.toLowerCase().includes(q) || (!!c.ref && nameHas(c, q));
+
 /** 套用搜尋、篩選（全部要符合）、排序 */
 export function applyCards(
   cards: Card[],
@@ -109,7 +114,7 @@ export function applyCards(
   const out = cards.filter(
     (c) =>
       (!opts.onlyIdeas || c.idea) &&
-      (!q || c.body.toLowerCase().includes(q)) &&
+      (!q || cardHas(c, q)) &&
       opts.filters.every((f) => match(f, c, boardsOf(c.id), now)),
   );
   const { field, dir } = opts.sort;

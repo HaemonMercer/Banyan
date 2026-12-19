@@ -3,9 +3,9 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 import * as A from "../../store/actions";
 import * as D from "../../store/dbActions";
 import { dbAt, listText, previewFormula, ROLLUP_NAMES, rollupFns } from "../../store/compute";
-import { formatDay, rowsOf } from "../../store/database";
+import { formatDay, formatNum, nameHas, rowsOf } from "../../store/database";
 import { isLoose, type Snapshot } from "../../store/doc";
-import { decodeFormula, encodeFormula, FN_CATEGORIES, FN_HELP, general, parse, SyntaxErr } from "../../store/formula";
+import { decodeFormula, encodeFormula, FN_CATEGORIES, FN_HELP, parse, SyntaxErr } from "../../store/formula";
 import type { Calc, Card, DatabaseItem, DbRef, NumFormat, PropDef, RollupDef } from "../../store/model";
 import { groupByProject, projectOf } from "../../store/projects";
 import { useApp, useSnapshot } from "../app-state";
@@ -54,19 +54,7 @@ export function RelationTags({ p, ids, max }: { p: PropDef; ids: string[]; max?:
 
 // ---------- 彙總、公式：顯示 ----------
 
-/** 數字照顯示格式 */
-export function formatNum(v: number, f: NumFormat | undefined, fallbackDecimals?: number): string {
-  const x = f?.percent ? v * 100 : v;
-  const d = f?.decimals ?? fallbackDecimals;
-  let s: string;
-  if (d === undefined && !f?.thousands) s = general(x);
-  else {
-    const min = d ?? 0;
-    const max = d ?? 10;
-    s = x.toLocaleString("en-US", { minimumFractionDigits: min, maximumFractionDigits: max, useGrouping: !!f?.thousands });
-  }
-  return `${f?.currency ?? ""}${s}${f?.percent ? "%" : ""}`;
-}
+export { formatNum };
 
 /** 怎麼算的（滑過格子、欄名時顯示） */
 export function describeCalc(db: DatabaseItem, p: PropDef, snap: Snapshot): string {
@@ -268,7 +256,7 @@ export function RelationEditor({ p, value, onSet, onDone }: { p: PropDef; value:
   const ref = p.target;
   const rows = rowsOf(snap.items[ref.boardId] ?? {}, ref.dbId).filter((r) => snap.cards[r.cardId]);
   const text = q.trim();
-  const list = rows.filter((r) => (snap.cards[r.cardId].name || "未命名卡片").toLowerCase().includes(text.toLowerCase()));
+  const list = rows.filter((r) => (snap.cards[r.cardId].name || "未命名卡片").toLowerCase().includes(text.toLowerCase()) || nameHas(snap.cards[r.cardId], text.toLowerCase()));
   const exact = rows.some((r) => snap.cards[r.cardId].name === text);
   const toggle = (id: string) => {
     const next = value.includes(id) ? value.filter((x) => x !== id) : [...value, id];
