@@ -10,6 +10,7 @@ import { Chapter, ChapterDoc, flatten, toChapters } from "./chapters";
 import { syntaxExtensions } from "./extensions";
 import { PAGE_BREAK, PageBreak } from "./pages";
 import { SourceMark } from "./source";
+import { joinCells, MarkdownTable, MD_TABLE } from "./tables";
 
 export const schema = getSchema(syntaxExtensions);
 /** 文件的語法：最外層是章節，多了來源標記 */
@@ -17,19 +18,36 @@ export const docExtensions = [...syntaxExtensions.map((e) => (e.name === "starte
 export const docSchema = getSchema(docExtensions);
 
 /** 看起來像 Markdown 的純文字：貼上時轉成排版 */
-export const MARKDOWN_HINT =
+const MARKDOWN_HINT =
   /(^|\n)\s{0,3}(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s?|```|~~~|\[[ xX]?\]\s)|\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|`[^`]+`|\[[^\]]+\]\([^)]+\)|(^|\n)(-{3,}|\*{3,}|_{3,})\s*(\n|$)/;
 
 let manager: MarkdownManager | null = null;
-const md = () => (manager ??= new MarkdownManager({ extensions: syntaxExtensions }));
+const md = () => (manager ??= new MarkdownManager({ extensions: [...syntaxExtensions, MarkdownTable] }));
 
 const EMPTY: JSONContent = { type: "doc", content: [{ type: "paragraph" }] };
 
-/** 標題只有 3 級：#### 以下當標題 3 */
-function normalize(node: JSONContent): JSONContent {
+/** 表格每一列的格子（行內內容） */
+export const tableCells = (table: JSONContent): JSONContent[][][] =>
+  (table.content ?? []).map((row) => [
+    ...(row.content ?? []).map((c) => c.content ?? []),
+    ...((row.attrs?.extra ?? []) as string[]).map((t) => (t ? (md().parse(t).content?.[0]?.content ?? []).filter((n) => n.type === "text") : [])),
+  ]);
+
+/** 編輯器沒有表格：一列一段；整個是空的就不留 */
+function tableRows(table: JSONContent): JSONContent[] {
+  const rows = tableCells(table);
+  return rows.some((r) => r.some((c) => c.length)) ? rows.map(joinCells) : [];
+}
+
+/** 標題只有 3 級：#### 以下當標題 3。keep：最外層的表格留給呼叫的人處理 */
+function normalize(node: JSONContent, keep = false): JSONContent {
   const out: JSONContent = { ...node };
   if (out.type === "heading" && (out.attrs?.level ?? 1) > 3) out.attrs = { ...out.attrs, level: 3 };
-  if (out.content) out.content = out.content.map(normalize);
+  if (out.content) {
+    const had = out.content.length;
+    out.content = out.content.flatMap((n) => (n.type !== MD_TABLE ? [normalize(n)] : keep ? [n] : tableRows(n)));
+    if (had && !out.content.length) out.content = [{ type: "paragraph" }];
+  }
   return out;
 }
 
@@ -45,9 +63,15 @@ function clampHeadings(text: string): string {
     .join("\n");
 }
 
-export function markdownToJSON(text: string): JSONContent {
+const hasTable = (n: JSONContent): boolean => n.type === MD_TABLE || !!n.content?.some(hasTable);
+
+/** 貼上的純文字要不要當成 Markdown：有任何一種語法，或有表格 */
+export const isMarkdown = (text: string) => MARKDOWN_HINT.test(text) || (/\|/.test(text) && /-/.test(text) && hasTable(md().parse(text)));
+
+/** keepTables：最外層的表格留成 MD_TABLE（Word 有真的表格），不然都變成一列一段 */
+export function markdownToJSON(text: string, keepTables = false): JSONContent {
   if (!text.trim()) return EMPTY;
-  const doc = normalize(md().parse(clampHeadings(text)));
+  const doc = normalize(md().parse(clampHeadings(text)), keepTables);
   return doc.content?.length ? doc : EMPTY;
 }
 

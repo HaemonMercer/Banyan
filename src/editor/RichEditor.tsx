@@ -17,7 +17,7 @@ import { inlineExtensions, syntaxExtensions } from "./extensions";
 import { useApp } from "../ui/app-state";
 import { CARD_LINK } from "./cardLink";
 import { editorCardLink, linkAt, linkSerializer, MentionMenu } from "./cardLinkUi";
-import { docExtensions, docSchema, fragmentToJSON, jsonToMarkdown, linkIds, linkTarget, MARKDOWN_HINT, markdownToJSON, schema } from "./markdown";
+import { docExtensions, docSchema, fragmentToJSON, jsonToMarkdown, linkIds, linkTarget, isMarkdown, markdownToJSON, schema } from "./markdown";
 import { markSources, sourceDecorations } from "./sourceUi";
 import { openUrl } from "./openUrl";
 import { openAnnoLink } from "../media/readerNav";
@@ -29,6 +29,7 @@ import { dropLastDoc, keepLastDoc } from "./lastDoc";
 import { createBlockUi, type SlashKeys } from "./blockUi";
 import { FindExtension } from "./find";
 import { hydrateImages, ImageEditing } from "./imageUi";
+import { flattenTables } from "./tables";
 
 
 /** 只有編輯器需要的：復原鍵、貼上 Markdown、複製成 Markdown */
@@ -52,10 +53,10 @@ const editorOnly = (doc: Y.Doc, inline: boolean) => Extension.create({
             const data = event.clipboardData;
             if (inline || !data || data.getData("text/html")) return false; // 網頁內容交給編輯器，只留支援的格式
             const text = data.getData("text/plain");
-            if (!text || !MARKDOWN_HINT.test(text)) return false;
-            if (view.state.selection.$from.parent.type.spec.code) return false;
+            if (!text || view.state.selection.$from.parent.type.spec.code || !isMarkdown(text)) return false;
             return editor.commands.insertContent(markdownToJSON(text).content ?? []);
           },
+          transformPastedHTML: (html) => (inline ? html : flattenTables(html)),
           clipboardTextSerializer(slice) {
             return jsonToMarkdown({ type: "doc", content: slice.content.toJSON() ?? [] }, doc).trim();
           },

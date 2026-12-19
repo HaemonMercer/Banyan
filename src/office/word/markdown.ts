@@ -1,17 +1,20 @@
 // Word 裡打 Markdown（Design/office-spec.md「Markdown：和卡片一樣」）：符號轉換、⌘Z 還原、貼上和複製。紙上只留下 Word 的格式。
+import type { JSONContent } from "@tiptap/core";
 import { closeHistory, undo } from "@tiptap/pm/history";
 import { InputRule, inputRules } from "@tiptap/pm/inputrules";
 import { Fragment, Slice, type Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, TextSelection, type Command, type EditorState, type Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { BOLD_STAR, BOLD_UNDERSCORE, ITALIC_STAR, ITALIC_UNDERSCORE, LINK, STRIKE } from "../../editor/extensions";
-import { jsonToMarkdown, MARKDOWN_HINT, markdownToJSON } from "../../editor/markdown";
+import { isMarkdown, jsonToMarkdown, markdownToJSON, tableCells } from "../../editor/markdown";
+import { MD_TABLE } from "../../editor/tables";
 import { bodyPpr, boxOf, CODE_RUN, isCode, isQuote, isRule, LINK_RUN, listOf, MONO, paint, splitAt, turn, type Kind } from "./blocks";
 import { nested, toWord } from "./cards";
 import { keepSect, pageAt } from "./cols";
 import type { WordFile } from "./file";
-import { linkAttrs, rprOf } from "./schema";
+import { bodyW, linkAttrs, rprOf } from "./schema";
 import { changePara, changeRun, CODE_BG, withoutSect, type RunChange } from "./styles";
+import { freshPr } from "./tableStyle";
 import { hasSect } from "./write";
 
 /** 行內程式碼的格式 */
@@ -182,6 +185,36 @@ export function putBlocks(state: EditorState, f: WordFile, nodes: PMNode[]): Tra
   return tr.setSelection(TextSelection.create(tr.doc, end)).scrollIntoView();
 }
 
+/** Markdown → 段落；表格變成真的 Word 表格（游標已經在表格裡的話，一列一段） */
+export async function markdownBlocks(f: WordFile, doc: PMNode, at: number, text: string): Promise<PMNode[]> {
+  const { paragraph, table, table_row, table_cell } = f.schema.nodes;
+  const $at = doc.resolve(at);
+  let inTable = false;
+  for (let d = $at.depth; d > 0; d--) inTable ||= $at.node(d).type === table;
+  const page = pageAt(doc, at);
+  const word = (list: JSONContent[]) => toWord(f, list, page, { picture: async () => null, cardName: () => "", mediaName: () => "" });
+  const out: PMNode[] = [];
+  for (const b of markdownToJSON(text, !inTable).content ?? []) {
+    if (b.type !== MD_TABLE) {
+      out.push(...(await word([b])));
+      continue;
+    }
+    const rows = tableCells(b);
+    if (!rows.some((r) => r.some((c) => c.length))) continue;
+    const cols = Math.max(...rows.map((r) => r.length));
+    const w = Math.floor(bodyW(page) / cols);
+    const made: PMNode[] = [];
+    for (const r of rows) {
+      const cells: PMNode[] = [];
+      for (let i = 0; i < cols; i++) cells.push(table_cell.create({ colwidth: [w] }, r[i]?.length ? await word([{ type: "paragraph", content: r[i] }]) : paragraph.create()));
+      made.push(table_row.create(null, cells));
+    }
+    // 兩個表格之間、檔案最後都要有一段，不然 Word 會把表格黏在一起
+    out.push(table.create({ pr: freshPr(f, doc) }, made), paragraph.create());
+  }
+  return out;
+}
+
 /** 貼上文字：程式碼裡照原樣；選了字貼網址變連結；Markdown 轉成排版。不歸這裡管的是 false */
 export function pasteText(v: EditorView, f: WordFile, data: DataTransfer): boolean {
   const text = data.getData("text/plain");
@@ -203,8 +236,8 @@ export function pasteText(v: EditorView, f: WordFile, data: DataTransfer): boole
   }
   // 卡片複製出來的也帶著 Markdown；Word 自己的照原本的格式貼
   const card = /data-pm-slice/.test(html) && !/data-ppr|wd-/.test(html);
-  if ((html && !card) || !MARKDOWN_HINT.test(text)) return false;
-  void toWord(f, markdownToJSON(text).content ?? [], pageAt(state.doc, from), { picture: async () => null, cardName: () => "", mediaName: () => "" }).then((nodes) => {
+  if ((html && !card) || !isMarkdown(text)) return false;
+  void markdownBlocks(f, state.doc, from, text).then((nodes) => {
     if (nodes.length && !v.isDestroyed) v.dispatch(putBlocks(v.state, f, nodes));
   });
   return true;

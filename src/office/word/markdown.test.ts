@@ -8,7 +8,7 @@ import { fromWord, toWord } from "./cards";
 import { setTracking, track } from "./changes";
 import { plugins } from "./editor";
 import { blankWord, plain, WordFile } from "./file";
-import { copyText, putBlocks } from "./markdown";
+import { markdownBlocks, copyText, putBlocks } from "./markdown";
 
 /** 假的畫面：照真的一樣先問外掛，沒人處理才把字放進去 */
 async function open(tracked = false) {
@@ -195,6 +195,23 @@ describe("Word 打 Markdown", () => {
     const out = copyText(w.f, new Slice(doc.child(0).copy(doc.child(0).content.cut(body.length ? w.list()[0].nodeSize : 0, doc.child(0).content.size - w.v.state.doc.child(0).lastChild!.nodeSize)).content, 0, 0));
     const squeeze = (s: string) => s.replace(/\n+/g, "\n");
     expect(squeeze(out)).toBe(squeeze(md));
+  });
+
+  it("貼上 Markdown 表格：變成真的表格；游標已經在表格裡就一列一段", async () => {
+    const w = await open();
+    const md = "前\n\n| 量表 | 題數 |\n| --- | --- |\n| **GPS** | 20 | 多 |\n\n後";
+    const nodes = await markdownBlocks(w.f, w.v.state.doc, 2, md);
+    expect(nodes.map((n) => n.type.name)).toEqual(["paragraph", "table", "paragraph", "paragraph"]);
+    const cells: string[] = [];
+    nodes[1].descendants((n) => void (n.type.name === "table_cell" && cells.push(n.textContent)));
+    expect(cells).toEqual(["量表", "題數", "", "GPS", "20", "多"]);
+    w.v.dispatch(putBlocks(w.v.state, w.f, nodes));
+    w.v.state.doc.check();
+    expect(w.list().map((n) => n.type.name)).toContain("table");
+    let cell = 0;
+    w.v.state.doc.descendants((n, pos) => void (!cell && n.type.name === "table_cell" && (cell = pos)));
+    const inside = await markdownBlocks(w.f, w.v.state.doc, cell + 2, md);
+    expect(inside.map((n) => n.textContent)).toEqual(["前", "量表 ｜ 題數", "GPS ｜ 20 ｜ 多", "後"]);
   });
 
   it("追蹤修訂時照樣轉換，格式記成修訂", async () => {
