@@ -1,5 +1,5 @@
 // AI 正在改的時候畫面上的提示（spec「伺服器的 MCP 第二批」設計圖 98e）：伺服器改完一次就送來 {type:"ai"}，
-// 被改到的卡片亮起紫色外框 2 秒，上方中間出現「陳柏宇的 Claude 正在修改「第二章」」，最後一次修改 3 秒後消失。
+// 被改到的卡片、區塊、文字、連線亮起紫色外框 2 秒，上方中間出現「陳柏宇的 Claude 正在修改「第二章」」，最後一次修改 3 秒後消失。
 // 也負責「打開 AI 的修改」這個要求（設定頁、選單、提示的「查看」都會發）。
 import { useContext, useSyncExternalStore } from "react";
 import { SyncCtx } from "../sync/ctx";
@@ -18,6 +18,10 @@ export interface AiMessage {
   userName: string;
   client: string;
   cards: string[];
+  /** 改到的白板物件（區塊、文字、連線等） */
+  items?: string[];
+  /** 刪掉了什麼，例如「3 張卡片」 */
+  gone?: string;
 }
 
 export interface Activity {
@@ -26,6 +30,9 @@ export interface Activity {
   batch: string;
   /** 這一批到目前為止改到的卡片 */
   cards: string[];
+  items: string[];
+  /** 最後一次是刪除 */
+  gone: string;
   at: number;
 }
 
@@ -38,16 +45,16 @@ let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** 一次工具呼叫改完了；me 是這台裝置登入的人 */
 export function noteActivity(m: AiMessage, me: string) {
-  if (!m.cards?.length) return;
+  const ids = [...(m.cards ?? []), ...(m.items ?? [])];
   const at = Date.now();
   const short = clientShort(m.client);
   const who = m.user === me || !m.userName ? short : `${m.userName}的 ${short}`;
-  const prev = current?.batch === m.batch ? current.cards : [];
-  current = { who, batch: m.batch, cards: [...new Set([...prev, ...m.cards])], at };
-  glow = new Set([...glow, ...m.cards]);
+  const prev = current?.batch === m.batch ? current : null;
+  current = { who, batch: m.batch, cards: [...new Set([...(prev?.cards ?? []), ...(m.cards ?? [])])], items: [...new Set([...(prev?.items ?? []), ...(m.items ?? [])])], gone: m.gone ?? "", at };
+  glow = new Set([...glow, ...ids]);
   emit();
   setTimeout(() => {
-    glow = new Set([...glow].filter((id) => !m.cards.includes(id) || (current?.at ?? 0) > at));
+    glow = new Set([...glow].filter((id) => !ids.includes(id) || (current?.at ?? 0) > at));
     emit();
   }, GLOW_MS);
   clearTimeout(toastTimer);
@@ -57,8 +64,10 @@ export function noteActivity(m: AiMessage, me: string) {
   }, TOAST_MS);
 }
 
-/** 這張卡片正亮著（只有它變了才重畫） */
-export const useAiGlow = (cardId: string | undefined) => useSyncExternalStore(subscribe, () => !!cardId && glow.has(cardId));
+/** 這張卡片或這個物件正亮著（只有它變了才重畫） */
+export const useAiGlow = (cardId: string | undefined, itemId?: string) => useSyncExternalStore(subscribe, () => (!!cardId && glow.has(cardId)) || (!!itemId && glow.has(itemId)));
+/** 正亮著的全部（白板的連線用） */
+export const useAiGlowing = () => useSyncExternalStore(subscribe, () => glow);
 /** 進行中的提示 */
 export const useAiActivity = () => useSyncExternalStore(subscribe, () => current);
 

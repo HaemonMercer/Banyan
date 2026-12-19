@@ -9,7 +9,7 @@ import { fragmentToJSON, markdownToJSON } from "../editor/markdown";
 import { cleanDoi, cleanTitles, type Csl } from "../refs/csl";
 import { isRefsDb } from "../refs/ids";
 import { detectIdent, IDENT_NAMES, lookup, NotFound, type Fetcher } from "../refs/lookup";
-import { addCards, cardBody, createCard } from "../store/actions";
+import { addCards, cardBody, createCard, setIdea } from "../store/actions";
 import { parseDateText, readOnlyProp } from "../store/database";
 import { addOption, putInDb, setValues } from "../store/dbActions";
 import { isLoose, type Store } from "../store/doc";
@@ -40,9 +40,41 @@ function fail(errors: string[]) {
 
 const [P0, P1] = ["\uE003", "\uE004"];
 
+const TABLE_LINE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$/;
+const cellsOf = (line: string) =>
+  line
+    .trim()
+    .replace(/^\||(?<!\\)\|$/g, "")
+    .split(/(?<!\\)\|/)
+    .map((x) => x.trim().replace(/\\\|/g, "|"));
+
+/** 把 Markdown 的表格分出來（程式碼區塊裡的不算）：編輯器的語法沒有表格，直接解析會整個不見 */
+export function splitTables(md: string): (string | string[][])[] {
+  const out: (string | string[][])[] = [];
+  let text: string[] = [];
+  let fence = false;
+  const lines = md.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    if (/^\s{0,3}(```|~~~)/.test(lines[i])) fence = !fence;
+    if (fence || !lines[i].includes("|") || !TABLE_LINE.test(lines[i + 1] ?? "")) {
+      text.push(lines[i]);
+      continue;
+    }
+    const rows = [cellsOf(lines[i])];
+    for (i += 2; i < lines.length && lines[i].includes("|") && lines[i].trim(); i++) rows.push(cellsOf(lines[i]));
+    i--;
+    if (text.join("").trim()) out.push(text.join("\n"));
+    text = [];
+    out.push(rows.map((r) => rows[0].map((_, k) => r[k] ?? "")));
+  }
+  if (text.join("").trim()) out.push(text.join("\n"));
+  return out;
+}
+
 /** AI 寫的 Markdown：[@名稱](card:id) 變成卡片連結。回傳內容和連到的卡片 */
 export function cardContent(v: View, md: string, errors: string[]): { json: JSONContent; links: string[] } {
   const links: string[] = [];
+  if (splitTables(md).some((x) => typeof x !== "string")) errors.push("卡片、文件和投影片的內容不能放 Markdown 表格。改用清單；或用 edit_database 做成資料庫、edit_board 的 add_table 放白板表格；Word 檔（edit_word）可以放表格。");
   const text = md.replace(/\[@([^\]\n]*)\]\(card:([^)\s]+)\)/g, (all, _name: string, id: string) => {
     if (!visibleCard(v, id)) {
       errors.push(`連結的卡片找不到（id: ${id}），可能已經刪除，或不給 AI 讀。`);
@@ -63,6 +95,14 @@ export function cardContent(v: View, md: string, errors: string[]): { json: JSON
     return [n.content ? { ...n, content: n.content.flatMap((c) => split(c, code || n.type === "codeBlock")) } : n];
   };
   return { json: split(markdownToJSON(text), false)[0], links };
+}
+
+/** AI 寫的 Markdown → 內容；連結的卡片找不到就丟錯誤 */
+export function markdownJSON(v: View, md: string): JSONContent {
+  const errors: string[] = [];
+  const { json } = cardContent(v, md, errors);
+  if (errors.length) throw new ToolError(errors.join("\n"));
+  return json;
 }
 
 /** 內容裡連到的卡片 */
@@ -250,21 +290,12 @@ export interface EditArgs {
   id?: string;
   replace?: { old?: string; new?: string }[];
   append?: string;
+  idea?: boolean;
 }
 
-/** 把一段文字換成另一段：只重新產生碰到的區塊，其他區塊（和裡面的格式、連結）不動 */
-export function editCard(s: Store, rec: Recorder, args: EditArgs) {
-  const v = viewOf(s);
-  const id = str(args.id);
-  const frag = cardBody(s, id);
-  if (!visibleCard(v, id) || !frag) throw notFound(id);
-  const replace = Array.isArray(args.replace) ? args.replace : [];
-  const append = str(args.append);
-  if (!replace.length && !append.trim()) throw new ToolError("要給 replace（把哪段換成哪段）或 append（接在最後面的內容）。");
-  tooMany(replace.length);
-  const errors: string[] = [];
-  const before = fragmentToJSON(frag);
-  let blocks = [...(before.content ?? [])];
+/** 把內容（一塊一塊的）裡的文字換掉；what 是「卡片」「文件」，寫在錯誤裡 */
+export function replaceIn(v: View, content: JSONContent[], replace: { old?: string; new?: string }[], errors: string[], what: string): JSONContent[] {
+  let blocks = [...content];
   replace.forEach((r, i) => {
     const old = str(r.old);
     const where = replace.length > 1 ? `第 ${i + 1} 個 replace` : "replace";
@@ -272,7 +303,7 @@ export function editCard(s: Store, rec: Recorder, args: EditArgs) {
     const md = blocks.map((b) => jsonMarkdown(v, { type: "doc", content: [b] }));
     const full = md.join("\n\n");
     const at = full.indexOf(old);
-    if (at < 0) return void errors.push(`${where}：卡片裡找不到「${old.length > 40 ? `${old.slice(0, 40)}…` : old}」。卡片可能在你讀過之後被改過；請重新 read，照讀到的 Markdown 原樣複製要換的文字。`);
+    if (at < 0) return void errors.push(`${where}：${what}裡找不到「${old.length > 40 ? `${old.slice(0, 40)}…` : old}」。${what}可能在你讀過之後被改過；請重新 read，照讀到的 Markdown 原樣複製要換的文字。`);
     if (full.indexOf(old, at + 1) >= 0) return void errors.push(`${where}：「${old.slice(0, 40)}」出現不只一次，請多帶一點前後文，讓它只出現一次。`);
     // 找出碰到的區塊
     let pos = 0;
@@ -290,12 +321,35 @@ export function editCard(s: Store, rec: Recorder, args: EditArgs) {
     const made = cardContent(v, next, errors).json.content ?? [];
     blocks = [...blocks.slice(0, first), ...(next.trim() ? made : []), ...blocks.slice(last + 1)];
   });
+  return blocks;
+}
+
+/** 把一段文字換成另一段：只重新產生碰到的區塊，其他區塊（和裡面的格式、連結）不動 */
+export function editCard(s: Store, rec: Recorder, args: EditArgs) {
+  const v = viewOf(s);
+  const id = str(args.id);
+  const frag = cardBody(s, id);
+  if (!visibleCard(v, id) || !frag) throw notFound(id);
+  const replace = Array.isArray(args.replace) ? args.replace : [];
+  const append = str(args.append);
+  const idea = typeof args.idea === "boolean" ? args.idea : undefined;
+  if (!replace.length && !append.trim() && idea === undefined) throw new ToolError("要給 replace（把哪段換成哪段）、append（接在最後面的內容）或 idea（標成想法或拿掉）。");
+  if (idea && v.snap.cards[id].ref) throw new ToolError("文獻不能標成想法。");
+  tooMany(replace.length);
+  const errors: string[] = [];
+  const before = fragmentToJSON(frag);
+  const blocks = replaceIn(v, before.content ?? [], replace, errors, "卡片");
   if (append.trim()) blocks.push(...(cardContent(v, append, errors).json.content ?? []));
   fail(errors);
   const json: JSONContent = { ...before, content: blocks.length ? blocks : [{ type: "paragraph" }] };
   const had = linksIn(before);
   const added = [...linksIn(json)].filter((x) => !had.has(x)).length;
   rec.touch(id);
+  if (idea !== undefined) setIdea(s, [id], idea);
+  if (!replace.length && !append.trim()) {
+    rec.count("edits");
+    return { id, name: cardName(v, id), idea };
+  }
   s.transact(() => {
     writeBody(frag, json);
     s.cards.get(id)!.set("updatedAt", Date.now());

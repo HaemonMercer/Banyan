@@ -600,7 +600,7 @@ export function createApi(o: ApiOpts) {
   });
   on("POST /api/oauth/authorize", (r) => {
     try {
-      const redirect = oauth.decide(authQuery(r.body.query), r.user.id, r.body.allow === true, r.body.workspaces, r.body.writable);
+      const redirect = oauth.decide(authQuery(r.body.query), r.user.id, r.body.allow === true, r.body.workspaces, r.body.writable, r.body.deletable);
       if (r.body.allow === true) monitor.log("info", "account", `${r.user.name}讓 AI 連線`);
       return { redirect };
     } catch (e) {
@@ -623,7 +623,7 @@ export function createApi(o: ApiOpts) {
   });
   on("PATCH /api/ai/grants/:id", (r) => {
     try {
-      if (!oauth.setGrantWorkspaces(r.user.id, r.params[0], r.body.workspaces, r.body.writable)) throw new Fail(404, "not_found", "找不到這個連線");
+      if (!oauth.setGrantWorkspaces(r.user.id, r.params[0], r.body.workspaces, r.body.writable, r.body.deletable)) throw new Fail(404, "not_found", "找不到這個連線");
     } catch (e) {
       throw oauthFail(e);
     }

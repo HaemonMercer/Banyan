@@ -5,6 +5,8 @@ import { deleteCard, itemsOf } from "../store/actions";
 import { removeOption, usageOf } from "../store/dbActions";
 import type { Store } from "../store/doc";
 import { captureCard, nameOf, restoreCard, stable, type CardData } from "../store/versions";
+import { actsOf, actsText, type Act } from "./acts";
+import { changedLater, keyOf, mergeChanges, revert, Tracker, type Change } from "./changes";
 
 /** 停這麼久沒有動作，下一次呼叫就是新的一批 */
 export const GAP = 3 * 60 * 1000;
@@ -72,19 +74,23 @@ export interface Batch {
   /** 填了格子的資料庫：id → 名字、填到的屬性（照順序） */
   tables: Record<string, { name: string; boardId: string; props: string[] }>;
   undone?: number;
+  /** 第三批起：每一個欄位的修改（還原用這個；上面的 cards 只用來顯示卡片的內文和格子）。舊的批次沒有 */
+  changes?: Change[];
+  /** 一列一列的說明（設計圖 98j、98k） */
+  acts?: Act[];
 }
 
 export const emptyCounts = (): Counts => ({ cards: 0, ideas: 0, refs: 0, filled: 0, cells: 0, edits: 0, links: 0 });
 
 export function newBatch(who: { ws: string; grant: string; user: string; client: string }, now = Date.now()): Batch {
-  return { id: crypto.randomUUID(), ...who, start: now, at: now, cards: [], rows: [], options: [], counts: emptyCounts(), tables: {} };
+  return { id: crypto.randomUUID(), ...who, start: now, at: now, cards: [], rows: [], options: [], counts: emptyCounts(), tables: {}, changes: [], acts: [] };
 }
 
 /** 這一批還能接著用：沒有停太久，也沒有人在「AI 的修改」動過 */
-export const canContinue = (b: Batch, now = Date.now()) => now - b.at < GAP && !b.undone && !b.cards.some((c) => c.undone);
+export const canContinue = (b: Batch, now = Date.now()) => now - b.at < GAP && !b.undone && !!b.changes && !b.changes.some((c) => c.undone) && !b.cards.some((c) => c.undone);
 
 /** 沒有改到任何東西（例如整個呼叫失敗） */
-export const isEmptyBatch = (b: Batch) => !b.cards.length && !b.rows.length && !b.options.length;
+export const isEmptyBatch = (b: Batch) => b.changes ? !b.changes.length : !b.cards.length && !b.rows.length && !b.options.length;
 
 /** 一句說明，例如「在「讀書清單」填了 12 格」「新增 5 張卡片、加了 8 個雙向連結」 */
 export function describe(b: Batch): string {
@@ -97,14 +103,19 @@ export function describe(b: Batch): string {
     c.filled && `補了 ${c.filled} 篇文獻的書目`,
     c.edits && `改了 ${c.edits} 張卡片`,
     c.links && `加了 ${c.links} 個雙向連結`,
+    // 新增的卡片順便放上白板，不另外說
+    ...actsText((b.acts ?? []).filter((a) => !(c.cards && /^放進 \d+ 張卡片$/.test(a.text)))),
   ].filter((x): x is string => !!x);
   if (!parts.length) return "沒有修改";
   return parts.length > 2 ? `${parts.slice(0, 2).join("、")}等` : parts.join("、");
 }
 
 /** 清單上的圖示：最主要的那種修改 */
-export function iconOf(b: Batch): "table" | "card" | "idea" | "ref" | "link" | "pencil" {
+export function iconOf(b: Batch): "table" | "card" | "idea" | "ref" | "link" | "pencil" | Act["icon"] {
   const c = b.counts;
+  const acts = b.acts ?? [];
+  if (acts.some((a) => a.gone)) return "trash";
+  if (acts.length && !b.cards.length) return acts.find((a) => a.text.startsWith("建立"))?.icon ?? (acts.some((a) => a.group.board) ? "board" : acts[0].icon);
   if (c.cells) return "table";
   if (c.refs || c.filled) return "ref";
   if (c.cards) return c.ideas === c.cards ? "idea" : "card";
@@ -117,10 +128,18 @@ export function iconOf(b: Batch): "table" | "card" | "idea" | "ref" | "link" | "
 /** 一次工具呼叫：改之前先 touch，新增之後 created，最後 finish 記下修改後的樣子 */
 export class Recorder {
   private now = new Set<string>();
+  private track: Tracker;
+  /** 這次改到的白板物件、刪掉了什麼：畫面上的提示用 */
+  items: string[] = [];
+  /** 這次刪掉了什麼，例如「3 張卡片」；沒有是空的 */
+  gone = "";
+  changed = false;
   constructor(
     private readonly s: Store,
     readonly batch: Batch,
-  ) {}
+  ) {
+    this.track = new Tracker(s);
+  }
 
   private find(id: string) {
     return this.batch.cards.find((c) => c.id === id);
@@ -176,7 +195,26 @@ export class Recorder {
       c.after = captureCard(this.s, id);
       c.name = nameOf(this.s, "card", id);
     }
-    this.batch.at = now;
+    const b = this.batch;
+    const more = this.track.collect();
+    this.items = [...new Set(more.flatMap((c) => (c.p[0] === "boards" && c.p[2] === "items" && c.p[3] ? [c.p[3]] : [])))];
+    this.changed = more.length > 0;
+    const gone = actsOf(this.s, { changes: more, shown: new Set(), tables: new Set() }).filter((a) => a.gone);
+    this.gone = !gone.length ? "" : gone.every((a) => a.icon === "card") ? `${gone.length} 張卡片` : gone.length === 1 ? gone[0].text : `${gone.length} 項`;
+    b.changes = mergeChanges(b.changes ?? [], more);
+    // AI 自己新增又刪掉的、改回原樣的，不用再列
+    b.cards = b.cards.filter((c) => b.changes!.some((x) => x.p[0] === "cards" && x.p[1] === c.id));
+    const shown = new Set(b.cards.filter((c) => c.after).map((c) => c.id));
+    b.cards = b.cards.filter((c) => c.after);
+    // 同一批新增又刪掉的不算（「新增 6 張卡片」只剩 2 張就寫 2 張）
+    const made = b.cards.filter((c) => !c.before).map((c) => this.s.getSnapshot().cards[c.id]);
+    const n = b.counts;
+    n.refs = Math.min(n.refs, made.filter((c) => c?.ref).length);
+    n.cards = Math.min(n.cards, made.filter((c) => !c?.ref).length);
+    n.ideas = Math.min(n.ideas, n.cards);
+    n.edits = Math.min(n.edits, b.cards.filter((c) => c.before).length);
+    b.acts = actsOf(this.s, { changes: b.changes, shown, tables: new Set(Object.keys(b.tables)) });
+    b.at = now;
     return [...this.now];
   }
 }
@@ -194,6 +232,7 @@ export interface Later {
 /** 這一批（或其中一張）之後又被改過的卡片 */
 export function laterEdits(s: Store, b: Batch, only?: string): Later[] {
   const cards = s.getSnapshot().cards;
+  if (b.changes) return changedLater(s, pick(b, only)).map((p) => ({ id: p[p.length - 1], name: placeName(s, p), at: timeOf(s, p) }));
   return b.cards
     .filter((c) => !c.undone && (!only || c.id === only))
     .flatMap((c) => {
@@ -203,8 +242,77 @@ export function laterEdits(s: Store, b: Batch, only?: string): Later[] {
     });
 }
 
+/** only 是卡片 id 或一列說明（Act）的 key；沒給是整批 */
+function pick(b: Batch, only?: string): Change[] {
+  const all = b.changes ?? [];
+  if (!only) return all;
+  const act = b.acts?.find((a) => a.key === only);
+  if (act) {
+    const set = new Set(act.paths);
+    return all.filter((c) => set.has(keyOf(c.p)));
+  }
+  // 一張卡片：它自己的欄位，和 AI 把它放進資料庫的那一列
+  return all.filter((c) => (c.p[0] === "cards" && c.p[1] === only) || (c.p.length === 4 && c.b === undefined && cardIn(c.a) === only));
+}
+const cardIn = (v: unknown) => {
+  const m = (v as { $map?: Record<string, unknown> } | undefined)?.$map;
+  return m?.type === "card" && m.dbId ? m.cardId : undefined;
+};
+
+/** 這個位置是什麼（給人看的名字） */
+function placeName(s: Store, p: string[]): string {
+  const snap = s.getSnapshot();
+  if (p[0] === "cards") return snap.cards[p[1]]?.name || "未命名卡片";
+  if (p[0] !== "boards") return (s[p[0] as "docs"].get(p[1])?.get(p[0] === "docs" ? "title" : "name") as string | undefined) || "未命名";
+  const board = `白板「${snap.boards[p[1]]?.title || "未命名白板"}」`;
+  const it = p[3] ? snap.items[p[1]]?.[p[3]] : undefined;
+  if (!it) return board;
+  const name = it.type === "card" ? snap.cards[it.cardId]?.name || "未命名卡片" : it.type === "section" || it.type === "database" ? it.title || "未命名" : it.type === "text" || it.type === "node" ? it.text.split("\n")[0].slice(0, 30) || "空白" : it.type === "edge" ? "連線" : "物件";
+  return snap.boards[p[1]] ? `${board}的「${name}」` : name;
+}
+const timeOf = (s: Store, p: string[]) => (s[p[0] as "cards"].get(p[1])?.get("updatedAt") as number | undefined) ?? Date.now();
+
+/** 標成還原過（on）或拿掉時間是 at 的標記（按了「復原」）。伺服器記錄前端做的還原也用這個 */
+export function markBatch(b: Batch, only: string | undefined, on: boolean, at: number): Batch {
+  const out: Batch = { ...b, cards: b.cards.map((c) => ({ ...c })), ...(b.changes && { changes: b.changes.map((c) => ({ ...c })) }) };
+  const flip = (c: { undone?: number }) => {
+    if (on && !c.undone) c.undone = at;
+    else if (!on && c.undone === at) delete c.undone;
+  };
+  pick(out, only).forEach(flip);
+  if (out.changes) {
+    for (const c of out.cards) {
+      const mine = out.changes.filter((x) => x.p[0] === "cards" && x.p[1] === c.id);
+      if (mine.every((x) => x.undone)) c.undone ??= at;
+      else delete c.undone;
+    }
+  } else out.cards.filter((c) => !only || c.id === only).forEach(flip);
+  if (on && (out.changes ? out.changes : out.cards).every((c) => c.undone)) out.undone = at;
+  else if (!on) delete out.undone;
+  else if (on && !only) out.undone = at;
+  return out;
+}
+
+/** 這一列還原過了 */
+export const actUndone = (b: Batch, a: Act) => {
+  const set = new Set(a.paths);
+  return (b.changes ?? []).filter((c) => set.has(keyOf(c.p))).every((c) => c.undone);
+};
+
 /** 還原整批（only 沒給）或其中一張卡片；回傳更新過的紀錄，和因為已經刪除而略過的卡片名稱 */
 export function undoBatch(s: Store, b: Batch, only?: string, now = Date.now()): { batch: Batch; skipped: string[] } {
+  if (b.changes) {
+    const list = pick(b, only);
+    const names = new Set<string>();
+    for (const p of revert(s, list)) {
+      // 使用者已經刪掉的：AI 改它的那些欄位略過
+      const card = p[0] === "cards" ? b.cards.find((c) => c.id === p[1])?.name : undefined;
+      const act = b.acts?.find((a) => a.paths.includes(keyOf(p)));
+      names.add(card || act?.text || "已刪除的項目");
+    }
+    return { batch: markBatch(b, only, true, now), skipped: [...names] };
+  }
+  // 第二批的舊紀錄
   const out: Batch = { ...b, cards: b.cards.map((c) => ({ ...c })) };
   const skipped: string[] = [];
   s.transact(() => {

@@ -1,4 +1,5 @@
 // 白板畫布：平移縮放、新增、選取、拖曳、調整大小、連線、拖放、複製貼上。
+import { useAiGlowing } from "../ai/activity";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import * as A from "../store/actions";
@@ -411,6 +412,8 @@ export function Canvas() {
 
   // 告訴別人：選取了什麼、正在拖什麼
   useEffect(() => sync?.setPresence({ sel: [...selection].slice(0, 100) }), [sync, selection]);
+  // AI 剛改到的連線（區塊、文字等在 ItemView 裡自己亮）
+  const aiGlow = useAiGlowing();
   useEffect(() => {
     if (!sync) return;
     let out: Record<string, number[]> | null = null;
@@ -2444,7 +2447,7 @@ export function Canvas() {
     const sel = selection.has(ed.id);
     const w = EDGE_WIDTH[ed.weight ?? "thin"];
     return (
-      <g key={ed.id} data-id={ed.id} className={`edge c-${ed.color}${sel ? " selected" : ""}`}>
+      <g key={ed.id} data-id={ed.id} className={`edge c-${ed.color}${sel ? " selected" : ""}${aiGlow.has(ed.id) ? " ai-glow" : ""}`}>
         <path
           d={g.d}
           className="edge-hit"

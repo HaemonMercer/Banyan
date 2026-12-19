@@ -1,6 +1,7 @@
 // 「AI 的修改」（spec「伺服器的 MCP 第二批」設計圖 98d、98f）：照「最近刪除」的版面，一次看一個工作區。
 // 右邊是批次清單（依日期分組，每列寫是誰的 AI），左邊是選到的那一批改了什麼；可以整批還原，或滑過一項只還原那一項。
 // 還原在這台裝置的副本上做（會同步到伺服器），所以「復原」和 ⌘Z 都能退回；伺服器只記下哪些還原過。
+import type { JSONContent } from "@tiptap/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { diff } from "../editor/diff";
 import type { Card, PropDef } from "../store/model";
@@ -11,11 +12,15 @@ import { ValueView } from "../ui/database/props";
 import { clock, Content, dayName, groups } from "../ui/HistoryView";
 import { Icon, type IconName } from "../ui/Icon";
 import { useAiActivity } from "./activity";
-import { describe, laterEdits, undoBatch, type Batch, type CardChange } from "./batches";
+import type { Act } from "./acts";
+import { actUndone, describe, KEEP, laterEdits, undoBatch, type Batch, type CardChange } from "./batches";
 
 /** 一個表格最多列這麼多張，其他寫「還有 N 張卡片」 */
 const ROWS = 50;
-const ICONS: Record<string, IconName> = { table: "table", card: "card", idea: "idea", ref: "ref", link: "link", pencil: "pencil" };
+const ICONS: Record<string, IconName> = {
+  table: "table", card: "card", idea: "idea", ref: "ref", link: "link", pencil: "pencil", section: "section", board: "board", text: "text", mindmap: "mind",
+  move: "card", trash: "trash", doc: "doc", media: "image", folder: "folder", template: "template", note: "comment", project: "folder",
+};
 
 interface Row {
   id: string;
@@ -106,12 +111,13 @@ export function AiChanges({ ws, batch, onClose }: { ws: RemoteWs; batch?: string
     if (!d || !d.canUndo || store.readOnly) return;
     const b = d.batch;
     const later = laterEdits(store, b, only);
-    const what = only ? `「${b.cards.find((c) => c.id === only)?.name || "未命名卡片"}」` : "這一批";
+    const act = b.acts?.find((a) => a.key === only);
+    const what = act ? (act.gone ? (act.text.includes("「") ? act.text : `「${act.text}」`) : `「${act.text}」這一項`) : only ? `「${b.cards.find((c) => c.id === only)?.name || "未命名卡片"}」` : "這一批";
     if (
       later.length &&
       !(await app.confirm({
         title: `還原${what}？`,
-        body: only ? "AI 改完之後，這張卡片又被改過。還原會蓋掉這些修改。" : `AI 改完之後，其中 ${later.length} 張卡片又被改過。還原會蓋掉這些修改。`,
+        body: only && !act ? "AI 改完之後，這張卡片又被改過。還原會蓋掉這些修改。" : `AI 改完之後，其中 ${later.length} ${b.acts?.length ? "項" : "張卡片"}又被改過。還原會蓋掉這些修改。`,
         detail: later.map((l) => `${l.name}・${dayName(l.at)} ${clock(l.at)}`).join("\n"),
         confirmLabel: "還原",
       }))
@@ -123,7 +129,7 @@ export function AiChanges({ ws, batch, onClose }: { ws: RemoteWs; batch?: string
     store.undo.stopCapturing();
     const mark = (undone: boolean) => call(ws.server, "PATCH", `${base}/${b.id}`, { only, undone, at }).then(reload, (e) => app.toast(messageOf(e)));
     await mark(true);
-    const n = only ? 1 : b.cards.filter((c) => !c.undone).length + b.rows.length;
+    const n = only ? 1 : b.cards.filter((c) => !c.undone).length + (b.acts ? b.acts.filter((a) => !actUndone(b, a)).length : b.rows.length);
     const msg = skipped.length ? `已還原 ${n - skipped.length} 項；${skipped.map((s) => `「${s}」`).join("、")}已經刪除，略過了。` : only ? `已還原${what}` : `已還原 ${n} 項`;
     app.toast(msg, {
       label: "復原",
@@ -195,7 +201,34 @@ export function AiChanges({ ws, batch, onClose }: { ws: RemoteWs; batch?: string
   );
 }
 
-/** 一批改了什麼：資料庫的格子排成表格，其他卡片一張一列 */
+const until = (t: number) => {
+  const d = new Date(t);
+  return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+};
+
+/** 一列：做了什麼、說明、滑過可以還原；文件改了內文就在下面顯示差別 */
+function ActRow({ b, a, undo }: { b: Batch; a: Act; undo?: () => void }) {
+  const done = actUndone(b, a);
+  const body = b.changes?.find((c) => c.p[0] === "docs" && c.p[2] === "body" && a.paths.includes(c.p.join("/")));
+  const [now, was] = [body?.a, body?.b].map((v) => (v as { $xml?: JSONContent } | undefined)?.$xml);
+  return (
+    <div className={`ai-act${done ? " ai-undone" : ""}`}>
+      <div className="ai-act-row">
+        <Icon name={ICONS[a.icon] ?? "pencil"} size={16} />
+        <span className="ai-act-text" title={a.text}>
+          {a.text}
+        </span>
+        <span className="ai-act-note" title={a.note}>
+          {done ? "已還原" : a.note}
+        </span>
+        {undo && !done && <UndoOne onClick={undo} />}
+      </div>
+      {now && was && <Content doc json={diff(now, was)} />}
+    </div>
+  );
+}
+
+/** 一批改了什麼：刪掉的、資料庫的格子、卡片、照白板分組的動作（設計圖 98d、98j、98k） */
 function BatchView({ d, canUndo, onRestore, onClose }: { d: Detail; canUndo: boolean; onRestore(id: string): void; onClose(): void }) {
   const app = useApp();
   const snap = useSnapshot(app.store);
@@ -213,14 +246,40 @@ function BatchView({ d, canUndo, onRestore, onClose }: { d: Detail; canUndo: boo
   const inTables = new Set(tables.flatMap((t) => t.cards.map((c) => c.id)));
   const rest = b.cards.filter((c) => !inTables.has(c.id) || c.body || !c.before);
   const undoOk = canUndo && !b.undone;
+  const acts = b.acts ?? [];
+  const gone = acts.filter((a) => a.gone);
+  const groups = [...new Map(acts.filter((a) => !a.gone).map((a) => [a.group.id, a.group])).values()].map((g) => ({ ...g, acts: acts.filter((a) => !a.gone && a.group.id === g.id) }));
+  const openBoard = (id: string) => {
+    onClose();
+    app.openBoard(id);
+  };
+  /** 「第二章 › 訪談」 */
+  const boardPath = (id: string): string => {
+    const names: string[] = [];
+    for (let k: string | null | undefined = id, n = 0; k && snap.boards[k] && n < 50; n++) {
+      names.unshift(snap.boards[k].title || "未命名白板");
+      k = snap.boards[k].parentId;
+    }
+    return names.join(" › ");
+  };
+  const row = (a: Act) => <ActRow key={a.key} b={b} a={a} undo={undoOk ? () => onRestore(a.key) : undefined} />;
   const who = d.mine ? `${d.userName}（你）的 ${b.client}` : `${d.userName}的 ${b.client}`;
   return (
     <div className="hist-scroll">
       <div className="hist-card ai-batch">
         <h2>{describe(b)}</h2>
         <div className="ai-meta">
-          {dayName(b.at)} {clock(b.at)}・{who}・{b.cards.length} 張卡片{b.undone ? `・${clock(b.undone)} 已還原` : ""}
+          {dayName(b.at)} {clock(b.at)}・{who}・{!acts.length ? `${b.cards.length} 張卡片` : acts.every((a) => a.gone) && !b.cards.length ? `${until(b.at + KEEP)}以前可以還原` : `${acts.length + b.cards.length} 項修改`}{b.undone ? `・${clock(b.undone)} 已還原` : ""}
         </div>
+        {!!gone.length && (
+          <section className="ai-acts">
+            <div className="ai-act-head">
+              <span>刪掉的</span>
+              <span>原本在</span>
+            </div>
+            {gone.map(row)}
+          </section>
+        )}
         {tables.map((t) => (
           <section key={t.id}>
             {tables.length > 1 && <h3>{t.name}</h3>}
@@ -253,7 +312,7 @@ function BatchView({ d, canUndo, onRestore, onClose }: { d: Detail; canUndo: boo
         ))}
         {!!rest.length && (
           <section>
-            {!!tables.length && <h3>卡片</h3>}
+            {(!!tables.length || !!acts.length) && <h3>卡片</h3>}
             {rest.map((c) => (
               <div key={c.id} className={`ai-change${c.undone ? " ai-undone" : ""}`}>
                 <div className="ai-change-head">
@@ -267,6 +326,19 @@ function BatchView({ d, canUndo, onRestore, onClose }: { d: Detail; canUndo: boo
             ))}
           </section>
         )}
+        {groups.map((g) => (
+          <section key={g.id} className="ai-acts">
+            <div className="ai-act-group">
+              <h3>{(g.board && !g.id.startsWith("db:") && boardPath(g.board)) || g.name}</h3>
+              {g.board && snap.boards[g.board] && (
+                <button className="link-btn" onClick={() => openBoard(g.board!)}>
+                  打開白板
+                </button>
+              )}
+            </div>
+            {g.acts.map(row)}
+          </section>
+        ))}
       </div>
     </div>
   );

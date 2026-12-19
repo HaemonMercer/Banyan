@@ -2498,7 +2498,18 @@ input.media-panel-name { width: 100%; border: 0; outline: none; padding: 0 4px; 
 .ai-pick-row.off .ai-pick-main { cursor: default; }
 .ai-pick-head { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); }
 .ai-pick-ro { flex: none; font-size: 13px; color: var(--muted); }
-.ai-pick .db-switch:disabled { opacity: 0.45; cursor: default; }
+/* AI 可以做什麼（設計圖 98i） */
+.ai-level { flex: none; }
+.ai-level-btn { display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px 0 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); font-size: 13px; white-space: nowrap; }
+.ai-level-btn:hover, .ai-level-btn[aria-expanded="true"] { background: var(--hover); }
+.ai-level-btn .icon { color: var(--muted); }
+.ai-level .popover { width: 220px; padding: 5px; }
+.ai-level .popover button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; min-height: 50px; padding: 6px 10px; border-radius: var(--radius-sm); text-align: left; }
+.ai-level .popover button:hover { background: var(--hover); }
+.ai-level .popover button.on { background: #edf3ec; }
+.ai-level .popover button.on b { color: var(--accent); }
+.ai-level .popover b { font-size: 14px; font-weight: 500; }
+.ai-level .popover small { font-size: 12px; color: var(--muted); }
 /* 工作區設定的「成員可以用 AI」（設計圖 97c） */
 .ws-ai { display: flex; align-items: center; gap: 12px; padding: 16px 0; margin-bottom: 16px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .ws-ai .db-switch:disabled { opacity: 0.45; cursor: default; }
@@ -2540,8 +2551,25 @@ tr:hover .ai-undo, .ai-change-head:hover .ai-undo, .ai-undo:focus-visible { visi
 .ai-undone, .hist-row.ai-undone .hist-row-name { color: var(--muted); }
 .ai-undone .ai-new { background: var(--sidebar); color: var(--muted); }
 .ai-changes .hist-row-time { flex: none; }
+/* 白板等的動作、刪掉的（設計圖 98j、98k） */
+.ai-act { border-bottom: 1px solid var(--line); }
+.ai-act-row { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 4px 0 8px; font-size: 14px; }
+.ai-act-row:hover { background: var(--hover); }
+.ai-act-row > .icon { flex: none; color: var(--text-2); }
+.ai-act-text { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-act-note { flex: 0 0 270px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--muted); }
+.ai-act-row .ai-undo { margin-left: -38px; }
+.ai-act-row:hover .ai-undo { visibility: visible; }
+.ai-act .md { min-height: 0; margin: 6px 0 12px 34px; font-size: 14px; }
+.ai-act-head { display: flex; align-items: center; height: 32px; padding: 0 4px 0 8px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.ai-act-head span:first-child { flex: 1; }
+.ai-act-head span:last-child { flex: 0 0 270px; }
+.ai-act-group { display: flex; align-items: flex-end; justify-content: space-between; margin-top: 24px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.ai-act-group h3 { margin: 0; }
+.ai-act-group .link-btn { font-size: 13px; color: var(--accent); }
 
 /* AI 正在修改（設計圖 98e）：紫色外框 2 秒，上方中間的提示 */
+.edge.ai-glow .edge-line { stroke: #9065b0; }
 .item.ai-glow { box-shadow: 0 0 0 2px #9065b0, var(--shadow-card); transition: box-shadow 0.6s; }
 .ai-bar { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); z-index: 25; display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 16px; border-radius: var(--radius-sm); background: #2f2f2f; color: #fff; font-size: 13px; box-shadow: var(--shadow-float); white-space: nowrap; }
 .ai-bar button { margin-left: 20px; color: #8fd1a6; }

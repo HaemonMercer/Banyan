@@ -10,4 +10,11 @@ export { addMedia } from "../store/media";
 export { addAttachments, makeRefs } from "../store/refs";
 // 第二批：寫的工具、一批與還原
 export { createCards, editCard, setCells, addReferences, MAX, MAX_REFS } from "./write";
-export { Recorder, newBatch, canContinue, isEmptyBatch, describe, iconOf, laterEdits, undoBatch, GAP, KEEP, type Batch } from "./batches";
+export { Recorder, newBatch, canContinue, isEmptyBatch, describe, iconOf, laterEdits, undoBatch, markBatch, GAP, KEEP, type Batch } from "./batches";
+// 第三批起：其他的工具
+export { runTool, WRITE_TOOLS } from "./run";
+export { browse, batchInfo } from "./manage";
+export { calendar } from "./db";
+export { viewImage } from "./library";
+export { readOffice } from "./office";
+export type { Env } from "./ops";

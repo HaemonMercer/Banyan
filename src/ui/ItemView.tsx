@@ -120,7 +120,7 @@ export const ItemView = memo(function ItemView(p: Props) {
   }, [auto, fit, item.id, p.onMeasure]);
 
   // AI 剛改到的卡片亮起紫色外框（spec「伺服器的 MCP 第二批」設計圖 98e）
-  const glowing = useAiGlow(item.type === "card" ? item.cardId : undefined);
+  const glowing = useAiGlow(item.type === "card" ? item.cardId : undefined, item.id);
   const cls = [
     "item",
     open ? "item-office" : `item-${item.type}`,

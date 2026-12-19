@@ -9,12 +9,12 @@ import type { ConfirmOpts } from "../ui/app-state";
 import { Icon } from "../ui/Icon";
 import { MoreMenu } from "../ui/Menu";
 import { openAiChanges } from "./activity";
-import { WsPicker, type AiWs } from "./WsPicker";
+import { listsOf, WsPicker, type AiWs, type Levels } from "./WsPicker";
 
 interface Grant {
   id: string;
   name: string;
-  workspaces: { id: string; name: string; write: boolean }[];
+  workspaces: { id: string; name: string; write: boolean; delete?: boolean }[];
   createdAt: number;
   usedAt: number | null;
 }
@@ -62,7 +62,7 @@ export const tailnetOnly = (url: string) => {
 /** 已連線那一列的工作區：可以修改的後面寫出來，全部只能讀的另外寫 */
 export function grantText(g: Pick<Grant, "workspaces">): string {
   if (!g.workspaces.length) return "沒有工作區";
-  const names = g.workspaces.map((w) => (w.write ? `${w.name}（可以修改）` : w.name)).join("、");
+  const names = g.workspaces.map((w) => (w.write ? `${w.name}（可以修改${w.delete ? "和刪除" : ""}）` : w.name)).join("、");
   return g.workspaces.some((w) => w.write) ? names : `${names}・只能讀`;
 }
 
@@ -273,8 +273,8 @@ function AiServer({ server, ask, say, openChanges }: { server: ServerInfo; ask: 
           grant={editing}
           list={info.workspaces}
           onClose={() => setEditing(null)}
-          onSave={async (ids, writable) => {
-            await call(server.url, "PATCH", `/api/ai/grants/${editing.id}`, { workspaces: ids, writable });
+          onSave={async (levels) => {
+            await call(server.url, "PATCH", `/api/ai/grants/${editing.id}`, listsOf(levels));
             setEditing(null);
             say("已儲存");
             await load();
@@ -296,9 +296,8 @@ function Command({ text, onCopy }: { text: string; onCopy(): void }) {
   );
 }
 
-function EditDialog({ grant, list, onSave, onClose }: { grant: Grant; list: AiWs[]; onSave(ids: string[], writable: string[]): Promise<void>; onClose(): void }) {
-  const [checked, setChecked] = useState(() => new Set(grant.workspaces.map((w) => w.id)));
-  const [writable, setWritable] = useState(() => new Set(grant.workspaces.filter((w) => w.write).map((w) => w.id)));
+function EditDialog({ grant, list, onSave, onClose }: { grant: Grant; list: AiWs[]; onSave(levels: Levels): Promise<void>; onClose(): void }) {
+  const [levels, setLevels] = useState<Levels>(() => new Map(grant.workspaces.map((w) => [w.id, w.delete ? "delete" : w.write ? "write" : "read"])));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   return (
@@ -306,25 +305,17 @@ function EditDialog({ grant, list, onSave, onClose }: { grant: Grant; list: AiWs
       <form
         onSubmit={async (e) => {
           e.preventDefault();
-          if (!checked.size) return setError("至少要勾一個工作區；不想給讀就中斷連線。");
+          if (!levels.size) return setError("至少要勾一個工作區；不想給讀就中斷連線。");
           setBusy(true);
           try {
-            await onSave([...checked], [...writable].filter((id) => checked.has(id)));
+            await onSave(levels);
           } catch (err) {
             setError(messageOf(err));
             setBusy(false);
           }
         }}
       >
-        <WsPicker
-          list={list}
-          checked={checked}
-          writable={writable}
-          onChange={(c, w) => {
-            setChecked(c);
-            setWritable(w);
-          }}
-        />
+        <WsPicker list={list} levels={levels} onChange={setLevels} />
         <p className="ai-note">改成只能讀，之前的修改還是可以在「AI 的修改」還原。</p>
         {error && <div className="form-error">{error}</div>}
         <Actions onCancel={onClose} label="儲存" busy={busy} />

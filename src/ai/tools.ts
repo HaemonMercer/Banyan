@@ -9,7 +9,9 @@ import { akaHit, altNames } from "../refs/csl";
 import { homeOf, rowsOf, textOf, valueOf } from "../store/database";
 import { allDatabases, databasesOf } from "../store/dbActions";
 import type { Snapshot, Store } from "../store/doc";
+import { annotationsOf } from "../store/annotations";
 import { docBody, findDoc, wordCount } from "../store/docs";
+import { officeKind } from "../store/media";
 import type { BoxItem, Calc, Card, DatabaseItem, DbRef, Item, PropDef, Rect } from "../store/model";
 import { hiddenNote, hiddenOf, type Hidden } from "./scope";
 
@@ -44,13 +46,13 @@ export const viewOf = (s: Store): View => {
 };
 
 const words = (q: string) => q.toLowerCase().split(/\s+/).filter(Boolean);
-const iso = (t: number) => (t ? new Date(t).toISOString() : "");
+export const iso = (t: number) => (t ? new Date(t).toISOString() : "");
 export const cardName = (v: View, id: string) => v.snap.cards[id]?.name || "未命名卡片";
-const boardName = (v: View, id: string) => v.snap.boards[id]?.title || "未命名白板";
-const docName = (v: View, id: string) => v.snap.docs[id]?.name || "未命名文件";
+export const boardName = (v: View, id: string) => v.snap.boards[id]?.title || "未命名白板";
+export const docName = (v: View, id: string) => v.snap.docs[id]?.name || "未命名文件";
 export const dbName = (db: DatabaseItem) => db.title || "未命名資料庫";
 export const notFound = (id: string) => new ToolError(`找不到這個項目（id: ${id}），可能已經刪除，或不給 AI 讀。請用 search 重新找。`);
-const oneLine = (t: string) => t.replace(/\s+/g, " ").trim();
+export const oneLine = (t: string) => t.replace(/\s+/g, " ").trim();
 
 /** 卡片連結：附上 id 讓 AI 可以接著讀；不給讀的卡片不露出名字。
  *  轉 Markdown 時中括號會被跳脫，所以先放佔位字元，轉完再換成連結 */
@@ -59,7 +61,7 @@ const linkOf = (v: View) => (id: string, name: string) =>
   v.h.cards.has(id) ? "@（不給 AI 讀的卡片）" : v.snap.cards[id] ? `${L0}${name}${L1}${id}${L2}` : `@${name}`;
 const withLinks = (md: string) =>
   md.replace(/\uE000([^\uE001]*)\uE001([^\uE002]*)\uE002/g, (_, name: string, id: string) => `[@${name.replace(/\\([\\`*_[\]#+\-.!<>])/g, "$1")}](card:${id})`).trim();
-const markdownOf = (v: View, body: Parameters<typeof fragmentToMarkdown>[0]) => withLinks(fragmentToMarkdown(body, linkOf(v)));
+export const markdownOf = (v: View, body: Parameters<typeof fragmentToMarkdown>[0]) => withLinks(fragmentToMarkdown(body, linkOf(v)));
 /** 內容（JSON）轉成 AI 讀到的 Markdown：和 read 的一樣，edit_card 用來對照 */
 export const jsonMarkdown = (v: View, json: JSONContent) => withLinks(jsonToMarkdown(json, null, linkOf(v)));
 
@@ -75,7 +77,7 @@ function snippetOf(text: string, terms: string[]): string {
 }
 
 /** 長的內容分段：第一段附上開頭的資訊，最後告訴 AI 從哪裡繼續 */
-function paged(head: string[], text: string, offset: number | undefined, empty: string): string {
+export function paged(head: string[], text: string, offset: number | undefined, empty: string): string {
   const from = Math.max(0, Math.floor(offset ?? 0) || 0);
   if (from > 0 && from >= text.length) throw new ToolError(`offset ${from} 超過內容的長度（${text.length} 字）。`);
   const part = text.slice(from, from + PART);
@@ -88,7 +90,7 @@ function paged(head: string[], text: string, offset: number | undefined, empty: 
 // ---------- 資料庫 ----------
 
 /** 資料庫物件在哪；連結的資料庫回傳它本身，來源另外用 sourceDb */
-function findDb(v: View, id: string): { boardId: string; db: DatabaseItem } | null {
+export function findDb(v: View, id: string): { boardId: string; db: DatabaseItem } | null {
   for (const [boardId, items] of Object.entries(v.snap.items)) {
     const it = items[id];
     if (it?.type === "database") return { boardId, db: it };
@@ -127,7 +129,7 @@ function calcText(v: View, c: Calc | undefined): string {
 }
 
 /** 一格的文字；連到不給讀的卡片不露出名字 */
-function cellText(v: View, card: Card | undefined, p: PropDef): string {
+export function cellText(v: View, card: Card | undefined, p: PropDef): string {
   if (!card) return "";
   if (p.type === "formula" || p.type === "rollup") return calcText(v, card.calc?.[p.id]);
   if (p.type === "relation") {
@@ -137,7 +139,7 @@ function cellText(v: View, card: Card | undefined, p: PropDef): string {
   return textOf(valueOf(card, p), p);
 }
 
-const TYPE_NAMES: Record<string, string> = {
+export const TYPE_NAMES: Record<string, string> = {
   select: "單選",
   multi: "多選",
   text: "文字",
@@ -285,6 +287,12 @@ function readDoc(v: View, id: string, offset: number): string {
   return paged(head, markdownOf(v, body), offset, "（這份文件沒有內容）");
 }
 
+/** PDF 上的標註；每一則就是一張卡片，id 一樣 */
+function annotationLines(v: View, media: string): string[] {
+  const list = annotationsOf(v.s, media).filter((a) => !v.h.cards.has(a.id));
+  return list.length ? ["", "## 標註", ...list.map((a) => `- 第 ${a.anchor.page} 頁 ${a.kind}／${a.color}${a.quote ? `：「${oneLine(a.quote)}」` : ""}${a.note ? `；附註：${oneLine(a.note)}` : ""}（id: ${a.id}）`)] : [];
+}
+
 function readMedia(v: View, id: string): string {
   const m = v.snap.media[id];
   if (!m || v.h.media.has(id)) throw notFound(id);
@@ -294,8 +302,10 @@ function readMedia(v: View, id: string): string {
     `name: ${m.name || "未命名"}`,
     ...(m.pages ? [`pages: ${m.pages}`] : []),
     ...(m.url ? [`url: ${m.url}`] : []),
+    ...(m.desc ? [`description: ${oneLine(m.desc)}`] : []),
     "",
-    m.kind === "pdf" ? "用 read_pdf 讀內文。" : "Banyan 只讀得到 PDF 的內文，這份媒體讀不到內容。",
+    m.kind === "pdf" ? "用 read_pdf 讀內文。" : officeKind(m) ? "用 read_office 讀內文。" : m.kind === "image" ? "用 view_image 看這張圖片。" : "這種媒體讀不到內容。",
+    ...annotationLines(v, id),
   ].join("\n");
 }
 
@@ -316,6 +326,8 @@ function readDatabase(v: View, id: string, offset: number): string {
     "columns:",
     ...db.props.map((p) => `- ${p.name}（${p.ref ? "書目" : TYPE_NAMES[p.type] ?? p.type}）${p.options.length && !p.ref ? `：${p.options.map((o) => o.name).join("、")}` : ""}`),
   ];
+  // 檢視是這個物件自己的（連結的資料庫有自己的檢視）
+  head.push("views:", ...viewLines({ ...db, views: at.db.views }));
   let hidden = 0;
   const rows: string[] = [];
   for (const row of rowsOf(v.snap.items[ref.boardId] ?? {}, ref.dbId)) {
@@ -332,6 +344,12 @@ function readDatabase(v: View, id: string, offset: number): string {
     : "";
   head.push(`rows: ${rows.length}${hiddenNote(hidden)}`);
   return paged(head, table, offset, "（這個資料庫沒有任何一列）");
+}
+
+/** 目前的檢視（read 資料庫時附上） */
+export function viewLines(db: DatabaseItem): string[] {
+  const n = (id: string | null | undefined) => (id === "name" ? "名稱" : (db.props.find((p) => p.id === id)?.name ?? "（已刪除）"));
+  return db.views.map((v) => `- ${v.name}（${v.kind}${v.group ? `，依${n(v.group)}分組` : ""}${v.filters.length ? `，${v.filters.length} 個篩選：${v.filters.map((f) => `${n(f.prop)} ${f.op}`).join("、")}` : ""}${v.sorts.length ? `，排序：${v.sorts.map((x) => `${n(x.prop)} ${x.dir}`).join("、")}` : ""}${v.date ? `，日期：${n(v.date)}` : ""}，id: ${v.id}）`);
 }
 
 // ---------- 白板 ----------
@@ -387,8 +405,19 @@ function readBoard(v: View, id: string, offset: number): string {
         return "物件";
     }
   };
+  /** 物件的 id 和位置：edit_board 用它指定要改哪一個。卡片、子白板可以直接用它們自己的 id */
+  const where = (it: BoxItem) => {
+    const own = it.type === "card" || it.type === "board" || it.type === "database" || it.type === "doc";
+    const pos = it.mindParent && items[it.mindParent] ? "" : `x ${Math.round(it.x)}, y ${Math.round(it.y)}, w ${Math.round(it.w)}${it.h ? `, h ${Math.round(it.h)}` : ""}`;
+    const parts = [own ? "" : `item: ${it.id}`, pos, it.color && it.color !== "default" ? it.color : ""].filter(Boolean);
+    return parts.length ? ` {${parts.join("; ")}}` : "";
+  };
   /** 一個物件的完整寫法 */
   const describe = (it: BoxItem): string[] => {
+    const [first, ...more] = plain(it);
+    return first === undefined ? [] : [first + where(it), ...more];
+  };
+  const plain = (it: BoxItem): string[] => {
     switch (it.type) {
       case "card": {
         const c = v.snap.cards[it.cardId];
@@ -451,7 +480,7 @@ function readBoard(v: View, id: string, offset: number): string {
   const out: string[] = [...block(groups.get(null) ?? [])];
   for (const sec of [...sections].sort(order)) {
     const parent = sectionOf(sec);
-    out.push("", `## 區塊「${sec.type === "section" ? sec.title || "未命名區塊" : ""}」${parent ? `（在${label(items[parent])}裡）` : ""}`, ...block(groups.get(sec.id) ?? []));
+    out.push("", `## 區塊「${sec.type === "section" ? sec.title || "未命名區塊" : ""}」${parent ? `（在${label(items[parent])}裡）` : ""}${where(sec)}`, ...block(groups.get(sec.id) ?? []));
   }
   const lines = all.flatMap((e) => {
     if (e.type !== "edge") return [];
@@ -461,7 +490,7 @@ function readBoard(v: View, id: string, offset: number): string {
       return [];
     }
     const arrow = e.arrow === "both" ? "↔" : e.arrow === "none" ? "—" : e.arrow === "start" ? "←" : "→";
-    return [`- ${label(a)} ${arrow} ${label(z)}${e.label ? `：${oneLine(e.label)}` : ""}`];
+    return [`- ${label(a)} ${arrow} ${label(z)}${e.label ? `：${oneLine(e.label)}` : ""} {item: ${e.id}}`];
   });
   if (lines.length) out.push("", "## 連線", ...lines);
 
@@ -516,7 +545,7 @@ export function links(s: Store, id: string) {
 /** 這個工作區有沒有這個項目（不給讀的也算有，讀的時候再說找不到） */
 export function owns(s: Store, id: string): boolean {
   const v = viewOf(s);
-  return !!(v.snap.cards[id] || v.snap.docs[id] || v.snap.boards[id] || v.snap.media[id] || findDb(v, id));
+  return !!(v.snap.cards[id] || v.snap.docs[id] || v.snap.boards[id] || v.snap.media[id] || v.snap.mediaFolders[id] || findDb(v, id));
 }
 
 /** 工作區的概況：AI 讀得到幾張卡片、幾個白板設了不給 AI 讀（同意畫面、list_workspaces） */

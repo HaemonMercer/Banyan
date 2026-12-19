@@ -3,7 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { ApiError, call, type Account } from "../sync/server";
 import { Field, messageOf } from "../sync/Modal";
-import { WsPicker, type AiWs } from "./WsPicker";
+import { listsOf, WsPicker, type AiWs, type Levels } from "./WsPicker";
 
 interface Req {
   client: string;
@@ -13,6 +13,7 @@ interface Req {
   workspaces: AiWs[];
   checked: string[];
   checkedWrite: string[];
+  checkedDelete: string[];
 }
 
 const here = location.origin;
@@ -22,8 +23,7 @@ export function Consent() {
   const [req, setReq] = useState<Req | null>(null);
   const [login, setLogin] = useState(false);
   const [error, setError] = useState("");
-  const [checked, setChecked] = useState<Set<string>>(new Set());
-  const [writable, setWritable] = useState<Set<string>>(new Set());
+  const [levels, setLevels] = useState<Levels>(new Map());
   const [busy, setBusy] = useState(false);
 
   const load = async () => {
@@ -32,8 +32,13 @@ export function Consent() {
       const r = await call<Req>(here, "GET", `/api/oauth/authorize?${query}`);
       setReq(r);
       // 預設都不勾；同一個 AI 工具重新連線時，勾上次勾的
-      setChecked(new Set(r.checked.filter((id) => r.workspaces.some((w) => w.id === id && !w.off))));
-      setWritable(new Set(r.checkedWrite.filter((id) => r.workspaces.some((w) => w.id === id && !w.off && w.write))));
+      setLevels(
+        new Map(
+          r.workspaces
+            .filter((w) => !w.off && r.checked.includes(w.id))
+            .map((w) => [w.id, !w.write || !r.checkedWrite.includes(w.id) ? "read" : r.checkedDelete.includes(w.id) ? "delete" : "write"]),
+        ),
+      );
       setLogin(false);
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) setLogin(true);
@@ -46,7 +51,7 @@ export function Consent() {
     setBusy(true);
     setError("");
     try {
-      const { redirect } = await call<{ redirect: string }>(here, "POST", "/api/oauth/authorize", { query, allow, workspaces: [...checked], writable: [...writable].filter((id) => checked.has(id)) });
+      const { redirect } = await call<{ redirect: string }>(here, "POST", "/api/oauth/authorize", { query, allow, ...listsOf(levels) });
       location.href = redirect;
     } catch (e) {
       setError(messageOf(e));
@@ -69,9 +74,9 @@ export function Consent() {
           <>
             <h1>{req.client} 想要使用你的 Banyan</h1>
             <p className="consent-lead">
-              可以讀你勾選的工作區；開了「可以修改」的，也能新增和修改卡片。
+              可以讀你勾選的工作區；選了「可以修改」的，也能新增和修改內容。
               <br />
-              AI 改過的都能還原。讀到的內容會送到{req.back.company ? ` ${req.back.company}` : "這個 AI 工具使用的服務"}。
+              AI 改過、刪除的，30 天內都能還原。讀到的內容會送到{req.back.company ? ` ${req.back.company}` : "這個 AI 工具使用的服務"}。
             </p>
             <p className="consent-who">
               以 {req.user.name}（{req.user.email}）登入・
@@ -80,15 +85,7 @@ export function Consent() {
               </button>
             </p>
             <div className="consent-sep" />
-            <WsPicker
-              list={req.workspaces}
-              checked={checked}
-              writable={writable}
-              onChange={(c, w) => {
-                setChecked(c);
-                setWritable(w);
-              }}
-            />
+            <WsPicker list={req.workspaces} levels={levels} onChange={setLevels} />
             <div className="consent-sep" />
             {req.back.company || req.back.local ? (
               <p className="consent-back">允許後會回到{req.back.local ? "這台電腦" : ` ${req.back.host}`}</p>
@@ -105,7 +102,7 @@ export function Consent() {
               <button className="btn" disabled={busy} onClick={() => void decide(false)}>
                 取消
               </button>
-              <button className="btn primary" disabled={busy || !checked.size} onClick={() => void decide(true)}>
+              <button className="btn primary" disabled={busy || !levels.size} onClick={() => void decide(true)}>
                 允許
               </button>
             </div>

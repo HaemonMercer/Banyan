@@ -127,7 +127,7 @@ describe("read", () => {
     const t = read(s, b);
     expect(t).toContain("kind: board");
     expect(t).toContain(`sub-boards: 附錄（id: ${sub}）`);
-    expect(t).toMatch(/## 區塊「定義」\n- card「拖延的定義」/);
+    expect(t).toMatch(/## 區塊「定義」[^\n]*\n- card「拖延的定義」/);
     expect(t).toContain("「拖延的定義」 → 「自我慈悲」：原因");
     expect(t).toContain("- 文字：待補");
     expect(t.indexOf("自我慈悲」（id")).toBeLessThan(t.indexOf("## 區塊"));

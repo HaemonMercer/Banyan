@@ -44,6 +44,8 @@ export interface Grant {
   workspaces: string[];
   /** 可以修改的工作區（第二批）；一定也在 workspaces 裡 */
   writable: string[];
+  /** 可以刪除的工作區（第三批）；一定也在 writable 裡 */
+  deletable: string[];
 }
 
 const LOOPBACK = ["localhost", "127.0.0.1", "[::1]"];
@@ -128,6 +130,11 @@ export function createOAuth(db: DatabaseSync, publicUrl: string) {
   };
 
   /** 勾的工作區裡，哪些開了「可以修改」而且現在真的能改 */
+  const pickLevels = (userId: string, list: string[], write: unknown, del: unknown) => {
+    const w = pickWritable(userId, list, write);
+    const want = new Set(ids(del));
+    return { writable: JSON.stringify(w), deletable: JSON.stringify(w.filter((id) => want.has(id))) };
+  };
   const pickWritable = (userId: string, list: string[], chosen: unknown) => {
     const can = new Set(workspacesOf(userId).filter((w) => w.write && !w.off).map((w) => w.id));
     const want = new Set(ids(chosen));
@@ -170,14 +177,14 @@ export function createOAuth(db: DatabaseSync, publicUrl: string) {
   };
 
   const grantOf = (id: string): Grant | null => {
-    const g = one<{ id: string; user_id: string; client_id: string; workspaces: string }>("SELECT * FROM oauth_grants WHERE id = ?", id);
-    return g ? { id: g.id, userId: g.user_id, client: g.client_id, workspaces: JSON.parse(g.workspaces), writable: JSON.parse((g as { writable?: string }).writable ?? "[]") } : null;
+    const g = one<{ id: string; user_id: string; client_id: string; workspaces: string; writable: string; deletable: string }>("SELECT * FROM oauth_grants WHERE id = ?", id);
+    return g ? { id: g.id, userId: g.user_id, client: g.client_id, workspaces: JSON.parse(g.workspaces), writable: JSON.parse(g.writable), deletable: JSON.parse(g.deletable) } : null;
   };
 
   async function token(body: Record<string, string>) {
     const type = body.grant_type;
     if (type === "authorization_code") {
-      const row = one<{ client_id: string; user_id: string; redirect_uri: string; challenge: string; workspaces: string; writable: string }>(
+      const row = one<{ client_id: string; user_id: string; redirect_uri: string; challenge: string; workspaces: string; writable: string; deletable: string }>(
         "DELETE FROM oauth_codes WHERE hash = ? AND expires_at > ? RETURNING *",
         hashToken(body.code ?? ""), Date.now(),
       );
@@ -189,11 +196,11 @@ export function createOAuth(db: DatabaseSync, publicUrl: string) {
       const id = tx(db, () => {
         const old = one<{ id: string }>("SELECT id FROM oauth_grants WHERE user_id = ? AND client_id = ?", row.user_id, row.client_id);
         if (old) {
-          run("UPDATE oauth_grants SET workspaces = ?, writable = ? WHERE id = ?", row.workspaces, row.writable, old.id);
+          run("UPDATE oauth_grants SET workspaces = ?, writable = ?, deletable = ? WHERE id = ?", row.workspaces, row.writable, row.deletable, old.id);
           return old.id;
         }
         const nid = randomUUID();
-        run("INSERT INTO oauth_grants (id, user_id, client_id, workspaces, writable, created_at) VALUES (?, ?, ?, ?, ?, ?)", nid, row.user_id, row.client_id, row.workspaces, row.writable, Date.now());
+        run("INSERT INTO oauth_grants (id, user_id, client_id, workspaces, writable, deletable, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", nid, row.user_id, row.client_id, row.workspaces, row.writable, row.deletable, Date.now());
         return nid;
       });
       return issue(id);
@@ -240,7 +247,10 @@ export function createOAuth(db: DatabaseSync, publicUrl: string) {
       const want = new Set(g.writable);
       return readable(g).filter((w) => w.write && want.has(w.id));
     },
+    /** 授權裡現在能刪除的工作區：能改的才可能能刪 */
+    canDelete: (g: Grant, ws: string) => g.deletable.includes(ws) && g.writable.includes(ws) && readable(g).some((w) => w.id === ws && w.write),
     grantOf,
+    userName: (id: string) => one<{ name: string }>("SELECT name FROM users WHERE id = ?", id)?.name ?? "以前的成員",
     /** 連線的名字（例如 Claude Code）和連線的人 */
     namesOf: (g: Grant) =>
       one<{ client: string; user: string }>("SELECT c.name client, u.name user FROM oauth_clients c, users u WHERE c.id = ? AND u.id = ?", g.client, g.userId) ?? { client: "AI", user: "" },
@@ -250,27 +260,29 @@ export function createOAuth(db: DatabaseSync, publicUrl: string) {
     /** 同意畫面要顯示的：哪個 AI 工具、回到哪裡、可以勾的工作區、每個工作區有幾個白板不給讀由呼叫的人補 */
     request(q: Record<string, unknown>, userId: string) {
       const p = check(q);
-      const prev = one<{ workspaces: string; writable: string }>("SELECT workspaces, writable FROM oauth_grants WHERE user_id = ? AND client_id = ?", userId, p.clientId);
+      const prev = one<{ workspaces: string; writable: string; deletable: string }>("SELECT workspaces, writable, deletable FROM oauth_grants WHERE user_id = ? AND client_id = ?", userId, p.clientId);
       return {
         client: clientOf(p.clientId)!.name,
         back: returnTo(p.redirectUri),
         workspaces: workspacesOf(userId),
         checked: prev ? (JSON.parse(prev.workspaces) as string[]) : [],
         checkedWrite: prev ? (JSON.parse(prev.writable) as string[]) : [],
+        checkedDelete: prev ? (JSON.parse(prev.deletable) as string[]) : [],
       };
     },
     /** 按允許或取消：回傳要轉去的網址 */
-    decide(q: Record<string, unknown>, userId: string, allow: boolean, chosen: unknown, chosenWrite?: unknown): string {
+    decide(q: Record<string, unknown>, userId: string, allow: boolean, chosen: unknown, chosenWrite?: unknown, chosenDelete?: unknown): string {
       const p = check(q);
       if (!allow) return back(p, { error: "access_denied", error_description: "使用者取消了" });
       const ok = new Set(workspacesOf(userId).filter((w) => !w.off).map((w) => w.id));
       const list = ids(chosen).filter((id) => ok.has(id));
       if (!list.length) throw new OAuthError("invalid_request", "至少要勾一個工作區");
       const code = newToken();
+      const lv = pickLevels(userId, list, chosenWrite, chosenDelete);
       run("DELETE FROM oauth_codes WHERE expires_at < ?", Date.now());
       run(
-        "INSERT INTO oauth_codes (hash, client_id, user_id, redirect_uri, challenge, workspaces, writable, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        hashToken(code), p.clientId, userId, p.redirectUri, p.challenge, JSON.stringify(list), JSON.stringify(pickWritable(userId, list, chosenWrite)), Date.now() + CODE_MS,
+        "INSERT INTO oauth_codes (hash, client_id, user_id, redirect_uri, challenge, workspaces, writable, deletable, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        hashToken(code), p.clientId, userId, p.redirectUri, p.challenge, JSON.stringify(list), lv.writable, lv.deletable, Date.now() + CODE_MS,
       );
       return back(p, { code });
     },
@@ -298,8 +310,8 @@ export function createOAuth(db: DatabaseSync, publicUrl: string) {
     // ---------- 設定 › AI ----------
     grantsOf(userId: string) {
       const mine = new Map(workspacesOf(userId).map((w) => [w.id, w]));
-      return all<{ id: string; name: string; workspaces: string; writable: string; created_at: number; used_at: number | null }>(
-        "SELECT g.id, c.name, g.workspaces, g.writable, g.created_at, g.used_at FROM oauth_grants g JOIN oauth_clients c ON c.id = g.client_id WHERE g.user_id = ? ORDER BY g.created_at DESC",
+      return all<{ id: string; name: string; workspaces: string; writable: string; deletable: string; created_at: number; used_at: number | null }>(
+        "SELECT g.id, c.name, g.workspaces, g.writable, g.deletable, g.created_at, g.used_at FROM oauth_grants g JOIN oauth_clients c ON c.id = g.client_id WHERE g.user_id = ? ORDER BY g.created_at DESC",
         userId,
       ).map((g) => ({
         id: g.id,
@@ -307,18 +319,19 @@ export function createOAuth(db: DatabaseSync, publicUrl: string) {
         workspaces: (JSON.parse(g.workspaces) as string[]).flatMap((id) => {
           const w = mine.get(id);
           const writable = new Set(JSON.parse(g.writable) as string[]);
-          return w ? [{ id, name: w.name, write: writable.has(id) && w.write }] : [];
+          const write = writable.has(id) && !!w?.write;
+          return w ? [{ id, name: w.name, write, delete: write && (JSON.parse(g.deletable) as string[]).includes(id) }] : [];
         }),
         createdAt: g.created_at,
         usedAt: g.used_at,
       }));
     },
-    setGrantWorkspaces(userId: string, id: string, chosen: unknown, chosenWrite?: unknown) {
+    setGrantWorkspaces(userId: string, id: string, chosen: unknown, chosenWrite?: unknown, chosenDelete?: unknown) {
       const ok = new Set(workspacesOf(userId).filter((w) => !w.off).map((w) => w.id));
       const list = ids(chosen).filter((x) => ok.has(x));
       if (!list.length) throw new OAuthError("invalid_request", "至少要勾一個工作區");
-      const w = JSON.stringify(pickWritable(userId, list, chosenWrite));
-      return run("UPDATE oauth_grants SET workspaces = ?, writable = ? WHERE id = ? AND user_id = ?", JSON.stringify(list), w, id, userId).changes > 0;
+      const lv = pickLevels(userId, list, chosenWrite, chosenDelete);
+      return run("UPDATE oauth_grants SET workspaces = ?, writable = ?, deletable = ? WHERE id = ? AND user_id = ?", JSON.stringify(list), lv.writable, lv.deletable, id, userId).changes > 0;
     },
     revokeGrant: (userId: string, id: string) => run("DELETE FROM oauth_grants WHERE id = ? AND user_id = ?", id, userId).changes > 0,
     /** 這個工作區有幾位成員連了 AI（授權裡有這個工作區） */

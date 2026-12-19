@@ -12,6 +12,8 @@ export interface PdfDoc {
   numPages: number;
   labels(): Promise<string[] | null>;
   pageText(n: number): Promise<string>;
+  /** 每段字在頁面上的位置（縮放 1 倍，左上角是原點）；加標註時用 */
+  pageItems?(n: number): Promise<{ str: string; x: number; y: number; w: number; h: number }[]>;
   close(): void;
 }
 export type OpenPdf = (data: Uint8Array) => Promise<PdfDoc>;

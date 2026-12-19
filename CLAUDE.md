@@ -11,7 +11,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 資料：資料庫（五種檢視、關係、彙總、公式）、行事曆、文獻庫（BibTeX、附件）、媒體庫（Drawer：圖片、影片、PDF、網頁、音訊等，資料夾）。
 - Office 檔：Word（多欄、文獻引用、表格樣式）、PowerPoint（主題與版面、動畫與播放）；本地歷史、模板。
 - 同步與伺服器：Yjs 同步與多人協作、權限（個人卡片庫與媒體庫、白板分享）、伺服器控制臺。
-- AI：伺服器的 MCP，Claude 讀取與寫入、AI 的修改與還原、不給 AI 讀。
+- AI：伺服器的 MCP，Claude 等 AI 工具讀取、寫入、整理（白板、資料庫、文獻、媒體、文件、Word、PowerPoint）與刪除，AI 的修改與還原、不給 AI 讀。
 - 其他：桌面版、網頁試用版、CI、品牌識別與 UI 樣式。
 
 還沒做：AI 用意思找（RAG）。互動畫布（p5.js、Three.js）做過又拿掉了。
@@ -23,7 +23,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   - `src/ui/`：畫面元件。`Canvas.tsx` 是白板畫布，`FloatingBar.tsx` 是下方的 Floating Bar。
   - `src/sync/`：同步與多人協作。`Root.tsx` 決定打開哪個工作區，`session.ts` 是本機副本與連線，`Settings.tsx` 是設定頁（帳號、工作區），`server.ts` 是伺服器 API 與這台裝置記得的清單。
   - `src/admin/`：伺服器控制臺（網址 `/admin`），監控與用戶權限；對應伺服器的 `monitor.ts`、`admin.ts`。
-  - `src/ai/`：伺服器的 MCP（Claude 讀資料）。`tools.ts`、`pdf.ts` 是讀資料的工具，`npm run build:ai` 把 `node.ts` 打包成 `server/gen/ai.js` 給伺服器用；`Consent.tsx` 是同意畫面（`/oauth/authorize`），`AiSettings.tsx` 是設定 › AI。伺服器那邊是 `oauth.ts`、`mcp.ts`。
+  - `src/ai/`：伺服器的 MCP（Claude 讀資料）。`tools.ts`、`pdf.ts` 是讀資料的工具，`run.ts` 是寫的工具的入口（說明在 `tools.json`），`changes.ts`、`acts.ts`、`batches.ts` 記錄與還原，`npm run build:ai` 把 `node.ts` 打包成 `server/gen/ai.js` 給伺服器用；`Consent.tsx` 是同意畫面（`/oauth/authorize`），`AiSettings.tsx` 是設定 › AI。伺服器那邊是 `oauth.ts`、`mcp.ts`。
 - 伺服器：`server/`，Node 24.7+ 直接執行 TypeScript、Hocuspocus、內建 SQLite；有自己的 package.json，安裝見 `server/README.md`。檢視者（`store.readOnly`）的限制由伺服器和 `Store.transact` 把關。
 - 桌面版：Tauri 2，在 `src-tauri/`。
 

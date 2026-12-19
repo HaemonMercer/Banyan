@@ -279,6 +279,7 @@ export function History({ media, onClose }: { media: Media; onClose(): void }) {
             <span>
               {r.key === "first" ? "原檔" : formatTime(r.at)}
               {r.content === now && <em>目前</em>}
+              {r.by.startsWith("ai:") && <em>{r.by.slice(3)} 修改</em>}
             </span>
             <button onClick={() => void get(r.content)}>下載</button>
             {r.content !== now && !store.readOnly && <button onClick={() => void back(r.content, r.size)}>還原</button>}

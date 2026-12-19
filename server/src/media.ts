@@ -63,6 +63,18 @@ export class MediaFiles {
     return existsSync(f) ? f : null;
   }
 
+  /** 縮圖（封面）的路徑；沒有是 null */
+  thumbOf(ws: string, id: string): string | null {
+    if (!isMediaId(id) || !this.row(ws, id)?.thumb) return null;
+    const f = this.path(ws, id, true);
+    return existsSync(f) ? f : null;
+  }
+
+  /** 伺服器自己存的檔案（AI 改的 Word、PowerPoint）記成這個人的，他才下載得到 */
+  claim(ws: string, id: string, user: string) {
+    this.db.prepare("INSERT OR IGNORE INTO media_owners (workspace_id, id, user_id) VALUES (?, ?, ?)").run(ws, id, user);
+  }
+
   private row(ws: string, id: string) {
     return this.db.prepare("SELECT type, size, thumb FROM media WHERE workspace_id = ? AND id = ?").get(ws, id) as { type: string; size: number; thumb: number } | undefined;
   }

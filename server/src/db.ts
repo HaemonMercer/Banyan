@@ -141,6 +141,8 @@ export function openDb(dataDir: string): DatabaseSync {
   for (const t of ["oauth_grants", "oauth_codes"]) {
     const c = db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[];
     if (!c.some((x) => x.name === "writable")) db.exec(`ALTER TABLE ${t} ADD COLUMN writable TEXT NOT NULL DEFAULT '[]'`);
+    // 第三批：可以刪除的工作區；舊的授權是空的，不會自動多出刪除
+    if (!c.some((x) => x.name === "deletable")) db.exec(`ALTER TABLE ${t} ADD COLUMN deletable TEXT NOT NULL DEFAULT '[]'`);
   }
   return db;
 }
