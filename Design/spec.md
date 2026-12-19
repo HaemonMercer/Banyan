@@ -4072,7 +4072,7 @@ Banyan 伺服器提供 MCP，Claude（claude.ai 網頁、桌面版、手機、Cl
 
 
 ## 伺服器的 MCP：其他 AI 工具（ChatGPT、Gemini 等）
-**狀態：規格和設計圖完成（2026-12-19），等使用者確認，還沒實作。**（2026-12-19 使用者要求：「可以允許其他 AI 工具，例如：Gemini、ChatGPT」。）接在「伺服器的 MCP」第一、二批後面。
+**狀態：已確認，已實作（2026-12-19）；自動測試通過，還沒用真的 Codex CLI、Gemini CLI、ChatGPT、Gemini 連過。**（2026-12-19 使用者要求：「可以允許其他 AI 工具，例如：Gemini、ChatGPT」。）接在「伺服器的 MCP」第一、二批後面。
 
 ### 一句話
 支援 MCP 的 AI 工具都能用同一個網址連上 Banyan，不限 Claude。工具、權限、「AI 的修改」和還原全部一樣。
@@ -4111,6 +4111,7 @@ Banyan 伺服器提供 MCP，Claude（claude.ai 網頁、桌面版、手機、Cl
 - **本機回呼網址不比對 port**：Codex CLI、Gemini CLI 每次登入用的 port 可能不同，`localhost`、`127.0.0.1`、`[::1]` 只比主機和路徑（RFC 8252 的規定）。其他網址照樣要完全一樣。
 - **宣告 `iss`**：授權的回應本來就有帶 `iss`，在 metadata 加 `authorization_response_iss_parameter_supported: true`，ChatGPT 和 Codex 才會用固定的回呼網址。
 - **更新權杖**：現在每用一次就換新的；Google 的文件要求不要換。回呼網址是 Google 的連線改成不換、沿用同一個，到期時間往後延；其他家照舊。
+- **還沒登入時的名字**：登入步驟用 `GET /api/oauth/client` 拿 AI 工具的名字，不用登入，只回名字。
 - 工具不用改：讀的工具已經標 `readOnlyHint`，ChatGPT 會自動把其他的當成寫入、先問過使用者。
 - 不收 client secret、不做 CIMD：各家都能用動態註冊。Gemini 網頁版的文件沒寫清楚沒有 secret 行不行，要實際連過才知道。
 

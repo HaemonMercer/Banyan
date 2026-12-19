@@ -1,4 +1,4 @@
-// 設定 › AI（spec「伺服器的 MCP」設計圖 97b；第二批 98b、98b-2）：連接器網址、Claude Code 指令、已連線的 Claude、
+// 設定 › AI（spec「伺服器的 MCP」設計圖 97b；第二批 98b、98b-2；其他 AI 工具 98g）：連接網址、各家的步驟、已連線的 AI 工具、
 // 「AI 的修改」的入口。網頁版和桌面版都有；看的是登入的伺服器（有好幾台時可以切換）。
 import { useEffect, useState } from "react";
 import { Actions, messageOf, Modal } from "../sync/Modal";
@@ -49,7 +49,7 @@ export function usedText(t: number | null, now = Date.now()): string {
   return `${md(t)}使用`;
 }
 
-/** 只有 Tailscale 的網址：claude.ai 從外面連不到 */
+/** 只有 Tailscale 的網址：網頁版的 AI 從外面連不到 */
 export const tailnetOnly = (url: string) => {
   try {
     const h = new URL(url).hostname;
@@ -66,6 +66,31 @@ export function grantText(g: Pick<Grant, "workspaces">): string {
   return g.workspaces.some((w) => w.write) ? names : `${names}・只能讀`;
 }
 
+/** 各家 AI 工具怎麼加上 Banyan（設計圖 98g-2） */
+interface Tool {
+  name: string;
+  web: { title: string; how: string; limit?: string };
+  cli?: { title: string; note?: string; cmds(url: string): string[] };
+}
+const TOOLS: Tool[] = [
+  {
+    name: "Claude",
+    web: { title: "Claude 網頁版、桌面版、手機", how: "在「設定 › 連接器 › 新增自訂連接器」貼上網址" },
+    cli: { title: "Claude Code", cmds: (u) => [`claude mcp add --transport http banyan ${u}`] },
+  },
+  {
+    name: "ChatGPT",
+    web: { title: "ChatGPT 網頁版", how: "在 chatgpt.com/plugins › ＋ › Add custom MCP server 貼上網址", limit: "ChatGPT 的說明只列出 Business、Enterprise、Edu 方案" },
+    cli: { title: "Codex CLI", cmds: (u) => [`codex mcp add banyan --url ${u}`, "codex mcp login banyan"] },
+  },
+  {
+    name: "Gemini",
+    web: { title: "Gemini 網頁版", how: "在「Settings › Connected Apps › Custom apps」貼上網址", limit: "只開放美國、滿 18 歲的個人 Google 帳號，介面要用英文" },
+    cli: { title: "Gemini CLI", note: "第二行在 Gemini CLI 裡輸入", cmds: (u) => [`gemini mcp add --transport http banyan ${u}`, "/mcp auth banyan"] },
+  },
+  { name: "其他", web: { title: "其他 AI 工具", how: "貼上網址，登入方式選 OAuth。AI 工具要支援 MCP（Streamable HTTP）。" } },
+];
+
 const hm = (t: number) => new Date(t).toTimeString().slice(0, 5);
 
 export function AiTab({ now, ask, say, open, close }: Props) {
@@ -77,7 +102,7 @@ export function AiTab({ now, ask, say, open, close }: Props) {
       <div className="set-page set-ai">
         <h1>AI</h1>
         <div className="set-card">
-          <p>AI 讀的是伺服器上的工作區。先登入 Banyan 伺服器，才能讓 Claude 連線。</p>
+          <p>AI 讀的是伺服器上的工作區。先登入 Banyan 伺服器，才能讓 AI 連線。</p>
         </div>
       </div>
     );
@@ -118,6 +143,7 @@ function AiServer({ server, ask, say, openChanges }: { server: ServerInfo; ask: 
   const [error, setError] = useState("");
   const [offline, setOffline] = useState(false);
   const [editing, setEditing] = useState<Grant | null>(null);
+  const [tool, setTool] = useState(TOOLS[0]);
 
   const load = async () => {
     try {
@@ -139,7 +165,7 @@ function AiServer({ server, ask, say, openChanges }: { server: ServerInfo; ask: 
   const disconnect = async (g: Grant) => {
     const ok = await ask({
       title: `中斷「${g.name}」的連線？`,
-      body: `「${g.name}」之後讀不到你的 Banyan；要再用，得在 Claude 重新連線。`,
+      body: `「${g.name}」之後讀不到你的 Banyan；要再用，得在 AI 工具重新連線。`,
       confirmLabel: "中斷連線",
       danger: true,
     });
@@ -160,7 +186,8 @@ function AiServer({ server, ask, say, openChanges }: { server: ServerInfo; ask: 
       </div>
     );
   if (!info) return error ? <div className="form-error">{error}</div> : null;
-  const cmd = `claude mcp add --transport http banyan ${info.url}`;
+  // 「其他」可能是本機的工具，不變灰
+  const noWeb = !!tool.cli && tailnetOnly(info.url);
   return (
     <>
       <div className="set-card ai-card">
@@ -168,38 +195,48 @@ function AiServer({ server, ask, say, openChanges }: { server: ServerInfo; ask: 
         <div className="ai-conn">
           <Icon name="link" />
           <span className="set-row-text">
-            <b>Claude 的連接器</b>
-            <small>在 Claude 的「設定 › 連接器 › 新增自訂連接器」貼上這個網址</small>
+            <b>連接網址</b>
+            <small>貼到支援 MCP 的 AI 工具，再用 Banyan 帳號登入</small>
           </span>
         </div>
-        <div className="ai-cmd">
-          <code>{info.url}</code>
-          <button className="btn" onClick={() => copy(info.url, "已複製，貼到 Claude 的連接器")}>
-            複製
-          </button>
-        </div>
-        {tailnetOnly(info.url) && (
-          <p className="ai-note">這個網址只有同一個 Tailscale 網路裡的電腦連得到：claude.ai 的網頁、桌面版和手機連不到，只能用這台電腦上的 Claude Code。</p>
-        )}
+        <Command text={info.url} onCopy={() => copy(info.url, "已複製網址")} />
         <div className="ai-sep" />
-        <div className="ai-conn">
-          <Icon name="terminal" />
+        <div className="ai-tools" role="group" aria-label="AI 工具">
+          {TOOLS.map((t) => (
+            <button key={t.name} className={t === tool ? "on" : ""} aria-pressed={t === tool} onClick={() => setTool(t)}>
+              {t.name}
+            </button>
+          ))}
+        </div>
+        <div className={`ai-conn${noWeb ? " off" : ""}`}>
+          <Icon name="link" />
           <span className="set-row-text">
-            <b>Claude Code</b>
+            <b>{tool.web.title}</b>
+            <small>{tool.web.how}</small>
+            {noWeb ? <small className="ai-why">這個網址只有同一個 Tailscale 網路裡的電腦連得到，網頁版連不到</small> : tool.web.limit && <small>{tool.web.limit}</small>}
           </span>
         </div>
-        <div className="ai-cmd">
-          <code>{cmd}</code>
-          <button className="btn" onClick={() => copy(cmd, "已複製，貼到終端機執行")}>
-            複製
-          </button>
-        </div>
+        {tool.cli && (
+          <>
+            <div className="ai-sep" />
+            <div className="ai-conn">
+              <Icon name="terminal" />
+              <span className="set-row-text">
+                <b>{tool.cli.title}</b>
+                {tool.cli.note && <small>{tool.cli.note}</small>}
+              </span>
+            </div>
+            {tool.cli.cmds(info.url).map((c) => (
+              <Command key={c} text={c} onCopy={() => copy(c, c.startsWith("/") ? "已複製" : "已複製，貼到終端機執行")} />
+            ))}
+          </>
+        )}
       </div>
 
       <div className="set-card ai-card">
         <div className="ai-label">已連線</div>
         {error && <div className="form-error">{error}</div>}
-        {info.grants.length === 0 && <p className="ai-empty">還沒有連線。照上面的步驟在 Claude 加上 Banyan。</p>}
+        {info.grants.length === 0 && <p className="ai-empty">還沒有連線。照上面的步驟加上 Banyan。</p>}
         {info.grants.map((g) => (
           <div key={g.id} className="ai-grant">
             <Icon name="sparkle" />
@@ -245,6 +282,17 @@ function AiServer({ server, ask, say, openChanges }: { server: ServerInfo; ask: 
         />
       )}
     </>
+  );
+}
+
+function Command({ text, onCopy }: { text: string; onCopy(): void }) {
+  return (
+    <div className="ai-cmd">
+      <code>{text}</code>
+      <button className="btn" onClick={onCopy}>
+        複製
+      </button>
+    </div>
   );
 }
 

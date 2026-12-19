@@ -205,6 +205,68 @@ it("更新權杖用一次就換新的；設定 › AI 可以改工作區、中�
   expect((await refresh(next.refresh_token)).error).toBe("invalid_grant");
 });
 
+/** 註冊一個 AI 工具，回傳同意畫面的參數 */
+async function register(redirect: string, name?: string) {
+  const reg = await (await fetch(`${base}/oauth/register`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ client_name: name, redirect_uris: [redirect] }) })).json();
+  return new URLSearchParams({ client_id: reg.client_id, redirect_uri: redirect, response_type: "code", code_challenge: challenge, code_challenge_method: "S256" });
+}
+const exchange = async (body: Record<string, string>) =>
+  (await fetch(`${base}/oauth/token`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(body) })).json();
+
+it("其他 AI 工具：從回呼網址看出是哪家，認不出來的另外提醒", async () => {
+  const t = await setup();
+  const back = async (redirect: string) => (await api("GET", `/api/oauth/authorize?${await register(redirect, "Claude")}`, undefined, t)).back;
+  expect((await back(REDIRECT)).company).toBe("Anthropic");
+  expect(await back("https://chatgpt.com/connector_platform_oauth_redirect")).toEqual({ host: "chatgpt.com", local: false, company: "OpenAI" });
+  expect((await back("https://oauth-redirect.googleusercontent.com/r/x")).company).toBe("Google");
+  expect(await back("http://127.0.0.1:5000/callback")).toEqual({ host: "127.0.0.1", local: true, company: null });
+  // 名字可以假冒，像的網址也不算
+  for (const u of ["https://chatgpt.com.evil.example/cb", "https://claude.ai@evil.example/cb", "https://evil-chatgpt.com/cb", "https://x.googleusercontent.com/cb"]) expect((await back(u)).company).toBeNull();
+  // 還沒登入時只看得到名字；沒報名字的是「AI 工具」
+  expect(await api("GET", `/api/oauth/client?${await register(REDIRECT)}`)).toEqual({ status: 200, client: "AI 工具" });
+  const meta = await (await fetch(`${base}/.well-known/oauth-authorization-server`)).json();
+  expect(meta.authorization_response_iss_parameter_supported).toBe(true);
+});
+
+it("本機的工具：重新登入換了 port 還能用；路徑、主機、HTTPS 的 port 不同就不行", async () => {
+  const t = await setup();
+  const a = await workspace(t, "我的研究", "拖延");
+  const q = await register("http://127.0.0.1:5000/callback", "Codex");
+  const ask = (redirect: string) => (q.set("redirect_uri", redirect), api("GET", `/api/oauth/authorize?${q}`, undefined, t));
+  expect((await ask("http://127.0.0.1:5000/other")).status).toBe(400);
+  expect((await ask("http://localhost:6000/callback")).status).toBe(400);
+  expect((await ask("https://127.0.0.1:5000/callback")).status).toBe(400);
+  expect((await ask("http://127.0.0.1:6000/callback")).status).toBe(200);
+  const { redirect } = await api("POST", "/api/oauth/authorize", { query: q.toString(), allow: true, workspaces: [a.id] }, t);
+  const u = new URL(redirect);
+  expect(u.host).toBe("127.0.0.1:6000");
+  expect(u.searchParams.get("iss")).toBe("http://localhost");
+  const tok = await exchange({ grant_type: "authorization_code", code: u.searchParams.get("code")!, client_id: q.get("client_id")!, redirect_uri: "http://127.0.0.1:6000/callback", code_verifier: verifier });
+  expect(tok.access_token).toBeTruthy();
+
+  const web = await register("https://chatgpt.com/cb");
+  web.set("redirect_uri", "https://chatgpt.com:444/cb");
+  expect((await api("GET", `/api/oauth/authorize?${web}`, undefined, t)).status).toBe(400);
+});
+
+it("Google 的更新權杖不換，到期時間往後延；撤銷之後不能再用", async () => {
+  const t = await setup();
+  const a = await workspace(t, "我的研究", "拖延");
+  const q = await register("https://oauth-redirect.googleusercontent.com/r/x", "Gemini");
+  const { redirect } = await api("POST", "/api/oauth/authorize", { query: q.toString(), allow: true, workspaces: [a.id] }, t);
+  const client_id = q.get("client_id")!;
+  const tok = await exchange({ grant_type: "authorization_code", code: new URL(redirect).searchParams.get("code")!, client_id, code_verifier: verifier });
+  app.db.prepare("UPDATE oauth_tokens SET expires_at = ? WHERE kind = 'refresh'").run(Date.now() + 60_000);
+  const again = () => exchange({ grant_type: "refresh_token", refresh_token: tok.refresh_token, client_id });
+  const one = await again();
+  expect(one.refresh_token).toBe(tok.refresh_token);
+  expect(one.access_token).not.toBe(tok.access_token);
+  expect((app.db.prepare("SELECT expires_at e FROM oauth_tokens WHERE kind = 'refresh'").get() as { e: number }).e).toBeGreaterThan(Date.now() + 50 * 86400_000);
+  expect((await again()).access_token).toBeTruthy();
+  await api("DELETE", `/api/ai/grants/${(await api("GET", "/api/ai", undefined, t)).grants[0].id}`, undefined, t);
+  expect((await again()).error).toBe("invalid_grant");
+});
+
 it("擁有者關掉「成員可以用 AI」：成員的 AI 讀不到；被移出工作區也一樣", async () => {
   const owner = await setup();
   const a = await workspace(owner, "論文小組", "拖延的定義");

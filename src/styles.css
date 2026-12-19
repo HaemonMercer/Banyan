@@ -2478,6 +2478,13 @@ input.media-panel-name { width: 100%; border: 0; outline: none; padding: 0 4px; 
 .ai-cmd { display: flex; gap: 12px; margin: 2px 0 4px 32px; }
 .ai-cmd code { flex: 1; min-width: 0; height: 32px; line-height: 32px; padding: 0 12px; border-radius: var(--radius-sm); background: var(--sidebar); box-shadow: inset 0 0 0 1px var(--line); font-family: inherit; font-size: 14px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: all; }
 .ai-cmd .btn { min-width: 96px; justify-content: center; }
+.ai-tools { align-self: flex-start; display: inline-flex; max-width: 100%; margin: 8px 0 6px; padding: 2px; border-radius: var(--radius-sm); background: rgba(55, 53, 47, 0.05); }
+.ai-tools button { min-width: 96px; height: 28px; padding: 0 10px; border-radius: var(--radius-xs); font-size: 13px; color: var(--text-2); }
+.ai-tools button.on { background: var(--panel); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(15, 15, 15, 0.1); }
+.settings.narrow .ai-tools button { min-width: 0; }
+.ai-conn.off > .icon, .ai-conn.off b, .ai-conn.off small:not(.ai-why) { opacity: 0.45; }
+.ai-conn .set-row-text small { white-space: normal; }
+.ai-conn .ai-why { color: var(--text-2); }
 .ai-note { margin: 6px 0 0 32px; font-size: 13px; color: var(--muted); }
 .ai-empty { color: var(--muted); font-size: 14px; padding: 8px 0; }
 .settings.narrow .ai-cmd { margin-left: 0; flex-direction: column; }
@@ -2548,7 +2555,10 @@ tr:hover .ai-undo, .ai-change-head:hover .ai-undo, .ai-undo:focus-visible { visi
 .consent-who { margin-top: 6px; color: var(--muted); font-size: 13px; }
 .consent-who .link-btn { font-size: 13px; }
 .consent-sep { height: 1px; background: var(--line); margin: 14px 0; }
+.consent-back + .consent-note { margin-top: 2px; }
 .consent-note { color: var(--muted); font-size: 13px; }
+.consent-back { margin: 0; color: var(--text-2); font-size: 13px; }
+.consent-warn { margin-bottom: 8px; padding: 8px 12px; border-radius: var(--radius-sm); background: #fbf3db; font-size: 13px; }
 .consent .dialog-actions { margin-top: 18px; }
 .consent .dialog-actions .btn { min-width: 96px; justify-content: center; }
 

@@ -582,6 +582,13 @@ export function createApi(o: ApiOpts) {
   const oauthFail = (e: unknown) => (e instanceof OAuthError ? new Fail(400, e.code, e.message) : e);
   /** 同意畫面的參數原樣從網址帶過來 */
   const authQuery = (q: unknown) => Object.fromEntries(new URLSearchParams(typeof q === "string" ? q : ""));
+  on("GET /api/oauth/client", (r) => {
+    try {
+      return { client: oauth.clientName(Object.fromEntries(r.query)) };
+    } catch (e) {
+      throw oauthFail(e);
+    }
+  }, false);
   on("GET /api/oauth/authorize", async (r) => {
     try {
       const out = oauth.request(Object.fromEntries(r.query), r.user.id);

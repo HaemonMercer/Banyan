@@ -50,8 +50,8 @@ sudo tailscale serve --bg 8787
 ## 控制臺
 用管理員帳號打開 `你的網域/admin`，可以看伺服器狀況、立即備份、管理用戶的權限。
 
-## AI（Claude 連線）
-Claude 可以用 Banyan 帳號連線，讀使用者勾選的工作區（只能讀）。連接器網址是 `你的網域/mcp`，在 Banyan 的「設定 › AI」可以複製。claude.ai 的網頁、桌面版和手機是從 Anthropic 的伺服器連過來的，所以要有公開的網域；只用 Tailscale 的話，只有同一個網路裡的 Claude Code 連得到。
+## AI（Claude、ChatGPT、Gemini 等連線）
+支援 MCP 的 AI 工具可以用 Banyan 帳號連線，讀使用者勾選的工作區；開了「可以修改」的也能新增和修改。連接網址是 `你的網域/mcp`，各家的步驟在 Banyan 的「設定 › AI」。網頁版（Claude、ChatGPT、Gemini）是從那家公司的伺服器連過來的，所以要有公開的網域；只用 Tailscale 的話，只有同一個網路裡的指令工具（Claude Code、Codex CLI、Gemini CLI）連得到。
 
 讀資料的程式和網頁版共用，`npm run build` 時打包成 `server/gen/ai.js`（Docker 會自動做）。沒有這個檔案時伺服器照樣啟動，只是 AI 連不上。
 

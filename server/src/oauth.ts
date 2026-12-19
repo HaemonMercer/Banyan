@@ -1,4 +1,4 @@
-// 伺服器的 MCP 的登入（spec「伺服器的 MCP」）：OAuth 2.1，授權碼＋PKCE，Claude 自己註冊成 client。
+// 伺服器的 MCP 的登入（spec「伺服器的 MCP」）：OAuth 2.1，授權碼＋PKCE，AI 工具（Claude、ChatGPT、Gemini 等）自己註冊成 client。
 // 同意畫面是前端的頁面（/oauth/authorize），透過 /api/oauth/authorize 問這裡、送出勾選的工作區。
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -36,7 +36,7 @@ export interface AiWorkspace {
   write: boolean;
 }
 
-/** 一個 Claude 的授權 */
+/** 一個 AI 工具的授權 */
 export interface Grant {
   id: string;
   userId: string;
@@ -46,17 +46,40 @@ export interface Grant {
   writable: string[];
 }
 
-/** 回呼網址：HTTPS，或本機的 http（Claude Code） */
+const LOOPBACK = ["localhost", "127.0.0.1", "[::1]"];
+/** 回呼網址：HTTPS，或本機的 http（Claude Code、Codex CLI、Gemini CLI） */
 const okRedirect = (u: string) => {
   try {
     const url = new URL(u);
     if (url.hash) return false;
     if (url.protocol === "https:") return true;
-    return url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    return url.protocol === "http:" && LOOPBACK.includes(url.hostname);
   } catch {
     return false;
   }
 };
+
+/** 回呼網址和註冊的一樣嗎；本機的 http 不比 port，指令工具每次登入用的 port 可能不同（RFC 8252 7.3） */
+export function sameRedirect(registered: string, asked: string): boolean {
+  if (registered === asked) return true;
+  if (!okRedirect(registered) || !okRedirect(asked)) return false;
+  const [a, b] = [new URL(registered), new URL(asked)];
+  if (a.protocol !== "http:" || b.protocol !== "http:") return false;
+  a.port = b.port = "";
+  return a.href === b.href;
+}
+
+const isGoogle = (host: string) => /^oauth-redirect(-[a-z0-9]+)?\.googleusercontent\.com$/.test(host);
+
+/** 允許後回到哪裡。名字是 AI 工具自己報的，可以假冒，所以哪一家公司只看回呼網址；認不出來是 null */
+export function returnTo(redirectUri: string): { host: string; local: boolean; company: string | null } {
+  const url = new URL(redirectUri);
+  const host = url.hostname;
+  // 本機的工具都回到這台電腦，看不出是哪一家
+  if (LOOPBACK.includes(host)) return { host, local: true, company: null };
+  const company = host === "claude.ai" || host === "claude.com" ? "Anthropic" : host === "chatgpt.com" ? "OpenAI" : isGoogle(host) ? "Google" : null;
+  return { host, local: false, company };
+}
 
 const s256 = (verifier: string) => createHash("sha256").update(verifier).digest("base64url");
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -111,16 +134,16 @@ export function createOAuth(db: DatabaseSync, publicUrl: string) {
     return list.filter((id) => want.has(id) && can.has(id));
   };
 
-  /** 同意畫面的參數不對時，不能轉回 Claude（可能是假的網址），直接在畫面上說明 */
+  /** 同意畫面的參數不對時，不能轉回去（可能是假的網址），直接在畫面上說明 */
   function check(q: Record<string, unknown>): AuthorizeParams {
     const str = (k: string) => (typeof q[k] === "string" ? (q[k] as string) : "");
     const client = clientOf(str("client_id"));
-    if (!client) throw new OAuthError("invalid_client", "這個連線要求不認得，請回到 Claude 重新連線。");
+    if (!client) throw new OAuthError("invalid_client", "這個連線要求不認得，請回到 AI 工具重新連線。");
     const redirectUri = str("redirect_uri") || (client.redirects.length === 1 ? client.redirects[0] : "");
-    if (!client.redirects.includes(redirectUri)) throw new OAuthError("invalid_request", "回呼網址不對，請回到 Claude 重新連線。");
+    if (!client.redirects.some((r) => sameRedirect(r, redirectUri))) throw new OAuthError("invalid_request", "回呼網址不對，請回到 AI 工具重新連線。");
     if (str("response_type") !== "code") throw new OAuthError("unsupported_response_type", "不支援這種登入方式。");
     if (str("code_challenge_method") !== "S256" || !/^[\w-]{43,128}$/.test(str("code_challenge")))
-      throw new OAuthError("invalid_request", "連線要求少了安全檢查（PKCE），請更新 Claude 再試。");
+      throw new OAuthError("invalid_request", "連線要求少了安全檢查（PKCE），請更新 AI 工具再試。");
     const res = str("resource");
     if (res && res.replace(/\/+$/, "") !== resource) throw new OAuthError("invalid_target", "這個連線要求不是給這台伺服器的。");
     return { clientId: client.id, redirectUri, challenge: str("code_challenge"), state: str("state") };
@@ -134,14 +157,15 @@ export function createOAuth(db: DatabaseSync, publicUrl: string) {
     return u.toString();
   };
 
-  /** 換一組權杖：存取 1 小時、更新 60 天，只存雜湊 */
-  const issue = (grantId: string) => {
+  /** 換一組權杖：存取 1 小時、更新 60 天，只存雜湊。給 keep 就沿用那個更新權杖，到期時間往後延 */
+  const issue = (grantId: string, keep?: string) => {
     const access = newToken();
-    const refresh = newToken();
+    const refresh = keep ?? newToken();
     const now = Date.now();
     run("DELETE FROM oauth_tokens WHERE expires_at < ?", now);
     run("INSERT INTO oauth_tokens VALUES (?, ?, 'access', ?)", hashToken(access), grantId, now + ACCESS_MS);
-    run("INSERT INTO oauth_tokens VALUES (?, ?, 'refresh', ?)", hashToken(refresh), grantId, now + REFRESH_MS);
+    if (keep) run("UPDATE oauth_tokens SET expires_at = ? WHERE hash = ?", now + REFRESH_MS, hashToken(keep));
+    else run("INSERT INTO oauth_tokens VALUES (?, ?, 'refresh', ?)", hashToken(refresh), grantId, now + REFRESH_MS);
     return { access_token: access, token_type: "Bearer", expires_in: ACCESS_MS / 1000, refresh_token: refresh, scope: "read write" };
   };
 
@@ -161,7 +185,7 @@ export function createOAuth(db: DatabaseSync, publicUrl: string) {
       if (body.redirect_uri && body.redirect_uri !== row.redirect_uri) throw new OAuthError("invalid_grant", "回呼網址不對");
       if (!body.code_verifier || !same(s256(body.code_verifier), row.challenge)) throw new OAuthError("invalid_grant", "PKCE 驗證失敗");
       if (one<{ disabled: number }>("SELECT disabled FROM users WHERE id = ?", row.user_id)?.disabled !== 0) throw new OAuthError("invalid_grant", "帳號已停用");
-      // 同一個 Claude 重新連線：沿用原本那一列，換成這次勾的工作區
+      // 同一個 AI 工具重新連線：沿用原本那一列，換成這次勾的工作區
       const id = tx(db, () => {
         const old = one<{ id: string }>("SELECT id FROM oauth_grants WHERE user_id = ? AND client_id = ?", row.user_id, row.client_id);
         if (old) {
@@ -175,11 +199,15 @@ export function createOAuth(db: DatabaseSync, publicUrl: string) {
       return issue(id);
     }
     if (type === "refresh_token") {
-      // 更新權杖用一次就換新的
-      const row = one<{ grant_id: string }>("DELETE FROM oauth_tokens WHERE hash = ? AND kind = 'refresh' AND expires_at > ? RETURNING grant_id", hashToken(body.refresh_token ?? ""), Date.now());
+      // 更新權杖用一次就換新的；Google 的文件要求不要換，所以只有它沿用同一個
+      const old = body.refresh_token ?? "";
+      const row = one<{ grant_id: string }>("SELECT grant_id FROM oauth_tokens WHERE hash = ? AND kind = 'refresh' AND expires_at > ?", hashToken(old), Date.now());
       const g = row && grantOf(row.grant_id);
       if (!g || (body.client_id && body.client_id !== g.client)) throw new OAuthError("invalid_grant", "更新權杖不對或已經過期");
       if (one<{ disabled: number }>("SELECT disabled FROM users WHERE id = ?", g.userId)?.disabled !== 0) throw new OAuthError("invalid_grant", "帳號已停用");
+      const redirects = clientOf(g.client)?.redirects ?? [];
+      if (redirects.length && redirects.every((r) => isGoogle(new URL(r).hostname))) return issue(g.id, old);
+      run("DELETE FROM oauth_tokens WHERE hash = ?", hashToken(old));
       return issue(g.id);
     }
     throw new OAuthError("unsupported_grant_type", "不支援這種方式");
@@ -197,6 +225,8 @@ export function createOAuth(db: DatabaseSync, publicUrl: string) {
     token_endpoint_auth_methods_supported: ["none"],
     revocation_endpoint_auth_methods_supported: ["none"],
     scopes_supported: ["read", "write"],
+    // 授權的回應一定帶 iss（見 back）；ChatGPT、Codex 看到這個才會用固定的回呼網址
+    authorization_response_iss_parameter_supported: true,
   });
   const resourceMeta = () => ({ resource, authorization_servers: [publicUrl], scopes_supported: ["read", "write"], bearer_methods_supported: ["header"], resource_name: "Banyan" });
 
@@ -215,12 +245,15 @@ export function createOAuth(db: DatabaseSync, publicUrl: string) {
     namesOf: (g: Grant) =>
       one<{ client: string; user: string }>("SELECT c.name client, u.name user FROM oauth_clients c, users u WHERE c.id = ? AND u.id = ?", g.client, g.userId) ?? { client: "AI", user: "" },
 
-    /** 同意畫面要顯示的：哪個 Claude、可以勾的工作區、每個工作區有幾個白板不給讀由呼叫的人補 */
+    /** 還沒登入時要顯示的名字 */
+    clientName: (q: Record<string, unknown>) => clientOf(check(q).clientId)!.name,
+    /** 同意畫面要顯示的：哪個 AI 工具、回到哪裡、可以勾的工作區、每個工作區有幾個白板不給讀由呼叫的人補 */
     request(q: Record<string, unknown>, userId: string) {
       const p = check(q);
       const prev = one<{ workspaces: string; writable: string }>("SELECT workspaces, writable FROM oauth_grants WHERE user_id = ? AND client_id = ?", userId, p.clientId);
       return {
         client: clientOf(p.clientId)!.name,
+        back: returnTo(p.redirectUri),
         workspaces: workspacesOf(userId),
         checked: prev ? (JSON.parse(prev.workspaces) as string[]) : [],
         checkedWrite: prev ? (JSON.parse(prev.writable) as string[]) : [],
@@ -316,7 +349,7 @@ export function createOAuth(db: DatabaseSync, publicUrl: string) {
           const b = await readBody(req);
           const redirects = ids(b.redirect_uris);
           if (!redirects.length || !redirects.every(okRedirect)) throw new OAuthError("invalid_redirect_uri", "回呼網址要是 HTTPS，或本機的 http");
-          const name = (typeof b.client_name === "string" ? b.client_name.trim() : "").slice(0, 60) || "Claude";
+          const name = (typeof b.client_name === "string" ? b.client_name.trim() : "").slice(0, 60) || "AI 工具";
           const id = randomUUID();
           run("INSERT INTO oauth_clients VALUES (?, ?, ?, ?)", id, name, JSON.stringify(redirects), Date.now());
           json(201, {
